@@ -18,7 +18,8 @@ import {
   CAR_REV_ACCEL, CAR_ROLL, CAR_ENGINE_BRK, CAR_MASS_KG, CAR_MAX_HEALTH, CAR_HEALTH_PER_J, carDragPerM, CAR_GRIP, CAR_DRIFT, CAR_STEER_MAX, CAR_STEER_FALL, CAR_STEER_RATE, CAR_G,
   CAR_GLANCE, CAR_ALIGN, CAR_REACH, CAM_DIST, CAM_PIVOT, CAM_PITCH, CAM_FOLLOW, CAM_LOOK_HOLD, CABIN_CAR_GAP,
   CABIN_CAR_WALKWAY, CAR_DOOR_SPOTS, CAR_TRANSIT, PLAYER_HEIGHT, SWIM_DEPTH, SWIM_FLOAT, SWIM_SPEED, SWIM_JUMP, SWIM_DRAG, NPC_RADIUS, CARRION_MASK, WEAPONS, BULLET_AIM_M, OBSERVER_WEAPON, CHEAT_GUN, RULE_PEOPLE,
-  GUN_POSE, GUN_VIEW, GUN_RECOIL, GUN_DRAW, GUN_RELOAD, AIM_BUTTON_GAP_PX, ICONS, ICON_STYLE, GUN_BUTTON_FACE, SOUND
+  GUN_POSE, GUN_VIEW, GUN_RECOIL, GUN_DRAW, GUN_RELOAD, AIM_BUTTON_GAP_PX, ICONS, ICON_STYLE, GUN_BUTTON_FACE, SOUND,
+  FOOD_BOX_REACH, FOOD_BOX_HEIGHT
 } from './1-config.js';
 import { SOUND_MODELS } from './1b-sound-models.js';
 import {
@@ -961,6 +962,14 @@ const SURVIVOR_FIELD_ACTIONS = {
     find: (g, x, feet, z) => g.inventory.includes(null) ? foodBoxes.touching(g._qb, x, feet, z) : null,
     run: (g, crate) => g.collect(crate)
   },
+  // a dropped `ground` item (groundItems), in the same reach as a box
+  pickup: {
+    label: 'Collect',
+    icon: ICONS.harvest,
+    squat: true,
+    find: (g, x, feet, z) => groundItems.touching(x, feet, z, it => g.canTake(it)),
+    run: (g, drop) => g.pickUp(drop)
+  },
   harvest: {
     label: 'Harvest',
     icon: ICONS.harvest,
@@ -976,12 +985,12 @@ const SURVIVOR_FIELD_ACTIONS = {
     find: (g, x, feet, z) => g.inventory.includes(null) ? g.carcassInReach(x, feet, z) : null,
     run: (g, body) => g.butcher(body)
   },
-  // a dead person, searched once: an armed one's gun, else nothing (bodyEmptyShare), else one item drawn like a box's contents
+  // a dead person, searched once: nothing (bodyEmptyShare), else one item drawn like a box's contents (guns drop, dropGunOf)
   loot: {
     label: 'Loot',
     icon: ICONS.harvest,
     squat: true,
-    find: (g, x, feet, z) => { const b = g.lootableInReach(x, feet, z); return b && g.canLoot(b) ? b : null; },
+    find: (g, x, feet, z) => { const b = g.lootableInReach(x, feet, z); return b && g.canLoot() ? b : null; },
     run: (g, body) => g.loot(body)
   },
   drink: {
@@ -1082,6 +1091,34 @@ function cabinAt(x, y, z) {
 const GAME_CLOCKS = { nextShotAt: 0, reloadUntil: -1, turnAt: Infinity };   // next shot; magazine change end (-1: none); ZOMBIES turn (Infinity: uninfected)
 const AVATAR_CLOCKS = { nextAttackAt: 0, moveAt: -Infinity, fightFrom: 0, fightUntil: 0, downAt: -Infinity, downUntil: 0 };
 
+// GROUND ITEMS: dropped `ground` inventory items, each { item, x, y, z } at the player's feet; not drawn. game.reset clears them.
+export const groundItems = {
+  list: [],
+  put(item, x, y, z) { this.list.push({ item, x, y, z }); },
+  // the first drop within box reach (FOOD_BOX_REACH across, FOOD_BOX_HEIGHT up or down) that `ok` accepts, or null
+  touching(x, y, z, ok) {
+    for (const d of this.list) {
+      if (Math.abs(d.y - y) > FOOD_BOX_HEIGHT) continue;
+      if (tools.distSq(x, z, d.x, d.z) < FOOD_BOX_REACH * FOOD_BOX_REACH && ok(d.item)) return d;
+    }
+    return null;
+  },
+  // DROPPED GUNS (ecosystem.onCorpse): in Survivor, an armed person's gun falls beside the body with rollLootRounds
+  // rounds (the magazine first, the rest reserve) and leaves the body, so looting it draws like an unarmed one.
+  dropGunOf(body) {
+    if (body.gun === null) return;
+    if (game.on) {
+      const rounds = rollLootRounds(), mag = Math.min(rounds, body.gun.magazine);
+      this.put(game.makeItem(RULE_GUN_KIND, { mag, reserve: rounds - mag }), body.position.x, body.position.y, body.position.z);
+    }
+    body.gun = null;
+  },
+  take(drop) { const i = this.list.indexOf(drop); if (i >= 0) this.list.splice(i, 1); },
+  clear() { this.list.length = 0; }
+};
+
+ecosystem.onCorpse = body => groundItems.dropGunOf(body);
+
 const lootedBodies = new WeakSet();   // dead people already looted (game.loot); a body is never reused, so none are cleared
 
 export const game = {
@@ -1171,6 +1208,7 @@ export const game = {
     this.waterNeed = 0;
     if (this.on) this.equip(null);   // Survivor's gun was a slot's; Observer's chip keeps its own
     this.inventory.fill(null);
+    groundItems.clear();
     if (this.on) this.applyWeaponChoice();   // a new run starts with the chosen gun
     this.injuries.clear();
     this.fieldHeld = null;
@@ -1256,7 +1294,6 @@ export const game = {
   // chip's own change draws or holsters (in the car, it waits for getting out); mode changes and new runs are instant.
   chooseWeapon(on) { this.weaponChoice = on; this.applyWeaponChoice(true); },
   applyWeaponChoice(animate = false) {
-    const W = OBSERVER_WEAPON;
     if (!this.on) {
       if (!this.weaponChoice) this.observerGun = null;
       const gun = this.carriedGun();
@@ -1267,14 +1304,17 @@ export const game = {
       return;
     }
     if (this.weapon !== null && !this.inventory.includes(this.weapon)) this.equip(null);   // Observer's gun stays behind
-    if (!this.weaponChoice) return;
-    let gun = this.carriedGun();
-    if (!gun) {
-      const free = this.inventory.indexOf(null);
-      if (free < 0) return;   // no room: the inventory as it is
-      gun = this.inventory[free] = this.makeItem(W.item);
-    }
-    this.equip(gun);
+    if (!this.carriedGun()) this.giveStartGun();   // Survivor always starts armed (reset, and setPlayMode after the world loads)
+    const gun = this.carriedGun();
+    if (this.weaponChoice && gun) this.equip(gun);
+  },
+
+  // START GUN (SURVIVOR_CONFIG.startGun): a full magazine loaded and spareMags magazines of reserve, in the first free slot
+  giveStartGun() {
+    const S = SURVIVOR_CONFIG.startGun, free = this.inventory.indexOf(null);
+    if (free < 0) return;
+    const gun = WEAPONS[SURVIVOR_CONFIG.inventory.items[S.item].weapon];
+    this.inventory[free] = this.makeItem(S.item, { mag: gun.magazine, reserve: gun.magazine * S.spareMags });
   },
 
   // The gun the player carries (in hand or not), or null: Survivor's first inventory gun, Observer's chosen one.
@@ -1615,23 +1655,28 @@ export const game = {
     return this.corpseInReach(px, feet, pz, c => c.typeId === HUMAN_TYPE_ID && !lootedBodies.has(c));
   },
 
-  // A dead person searched: an armed one's gun with rollLootRounds rounds, else nothing with bodyEmptyShare, else one item
-  // drawn like a box's (rollLoot), into the first free slot; the body stays, searched.
+  // A dead person searched: nothing with bodyEmptyShare, else one item drawn like a box's (rollLoot), into the first free
+  // slot; the body stays, searched. An armed one's gun is already on the ground (groundItems.dropGunOf).
   loot(body) {
-    if (!this.canLoot(body)) return;
+    if (!this.canLoot()) return;
     const free = this.inventory.indexOf(null);
     lootedBodies.add(body);
-    if (body.gun !== null) {   // rounds fill the magazine first, the rest are reserve
-      const rounds = rollLootRounds(), mag = Math.min(rounds, body.gun.magazine);
-      this.takeItem(this.makeItem(RULE_GUN_KIND, { mag, reserve: rounds - mag }), free);
-      return;
-    }
     if (Math.random() < SURVIVOR_CONFIG.bodyEmptyShare) return;
     this.takeItem(this.rollLoot(), free);
   },
 
-  // Room to loot `body`: a free slot, or an armed body whose gun's rounds merge into one carried (takeItem).
-  canLoot(body) { return this.inventory.includes(null) || (body.gun !== null && this.carries(RULE_GUN_KIND)); },
+  // Room to loot a body: a free slot (an armed body's gun is on the ground, dropGunOf).
+  canLoot() { return this.inventory.includes(null); },
+  // Room to take `item`: a free slot, or a gun whose rounds merge into a carried one of its kind (takeItem).
+  canTake(item) {
+    return this.inventory.includes(null) || (!!SURVIVOR_CONFIG.inventory.items[item.kind].weapon && this.carries(item.kind));
+  },
+  // A ground item back into the inventory (takeItem: a gun merges into a carried one), off the ground.
+  pickUp(drop) {
+    if (!this.canTake(drop.item)) return;
+    groundItems.take(drop);
+    this.takeItem(drop.item, this.inventory.indexOf(null));
+  },
   // Is an item of `kind` in the inventory?
   carries(kind) { return this.inventory.some(it => it !== null && it.kind === kind); },
   // An item into slot i, except a gun when one of its kind is carried: its rounds join that gun's reserve, slot i left empty.
@@ -1707,12 +1752,13 @@ export const game = {
     else if (choice === 'drop') this.dropSlot(i);
     this.draw();
   },
-  // Slot i's item gone from the inventory; a gun in hand leaves the hand first.
+  // Slot i's item out of the inventory; a gun in hand leaves the hand first. A `ground` kind stays at the player's feet.
   dropSlot(i) {
     const item = this.inventory[i];
     if (!item) return;
     if (this.weapon === item) this.equip(null);
     this.inventory[i] = null;
+    if (SURVIVOR_CONFIG.inventory.items[item.kind].ground) groundItems.put(item, player.pos.x, player.pos.y - EYE_HEIGHT, player.pos.z);
   },
 
   die(cause) {

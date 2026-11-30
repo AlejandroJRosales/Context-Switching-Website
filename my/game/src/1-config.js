@@ -542,7 +542,8 @@ export const NPC_TYPES = Object.keys(SPECIES);
 // ZOMBIES: a flag on a person (Animal.zombie); a zombie runs the rule AI and relates to others as kind `zombie`.
 export const ZOMBIES = {
   // at world load RULE_PEOPLE.zombieShare of all people start as zombies (Animal constructor, Ecosystem.startOutbreak)
-  nearestPrey: true,                     // prey chosen nearest first, not smallest first as coyotes do
+  peopleCountScale: 5,                   // Zombies mode: the starting people count times this; animals and plants keep theirs (WildernessWorld.population)
+  nearestPrey: true,                    // prey chosen nearest first, not smallest first as coyotes do
   infectChance: 0.25,                    // per zombie contact hit on a living person or the Survivor player
   turnS: 10,                             // sim seconds from infection to turning; the infected act and look normal till then
   hunts: { human: true },                // living people; the player too in Survivor (avatar.isFoodFor)
@@ -568,7 +569,7 @@ export const BROKEN_BONE = { sureDamageShare: 0.5, chanceBelowSure: 0.05 };
 // Observer has every person brained, Zombies every person brainless, with the outbreak.
 export const RULE_PEOPLE = {
   armedShare: 0.05,     // of all people, armed with no brain in Zombies (PLAY_MODES.armed); none in Observer
-  zombieShare: 0.10,    // of all people, starting as zombies in Zombies mode; none in the other Observer
+  zombieShare: 0.50,    // of all people, starting as zombies in Zombies mode; none in the other Observer
   food: 'deer',         // the species they hunt for food
   weapon: 'glock19',    // WEAPONS entry for its bullets
   rangeM: 40,           // a target in sight within this is shot at
@@ -1223,13 +1224,16 @@ export const SURVIVOR_CONFIG = {
   meatDeerShare: 0.1,               // meat feeds this share of an adult buck kill
   flash: { minDamage: 0.5, maxOpacity: 0.3, fullAtDamage: 20, fadeS: 0.9 },   // damage edge for hits of minDamage+
   bodyEmptyShare: 0.3,              // share of dead people with nothing on them (game.loot); the rest carry one box draw
+  // START GUN: each run begins with this item in the first slot, a full magazine in it and spareMags more as reserve
+  startGun: { item: 'glock', spareMags: 2 },
   // INVENTORY: each kind names its action; `loot` is its weight in a box and on a dead person; `icon` is ICONS markup or emoji text.
+  // `ground`: dropped, it stays where the player stood (unrendered) and is picked up with Collect, as a box is; else it is gone.
   inventory: {
     keys: ['Digit1', 'Digit2', 'Digit3'],     // one per slot; a slot's key or tap opens its menu
     menuKeys: { use: 'Digit1', drop: 'Digit2', close: 'Digit3' },   // with a slot's menu open: use, drop (gone) or close
     items: {
       crate: { icon: ICONS.box, label: 'Box', action: 'open' },
-      water: { icon: ICONS.water, label: 'Bottled water', action: 'drink', water: 25, loot: 45 },   // water need removed
+      water: { icon: ICONS.water, label: 'Bottled water', action: 'drink', water: 25, loot: 45, ground: true },   // water need removed
       // a whole plant
       plant: { icon: ICONS.plant, label: 'Plant', action: 'eat', loot: 45, get food() { return playerPlantFood(PLANT_MAX_HEALTH); } },
       // a kill feeds its starting health
@@ -1237,7 +1241,7 @@ export const SURVIVOR_CONFIG = {
       // mends its INJURIES
       bandage: { icon: ICONS.bandage, label: 'Bandage', action: 'treat', cures: ['brokenBone'], loot: 10 },
       // a rare find; `weapon` names its WEAPONS entry
-      glock: { icon: ICONS.gun, label: 'Glock 19', action: 'equip', weapon: 'glock19', loot: 2 }
+      glock: { icon: ICONS.gun, label: 'Glock 19', action: 'equip', weapon: 'glock19', loot: 2, ground: true }
     }
   },
   // INJURIES: a hit or hurting fall may cause one until an item that `cures` it is used; noRun stops sprinting.

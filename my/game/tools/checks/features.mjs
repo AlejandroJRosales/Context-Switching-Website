@@ -78,11 +78,15 @@ await section('armed people and coyotes', async () => {
 
 await section('gun loot', async () => {
   const r = await g.page.evaluate(n => {
-    const game = F.pg.game, gun = F.cfg.WEAPONS[F.cfg.RULE_PEOPLE.weapon], counts = new Array(32).fill(0);
+    const game = F.pg.game, ground = F.pg.groundItems, gun = F.cfg.WEAPONS[F.cfg.RULE_PEOPLE.weapon], counts = new Array(32).fill(0);
+    const wasOn = game.on;
+    game.on = true;   // guns drop only in Survivor
     let bad = 0, kinds = new Set();
     for (let k = 0; k < n; k++) {
       game.inventory.fill(null);
-      game.loot({ gun });   // a searched dead armed person
+      ground.clear();
+      F.E.onCorpse({ gun, position: { x: 0, y: 0, z: 0 } });   // a dead armed person: the gun drops
+      if (ground.list.length === 1) game.pickUp(ground.list[0]);
       const it = game.inventory[0];
       if (!it) { bad++; continue; }
       kinds.add(it.kind);
@@ -90,6 +94,8 @@ await section('gun loot', async () => {
       counts[Math.min(31, it.mag + it.reserve)]++;
     }
     game.inventory.fill(null);
+    ground.clear();
+    game.on = wasOn;
     const { max, nextShare } = F.cfg.RULE_PEOPLE.lootRounds;
     let w = 0, m = 0, m2 = 0;
     for (let x = 1; x <= max; x++) { const p = nextShare ** (x - 1); w += p; m += x * p; m2 += x * x * p; }
@@ -97,9 +103,9 @@ await section('gun loot', async () => {
     let sum = 0, total = 0; counts.forEach((c, x) => { sum += c * x; total += c; });
     return { bad, kinds: [...kinds], outside: counts[0] + counts[31], mean: sum / total, want: mean, se: sd / Math.sqrt(total), total };
   }, LOOT_DRAWS);
-  check('a dead armed person always yields the gun, magazine filled first', r.bad === 0 && r.kinds.length === 1 && r.kinds[0] === 'glock', `kinds ${r.kinds.join(',')}, ${r.bad} bad`);
+  check('a dead armed person always drops the gun, picked up with the magazine filled first', r.bad === 0 && r.kinds.length === 1 && r.kinds[0] === 'glock', `kinds ${r.kinds.join(',')}, ${r.bad} bad`);
   check('rounds are 1 to 30, each count 5% less likely than the one below', r.outside === 0 && Math.abs(r.mean - r.want) < 4 * r.se,
-    `mean ${r.mean.toFixed(2)} vs ${r.want.toFixed(2)} expected (4 se = ${(4 * r.se).toFixed(2)}), ${r.total} direct game.loot calls`);
+    `mean ${r.mean.toFixed(2)} vs ${r.want.toFixed(2)} expected (4 se = ${(4 * r.se).toFixed(2)}), ${r.total} dropped and picked up`);
 });
 
 await section('slot menu', async () => {
@@ -129,17 +135,23 @@ await section('slot menu', async () => {
 
 await section('gun rounds merge', async () => {
   const r = await g.page.evaluate(() => {
-    const game = F.pg.game, gun = F.cfg.WEAPONS[F.cfg.RULE_PEOPLE.weapon];
+    const game = F.pg.game, ground = F.pg.groundItems, gun = F.cfg.WEAPONS[F.cfg.RULE_PEOPLE.weapon];
+    const wasOn = game.on;
+    game.on = true;   // guns drop only in Survivor
     game.inventory.fill(null);
+    ground.clear();
     const carried = game.inventory[0] = game.makeItem('glock', { mag: 5, reserve: 7 });
     game.inventory[1] = game.makeItem('water'); game.inventory[2] = game.makeItem('water');   // no free slot
     const before = carried.mag + carried.reserve;
-    game.loot({ gun });
+    F.E.onCorpse({ gun, position: { x: 0, y: 0, z: 0 } });
+    game.pickUp(ground.list[0]);
     const after = carried.mag + carried.reserve, guns = game.inventory.filter(it => it && it.kind === 'glock').length;
     game.inventory.fill(null);
+    ground.clear();
+    game.on = wasOn;
     return { before, after, guns, mag: carried.mag };
   });
-  check('a looted gun\'s rounds join the carried gun\'s reserve, even with no free slot', r.after > r.before && r.guns === 1 && r.mag === 5,
+  check('a picked-up gun\'s rounds join the carried gun\'s reserve, even with no free slot', r.after > r.before && r.guns === 1 && r.mag === 5,
     `rounds ${r.before} to ${r.after}, ${r.guns} gun in the inventory, magazine still ${r.mag}`);
 });
 

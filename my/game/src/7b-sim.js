@@ -2016,6 +2016,7 @@ export class Ecosystem {
     this.falls = [];     // FALLS: bodies being simulated, living and dead (beginFall)
     this.ragdolls = false;      // FALLS: the collision mode has ragdolls (setRagdolls, from main's applyCollision)
     this.fallBox = () => null;  // FALLS: the car's box this tick, or null (8b fills it)
+    this.onCorpse = () => {};   // CORPSES: called with each new body from addCorpse (8b fills it: an armed person's gun drops)
     this._fallPools = {};       // FALLS: spare bodies by type
     this._fallWorld = new THREE.Vector3();
     this._fallQuat = new THREE.Quaternion();
@@ -2397,6 +2398,7 @@ export class Ecosystem {
     a.diedAt = now;
     a.corpseUntil = now + CORPSE_S;
     this.corpses.push(a);
+    this.onCorpse(a);
     // the oldest pushed out is no longer shown, so its fall ends on the next stepFalls as a removed corpse's does
     // (left at its CORPSE_S time, it went on stepping undrawn until then)
     if (this.corpses.length > CORPSE_MAX) this.corpses.shift().corpseUntil = now;

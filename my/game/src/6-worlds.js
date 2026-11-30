@@ -25,7 +25,7 @@ import {
   PARKED_COLORS, LAMP_SPACING, LAMP_H, LAMP_ARM, LAMP_CURB_IN, LAMP_NEAR, LAMP_DOOR_CLEAR, LAMP_POLE_R,
   LAMP_ROAD_REACH, LAMP_REACH, LAMP_MAP_CELL, LAMP_GAIN, CONFIG, DEFAULT_SEED, WILD_FLOAT_DEPTH, COAST_SEA, COAST_LAND,
   COAST_WOBBLE, OCEAN_DEPTH, OCEAN_REACH, CABIN_SCALE, CABIN_M, WILD_GROVES, MIX_BLEND, MIX_RING_MIN, MIX_RING_MAX,
-  MIX_PARK_SHARE, MIX_SINK, CAR_SCALE, CAR_LEN, CAR_WID, CAR_TOP, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R
+  MIX_PARK_SHARE, MIX_SINK, CAR_SCALE, CAR_LEN, CAR_WID, CAR_TOP, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, ZOMBIES
 } from './1-config.js';
 import {
   ringArea, bounds, dedupeRing, orientRing, offsetRing, gridOf, hash01, seededRandom, cellKey, pointInRing,
@@ -3818,6 +3818,7 @@ export class WildernessWorld {
   // Both ecosystems from their own spawn rules (city: people, deer, plants; wilderness: people, coyotes, deer, plants).
   population() {
     const o = this.opts, P = CONFIG.people;
+    const peopleScale = o.zombies ? ZOMBIES.peopleCountScale : 1;   // Zombies mode scales the people; animals and plants keep their count
     const wildHumans = this.city
       ? Math.round(P * NPC_WILD_PEOPLE_WEIGHT / (NPC_WILD_PEOPLE_WEIGHT + NPC_CITY_PEOPLE_WEIGHT)) : P;
     return (this.city ? this.city.population(P - wildHumans) : []).concat([
@@ -3825,7 +3826,7 @@ export class WildernessWorld {
       { type: 'coyote', count: CONFIG.initialCoyotes, src: this.wild },
       { type: 'deer', count: CONFIG.initialDeer, src: this.wild },
       { type: 'human', count: o.people ? wildHumans : 0, src: this.wild }
-    ]);
+    ]).map(g => g.type === 'human' ? { ...g, count: g.count * peopleScale } : g);
   }
 
   regrow(w) {
