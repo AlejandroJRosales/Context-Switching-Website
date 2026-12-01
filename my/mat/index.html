@@ -801,9 +801,8 @@ let audioAnalyser = null;
 let audioStream   = null;
 let audioFFTBuf   = null; // Uint8Array for analyser
 
-// Lobe neurons that receive each sensor, filled by buildBrain
+// Occipital neurons the vision layer wires into, kept so a Resolution change can rewire without a full rebuild
 let visionTargetIdxs = [];
-let audioTargetIdxs  = [];
 
 function resetInputBuffers() {
   pixelValues = new Float32Array(camRes * camRes);
@@ -846,9 +845,8 @@ function buildBrain() {
   buildLobeLegend(lobeNeuronMap);
 
   visionTargetIdxs = neuronIdxsForInput(lobeNeuronMap, 'vision');
-  audioTargetIdxs  = neuronIdxsForInput(lobeNeuronMap, 'audio');
   visionLayer = buildInputLayer('vision', visionGrid(), visionTargetIdxs);
-  audioLayer  = buildInputLayer('audio', AUDIO_GRID, audioTargetIdxs);
+  audioLayer  = buildInputLayer('audio', AUDIO_GRID, neuronIdxsForInput(lobeNeuronMap, 'audio'));
 }
 
 const neuronIdxsForInput = (lobeNeuronMap, input) =>
@@ -1006,13 +1004,15 @@ const AUDIO_GRID = { originY: -2, rows: AUDIO_BANDS.length, cols: AUDIO_COLS, ro
 let visionLayer = null;
 let audioLayer  = null;
 
-// Returns { nodeMats, edges }; node index is row * cols + col, matching the layer's values array
+// Returns { nodeMats, edges, receptiveFields }; node index is row * cols + col, matching the layer's values array
+// receptiveFields is built from the same wiring as the drawn edges, so the sim injects exactly what is shown
 function buildInputLayer(name, { originY, rows, cols, rowSpacing }, targetIdxs) {
   const halfCols  = (cols - 1) / 2;
   const halfRows  = (rows - 1) / 2;
   const edgeEnd   = SENSOR_COLOR.clone().multiplyScalar(0.5); // edges fade toward the lobe end
   const nodeMats  = [];
   const edges     = [];
+  const nodesByNeuron = new Map(); // neuron index -> node indices wired to it
   const tgtCount  = targetIdxs.length;
 
   for (let row = 0; row < rows; row++) {
@@ -1041,10 +1041,13 @@ function buildInputLayer(name, { originY, rows, cols, rowSpacing }, targetIdxs) 
         const { mat: edgeMat } = addLine(pos, neurons[tgt].pos, SENSOR_COLOR, edgeEnd,
           INPUT_LOOK.edgeOpacityBase, { inputLayer: name });
         edges.push({ mat: edgeMat, nodeIdx });
+        if (!nodesByNeuron.has(tgt)) nodesByNeuron.set(tgt, []);
+        nodesByNeuron.get(tgt).push(nodeIdx);
       }
     }
   }
-  return { nodeMats, edges };
+  const receptiveFields = [...nodesByNeuron].map(([neuronIdx, nodeIdxs]) => ({ neuronIdx, nodeIdxs }));
+  return { nodeMats, edges, receptiveFields };
 }
 
 function rebuildVisionLayer() {
@@ -1160,11 +1163,13 @@ const statEls = {
   fires:   document.getElementById('st-fires'),
 };
 
-// Target neuron i reads sensor value i % values.length, scaled by weightOf(neuron)
-function injectSensor(targetIdxs, values, weightOf) {
-  for (let i = 0; i < targetIdxs.length; i++) {
-    const n = neurons[targetIdxs[i]];
-    n.inputSum += weightOf(n) * values[i % values.length];
+// Each wired neuron gets the mean of its receptive field (keeps input in 0..1 however many nodes feed it), scaled by weightOf(neuron)
+function injectSensor(layer, values, weightOf) {
+  for (const { neuronIdx, nodeIdxs } of layer.receptiveFields) {
+    let sum = 0;
+    for (const k of nodeIdxs) sum += values[k];
+    const n = neurons[neuronIdx];
+    n.inputSum += weightOf(n) * sum / nodeIdxs.length;
   }
 }
 
@@ -1177,10 +1182,10 @@ function simTick() {
     if (n.refractoryLeft > 0) n.refractoryLeft--;
   }
 
-  if (camActive) injectSensor(visionTargetIdxs, pixelValues, n => n.camWeight);
+  if (camActive) injectSensor(visionLayer, pixelValues, n => n.camWeight);
   if (audioActive) {
     pollAudio();
-    injectSensor(audioTargetIdxs, audioValues, () => AUDIO_INPUT_WEIGHT);
+    injectSensor(audioLayer, audioValues, () => AUDIO_INPUT_WEIGHT);
   }
 
   // Membrane noise: Gaussian thermal fluctuation on every neuron's inputSum
@@ -1231,11 +1236,13 @@ function writeTint(arr, offset, c, boost) {
   arr[offset + 2] = Math.min(c.b + k * (1 - c.b), 1);
 }
 
+// Visual activity 0..1; magnitude so inhibited (negative) neurons still show activity
+const activityLevel = n => Math.min(Math.abs(n.smoothInput) / n.threshold, 1.0);
+
 function updateVisuals() {
   for (const n of neurons) {
     n.smoothInput += (n.inputSum - n.smoothInput) * SMOOTH_INPUT_RATE;
-    // Magnitude so inhibited (negative) neurons still show activity
-    const v = Math.min(Math.abs(n.smoothInput) / n.threshold, 1.0);
+    const v = activityLevel(n);
     const { emissive, opacity } = n.typeDef;
     n.mat.emissiveIntensity = n.fired ? emissive.fired : emissive.rest + v * emissive.gain;
     n.mat.opacity           = n.fired ? opacity.fired  : opacity.rest  + v * opacity.gain;
@@ -1246,10 +1253,7 @@ function updateVisuals() {
   for (const e of edgeLines) {
     const nSrc = neurons[e.srcIdx];
     const nTgt = neurons[e.tgtIdx];
-    const activity = Math.max(
-      Math.min(nSrc.smoothInput / nSrc.threshold, 1.0),
-      Math.min(nTgt.smoothInput / nTgt.threshold, 1.0)
-    );
+    const activity = Math.max(activityLevel(nSrc), activityLevel(nTgt));
     const anyFired = nSrc.fired || nTgt.fired;
 
     e.mat.opacity = anyFired
