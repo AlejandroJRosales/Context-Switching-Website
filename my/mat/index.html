@@ -16,7 +16,7 @@
     --accent3:    #ff6fa0;
     --text:       #b8d8c8;
     --dim:        #406050;
-    --sensor-rgb: 86, 180, 233;  /* camera/mic feed color, also read by JS for the input layers */
+    --sensor-rgb: 86, 180, 233;  /* camera/mic feed color, also read by JS for the audio visualizer */
     --feed-size:  68px;
   }
 
@@ -391,7 +391,7 @@
   <h5>Modular-Network of Adaptive Topologies</h5>
 </div>
 
-<!-- ── Feed toggle button row ─────────────────────────────────── -->
+<!-- Feed toggle button row -->
 <div id="feed-btn-row">
   <!-- Vision toggle -->
   <button id="cam-prompt" class="feed-btn feed-btn--off" title="Toggle camera vision -> feeds Occipital lobe">
@@ -412,7 +412,7 @@
   </button>
 </div>
 
-<!-- ── Live feed panels row ───────────────────────────────────── -->
+<!-- Live feed panels row -->
 <div id="feed-row">
   <!-- Camera column: feed box + optional switch button -->
   <div id="cam-col">
@@ -521,21 +521,16 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
-// ═══════════════════════════════════════════════════════════════
-//  THEME (colors shared with CSS custom properties)
-// ═══════════════════════════════════════════════════════════════
+// THEME (colors shared with CSS custom properties)
 const rootStyle    = getComputedStyle(document.documentElement);
 const cssVar       = name => rootStyle.getPropertyValue(name).trim();
 const BG_COLOR     = new THREE.Color(cssVar('--bg'));
 const SENSOR_CSS   = `rgb(${cssVar('--sensor-rgb')})`;
-const SENSOR_COLOR = new THREE.Color(SENSOR_CSS);
 
 const NARROW_MAX_WIDTH = 639; // matches the CSS breakpoint
 const isNarrowScreen   = () => window.innerWidth <= NARROW_MAX_WIDTH;
 
-// ═══════════════════════════════════════════════════════════════
-//  MAT BRAIN CONFIG mirrors yaml structure
-// ═══════════════════════════════════════════════════════════════
+// MAT BRAIN CONFIG mirrors yaml structure
 // Anatomically-motivated layout (Y=up, Z=anterior/front, X=right)
 // Anterior (forehead) toward +Z, posterior (occipital) toward -Z, superior = +Y
 // baseNeurons is the count at Scale 1; optional fields: input (sensor feeding the lobe), inhibFrac (overrides INHIB_FRACTION)
@@ -720,9 +715,7 @@ function pickNT(lobeName) {
   return dist[dist.length - 1].nt;
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  SCENE
-// ═══════════════════════════════════════════════════════════════
+// SCENE
 const container = document.getElementById('canvas-container');
 const renderer  = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(isNarrowScreen() ? 1 : Math.min(window.devicePixelRatio, 1.5));
@@ -751,9 +744,7 @@ scene.add(ptB);
 
 const nodeGeo = new THREE.SphereGeometry(NODE_R, 16, 16);
 
-// ═══════════════════════════════════════════════════════════════
-//  SIMULATION STATE
-// ═══════════════════════════════════════════════════════════════
+// SIMULATION STATE
 let simRunning = true;
 let tickCount  = 0;
 let firesThisTick = 0;
@@ -781,7 +772,7 @@ let camRes;          // grid side length, set by the Resolution slider
 let pixelValues;     // greyscale 0..1, camRes * camRes
 let camActive = false;
 
-// Audio/hearing input: frequency bands (Hz) mapped to rows of the audio input layer
+// Audio/hearing input: frequency bands (Hz), each split into AUDIO_COLS values
 const AUDIO_BANDS = [
   { name: 'RMS',      lo: 0,    hi: 20000 }, // overall energy row
   { name: 'Sub-bass', lo: 20,   hi: 80    },
@@ -801,11 +792,11 @@ let audioAnalyser = null;
 let audioStream   = null;
 let audioFFTBuf   = null; // Uint8Array for analyser
 
-// Occipital neurons the vision layer wires into, kept so a Resolution change can rewire without a full rebuild
+// Occipital neurons the vision input wires into, kept so a Resolution change can rewire without a full rebuild
 let visionTargetIdxs = [];
 
 function resetInputBuffers() {
-  pixelValues = new Float32Array(camRes * camRes);
+  pixelValues = new Float32Array(visionValueCount());
   audioValues = new Float32Array(AUDIO_NODE_COUNT);
   camCanvas.width = camCanvas.height = camRes;
 }
@@ -815,9 +806,7 @@ let networkGroup = null;
 const raycaster = new THREE.Raycaster();
 const mouse2d   = new THREE.Vector2();
 
-// ═══════════════════════════════════════════════════════════════
-//  BUILD BRAIN
-// ═══════════════════════════════════════════════════════════════
+// BUILD BRAIN
 function disposeObject(o) {
   if (o.geometry) o.geometry.dispose();
   if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose());
@@ -845,8 +834,8 @@ function buildBrain() {
   buildLobeLegend(lobeNeuronMap);
 
   visionTargetIdxs = neuronIdxsForInput(lobeNeuronMap, 'vision');
-  visionLayer = buildInputLayer('vision', visionGrid(), visionTargetIdxs);
-  audioLayer  = buildInputLayer('audio', AUDIO_GRID, neuronIdxsForInput(lobeNeuronMap, 'audio'));
+  visionFields = buildReceptiveFields(visionValueCount(), visionTargetIdxs);
+  audioFields  = buildReceptiveFields(AUDIO_NODE_COUNT, neuronIdxsForInput(lobeNeuronMap, 'audio'));
 }
 
 const neuronIdxsForInput = (lobeNeuronMap, input) =>
@@ -963,14 +952,12 @@ function drawSynapses(lobeNeuronMap) {
 // edgeLines: flat array of { mat, geo, srcIdx, tgtIdx, baseOpacity, colA, colB }
 let edgeLines = [];
 
-function addLine(pA, pB, colA, colB, opacity, userData = {}) {
+function addLine(pA, pB, colA, colB, opacity) {
   const geo = new THREE.BufferGeometry().setFromPoints([pA, pB]);
   geo.setAttribute('color', new THREE.BufferAttribute(
     new Float32Array([colA.r, colA.g, colA.b, colB.r, colB.g, colB.b]), 3));
   const mat  = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity });
-  const line = new THREE.Line(geo, mat);
-  Object.assign(line.userData, userData);
-  networkGroup.add(line);
+  networkGroup.add(new THREE.Line(geo, mat));
   return { mat, geo };
 }
 
@@ -983,90 +970,28 @@ function drawSynapse(src, tgt, kind) {
   edgeLines.push({ mat, geo, srcIdx: src, tgtIdx: tgt, baseOpacity, colA, colB });
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  SENSOR INPUT LAYERS  (grids of input nodes behind the brain, wired to their lobe)
-// ═══════════════════════════════════════════════════════════════
-const INPUT_NODE_R      = 0.09;
-const INPUT_COL_SPACING = 0.22;
-const INPUT_LAYER_Z     = -5.2; // behind the occipital lobe
-const inputNodeGeo      = new THREE.SphereGeometry(INPUT_NODE_R, 8, 8);
+// SENSOR RECEPTIVE FIELDS (which sensor values feed which lobe neurons)
+const visionValueCount = () => camRes * camRes;
 
-// Node and edge appearance: value v in 0..1 maps to base + v * gain
-const INPUT_LOOK = {
-  brightnessBase: 0.2,   brightnessGain: 0.8,
-  nodeOpacityBase: 0.15, nodeOpacityGain: 0.85,
-  edgeOpacityBase: 0.02, edgeOpacityGain: 0.25,
-};
+let visionFields = [];
+let audioFields  = [];
 
-const visionGrid = () => ({ originY: 2, rows: camRes, cols: camRes, rowSpacing: INPUT_COL_SPACING });
-const AUDIO_GRID = { originY: -2, rows: AUDIO_BANDS.length, cols: AUDIO_COLS, rowSpacing: 0.28 };
-
-let visionLayer = null;
-let audioLayer  = null;
-
-// Returns { nodeMats, edges, receptiveFields }; node index is row * cols + col, matching the layer's values array
-// receptiveFields is built from the same wiring as the drawn edges, so the sim injects exactly what is shown
-function buildInputLayer(name, { originY, rows, cols, rowSpacing }, targetIdxs) {
-  const halfCols  = (cols - 1) / 2;
-  const halfRows  = (rows - 1) / 2;
-  const edgeEnd   = SENSOR_COLOR.clone().multiplyScalar(0.5); // edges fade toward the lobe end
-  const nodeMats  = [];
-  const edges     = [];
-  const nodesByNeuron = new Map(); // neuron index -> node indices wired to it
-  const tgtCount  = targetIdxs.length;
-
-  for (let row = 0; row < rows; row++) {
-    for (let col = 0; col < cols; col++) {
-      const nodeIdx = row * cols + col;
-      const pos = new THREE.Vector3(
-        (col - halfCols) * INPUT_COL_SPACING,
-        originY + (halfRows - row) * rowSpacing,
-        INPUT_LAYER_Z
-      );
-      const mat = new THREE.MeshBasicMaterial({
-        color: SENSOR_COLOR, transparent: true, opacity: INPUT_LOOK.nodeOpacityBase
-      });
-      const mesh = new THREE.Mesh(inputNodeGeo, mat);
-      mesh.position.copy(pos);
-      mesh.userData = { inputLayer: name, nodeIdx };
-      networkGroup.add(mesh);
-      nodeMats.push(mat);
-
-      // Wire to 1-2 lobe neurons, round-robin with a half-lobe offset for the second
-      const targets = new Set([
-        targetIdxs[nodeIdx % tgtCount],
-        targetIdxs[(nodeIdx + Math.floor(tgtCount / 2)) % tgtCount],
-      ]);
-      for (const tgt of targets) {
-        const { mat: edgeMat } = addLine(pos, neurons[tgt].pos, SENSOR_COLOR, edgeEnd,
-          INPUT_LOOK.edgeOpacityBase, { inputLayer: name });
-        edges.push({ mat: edgeMat, nodeIdx });
-        if (!nodesByNeuron.has(tgt)) nodesByNeuron.set(tgt, []);
-        nodesByNeuron.get(tgt).push(nodeIdx);
-      }
+// Each value index (matching its values array) wires to 1-2 lobe neurons, round-robin with a half-lobe offset for the second
+// Returns [{ neuronIdx, nodeIdxs }], the value indices feeding each wired neuron
+function buildReceptiveFields(valueCount, targetIdxs) {
+  const nodesByNeuron = new Map(); // neuron index -> value indices wired to it
+  const tgtCount = targetIdxs.length;
+  for (let nodeIdx = 0; nodeIdx < valueCount; nodeIdx++) {
+    const targets = new Set([
+      targetIdxs[nodeIdx % tgtCount],
+      targetIdxs[(nodeIdx + Math.floor(tgtCount / 2)) % tgtCount],
+    ]);
+    for (const tgt of targets) {
+      if (!nodesByNeuron.has(tgt)) nodesByNeuron.set(tgt, []);
+      nodesByNeuron.get(tgt).push(nodeIdx);
     }
   }
-  const receptiveFields = [...nodesByNeuron].map(([neuronIdx, nodeIdxs]) => ({ neuronIdx, nodeIdxs }));
-  return { nodeMats, edges, receptiveFields };
-}
-
-function rebuildVisionLayer() {
-  networkGroup.children
-    .filter(o => o.userData.inputLayer === 'vision')
-    .forEach(o => { disposeObject(o); networkGroup.remove(o); });
-  visionLayer = buildInputLayer('vision', visionGrid(), visionTargetIdxs);
-}
-
-function updateInputLayerVisuals(layer, values, active) {
-  const valueAt = i => active ? values[i] : 0;
-  layer.nodeMats.forEach((mat, i) => {
-    const v = valueAt(i);
-    mat.color.copy(SENSOR_COLOR).multiplyScalar(INPUT_LOOK.brightnessBase + v * INPUT_LOOK.brightnessGain);
-    mat.opacity = INPUT_LOOK.nodeOpacityBase + v * INPUT_LOOK.nodeOpacityGain;
-  });
-  for (const e of layer.edges) {
-    e.mat.opacity = INPUT_LOOK.edgeOpacityBase + valueAt(e.nodeIdx) * INPUT_LOOK.edgeOpacityGain;
-  }
+  return [...nodesByNeuron].map(([neuronIdx, nodeIdxs]) => ({ neuronIdx, nodeIdxs }));
 }
 
 // Sample AnalyserNode -> audioValues each sim tick when active
@@ -1118,9 +1043,7 @@ function drawAudioViz() {
   audioVizCtx.globalAlpha = 1;
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  Lobe Legend
-// ═══════════════════════════════════════════════════════════════
+// Lobe Legend
 const NT_DISPLAY_ORDER = ['glutamate', 'GABA', 'acetylcholine', 'dopamine', 'serotonin', 'norepinephrine'];
 
 function buildLobeLegend(lobeNeuronMap) {
@@ -1151,9 +1074,7 @@ function buildLobeLegend(lobeNeuronMap) {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  SIMULATION TICK
-// ═══════════════════════════════════════════════════════════════
+// SIMULATION TICK
 const statEls = {
   lobes:   document.getElementById('st-lobes'),
   neurons: document.getElementById('st-neurons'),
@@ -1163,9 +1084,9 @@ const statEls = {
   fires:   document.getElementById('st-fires'),
 };
 
-// Each wired neuron gets the mean of its receptive field (keeps input in 0..1 however many nodes feed it), scaled by weightOf(neuron)
-function injectSensor(layer, values, weightOf) {
-  for (const { neuronIdx, nodeIdxs } of layer.receptiveFields) {
+// Each wired neuron gets the mean of its receptive field (keeps input in 0..1 however many values feed it), scaled by weightOf(neuron)
+function injectSensor(fields, values, weightOf) {
+  for (const { neuronIdx, nodeIdxs } of fields) {
     let sum = 0;
     for (const k of nodeIdxs) sum += values[k];
     const n = neurons[neuronIdx];
@@ -1182,10 +1103,10 @@ function simTick() {
     if (n.refractoryLeft > 0) n.refractoryLeft--;
   }
 
-  if (camActive) injectSensor(visionLayer, pixelValues, n => n.camWeight);
+  if (camActive) injectSensor(visionFields, pixelValues, n => n.camWeight);
   if (audioActive) {
     pollAudio();
-    injectSensor(audioLayer, audioValues, () => AUDIO_INPUT_WEIGHT);
+    injectSensor(audioFields, audioValues, () => AUDIO_INPUT_WEIGHT);
   }
 
   // Membrane noise: Gaussian thermal fluctuation on every neuron's inputSum
@@ -1225,9 +1146,7 @@ function simTick() {
   statEls.fires.textContent  = firesThisTick;
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  RENDER UPDATE
-// ═══════════════════════════════════════════════════════════════
+// RENDER UPDATE
 // Writes color c blended toward white by boost (0 = base color) into arr at offset
 function writeTint(arr, offset, c, boost) {
   const k = boost * EDGE_TINT_STRENGTH;
@@ -1267,14 +1186,10 @@ function updateVisuals() {
     e.geo.attributes.color.needsUpdate = true;
   }
 
-  updateInputLayerVisuals(visionLayer, pixelValues, camActive);
-  updateInputLayerVisuals(audioLayer, audioValues, audioActive);
   drawAudioViz();
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  ORBIT CAMERA
-// ═══════════════════════════════════════════════════════════════
+// ORBIT CAMERA
 const INITIAL_PHI       = Math.PI * 0.42;
 const PHI_MARGIN        = 0.12;  // keeps the camera off the poles
 const ORBIT_SENSITIVITY = 0.007; // radians per dragged pixel
@@ -1293,10 +1208,9 @@ let zoomDist, targetZoom;
 
 const clampZoom = z => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
 
-// Zoom distance that fits the brain plus input layers, scaled by screen pixel count
+// Zoom distance that fits the brain, scaled by screen pixel count
 function computeFitZoom() {
-  const inputHalfW = Math.max(camRes, AUDIO_COLS) / 2 * INPUT_COL_SPACING;
-  const sceneHalfW = 4.8 + inputHalfW + 0.5;
+  const sceneHalfW = 4.8;
   const sceneHalfH = 3.2;
   const tanHalfFov = Math.tan(camera.fov * Math.PI / 360);
   const aspect     = window.innerWidth / window.innerHeight;
@@ -1376,9 +1290,7 @@ function updateCamera() {
   camera.lookAt(0, 0, 0);
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  CLICK -> TOOLTIP
-// ═══════════════════════════════════════════════════════════════
+// CLICK -> TOOLTIP
 const tooltip = document.getElementById('tooltip');
 cv.addEventListener('click', e => {
   mouse2d.x = (e.clientX / window.innerWidth)  *  2 - 1;
@@ -1407,9 +1319,7 @@ cv.addEventListener('click', e => {
   tooltip.style.display = 'block';
 });
 
-// ═══════════════════════════════════════════════════════════════
-//  SHARED FEED HELPERS
-// ═══════════════════════════════════════════════════════════════
+// SHARED FEED HELPERS
 function stopTracks(stream) {
   if (stream) stream.getTracks().forEach(t => t.stop());
 }
@@ -1424,9 +1334,7 @@ function showFeedError(buttonEl, err) {
   buttonEl.title = err.name === 'NotAllowedError' ? 'Permission denied' : 'Not available';
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  CAMERA B&W FEED
-// ═══════════════════════════════════════════════════════════════
+// CAMERA B&W FEED
 const camPromptEl  = document.getElementById('cam-prompt');
 const camSwitchEl  = document.getElementById('cam-switch');
 const camContainer = document.getElementById('cam-container');
@@ -1523,9 +1431,7 @@ function drawBW() {
   requestAnimationFrame(drawBW);
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  MICROPHONE AUDIO FEED
-// ═══════════════════════════════════════════════════════════════
+// MICROPHONE AUDIO FEED
 const audioPromptEl  = document.getElementById('audio-prompt');
 const audioContainer = document.getElementById('audio-container');
 
@@ -1559,9 +1465,7 @@ audioPromptEl.addEventListener('click', async () => {
   }
 });
 
-// ═══════════════════════════════════════════════════════════════
-//  RENDER LOOP
-// ═══════════════════════════════════════════════════════════════
+// RENDER LOOP
 const SIM_INTERVAL_MS = 60; // base tick interval at speed 1
 const TARGET_FPS = 30;      // frame cap saves significant battery vs uncapped 120 Hz
 const FRAME_MS   = 1000 / TARGET_FPS;
@@ -1609,9 +1513,7 @@ function animate(time) {
   renderer.render(scene, camera);
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  UI BINDINGS
-// ═══════════════════════════════════════════════════════════════
+// UI BINDINGS
 // apply(value) sets sim state and returns the readout text; onInput runs only on user changes
 const SLIDERS = [
   { id: 'sl-speed',  out: 'vb-speed',  apply: v => { simSpeed = v; return v; } },
@@ -1637,7 +1539,7 @@ function bindSliders() {
 
 function applyResolution() {
   resetInputBuffers();
-  rebuildVisionLayer();
+  visionFields = buildReceptiveFields(visionValueCount(), visionTargetIdxs);
 }
 
 function rebuildBrain() {
@@ -1672,9 +1574,7 @@ window.addEventListener('resize', () => {
   snapZoomToFit();
 });
 
-// ═══════════════════════════════════════════════════════════════
-//  UTILS
-// ═══════════════════════════════════════════════════════════════
+// UTILS
 function shuffle(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -1682,9 +1582,7 @@ function shuffle(arr) {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  INIT
-// ═══════════════════════════════════════════════════════════════
+// INIT
 bindSliders();
 rebuildBrain();
 </script>
