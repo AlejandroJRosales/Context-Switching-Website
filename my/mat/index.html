@@ -533,34 +533,47 @@ const isNarrowScreen   = () => window.innerWidth <= NARROW_MAX_WIDTH;
 // MAT BRAIN CONFIG mirrors yaml structure
 // Anatomically-motivated layout (Y=up, Z=anterior/front, X=right)
 // Anterior (forehead) toward +Z, posterior (occipital) toward -Z, superior = +Y
+// region picks the brain volume a lobe fills; anchor is its center in unit-cerebrum coords (surface = radius 1)
 // baseNeurons is the count at Scale 1; optional fields: input (sensor feeding the lobe), inhibFrac (overrides INHIB_FRACTION)
 const LOBE_DEFS = [
   // Prefrontal Cortex: anterior, superior; large frontal mass
-  { name: 'prefrontal',  label: 'Prefrontal Cortex',   task: 'planning / decision',      baseNeurons: 18, connP: 0.25, crossP: 0.12, color: '#2fffa0', pos: [ 0,    1.2,  2.0 ] },
+  { name: 'prefrontal',  label: 'Prefrontal Cortex',   task: 'planning / decision',      baseNeurons: 18, connP: 0.25, crossP: 0.12, color: '#2fffa0', region: 'cortex',    anchor: [ 0,     0.35,  0.90 ] },
   // Motor Cortex: precentral gyrus; just posterior to prefrontal, still superior
-  { name: 'motor',       label: 'Motor Cortex',         task: 'action control',           baseNeurons: 14, connP: 0.20, crossP: 0.10, color: '#ff6fa0', pos: [ 0,    1.6,  0.4 ] },
+  { name: 'motor',       label: 'Motor Cortex',         task: 'action control',           baseNeurons: 14, connP: 0.20, crossP: 0.10, color: '#ff6fa0', region: 'cortex',    anchor: [ 0,     0.90,  0.15 ] },
   // Parietal Lobe: superior, posterior to motor (post-central gyrus and beyond)
-  { name: 'parietal',    label: 'Parietal Lobe',        task: 'sensory integration',      baseNeurons: 12, connP: 0.18, crossP: 0.09, color: '#a06fff', pos: [ 0,    1.5, -1.2 ] },
+  { name: 'parietal',    label: 'Parietal Lobe',        task: 'sensory integration',      baseNeurons: 12, connP: 0.18, crossP: 0.09, color: '#a06fff', region: 'cortex',    anchor: [ 0,     0.75, -0.50 ] },
   // Occipital Lobe: most posterior; visual cortex at the very back
-  { name: 'occipital',   label: 'Occipital Lobe',       task: 'visual processing',        baseNeurons: 16, connP: 0.22, crossP: 0.08, color: '#56b4e9', pos: [ 0,    0.5, -2.0 ], input: 'vision' },
+  { name: 'occipital',   label: 'Occipital Lobe',       task: 'visual processing',        baseNeurons: 16, connP: 0.22, crossP: 0.08, color: '#56b4e9', region: 'cortex',    anchor: [ 0,     0.15, -0.95 ], input: 'vision' },
   // Temporal Lobe (R): right hemisphere (+X side), lateral and inferior
-  { name: 'temporal_r',  label: 'Temporal Lobe (R)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', pos: [ 1.5,  0.5,  0.0 ], input: 'audio' },
+  { name: 'temporal_r',  label: 'Temporal Lobe (R)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', region: 'cortex',    anchor: [ 0.85, -0.50,  0.15 ], input: 'audio' },
   // Temporal Lobe (L): left hemisphere (-X side), mirror of right
-  { name: 'temporal_l',  label: 'Temporal Lobe (L)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', pos: [-1.5,  0.5,  0.0 ], input: 'audio' },
+  { name: 'temporal_l',  label: 'Temporal Lobe (L)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', region: 'cortex',    anchor: [-0.85, -0.50,  0.15 ], input: 'audio' },
   // Thalamus: deep midline, central relay; neuromodulator-heavy, fewer interneurons
-  { name: 'thalamus',    label: 'Thalamus',             task: 'inter-lobe routing',       baseNeurons:  8, connP: 0.30, crossP: 0.25, color: '#e8e8e8', pos: [ 0,    0.0,  0.0 ], inhibFrac: 0.10 },
+  { name: 'thalamus',    label: 'Thalamus',             task: 'inter-lobe routing',       baseNeurons:  8, connP: 0.30, crossP: 0.25, color: '#e8e8e8', region: 'deep',      anchor: [ 0,     0,     0    ], inhibFrac: 0.10 },
   // Brainstem: inferior, posterior; neuromodulator-heavy, fewer interneurons
-  { name: 'brainstem',   label: 'Brainstem',            task: 'reflex / survival drives', baseNeurons:  6, connP: 0.35, crossP: 0.18, color: '#ff4444', pos: [ 0,   -1.2, -0.6 ], inhibFrac: 0.10 },
+  { name: 'brainstem',   label: 'Brainstem',            task: 'reflex / survival drives', baseNeurons:  6, connP: 0.35, crossP: 0.18, color: '#ff4444', region: 'brainstem', anchor: [ 0,     0,     0    ], inhibFrac: 0.10 },
 ];
+const LOBE_ANCHORS = new Map(LOBE_DEFS.map(l => [l, new THREE.Vector3(...l.anchor)]));
 
-const INHIB_FRACTION   = 0.20; // ~20% of cortical neurons are GABAergic interneurons
-const LOBE_SPREAD_BASE = 0.85; // scatter radius of each lobe cloud at Scale 1
-let neuronScale;               // set by the Scale slider
-let lobeSpread;                // grows as cube-root of scale so density stays constant
+// Brain volume at Scale 1; every distance below is normalized to the cerebrum ellipsoid unless noted
+const BRAIN = {
+  cerebrum:  { center: new THREE.Vector3(0,  0.35,  0),    radii: new THREE.Vector3(1.5,  1.05, 1.8) },
+  brainstem: { center: new THREE.Vector3(0, -0.75, -0.3),  radii: new THREE.Vector3(0.25, 0.7,  0.25) },
+  deepOuter:        0.35, // deep nuclei fill radius 0..deepOuter
+  cortexInner:      0.70, // cortex fills radius cortexInner..1; the gap between is white matter
+  fissureHalfWidth: 0.05, // longitudinal fissure splitting the upper hemispheres
+  medialCut: { y: -0.45, x: 0.35 }, // empty medial underside where the brainstem attaches
+};
+const REGION_VOLUME = { cortex: BRAIN.cerebrum, deep: BRAIN.cerebrum, brainstem: BRAIN.brainstem };
+
+const INHIB_FRACTION      = 0.20; // ~20% of cortical neurons are GABAergic interneurons
+const MAX_PLACEMENT_TRIES = 10000; // rejection-sampling cap per neuron
+let neuronScale;                  // set by the Scale slider
+let brainScale;                   // grows as cube-root of scale so density stays constant
 
 function applyNeuronScale(scale) {
   neuronScale = scale;
-  lobeSpread  = LOBE_SPREAD_BASE * Math.cbrt(scale);
+  brainScale  = Math.cbrt(scale);
 }
 const lobeNeuronCount = lobe => Math.max(1, Math.round(lobe.baseNeurons * neuronScale));
 
@@ -818,7 +831,10 @@ function buildBrain() {
     networkGroup.traverse(disposeObject);
   }
   networkGroup = new THREE.Group();
-  networkGroup.position.y = -0.9; // shift brain down so it sits vertically centered in view
+  // Center the brain's vertical extent (cerebrum top to brainstem bottom) on the orbit target
+  const brainTop    = BRAIN.cerebrum.center.y + BRAIN.cerebrum.radii.y;
+  const brainBottom = BRAIN.brainstem.center.y - BRAIN.brainstem.radii.y;
+  networkGroup.position.y = -(brainTop + brainBottom) / 2 * brainScale;
   scene.add(networkGroup);
   neurons = [];
   edgeLines = [];
@@ -852,16 +868,54 @@ function randomPointInSphere(radius) {
   );
 }
 
+const toUnit = (p, vol) => p.clone().sub(vol.center).divide(vol.radii);
+
+// Which region a Scale-1 point falls in, or null for outside, white matter, fissure or medial underside
+function regionOf(p) {
+  if (toUnit(p, BRAIN.brainstem).length() <= 1) return 'brainstem';
+  const u = toUnit(p, BRAIN.cerebrum);
+  const r = u.length();
+  if (r > 1) return null;
+  if (r <= BRAIN.deepOuter) return 'deep';
+  if (r < BRAIN.cortexInner) return null;
+  if (u.y > 0 && Math.abs(u.x) < BRAIN.fissureHalfWidth) return null;
+  if (u.y < BRAIN.medialCut.y && Math.abs(u.x) < BRAIN.medialCut.x) return null;
+  return 'cortex';
+}
+
+// Lobe owning a Scale-1 point: the one in the point's region with the nearest anchor
+function lobeAt(p) {
+  const region = regionOf(p);
+  const u = toUnit(p, BRAIN.cerebrum);
+  let best = null, bestDist = Infinity;
+  for (const lobe of LOBE_DEFS) {
+    if (lobe.region !== region) continue;
+    const d = u.distanceToSquared(LOBE_ANCHORS.get(lobe));
+    if (d < bestDist) { bestDist = d; best = lobe; }
+  }
+  return best;
+}
+
+// Uniform point inside the lobe's share of its region volume, scaled to the current brain size
+function randomPointInLobe(lobe) {
+  const vol = REGION_VOLUME[lobe.region];
+  let p;
+  for (let i = 0; i < MAX_PLACEMENT_TRIES; i++) {
+    p = randomPointInSphere(1).multiply(vol.radii).add(vol.center);
+    if (lobeAt(p) === lobe) break;
+  }
+  return p.multiplyScalar(brainScale);
+}
+
 // Spawns one lobe's neurons and returns their indices
 function spawnLobe(lobe) {
-  const center    = new THREE.Vector3(...lobe.pos);
   const inhibFrac = lobe.inhibFrac ?? INHIB_FRACTION;
   const lobeColor = new THREE.Color(lobe.color); // neurons always use lobe color regardless of type
   const count     = lobeNeuronCount(lobe);
   const idxs = [];
 
   for (let i = 0; i < count; i++) {
-    const pos     = center.clone().add(randomPointInSphere(lobeSpread));
+    const pos     = randomPointInLobe(lobe);
     const typeDef = Math.random() < inhibFrac ? NEURON_TYPES.inhibitory : NEURON_TYPES.excitatory;
     const nt      = typeDef.inhibitory ? 'GABA' : pickNT(lobe.name);
     const ntProfile = NT_PROFILES[nt];
