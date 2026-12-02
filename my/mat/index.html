@@ -410,6 +410,15 @@
       <line class="icon-slash" x1="3" y1="3" x2="21" y2="21"/>
     </svg>
   </button>
+  <!-- Speaker toggle -->
+  <button id="speak-prompt" class="feed-btn feed-btn--off" title="Toggle speaker -> Cerebellum picks tones, Brainstem sets volume">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 9h4l5-4v14l-5-4H4z"/>
+      <path d="M16.5 8.5a5 5 0 0 1 0 7"/>
+      <path d="M19 6a8.5 8.5 0 0 1 0 12"/>
+      <line class="icon-slash" x1="3" y1="3" x2="21" y2="21"/>
+    </svg>
+  </button>
 </div>
 
 <!-- Live feed panels row -->
@@ -534,7 +543,7 @@ const isNarrowScreen   = () => window.innerWidth <= NARROW_MAX_WIDTH;
 // Anatomically-motivated layout (Y=up, Z=anterior/front, X=right)
 // Anterior (forehead) toward +Z, posterior (occipital) toward -Z, superior = +Y
 // region picks the brain volume a lobe fills; anchor is its center in unit-cerebrum coords (surface = radius 1)
-// baseNeurons is the count at Scale 1; optional fields: input (sensor feeding the lobe), inhibFrac (overrides INHIB_FRACTION)
+// baseNeurons is the count at Scale 1; optional fields: input (sensor feeding the lobe), output (speaker role), inhibFrac (overrides INHIB_FRACTION)
 const LOBE_DEFS = [
   // Prefrontal Cortex: anterior, superior; large frontal mass
   { name: 'prefrontal',  label: 'Prefrontal Cortex',   task: 'planning / decision',      baseNeurons: 18, connP: 0.25, crossP: 0.12, color: '#2fffa0', region: 'cortex',    anchor: [ 0,     0.35,  0.90 ] },
@@ -551,7 +560,9 @@ const LOBE_DEFS = [
   // Thalamus: deep midline, central relay; neuromodulator-heavy, fewer interneurons
   { name: 'thalamus',    label: 'Thalamus',             task: 'inter-lobe routing',       baseNeurons:  8, connP: 0.30, crossP: 0.25, color: '#e8e8e8', region: 'deep',      anchor: [ 0,     0,     0    ], inhibFrac: 0.10 },
   // Brainstem: inferior, posterior; neuromodulator-heavy, fewer interneurons
-  { name: 'brainstem',   label: 'Brainstem',            task: 'reflex / survival drives', baseNeurons:  6, connP: 0.35, crossP: 0.18, color: '#ff4444', region: 'brainstem', anchor: [ 0,     0,     0    ], inhibFrac: 0.10 },
+  { name: 'brainstem',   label: 'Brainstem',            task: 'reflex / survival drives', baseNeurons:  6, connP: 0.35, crossP: 0.18, color: '#ff4444', region: 'brainstem', anchor: [ 0,     0,     0    ], inhibFrac: 0.10, output: 'driver' },
+  // Cerebellum: posterior-inferior, under the occipital lobe; Purkinje output is GABAergic
+  { name: 'cerebellum',  label: 'Cerebellum',           task: 'motor coordination / timing', baseNeurons: 12, connP: 0.25, crossP: 0.10, color: '#4fd1c5', region: 'cerebellum', anchor: [ 0,     0,     0    ], inhibFrac: 0.30, output: 'tones' },
 ];
 const LOBE_ANCHORS = new Map(LOBE_DEFS.map(l => [l, new THREE.Vector3(...l.anchor)]));
 
@@ -559,12 +570,13 @@ const LOBE_ANCHORS = new Map(LOBE_DEFS.map(l => [l, new THREE.Vector3(...l.ancho
 const BRAIN = {
   cerebrum:  { center: new THREE.Vector3(0,  0.35,  0),    radii: new THREE.Vector3(1.5,  1.05, 1.8) },
   brainstem: { center: new THREE.Vector3(0, -0.75, -0.3),  radii: new THREE.Vector3(0.25, 0.7,  0.25) },
+  cerebellum:{ center: new THREE.Vector3(0, -0.7,  -1.45), radii: new THREE.Vector3(0.9,  0.4,  0.5) },
   deepOuter:        0.35, // deep nuclei fill radius 0..deepOuter
   cortexInner:      0.70, // cortex fills radius cortexInner..1; the gap between is white matter
   fissureHalfWidth: 0.05, // longitudinal fissure splitting the upper hemispheres
   medialCut: { y: -0.45, x: 0.35 }, // empty medial underside where the brainstem attaches
 };
-const REGION_VOLUME = { cortex: BRAIN.cerebrum, deep: BRAIN.cerebrum, brainstem: BRAIN.brainstem };
+const REGION_VOLUME = { cortex: BRAIN.cerebrum, deep: BRAIN.cerebrum, brainstem: BRAIN.brainstem, cerebellum: BRAIN.cerebellum };
 
 const INHIB_FRACTION      = 0.20; // ~20% of cortical neurons are GABAergic interneurons
 const MAX_PLACEMENT_TRIES = 10000; // rejection-sampling cap per neuron
@@ -708,6 +720,11 @@ const LOBE_NT_DIST = {
     { nt: 'glutamate',      frac: 0.30 }, // thalamocortical relay neurons
     { nt: 'norepinephrine', frac: 0.10 }, // LC modulation of thalamic gating
   ],
+  cerebellum: [
+    { nt: 'glutamate',      frac: 0.88 }, // granule cells
+    { nt: 'norepinephrine', frac: 0.07 }, // locus coeruleus input
+    { nt: 'serotonin',      frac: 0.05 }, // raphe input
+  ],
   brainstem: [
     { nt: 'norepinephrine', frac: 0.50 }, // locus coeruleus
     { nt: 'serotonin',      frac: 0.30 }, // raphe nuclei
@@ -798,6 +815,9 @@ const AUDIO_BANDS = [
 const AUDIO_COLS         = 16;  // nodes per band row
 const AUDIO_NODE_COUNT   = AUDIO_BANDS.length * AUDIO_COLS;
 const AUDIO_INPUT_WEIGHT = 0.6; // similar to the camWeight range
+const AUDIO_SMOOTHING    = 0.3; // analyser time smoothing; low so 100 ms speaker symbols don't smear together
+// Browser voice processing off: noise suppression can treat steady tones as noise, AGC distorts levels
+const MIC_CONSTRAINTS    = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
 let audioValues;     // [band * AUDIO_COLS + col]
 let audioActive   = false;
 let audioCtx      = null;
@@ -849,13 +869,15 @@ function buildBrain() {
   statEls.conns.textContent   = neurons.reduce((sum, n) => sum + n.connections.length, 0);
   buildLobeLegend(lobeNeuronMap);
 
-  visionTargetIdxs = neuronIdxsForInput(lobeNeuronMap, 'vision');
+  visionTargetIdxs = neuronIdxsWhere(lobeNeuronMap, 'input', 'vision');
   visionFields = buildReceptiveFields(visionValueCount(), visionTargetIdxs);
-  audioFields  = buildReceptiveFields(AUDIO_NODE_COUNT, neuronIdxsForInput(lobeNeuronMap, 'audio'));
+  audioFields  = buildReceptiveFields(AUDIO_NODE_COUNT, neuronIdxsWhere(lobeNeuronMap, 'input', 'audio'));
+  wireSpeaker(neuronIdxsWhere(lobeNeuronMap, 'output', 'tones'), neuronIdxsWhere(lobeNeuronMap, 'output', 'driver'));
 }
 
-const neuronIdxsForInput = (lobeNeuronMap, input) =>
-  LOBE_DEFS.filter(l => l.input === input).flatMap(l => lobeNeuronMap[l.name]);
+// Neuron indices of every lobe whose field (e.g. input, output) equals value
+const neuronIdxsWhere = (lobeNeuronMap, field, value) =>
+  LOBE_DEFS.filter(l => l[field] === value).flatMap(l => lobeNeuronMap[l.name]);
 
 function randomPointInSphere(radius) {
   const r     = radius * Math.cbrt(Math.random());
@@ -870,9 +892,10 @@ function randomPointInSphere(radius) {
 
 const toUnit = (p, vol) => p.clone().sub(vol.center).divide(vol.radii);
 
-// Which region a Scale-1 point falls in, or null for outside, white matter, fissure or medial underside
+// Which region a Scale-1 point falls in (subcortical volumes checked first), or null for outside, white matter, fissure or medial underside
 function regionOf(p) {
   if (toUnit(p, BRAIN.brainstem).length() <= 1) return 'brainstem';
+  if (toUnit(p, BRAIN.cerebellum).length() <= 1) return 'cerebellum';
   const u = toUnit(p, BRAIN.cerebrum);
   const r = u.length();
   if (r > 1) return null;
@@ -1159,8 +1182,12 @@ function simTick() {
 
   if (camActive) injectSensor(visionFields, pixelValues, n => n.camWeight);
   if (audioActive) {
-    pollAudio();
-    injectSensor(audioFields, audioValues, () => AUDIO_INPUT_WEIGHT);
+    if (micMuted()) {
+      audioValues.fill(0);
+    } else {
+      pollAudio();
+      injectSensor(audioFields, audioValues, () => AUDIO_INPUT_WEIGHT);
+    }
   }
 
   // Membrane noise: Gaussian thermal fluctuation on every neuron's inputSum
@@ -1183,6 +1210,7 @@ function simTick() {
       n.refractoryLeft = n.ntRefractory;
     }
   }
+  recordSpeakerSpikes();
 
   // Step 3: propagate fired outputs scaled by sender's ntGain, with probabilistic vesicle release failure
   for (const n of neurons) {
@@ -1503,11 +1531,11 @@ audioPromptEl.addEventListener('click', async () => {
   }
 
   try {
-    audioStream   = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    audioStream   = await navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS, video: false });
     audioCtx      = new (window.AudioContext || window.webkitAudioContext)();
     audioAnalyser = audioCtx.createAnalyser();
     audioAnalyser.fftSize = 4096;
-    audioAnalyser.smoothingTimeConstant = 0.8;
+    audioAnalyser.smoothingTimeConstant = AUDIO_SMOOTHING;
     audioFFTBuf = new Uint8Array(audioAnalyser.frequencyBinCount);
     // Not connected to destination, which avoids mic feedback
     audioCtx.createMediaStreamSource(audioStream).connect(audioAnalyser);
@@ -1516,6 +1544,115 @@ audioPromptEl.addEventListener('click', async () => {
     setFeedShown(audioPromptEl, audioContainer, true);
   } catch (err) {
     showFeedError(audioPromptEl, err);
+  }
+});
+
+// SPEAKER OUTPUT
+// Cerebellum picks which tones sound (one per listener Mid-row column); brainstem gates speech and sets the master volume
+const SPEAK_BAND       = AUDIO_BANDS.find(b => b.name === 'Mid'); // listener row the tones land on
+const SPEAK_TONE_COUNT = AUDIO_COLS;
+const SYMBOL_S         = 0.1;   // seconds per symbol slot
+const SCHEDULE_AHEAD_S = 0.1;   // must exceed one frame (FRAME_MS) so each slot is queued before it starts
+const TONE_RAMP_S      = 0.005; // gain ramp time constant, avoids clicks at slot edges
+const SPEAK_THRESHOLD  = 0.15;  // fraction of brainstem neurons that must fire in a slot for the brain to speak
+const FULL_VOLUME_FRAC = 0.5;   // brainstem fraction at which volume reaches SPEAK_MAX_GAIN
+const SPEAK_MAX_GAIN   = 0.5;
+const MIC_ECHO_TAIL_S  = 0.15;  // mic stays muted this long after a spoken slot, while room echo decays
+
+// Tone k sits at the center of listener column k; pollAudio splits the band evenly, so it lights that column
+const toneHz = k => SPEAK_BAND.lo + (k + 0.5) * (SPEAK_BAND.hi - SPEAK_BAND.lo) / SPEAK_TONE_COUNT;
+const sum    = arr => arr.reduce((a, b) => a + b, 0);
+
+let speakerActive = false;
+let speakerCtx    = null;
+let speakerMaster = null;
+let toneGains     = [];  // GainNode per tone
+let nextSlotTime  = 0;   // AudioContext time of the next unscheduled slot
+let spokenSlots   = [];  // [start, end] AudioContext times while the own mic is muted
+let toneNeuronIdxs = [], driverNeuronIdxs = [];
+let tonesFiredInSlot, driversFiredInSlot; // Uint8Array flags latched during the current slot
+
+function wireSpeaker(toneIdxs, driverIdxs) {
+  toneNeuronIdxs     = toneIdxs;
+  driverNeuronIdxs   = driverIdxs;
+  tonesFiredInSlot   = new Uint8Array(SPEAK_TONE_COUNT);
+  driversFiredInSlot = new Uint8Array(driverIdxs.length);
+}
+
+// Each sim tick: latch which tones (cerebellar neurons, round-robin) and drivers fired this slot
+function recordSpeakerSpikes() {
+  if (!speakerActive) return;
+  toneNeuronIdxs.forEach((idx, i) => { if (neurons[idx].fired) tonesFiredInSlot[i % SPEAK_TONE_COUNT] = 1; });
+  driverNeuronIdxs.forEach((idx, i) => { if (neurons[idx].fired) driversFiredInSlot[i] = 1; });
+}
+
+// Each frame: turn latched spikes into scheduled slots until the queue reaches SCHEDULE_AHEAD_S
+function scheduleSpeech() {
+  if (!speakerActive) return;
+  const now = speakerCtx.currentTime;
+  nextSlotTime = Math.max(nextSlotTime, now); // drop slots missed while frames stalled
+  while (nextSlotTime < now + SCHEDULE_AHEAD_S) {
+    const start = nextSlotTime, end = start + SYMBOL_S;
+    const activeTones = sum(tonesFiredInSlot);
+    const driverFrac  = driverNeuronIdxs.length ? sum(driversFiredInSlot) / driverNeuronIdxs.length : 0;
+    const speaking    = activeTones > 0 && driverFrac >= SPEAK_THRESHOLD; // the brainstem's collective decision to speak
+    const volume      = speaking ? SPEAK_MAX_GAIN * Math.min(1, driverFrac / FULL_VOLUME_FRAC) : 0;
+
+    // Active tones share the volume evenly so the summed signal can't clip
+    toneGains.forEach((g, k) => g.gain.setValueAtTime(tonesFiredInSlot[k] ? 1 / activeTones : 0, start));
+    speakerMaster.gain.setTargetAtTime(volume, start, TONE_RAMP_S);
+    // Close every slot, so a stopped render loop (hidden tab) can't leave a tone sounding
+    speakerMaster.gain.setTargetAtTime(0, end - 3 * TONE_RAMP_S, TONE_RAMP_S);
+    if (speaking) spokenSlots.push([start, end + MIC_ECHO_TAIL_S]);
+
+    tonesFiredInSlot.fill(0);
+    driversFiredInSlot.fill(0);
+    nextSlotTime = end;
+  }
+}
+
+// True while this brain is speaking (plus echo tail), so it doesn't hear its own tones
+function micMuted() {
+  if (!speakerActive) return false;
+  const now = speakerCtx.currentTime;
+  spokenSlots = spokenSlots.filter(([, end]) => end > now);
+  return spokenSlots.some(([start]) => start <= now);
+}
+
+const speakPromptEl = document.getElementById('speak-prompt');
+
+speakPromptEl.addEventListener('click', () => {
+  if (speakerActive) {
+    speakerActive = false;
+    speakerCtx.close();
+    speakerCtx = speakerMaster = null;
+    toneGains = [];
+    spokenSlots = [];
+    speakPromptEl.classList.add('feed-btn--off');
+    return;
+  }
+
+  try {
+    speakerCtx    = new (window.AudioContext || window.webkitAudioContext)();
+    speakerMaster = speakerCtx.createGain();
+    speakerMaster.gain.value = 0;
+    speakerMaster.connect(speakerCtx.destination);
+    toneGains = Array.from({ length: SPEAK_TONE_COUNT }, (_, k) => {
+      const osc  = speakerCtx.createOscillator();
+      const gain = speakerCtx.createGain();
+      osc.frequency.value = toneHz(k);
+      gain.gain.value = 0;
+      osc.connect(gain).connect(speakerMaster);
+      osc.start();
+      return gain;
+    });
+    tonesFiredInSlot.fill(0);
+    driversFiredInSlot.fill(0);
+    nextSlotTime  = speakerCtx.currentTime;
+    speakerActive = true;
+    speakPromptEl.classList.remove('feed-btn--off');
+  } catch (err) {
+    showFeedError(speakPromptEl, err);
   }
 });
 
@@ -1563,6 +1700,7 @@ function animate(time) {
     }
   }
 
+  scheduleSpeech();
   updateVisuals();
   renderer.render(scene, camera);
 }
