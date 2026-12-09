@@ -2,18 +2,31 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Terrain</title>
 <style>
-html,body{margin:0;height:100%;background:#333;overflow:hidden;font:13px/1.5 system-ui,sans-serif;color:#eee}
-canvas{display:block;width:100%;height:100%}
-#hud{position:fixed;left:12px;top:10px;background:rgba(0,0,0,.45);padding:6px 10px;border-radius:6px;pointer-events:none;white-space:pre}
+html,body{margin:0;height:100%;background:#333;overflow:hidden;overscroll-behavior:none;font:13px/1.5 system-ui,sans-serif;color:#eee;-webkit-user-select:none;user-select:none}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:fixed;left:12px;top:10px;pointer-events:none}
+#ui{position:fixed;right:calc(12px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));display:none;flex-direction:column;align-items:flex-end;gap:10px}
+#ui button{font:600 15px system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.35);border-radius:22px;padding:11px 18px;touch-action:manipulation}
+#ui #bJump{width:72px;height:72px;border-radius:50%;padding:0}
+#stick{position:fixed;display:none;border:2px solid rgba(255,255,255,.4);border-radius:50%;pointer-events:none}
+#stick div{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px;border-radius:50%;background:rgba(255,255,255,.35)}
+.chip{pointer-events:auto;cursor:pointer;font:inherit;color:#eee;background:none;border:0;padding:0 2px;display:inline-flex;align-items:center;gap:10px;touch-action:manipulation}
+.chip i{position:relative;width:30px;height:14px;border-radius:7px;background:rgba(255,255,255,.35);transition:background .15s}
+.chip i::after{content:'';position:absolute;top:-3px;left:-2px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .15s}
+.chip[aria-pressed=true] i{background:#6fc283}
+.chip[aria-pressed=true] i::after{transform:translateX(14px)}
+@media (max-width:600px){#hud{font-size:11px;left:8px;top:8px}}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:20px;background:rgba(40,40,40,.75)}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hud"></div>
+<div id="hud"><button id="chipWalk" class="chip" aria-pressed="false"><span></span><i></i></button></div>
+<div id="stick"><div></div></div>
+<div id="ui"><button id="bJump">Jump</button></div>
 <div id="load">Generating world…</div>
 <script>
 'use strict';
@@ -36,6 +49,9 @@ const CFG = {
   fog: { orbit: 0.00002, walk: 0.00035 },
   far: { orbit: 20000, walk: 12000 },
   background: [0.2, 0.2, 0.2],
+  touch: { stickRadius: 60, look: 0.005, runAt: 0.85,     // stick radius in CSS px; push beyond runAt to run
+           doubleTapMs: 300, doubleTapPx: 60 },          // second tap within this time and distance jumps
+  maxPixelRatio: { mouse: 2, touch: 1.5 },               // lower on phones to keep the frame rate up
 };
 
 const N = CFG.grid, HALF = (N - 1) / 2, H = CFG.heightScale, MAP_HALF = HALF * CFG.cell;
@@ -477,7 +493,7 @@ function upload(w) {
 
 // ---------- Camera, player, input ----------
 const cam = { mode: 'orbit', yaw: CFG.orbit.yaw, elev: CFG.orbit.elev, dist: CFG.orbit.dist };
-const player = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, pitch: 0, grounded: false };
+const player = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, pitch: 0, grounded: false, jumpQueued: false };  // jumpQueued: one-shot jump from a double tap
 const keys = {};
 
 const heightAt = (x, z) => sample(world.Y, x / CFG.cell + HALF, z / CFG.cell + HALF);
@@ -499,40 +515,101 @@ function spawn() {
 
 function setMode(mode) {
   cam.mode = mode;
+  resetPointers();
   if (mode === 'walk') spawn(); else if (document.pointerLockElement) document.exitPointerLock();
-  updateHud();
+  updateUi();
 }
 
-function updateHud() {
-  const common = `Seed ${world ? world.seed : ''}  ·  R: new world  ·  V: ${cam.mode === 'orbit' ? 'walk' : 'overview'}`;
-  document.getElementById('hud').textContent = cam.mode === 'orbit'
-    ? `${common}\nDrag to rotate  ·  Scroll to zoom`
-    : `${common}\nClick to look  ·  WASD move  ·  Shift run  ·  Space jump  ·  Esc release mouse`;
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+const ui = { walk: document.getElementById('chipWalk'), jump: document.getElementById('bJump') };
+ui.walk.firstChild.textContent = TOUCH ? 'Walk' : 'Walk (V)';   // label span; the <i> after it is the switch
+
+// sync the walk switch and the touch Jump button to the current camera mode
+function updateUi() {
+  ui.walk.setAttribute('aria-pressed', cam.mode === 'walk');
+  ui.jump.style.display = cam.mode === 'walk' ? '' : 'none';
 }
+
+// V and the walk switch share toggleMode; R calls newWorld
+const toggleMode = () => setMode(cam.mode === 'orbit' ? 'walk' : 'orbit');
+const newWorld = () => build((Math.random() * 1e9) | 0);
 
 addEventListener('keydown', e => {
   keys[e.code] = true;
-  if (e.code === 'KeyV') setMode(cam.mode === 'orbit' ? 'walk' : 'orbit');
-  if (e.code === 'KeyR') build((Math.random() * 1e9) | 0);
+  if (e.code === 'KeyV') toggleMode();
+  if (e.code === 'KeyR') newWorld();
   if (e.code === 'Space') e.preventDefault();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 
-let dragging = false;
+if (TOUCH) document.getElementById('ui').style.display = 'flex';
+ui.walk.onclick = () => { toggleMode(); ui.walk.blur(); };   // blur so Space jumps instead of re-pressing the chip
+ui.jump.addEventListener('pointerdown', () => { keys.Space = true; });
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) ui.jump.addEventListener(ev, () => { keys.Space = false; });
+
+// active canvas pointers: id -> { x, y, role } where role is 'orbit', 'stick' or 'look'
+const pointers = new Map();
+const stick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0 };      // dx, dy in [-1, 1], screen down = +dy
+const stickEl = document.getElementById('stick'), knobEl = stickEl.firstElementChild;
+stickEl.style.width = stickEl.style.height = CFG.touch.stickRadius * 2 + 'px';
+let pinch = null;                                              // { span, dist } captured when the second finger lands
+let lastTap = { t: -Infinity, x: 0, y: 0 };                   // previous touch down in walk mode, for double-tap jump
+
+const fingerSpan = () => { const [a, b] = pointers.values(); return Math.hypot(a.x - b.x, a.y - b.y); };
+const look = (dx, dy, k) => {
+  player.yaw += dx * k;
+  player.pitch = clamp(player.pitch - dy * k, -1.5, 1.5);
+};
+function resetPointers() {
+  pointers.clear(); pinch = null;
+  Object.assign(stick, { id: null, dx: 0, dy: 0 }); stickEl.style.display = 'none';
+}
+
 canvas.addEventListener('pointerdown', e => {
-  if (cam.mode === 'walk') canvas.requestPointerLock();
-  else { dragging = true; canvas.setPointerCapture(e.pointerId); }
+  let role = 'orbit';
+  if (cam.mode === 'walk') {
+    if (e.pointerType === 'mouse') { canvas.requestPointerLock(); return; }
+    const isDoubleTap = e.timeStamp - lastTap.t < CFG.touch.doubleTapMs
+      && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < CFG.touch.doubleTapPx;
+    if (isDoubleTap) player.jumpQueued = true;
+    lastTap = isDoubleTap ? { t: -Infinity, x: 0, y: 0 } : { t: e.timeStamp, x: e.clientX, y: e.clientY };  // a third tap starts a new pair
+    role = e.clientX < innerWidth / 2 && stick.id === null ? 'stick' : 'look';
+  }
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, role });
+  if (role === 'stick') {
+    Object.assign(stick, { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 });
+    Object.assign(stickEl.style, { display: 'block', left: e.clientX - CFG.touch.stickRadius + 'px', top: e.clientY - CFG.touch.stickRadius + 'px' });
+    knobEl.style.transform = '';
+  }
+  if (cam.mode === 'orbit' && pointers.size === 2) pinch = { span: fingerSpan(), dist: cam.dist };
 });
-canvas.addEventListener('pointerup', () => { dragging = false; });
 canvas.addEventListener('pointermove', e => {
-  if (cam.mode === 'orbit' && dragging) {
-    cam.yaw -= e.movementX * CFG.orbit.drag;
-    cam.elev = clamp(cam.elev + e.movementY * CFG.orbit.drag, 0.05, 1.5);
-  } else if (cam.mode === 'walk' && document.pointerLockElement === canvas) {
-    player.yaw += e.movementX * CFG.player.look;
-    player.pitch = clamp(player.pitch - e.movementY * CFG.player.look, -1.5, 1.5);
+  if (cam.mode === 'walk' && document.pointerLockElement === canvas) { look(e.movementX, e.movementY, CFG.player.look); return; }
+  const p = pointers.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (p.role === 'orbit') {
+    if (pinch && pointers.size >= 2) cam.dist = clamp(pinch.dist * pinch.span / Math.max(fingerSpan(), 1), CFG.orbit.minDist, CFG.orbit.maxDist);
+    else if (pointers.size === 1) {
+      cam.yaw -= dx * CFG.orbit.drag;
+      cam.elev = clamp(cam.elev + dy * CFG.orbit.drag, 0.05, 1.5);
+    }
+  } else if (p.role === 'look') look(dx, dy, CFG.touch.look);
+  else {
+    const R = CFG.touch.stickRadius;
+    let sx = (e.clientX - stick.x0) / R, sy = (e.clientY - stick.y0) / R;
+    const m = Math.hypot(sx, sy); if (m > 1) { sx /= m; sy /= m; }
+    stick.dx = sx; stick.dy = sy;
+    knobEl.style.transform = `translate(${sx * R}px, ${sy * R}px)`;
   }
 });
+const endPointer = e => {
+  const p = pointers.get(e.pointerId); pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinch = null;
+  if (p && p.role === 'stick') { Object.assign(stick, { id: null, dx: 0, dy: 0 }); stickEl.style.display = 'none'; }
+};
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
   cam.dist = clamp(cam.dist * Math.exp(e.deltaY * 0.001), CFG.orbit.minDist, CFG.orbit.maxDist);
@@ -540,20 +617,24 @@ canvas.addEventListener('wheel', e => {
 
 function updatePlayer(dt) {
   const C = CFG.player, f = [Math.sin(player.yaw), -Math.cos(player.yaw)], r = [Math.cos(player.yaw), Math.sin(player.yaw)];
-  const fw = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), st = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
-  const len = Math.hypot(fw, st) || 1, speed = (keys.ShiftLeft || keys.ShiftRight ? C.run : C.walk) * dt / len;
+  // keys give full-speed steps, the stick gives analog ones; both add into one move vector capped at length 1
+  const fw = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) - stick.dy, st = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + stick.dx;
+  const len = Math.hypot(fw, st) || 1, push = Math.min(len, 1);
+  const running = keys.ShiftLeft || keys.ShiftRight || Math.hypot(stick.dx, stick.dy) > CFG.touch.runAt;
+  const speed = (running ? C.run : C.walk) * dt * push / len;
   const limit = MAP_HALF - CFG.cell;
   player.x = clamp(player.x + (f[0] * fw + r[0] * st) * speed, -limit, limit);
   player.z = clamp(player.z + (f[1] * fw + r[1] * st) * speed, -limit, limit);
   const ground = Math.max(heightAt(player.x, player.z), -C.swimDepth);   // float in water instead of walking the seabed
   player.vy -= C.gravity * dt; player.y += player.vy * dt;
   player.grounded = player.y <= ground;
-  if (player.grounded) { player.y = ground; player.vy = keys.Space ? C.jump : 0; }
+  if (player.grounded) { player.y = ground; player.vy = keys.Space || player.jumpQueued ? C.jump : 0; }
+  player.jumpQueued = false;
 }
 
 // ---------- Render ----------
 function resize() {
-  const dpr = Math.min(devicePixelRatio, 2), w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  const dpr = Math.min(devicePixelRatio, TOUCH ? CFG.maxPixelRatio.touch : CFG.maxPixelRatio.mouse), w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 }
 
@@ -574,7 +655,8 @@ function frame(now) {
   } else {
     const ce = Math.cos(cam.elev);
     eye = [Math.sin(cam.yaw) * ce * cam.dist, Math.sin(cam.elev) * cam.dist, Math.cos(cam.yaw) * ce * cam.dist];
-    target = [0, 0, 0]; fov = CFG.orbit.fov;
+    // in portrait, widen the vertical fov so the horizontal view keeps CFG.orbit.fov and the whole tile fits
+    target = [0, 0, 0]; fov = aspect >= 1 ? CFG.orbit.fov : 360 / Math.PI * Math.atan(Math.tan(CFG.orbit.fov * Math.PI / 360) / aspect);
   }
   const near = walk ? 0.2 : 2, far = walk ? CFG.far.walk : CFG.far.orbit;
   const L = Mat.look(eye, target), VP = Mat.mul(Mat.persp(fov, aspect, near, far), L.view);
@@ -617,7 +699,7 @@ function build(seed) {
     world = generate(seed);
     upload(world);
     if (cam.mode === 'walk') spawn();
-    updateHud();
+    updateUi();
     load.style.display = 'none';
   }, 30);
 }
