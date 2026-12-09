@@ -1,5 +1,5 @@
 {
- "generated": "2026-11-17T09:14:55.438Z",
+ "generated": "2026-12-09T03:12:54.010Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -475,10 +475,17 @@
     "+RAGDOLL_DAMP: number",
     "+RAGDOLL_ITERS: number",
     "+RAGDOLL_FRICTION: number",
+    "+RAGDOLL_STATIC_MS: number",
     "+PLAYER_RAGDOLL_ANCHOR_PER_S: number",
     "+RAGDOLL_MAX_DV: number",
     "+RAGDOLL_TOP_SHARE: number",
     "+RAGDOLL_BASE_SHARE: number",
+    "+RAGDOLL_SOFT_DEG: number",
+    "+RAGDOLL_NEUTRAL_K: number",
+    "+RAGDOLL_NEUTRAL_DAMPING: number",
+    "+RAGDOLL_ARM_SWING: number",
+    "+RAGDOLL_LEG_SWING: number",
+    "+RAGDOLL_SWING_SPREAD: number",
     "+FALL_SETTLE_MS: number",
     "+FALL_SETTLE_S: number",
     "+CAR_GLANCE: number",
@@ -595,6 +602,7 @@
     "1-config.js#HIT_DAMAGE",
     "1-config.js#HIT_ZONES",
     "1-config.js#OBSERVER_WEAPON",
+    "1-config.js#CHEAT_GUN",
     "1-config.js#GUN_POSE",
     "1-config.js#GUN_WAIST",
     "1-config.js#GUN_DRAW",
@@ -981,6 +989,7 @@
    "kind": "object",
    "visibility": "+",
    "attributes": [
+    "peopleCountScale: number",
     "nearestPrey: boolean",
     "infectChance: number",
     "turnS: number",
@@ -1206,6 +1215,7 @@
     "meatDeerShare: number",
     "flash: object",
     "bodyEmptyShare: number",
+    "startGun: object",
     "inventory: object",
     "injuries: object",
     "craft: object",
@@ -1284,6 +1294,15 @@
    "methods": []
   },
   "1-config.js#OBSERVER_WEAPON": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "item: string",
+    "reserve: number"
+   ],
+   "methods": []
+  },
+  "1-config.js#CHEAT_GUN": {
    "kind": "object",
    "visibility": "+",
    "attributes": [
@@ -2598,13 +2617,17 @@
    "kind": "file",
    "role": "SIM, artificial life and the game clock (Animal, Plant, Ecosystem, simSky). May import 1-config.js to 6-worlds.js, 7a-ml.js and three. Never calls render, player or main; they read its state and fill its hooks.",
    "attributes": [
+    "-RAGDOLL_SOFT_RAD: number",
     "-BOX_RAG_CORE: number",
     "-BOX_RAG_LINKS: unknown",
     "-BOX_RAG_SHARES: number[]",
     "-HUMAN_RAG_CORE: number[]",
     "-HUMAN_RAG_LINKS: unknown",
     "-HUMAN_RAG_HINGE_MIN_AXIS: number",
+    "-RAD_PER_DEG: number",
     "-HUMAN_RAG_HINGES: unknown",
+    "-HUMAN_RAG_CONES: unknown",
+    "-HUMAN_RAG_FRAME: number[]",
     "-HUMAN_RAG_RADII: number[]",
     "-HUMAN_RAG_SHARES: number[]",
     "-MUSCLE_SHARE_OF_LEAN: number",
@@ -2622,9 +2645,12 @@
     "+conditionShare(health, maxHealth, foodNeed, waterNeed): number",
     "+regenStep(body, maxHealth, needFull, fillSharePerS, dt): void",
     "+downShare(a, now): number",
+    "-softShare(angle, spin, lo, hi): number",
     "-fallLaunch(a): number[]",
     "-placeFromRest(body, rest, shares, world, quat, a, v): void",
-    "-hingeRange({flexDeg, flexDir}): number[]",
+    "-hingeRange({flexDeg, flexDir, neutralDeg}): number[]",
+    "-coneRange({forwardDeg, outDeg, coneDeg}, out): number[]",
+    "-humanLaunchShares(out): unknown",
     "-humanRagRest(shape): THREE.Vector3[]",
     "+sampleFightKeys(keys, u, out): unknown",
     "-humanBmi(sex, look): unknown",
@@ -2659,7 +2685,7 @@
     "7b-sim.js#VerletBody",
     "7b-sim.js#fallRigs",
     "7b-sim.js#BoxFall",
-    "7b-sim.js#HUMAN_RAG_JOINT_LIMITS",
+    "7b-sim.js#HUMAN_RAG_JOINTS",
     "7b-sim.js#HumanFall",
     "7b-sim.js#BODY_TYPE_NAMES",
     "7b-sim.js#Entity",
@@ -2693,6 +2719,21 @@
     "hMin: unknown",
     "hMax: unknown",
     "hAxis: Float64Array",
+    "hNeutral: unknown",
+    "hLast: Float64Array",
+    "nCones: number",
+    "cJoint: unknown",
+    "cChild: unknown",
+    "cCarry: unknown",
+    "cDir: unknown",
+    "cMax: unknown",
+    "cLast: Float64Array",
+    "frame: unknown|null",
+    "_u: Float64Array",
+    "_w: Float64Array",
+    "_n: Float64Array",
+    "_d: Float64Array",
+    "_vl: number",
     "pos: Float64Array",
     "prev: Float64Array",
     "len: Float64Array",
@@ -2708,14 +2749,21 @@
     "cz: number"
    ],
    "methods": [
-    "+constructor(n, links, radii, anchors, hinges?: array)",
+    "+constructor(n, links, radii, anchors, hinges?: array, cones?: array, frame?: null)",
     "place(i, v, lx, lz): void",
     "begin(kp, ground): void",
     "fitBounds(): void",
     "dist(i, j): number",
     "step(box): void",
     "pullToward(ax, az, perS): void",
+    "muscles(): void",
+    "hingeAngle(k): number",
+    "setHinge(k, angle): void",
     "solveHinge(k): void",
+    "coneAngle(k): number",
+    "turnCone(k, turn): void",
+    "rotateAbout(j, i, ax, ay, az, cos, sin): void",
+    "solveCone(k): void",
     "outOfBox(i, box): void",
     "nearBox(box): boolean",
     "anchorCentre(): void",
@@ -2749,12 +2797,14 @@
     "start(a, world, quat, kp, ground): void"
    ]
   },
-  "7b-sim.js#HUMAN_RAG_JOINT_LIMITS": {
+  "7b-sim.js#HUMAN_RAG_JOINTS": {
    "kind": "object",
    "visibility": "-",
    "attributes": [
     "elbow: object",
-    "knee: object"
+    "knee: object",
+    "shoulder: object",
+    "hip: object"
    ],
    "methods": []
   },
@@ -2769,6 +2819,7 @@
     "rest: null|THREE.Vector3[]",
     "lieReach: number",
     "body: VerletBody",
+    "shares: Float64Array",
     "_v: THREE.Vector3"
    ],
    "methods": [
@@ -3139,6 +3190,7 @@
     "falls: array",
     "ragdolls: boolean",
     "fallBox: function",
+    "onCorpse: function",
     "_fallPools: object",
     "_fallWorld: THREE.Vector3",
     "_fallQuat: THREE.Quaternion",
@@ -3925,6 +3977,7 @@
     "-slotKeyLabel(code): string",
     "-slotButton(key, craft): HTMLElement",
     "-menuButton(key): HTMLElement",
+    "-roundsText(n): string",
     "-rollLootRounds(): number",
     "-cabinAt(x, y, z): boolean",
     "+bindInventory(): void",
@@ -3988,6 +4041,7 @@
     "8b-player-game.js#SURVIVOR_FIELD_ACTIONS",
     "8b-player-game.js#GAME_CLOCKS",
     "8b-player-game.js#AVATAR_CLOCKS",
+    "8b-player-game.js#groundItems",
     "8b-player-game.js#game",
     "8b-player-game.js#player",
     "8b-player-game.js#play",
@@ -4179,6 +4233,7 @@
    "visibility": "-",
    "attributes": [
     "collect: object",
+    "pickup: object",
     "harvest: object",
     "carcass: object",
     "loot: object",
@@ -4209,6 +4264,20 @@
     "downUntil: number"
    ],
    "methods": []
+  },
+  "8b-player-game.js#groundItems": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "list: array"
+   ],
+   "methods": [
+    "put(item, x, y, z): void",
+    "touching(x, y, z, ok): undefined|null",
+    "dropGunOf(body): void",
+    "take(drop): void",
+    "clear(): void"
+   ]
   },
   "8b-player-game.js#game": {
    "kind": "object",
@@ -4244,6 +4313,7 @@
     "weapon: null|unknown",
     "weaponChoice: boolean",
     "observerGun: null|unknown",
+    "immune: boolean",
     "_aimFrom: THREE.Vector3",
     "_aimDir: THREE.Vector3",
     "avatar: object",
@@ -4268,7 +4338,9 @@
     "equip(item, drawn?: boolean): void",
     "chooseWeapon(on): void",
     "applyWeaponChoice(animate?: boolean): void",
+    "giveStartGun(): void",
     "carriedGun(): unknown|null",
+    "armCheat(): boolean",
     "gunOf(item): unknown",
     "startReload(w, gun, now): void",
     "finishReload(w, gun): void",
@@ -4294,7 +4366,9 @@
     "carcassInReach(px, feet, pz): unknown",
     "lootableInReach(px, feet, pz): unknown",
     "loot(body): void",
-    "canLoot(body): boolean",
+    "canLoot(): boolean",
+    "canTake(item): boolean",
+    "pickUp(drop): void",
     "carries(kind): boolean",
     "takeItem(item, i): void",
     "butcher(body): void",
@@ -4579,6 +4653,8 @@
     "-freezeTimeEl: HTMLElement",
     "-freezeSkyEl: HTMLElement",
     "-weaponEl: HTMLElement",
+    "-cheatsEl: HTMLElement",
+    "-cheatCodeEl: HTMLElement",
     "-debugEl: HTMLElement",
     "-debugInfoEl: HTMLElement",
     "-debugCopyEl: HTMLElement",
@@ -4664,6 +4740,7 @@
     "-setVitals(m): void",
     "-setAnimalDamage(on): void",
     "-setWeaponChoice(on): void",
+    "-setCheats(on): void",
     "-debugError(msg): void",
     "-debugCopyDone(ok): void",
     "-setHud(on): void",
@@ -4707,6 +4784,7 @@
    "contains": [
     "9-main.js#steps",
     "9-main.js#freezeChosen",
+    "9-main.js#CHEAT_CODES",
     "9-main.js#debugReadout",
     "9-main.js#COLLISION_MODES",
     "9-main.js#loadOpts",
@@ -4744,6 +4822,15 @@
     "weather: boolean"
    ],
    "methods": []
+  },
+  "9-main.js#CHEAT_CODES": {
+   "kind": "object",
+   "visibility": "-",
+   "attributes": [],
+   "methods": [
+    "gun(): unknown",
+    "immunity(): boolean"
+   ]
   },
   "9-main.js#debugReadout": {
    "kind": "object",
@@ -5136,7 +5223,8 @@
     "CAR_TOP",
     "CAR_WHEELBASE",
     "CAR_TRACK",
-    "CAR_WHEEL_R"
+    "CAR_WHEEL_R",
+    "ZOMBIES"
    ]
   },
   {
@@ -5378,11 +5466,18 @@
     "RAGDOLL_DAMP",
     "RAGDOLL_ITERS",
     "RAGDOLL_FRICTION",
+    "RAGDOLL_STATIC_MS",
     "RAGDOLL_MAX_DV",
     "RAGDOLL_TOP_SHARE",
     "RAGDOLL_BASE_SHARE",
     "FALL_SETTLE_MS",
     "FALL_SETTLE_S",
+    "RAGDOLL_SOFT_DEG",
+    "RAGDOLL_NEUTRAL_K",
+    "RAGDOLL_NEUTRAL_DAMPING",
+    "RAGDOLL_ARM_SWING",
+    "RAGDOLL_LEG_SWING",
+    "RAGDOLL_SWING_SPREAD",
     "BULLET_G",
     "bulletDragPerM",
     "BULLET_MAX",
@@ -5928,6 +6023,7 @@
     "WEAPONS",
     "BULLET_AIM_M",
     "OBSERVER_WEAPON",
+    "CHEAT_GUN",
     "RULE_PEOPLE",
     "GUN_POSE",
     "GUN_VIEW",
@@ -5938,7 +6034,9 @@
     "ICONS",
     "ICON_STYLE",
     "GUN_BUTTON_FACE",
-    "SOUND"
+    "SOUND",
+    "FOOD_BOX_REACH",
+    "FOOD_BOX_HEIGHT"
    ]
   },
   {
@@ -6543,6 +6641,11 @@
   {
    "from": "6-worlds.js#WildernessWorld",
    "to": "6-worlds.js#cityWater",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#WildernessWorld",
+   "to": "1-config.js#ZOMBIES",
    "type": "uses"
   },
   {
@@ -7177,12 +7280,22 @@
   },
   {
    "from": "8b-player-game.js#SURVIVOR_FIELD_ACTIONS",
+   "to": "8b-player-game.js#groundItems",
+   "type": "uses"
+  },
+  {
+   "from": "8b-player-game.js#SURVIVOR_FIELD_ACTIONS",
    "to": "1-config.js#SURVIVOR_CONFIG",
    "type": "uses"
   },
   {
    "from": "8b-player-game.js#SURVIVOR_FIELD_ACTIONS",
    "to": "8b-player-game.js#petting",
+   "type": "uses"
+  },
+  {
+   "from": "8b-player-game.js#groundItems",
+   "to": "8b-player-game.js#game",
    "type": "uses"
   },
   {
@@ -7237,6 +7350,11 @@
   },
   {
    "from": "8b-player-game.js#game",
+   "to": "8b-player-game.js#groundItems",
+   "type": "uses"
+  },
+  {
+   "from": "8b-player-game.js#game",
    "to": "1-config.js#WEAPONS",
    "type": "uses"
   },
@@ -7248,6 +7366,11 @@
   {
    "from": "8b-player-game.js#game",
    "to": "1-config.js#OBSERVER_WEAPON",
+   "type": "uses"
+  },
+  {
+   "from": "8b-player-game.js#game",
+   "to": "1-config.js#CHEAT_GUN",
    "type": "uses"
   },
   {
@@ -7328,6 +7451,11 @@
   {
    "from": "8c-audio.js#audio",
    "to": "1b-sound-models.js#SOUND_MODELS",
+   "type": "uses"
+  },
+  {
+   "from": "9-main.js#CHEAT_CODES",
+   "to": "8b-player-game.js#game",
    "type": "uses"
   },
   {

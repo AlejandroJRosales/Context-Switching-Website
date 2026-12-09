@@ -1387,10 +1387,19 @@ export const RAGDOLL_G = CAR_G;              // m/s^2 (CAR_G is the same)
 export const RAGDOLL_DAMP = 0.98;            // velocity kept per step
 export const RAGDOLL_ITERS = 4;              // constraint passes per step
 export const RAGDOLL_FRICTION = 0.4;         // ground speed lost per contact step
+export const RAGDOLL_STATIC_MS = 0.1;        // a grounded particle sliding slower than this, m/s, sticks (static friction)
 export const PLAYER_RAGDOLL_ANCHOR_PER_S = 1.5;   // the player's ragdoll only: share per second of drift from the player's position taken back
 export const RAGDOLL_MAX_DV = 4;             // most launch speed, m/s (downDV)
 export const RAGDOLL_TOP_SHARE = 1;          // launch share at the top point; rear and front take
 export const RAGDOLL_BASE_SHARE = 0.3;       // this share, so the body rolls toward the push
+// RAGDOLL MUSCLES (people, VerletBody.muscles): soft limits and a pull toward the neutral body posture, after Lincoln Margison
+export const RAGDOLL_SOFT_DEG = 25;          // a joint slows over this last stretch before its hard limit
+export const RAGDOLL_NEUTRAL_K = 6;          // 1/s^2 pull toward the neutral pose, kept under gravity so it never lifts a limb
+export const RAGDOLL_NEUTRAL_DAMPING = 0.8;  // damping ratio of that pull (1 = critical)
+// ROTATIONAL IMPACT: a launch also swings the limbs, arms with the push and legs against it (the feet held the ground)
+export const RAGDOLL_ARM_SWING = 0.6;        // extra launch share at the hands, half at the elbows
+export const RAGDOLL_LEG_SWING = 0.3;        // launch share taken from the feet, half from the knees
+export const RAGDOLL_SWING_SPREAD = 0.4;     // each limb's swing scaled by 1 +- this at random, so limbs differ
 export const FALL_SETTLE_MS = 0.05;          // a body whose every particle moves slower than this, m/s,
 export const FALL_SETTLE_S = 0.5;            // for this long, sleeps (no steps) until the car's box reaches it
 export const CAR_GLANCE = 0.7;     // |heading . wall normal| under this (~45 deg) deflects

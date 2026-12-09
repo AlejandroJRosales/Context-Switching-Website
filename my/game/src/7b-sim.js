@@ -19,7 +19,8 @@ import {
   NPC_DRINK_SECONDS, DAY_S, NPC_HIT_ACCEL_MS2, NPC_HOLD_ACCEL_MS2, NPC_DOWN_MIN_S, NPC_DOWN_S_PER_EXCESS, NPC_DOWN_MAX_S,
   NPC_NEED_FULL, REGEN_MIN_SHARE, REGEN_COST_SHARE, NPC_FALL_S, NPC_GETUP_S, NPC_BUMP_DIST, NPC_BUMP_CONTACT_S, BUMP_RESTITUTION, BUMP_SAFE_J,
   BUMP_HEALTH_PER_J, CORPSE_S, CORPSE_MAX, GAME_START_HOUR, GAME_START_SKY, HUMAN_RIG, HUMAN_ARM_FLARE, RAGDOLL_G, RAGDOLL_DAMP, RAGDOLL_ITERS,
-  RAGDOLL_FRICTION, RAGDOLL_MAX_DV, RAGDOLL_TOP_SHARE, RAGDOLL_BASE_SHARE, FALL_SETTLE_MS, FALL_SETTLE_S,
+  RAGDOLL_FRICTION, RAGDOLL_STATIC_MS, RAGDOLL_MAX_DV, RAGDOLL_TOP_SHARE, RAGDOLL_BASE_SHARE, FALL_SETTLE_MS, FALL_SETTLE_S,
+  RAGDOLL_SOFT_DEG, RAGDOLL_NEUTRAL_K, RAGDOLL_NEUTRAL_DAMPING, RAGDOLL_ARM_SWING, RAGDOLL_LEG_SWING, RAGDOLL_SWING_SPREAD,
   BULLET_G, bulletDragPerM, BULLET_MAX, BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, CARRION_MASK,
   RULE_PEOPLE, WEAPONS, PLAYER_HEIGHT, PLAYER_RADIUS, ZOMBIES, NPC_KIND_SPECS, NPC_KINDS, NPC_KIND_IDS, NPC_KIND_COUNT,
   HUMAN_KIND_ID, ZOMBIE_KIND_ID, SHOOTS_ON_SIGHT_MASK, ARMED_STANDS_MASK, NPC_GENE_START, NPC_FOOD_PER_HEALTH_TICK, BROKEN_BONE
@@ -85,13 +86,20 @@ export function downShare(a, now) {
 }
 // FALLS (with ragdolls on, Ecosystem.stepFalls): the physical body of a knocked-down or dead animal, stepped by the sim at
 // every distance; the animal is where its body is, so the drawn body, the stats panel and the sim agree. VerletBody:
-// particles, distance links, one-way hinges, ground, friction and the car's box (Ecosystem.fallBox). BoxFall and
+// particles, distance links, one-way hinges, cones, muscles, ground, friction and the car's box (Ecosystem.fallBox). BoxFall and
 // HumanFall lay out their rigs. The renderer poses meshes from these particles; the player's ragdoll is a HumanFall the
 // renderer steps (AnimalRenderer.bodyDown).
+// SOFT LIMITS: the share of a joint's spin taken away, 0 outside the soft stretch to 1 at the limit it spins toward.
+const RAGDOLL_SOFT_RAD = RAGDOLL_SOFT_DEG * Math.PI / 180;
+function softShare(angle, spin, lo, hi) {
+  if (spin > 0 && angle > hi - RAGDOLL_SOFT_RAD) return Math.min(1, (angle - hi + RAGDOLL_SOFT_RAD) / RAGDOLL_SOFT_RAD);
+  if (spin < 0 && angle < lo + RAGDOLL_SOFT_RAD) return Math.min(1, (lo + RAGDOLL_SOFT_RAD - angle) / RAGDOLL_SOFT_RAD);
+  return 0;
+}
 class VerletBody {
   // n particles; links [a, b, aShare, bShare]; radii in rig units; anchors, the particles whose centre is the animal's
-  // place; hinges as solveHinge. Flat typed arrays.
-  constructor(n, links, radii, anchors, hinges = []) {
+  // place; hinges as solveHinge; cones as solveCone, measured in the torso frame [low, high, sideFrom, sideTo]. Flat typed arrays.
+  constructor(n, links, radii, anchors, hinges = [], cones = [], frame = null) {
     this.n = n; this.radii = radii; this.anchors = anchors;
     this.nLinks = links.length;
     this.la = Int32Array.from(links, l => l[0] * 3);
@@ -107,6 +115,19 @@ class VerletBody {
     this.hMin = Float64Array.from(hinges, h => h[5]);
     this.hMax = Float64Array.from(hinges, h => h[6]);
     this.hAxis = new Float64Array(hinges.length * 3);   // last good hinge axes
+    this.hNeutral = Float64Array.from(hinges, h => h[7] ?? 0);
+    this.hLast = new Float64Array(hinges.length);       // each hinge's angle at the last muscles pass
+    this.nCones = cones.length;
+    this.cJoint = Int32Array.from(cones, c => c[0] * 3);
+    this.cChild = Int32Array.from(cones, c => c[1] * 3);
+    this.cCarry = Int32Array.from(cones, c => c[2] < 0 ? -1 : c[2] * 3);   // turned with the child, or -1
+    this.cDir = Float64Array.from(cones.flatMap(c => [c[3], c[4], c[5]]));  // neutral direction, torso frame (side, up, forward)
+    this.cMax = Float64Array.from(cones, c => c[6]);
+    this.cLast = new Float64Array(cones.length);        // each cone's angle from neutral at the last muscles pass
+    this.frame = frame ? Int32Array.from(frame, i => i * 3) : null;
+    this._u = new Float64Array(3); this._w = new Float64Array(3);   // hingeAngle's frame
+    this._n = new Float64Array(3); this._d = new Float64Array(3);   // coneAngle's neutral and child offset
+    this._vl = 0;                                                   // the last measured child length
     this.pos = new Float64Array(n * 3);    // particles now
     this.prev = new Float64Array(n * 3);   // last step's particles (velocity)
     this.len = new Float64Array(links.length);   // link lengths as placed
@@ -135,6 +156,9 @@ class VerletBody {
       const ax = p[a] - p[b], ay = p[a + 1] - p[b + 1], az = p[a + 2] - p[b + 2], al = Math.sqrt(ax * ax + ay * ay + az * az) || 1;
       this.hAxis[o] = ax / al; this.hAxis[o + 1] = ay / al; this.hAxis[o + 2] = az / al;
     }
+    // seed the muscles' last angles, so the first step has no spin
+    for (let k = 0; k < this.nHinges; k++) this.hLast[k] = this.hingeAngle(k) || 0;
+    for (let k = 0; k < this.nCones; k++) this.cLast[k] = this.coneAngle(k) || 0;
     this.fitBounds();
   }
 
@@ -157,7 +181,7 @@ class VerletBody {
     return Math.sqrt(dx * dx + dy * dy + dz * dz);
   }
 
-  // One sim tick: damping, gravity, links, hinges, ground, car box.
+  // One sim tick: damping, gravity, muscles, links, hinges, cones, ground, car box.
   step(box) {
     const pos = this.pos, prev = this.prev, h = NPC_TICK_S, n3 = this.n * 3, fall = RAGDOLL_G * h * h;
     for (let o = 0; o < n3; o++) {
@@ -166,6 +190,7 @@ class VerletBody {
       pos[o] += v;
     }
     for (let o = 1; o < n3; o += 3) pos[o] -= fall;
+    if (this.nHinges || this.nCones) this.muscles();
     const la = this.la, lb = this.lb, sa = this.sa, sb = this.sb, len = this.len, floor = this.floor, nLinks = this.nLinks;
     const grounded = this.grounded;
     grounded.fill(0);
@@ -180,6 +205,7 @@ class VerletBody {
         pos[b] -= dx * fb; pos[b + 1] -= dy * fb; pos[b + 2] -= dz * fb;
       }
       for (let k = 0; k < this.nHinges; k++) this.solveHinge(k);
+      for (let k = 0; k < this.nCones; k++) this.solveCone(k);
       for (let i = 0, o = 0; i < this.n; i++, o += 3) {
         if (pos[o + 1] >= floor[i]) continue;
         pos[o + 1] = floor[i];
@@ -189,10 +215,14 @@ class VerletBody {
     }
     // ground friction once per step on every particle the ground held in any pass. Applied only to those still under
     // the floor in the last pass, a resting particle (left on or just above the floor by the links) slid unchecked.
+    // A slow slide sticks (static friction), so a lying body's muscles can't crawl it along the ground.
+    const stickSq = (RAGDOLL_STATIC_MS * h) * (RAGDOLL_STATIC_MS * h);   // largest sticking step, squared
     for (let i = 0, o = 0; i < this.n; i++, o += 3) {
       if (!grounded[i]) continue;
-      prev[o] += (pos[o] - prev[o]) * RAGDOLL_FRICTION;
-      prev[o + 2] += (pos[o + 2] - prev[o + 2]) * RAGDOLL_FRICTION;
+      const dx = pos[o] - prev[o], dz = pos[o + 2] - prev[o + 2];
+      if (dx * dx + dz * dz < stickSq) { pos[o] = prev[o]; pos[o + 2] = prev[o + 2]; continue; }
+      prev[o] += dx * RAGDOLL_FRICTION;
+      prev[o + 2] += dz * RAGDOLL_FRICTION;
     }
     this.fitBounds();
   }
@@ -205,14 +235,42 @@ class VerletBody {
     this.fitBounds();
   }
 
-  // Hinge k: the child segment turns from the parent's line only about the hinge axis, within [minRad, maxRad].
-  // Near-parallel, the last good axis is kept.
-  solveHinge(k) {
+  // MUSCLES, once per step: each joint springs toward its neutral angle (weaker than gravity), and any spin toward a
+  // hard limit is taken away over the last RAGDOLL_SOFT_DEG before it, all of it at the limit (soft limits).
+  muscles() {
+    const h = NPC_TICK_S, pull = RAGDOLL_NEUTRAL_K * h * h, damp = 2 * RAGDOLL_NEUTRAL_DAMPING * Math.sqrt(RAGDOLL_NEUTRAL_K) * h;
+    const pos = this.pos, n3 = this.n * 3;
+    let sx = 0, sy = 0, sz = 0;   // particle sums before, so muscles move limbs, not the whole body
+    for (let o = 0; o < n3; o += 3) { sx += pos[o]; sy += pos[o + 1]; sz += pos[o + 2]; }
+    for (let k = 0; k < this.nHinges; k++) {
+      const angle = this.hingeAngle(k);
+      if (Number.isNaN(angle)) continue;
+      const spin = angle - this.hLast[k];   // radians turned since the last pass
+      this.hLast[k] = angle;
+      const turn = (this.hNeutral[k] - angle) * pull - spin * (damp + softShare(angle, spin, this.hMin[k], this.hMax[k]));
+      this.setHinge(k, angle + turn);
+    }
+    for (let k = 0; k < this.nCones; k++) {
+      const angle = this.coneAngle(k);
+      if (Number.isNaN(angle)) continue;
+      const spin = angle - this.cLast[k];
+      this.cLast[k] = angle;
+      const grow = -angle * pull - spin * (damp + softShare(angle, spin, -Infinity, this.cMax[k]));
+      this.turnCone(k, -grow);
+    }
+    for (let o = 0; o < n3; o += 3) { sx -= pos[o]; sy -= pos[o + 1]; sz -= pos[o + 2]; }
+    sx /= this.n; sy /= this.n; sz /= this.n;
+    for (let o = 0; o < n3; o += 3) { pos[o] += sx; pos[o + 1] += sy; pos[o + 2] += sz; }
+  }
+
+  // Hinge k's angle, or NaN; leaves its parent direction in _u, bend direction in _w, child length in _vl. The child
+  // turns from the parent's line only about the hinge axis; near-parallel, the last good axis is kept.
+  hingeAngle(k) {
     const pos = this.pos, p = this.hParent[k], j = this.hJoint[k], c = this.hChild[k], h3 = k * 3, last = this.hAxis;
     // u: parent direction
     let ux = pos[j] - pos[p], uy = pos[j + 1] - pos[p + 1], uz = pos[j + 2] - pos[p + 2];
     const ul = Math.sqrt(ux * ux + uy * uy + uz * uz);
-    if (ul < 1e-9) return;
+    if (ul < 1e-9) return NaN;
     ux /= ul; uy /= ul; uz /= ul;
     // A: hinge axis, or the last good one
     const f = this.hAxisFrom[k], t = this.hAxisTo[k];
@@ -227,22 +285,85 @@ class VerletBody {
       along = ax * ux + ay * uy + az * uz;
       ax -= along * ux; ay -= along * uy; az -= along * uz;
       al = Math.sqrt(ax * ax + ay * ay + az * az);
-      if (al < 1e-6) return;
+      if (al < 1e-6) return NaN;
     }
     ax /= al; ay /= al; az /= al;
     if (axisFromPair) { last[h3] = ax; last[h3 + 1] = ay; last[h3 + 2] = az; }
     // w = A x u
     const wx = ay * uz - az * uy, wy = az * ux - ax * uz, wz = ax * uy - ay * ux;
-    // v: child segment; its angle clamped
+    // v: child segment
     const vx = pos[c] - pos[j], vy = pos[c + 1] - pos[j + 1], vz = pos[c + 2] - pos[j + 2];
     const vl = Math.sqrt(vx * vx + vy * vy + vz * vz);
-    if (vl < 1e-9) return;
-    const angle = Math.atan2(vx * wx + vy * wy + vz * wz, vx * ux + vy * uy + vz * uz);
-    const clamped = Math.min(this.hMax[k], Math.max(this.hMin[k], angle));
-    const cu = Math.cos(clamped) * vl, cw = Math.sin(clamped) * vl;
-    pos[c] = pos[j] + ux * cu + wx * cw;
-    pos[c + 1] = pos[j + 1] + uy * cu + wy * cw;
-    pos[c + 2] = pos[j + 2] + uz * cu + wz * cw;
+    if (vl < 1e-9) return NaN;
+    const u = this._u, w = this._w;
+    u[0] = ux; u[1] = uy; u[2] = uz; w[0] = wx; w[1] = wy; w[2] = wz; this._vl = vl;
+    return Math.atan2(vx * wx + vy * wy + vz * wz, vx * ux + vy * uy + vz * uz);
+  }
+
+  // Hinge k's child at `angle` in the hinge plane, its length kept (after hingeAngle).
+  setHinge(k, angle) {
+    const pos = this.pos, j = this.hJoint[k], c = this.hChild[k], u = this._u, w = this._w;
+    const cu = Math.cos(angle) * this._vl, cw = Math.sin(angle) * this._vl;
+    pos[c] = pos[j] + u[0] * cu + w[0] * cw;
+    pos[c + 1] = pos[j + 1] + u[1] * cu + w[1] * cw;
+    pos[c + 2] = pos[j + 2] + u[2] * cu + w[2] * cw;
+  }
+
+  // Hinge k: the child's angle within [minRad, maxRad] (the hard limits).
+  solveHinge(k) {
+    const angle = this.hingeAngle(k);
+    if (!Number.isNaN(angle)) this.setHinge(k, Math.min(this.hMax[k], Math.max(this.hMin[k], angle)));
+  }
+
+  // Cone k's angle from its neutral direction, or NaN; leaves the neutral in world space in _n, the child offset in _d.
+  coneAngle(k) {
+    const pos = this.pos, f = this.frame, n = this._n, d = this._d;
+    // torso frame: up low to high, side across it, forward = side x up
+    let ux = pos[f[1]] - pos[f[0]], uy = pos[f[1] + 1] - pos[f[0] + 1], uz = pos[f[1] + 2] - pos[f[0] + 2];
+    const ul = Math.sqrt(ux * ux + uy * uy + uz * uz);
+    if (ul < 1e-9) return NaN;
+    ux /= ul; uy /= ul; uz /= ul;
+    let sx = pos[f[2]] - pos[f[3]], sy = pos[f[2] + 1] - pos[f[3] + 1], sz = pos[f[2] + 2] - pos[f[3] + 2];
+    const along = sx * ux + sy * uy + sz * uz;
+    sx -= along * ux; sy -= along * uy; sz -= along * uz;
+    const sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
+    if (sl < 1e-9) return NaN;
+    sx /= sl; sy /= sl; sz /= sl;
+    const fx = sy * uz - sz * uy, fy = sz * ux - sx * uz, fz = sx * uy - sy * ux;
+    const o = k * 3, lx = this.cDir[o], ly = this.cDir[o + 1], lz = this.cDir[o + 2];
+    n[0] = lx * sx + ly * ux + lz * fx; n[1] = lx * sy + ly * uy + lz * fy; n[2] = lx * sz + ly * uz + lz * fz;
+    const j = this.cJoint[k], c = this.cChild[k];
+    d[0] = pos[c] - pos[j]; d[1] = pos[c + 1] - pos[j + 1]; d[2] = pos[c + 2] - pos[j + 2];
+    const dl = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (dl < 1e-9) return NaN;
+    return Math.acos(Math.min(1, Math.max(-1, (d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / dl)));
+  }
+
+  // Cone k's child, and its carried particle, turned `turn` radians toward neutral about the joint (after coneAngle).
+  turnCone(k, turn) {
+    const n = this._n, d = this._d;
+    let ax = d[1] * n[2] - d[2] * n[1], ay = d[2] * n[0] - d[0] * n[2], az = d[0] * n[1] - d[1] * n[0];   // d x n
+    const al = Math.sqrt(ax * ax + ay * ay + az * az);
+    if (al < 1e-9) return;   // on the neutral line, or straight away from it: no single way to turn
+    ax /= al; ay /= al; az /= al;
+    const cos = Math.cos(turn), sin = Math.sin(turn), j = this.cJoint[k];
+    this.rotateAbout(j, this.cChild[k], ax, ay, az, cos, sin);
+    if (this.cCarry[k] >= 0) this.rotateAbout(j, this.cCarry[k], ax, ay, az, cos, sin);
+  }
+
+  // Particle offset i turned about particle offset j, unit axis a, by an angle given as (cos, sin) (Rodrigues).
+  rotateAbout(j, i, ax, ay, az, cos, sin) {
+    const pos = this.pos, x = pos[i] - pos[j], y = pos[i + 1] - pos[j + 1], z = pos[i + 2] - pos[j + 2];
+    const k = (ax * x + ay * y + az * z) * (1 - cos);
+    pos[i] = pos[j] + x * cos + (ay * z - az * y) * sin + ax * k;
+    pos[i + 1] = pos[j + 1] + y * cos + (az * x - ax * z) * sin + ay * k;
+    pos[i + 2] = pos[j + 2] + z * cos + (ax * y - ay * x) * sin + az * k;
+  }
+
+  // Cone k: the child no further than cMax from neutral (the hard limit).
+  solveCone(k) {
+    const angle = this.coneAngle(k);
+    if (angle > this.cMax[k]) this.turnCone(k, angle - this.cMax[k]);
   }
 
   // Particle i out of the car's box the shallowest way, so bodies go over the car.
@@ -358,29 +479,61 @@ const HUMAN_RAG_LINKS = (() => {
   for (const s of [0, 1]) links.push([3 + s, 5 + s, 0.2, 0.8], [5 + s, 7 + s, 0.5, 0.5], [9 + s, 11 + s, 0.3, 0.7], [11 + s, 13 + s, 0.5, 0.5]);
   return links;
 })();
-// ELBOW AND KNEE HINGES: one way about +x, straight to flexDeg; elbow -1, knee +1.
-const HUMAN_RAG_JOINT_LIMITS = {
-  elbow: { flexDeg: 145, flexDir: -1 },
-  knee: { flexDeg: 150, flexDir: 1 }
+// HUMAN JOINTS: elbows and knees hinge one way about +x, straight to flexDeg (elbow -1, knee +1); shoulders and hips
+// swing within coneDeg of their neutral direction. Neutral angles loosely follow NASA's neutral body posture (relaxed in
+// microgravity: arms raised forward and out, elbows, hips and knees bent); estimates to tune, not measured values.
+const HUMAN_RAG_JOINTS = {
+  elbow: { flexDeg: 145, flexDir: -1, neutralDeg: 80 },
+  knee: { flexDeg: 150, flexDir: 1, neutralDeg: 50 },
+  shoulder: { forwardDeg: 40, outDeg: 25, coneDeg: 130 },   // neutral: from hanging down, tilted forward and out
+  hip: { forwardDeg: 40, outDeg: 8, coneDeg: 70 }
 };
 // under this axis share left, a hinge keeps its last good axis
 const HUMAN_RAG_HINGE_MIN_AXIS = 0.1;
-// limits [minRad, maxRad] about +x
-const hingeRange = ({ flexDeg, flexDir }) => {
-  const flex = flexDir * flexDeg * Math.PI / 180;
-  return [Math.min(0, flex), Math.max(0, flex)];
+const RAD_PER_DEG = Math.PI / 180;
+// hinge row tail: [minRad, maxRad, neutralRad] about +x
+const hingeRange = ({ flexDeg, flexDir, neutralDeg }) => {
+  const flex = flexDir * flexDeg * RAD_PER_DEG;
+  return [Math.min(0, flex), Math.max(0, flex), flexDir * neutralDeg * RAD_PER_DEG];
+};
+// cone row tail: neutral direction in the torso frame (side, up, forward) on side `out` (+1 or -1), then the cone in radians
+const coneRange = ({ forwardDeg, outDeg, coneDeg }, out) => {
+  const x = out * Math.tan(outDeg * RAD_PER_DEG), z = Math.tan(forwardDeg * RAD_PER_DEG), l = Math.sqrt(x * x + 1 + z * z);
+  return [x / l, -1 / l, z / l, coneDeg * RAD_PER_DEG];
 };
 // hinge rows: elbows on the shoulders' axis, knees on the hips'
 const HUMAN_RAG_HINGES = (() => {
-  const elbow = hingeRange(HUMAN_RAG_JOINT_LIMITS.elbow), knee = hingeRange(HUMAN_RAG_JOINT_LIMITS.knee), hinges = [];
+  const elbow = hingeRange(HUMAN_RAG_JOINTS.elbow), knee = hingeRange(HUMAN_RAG_JOINTS.knee), hinges = [];
   for (const s of [0, 1]) hinges.push([3 + s, 5 + s, 7 + s, 3, 4, ...elbow], [9 + s, 11 + s, 13 + s, 9, 10, ...knee]);
   return hinges;
 })();
+// cone rows [joint, child, carried]: shoulder to elbow carrying the hand, hip to knee carrying the foot; side 0 is +x
+const HUMAN_RAG_CONES = (() => {
+  const cones = [];
+  for (const s of [0, 1]) {
+    const out = s === 0 ? 1 : -1;
+    cones.push([3 + s, 5 + s, 7 + s, ...coneRange(HUMAN_RAG_JOINTS.shoulder, out)], [9 + s, 11 + s, 13 + s, ...coneRange(HUMAN_RAG_JOINTS.hip, out)]);
+  }
+  return cones;
+})();
+// torso frame for the cones: pelvis to chest, across the shoulders
+const HUMAN_RAG_FRAME = [0, 1, 3, 4];
 // ground radii, rig units
 const HUMAN_RAG_RADII = [2.3, 2.3, 1.9, 1.5, 1.5, 0.9, 0.9, 0.6, 0.6, 1.8, 1.8, 1.2, 1.2, 0.9, 0.9];
-// launch share per particle: the upper body leads, so it topples toward the push
+// launch share per particle: the upper body leads, so it topples toward the push; limbs (0 here) take humanLaunchShares'
 const HUMAN_RAG_SHARES = [RAGDOLL_BASE_SHARE, RAGDOLL_TOP_SHARE, RAGDOLL_TOP_SHARE, RAGDOLL_TOP_SHARE, RAGDOLL_TOP_SHARE,
   0, 0, 0, 0, RAGDOLL_BASE_SHARE, RAGDOLL_BASE_SHARE, 0, 0, 0, 0];
+// ROTATIONAL IMPACT: one fall's launch shares into `out`, each arm thrown with the push and each leg against it, at random strength
+function humanLaunchShares(out) {
+  out.set(HUMAN_RAG_SHARES);
+  for (const s of [0, 1]) {
+    const arm = RAGDOLL_ARM_SWING * (1 + RAGDOLL_SWING_SPREAD * (2 * Math.random() - 1));
+    const leg = RAGDOLL_LEG_SWING * (1 + RAGDOLL_SWING_SPREAD * (2 * Math.random() - 1));
+    out[5 + s] = RAGDOLL_TOP_SHARE + arm / 2; out[7 + s] = RAGDOLL_TOP_SHARE + arm;   // elbow, hand
+    out[11 + s] = -leg / 2; out[13 + s] = -leg;                                       // knee, foot
+  }
+  return out;
+}
 // Rest points in rig units at body shape `shape`, matching the shader's arm and leg offsets.
 function humanRagRest(shape) {
   const R = HUMAN_RIG, at = R.at;
@@ -394,7 +547,8 @@ export class HumanFall {
   constructor() {
     this.owner = null; this.type = null; this.stillS = 0; this.asleep = false; this.rest = null;
     this.lieReach = 0;   // the player's ragdoll: anchors' reach from the feet once lying, metres (bodyDown's pull)
-    this.body = new VerletBody(15, HUMAN_RAG_LINKS, HUMAN_RAG_RADII, [0, 1], HUMAN_RAG_HINGES);
+    this.body = new VerletBody(15, HUMAN_RAG_LINKS, HUMAN_RAG_RADII, [0, 1], HUMAN_RAG_HINGES, HUMAN_RAG_CONES, HUMAN_RAG_FRAME);
+    this.shares = new Float64Array(HUMAN_RAG_SHARES.length);   // this fall's launch shares (humanLaunchShares)
     this._v = new THREE.Vector3();
   }
 
@@ -403,7 +557,7 @@ export class HumanFall {
     this.body.kp = kp;
     const an = this.body.anchors;
     this.lieReach = an.reduce((sum, i) => sum + this.rest[i].y - HUMAN_RIG.foot, 0) / an.length * kp;
-    placeFromRest(this.body, this.rest, HUMAN_RAG_SHARES, world, quat, a, this._v);
+    placeFromRest(this.body, this.rest, humanLaunchShares(this.shares), world, quat, a, this._v);
     this.body.begin(kp, ground);
   }
 }
