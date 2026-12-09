@@ -1404,7 +1404,7 @@ export const game = {
     const reach = R + from.distanceTo(player.pos);   // a third-person camera sits behind the player
     const b = ecosystem.projectiles.cast(from.x, from.y, from.z, from.x + dir.x * reach, from.y + dir.y * reach, from.z + dir.z * reach,
       undefined, this.avatar).body;
-    if (!b || b === this.avatar || b.type !== 'human') return;
+    if (!b || b === this.avatar || !b.alive || b.type !== 'human') return;   // a corpse (Collision: Ragdoll) is not told
     const p = player.pos;
     if (Math.hypot(b.position.x - p.x, b.position.z - p.z) > R || !b.inSight(p.x, p.y, p.z)) return;
     b.aimedAtBy(this.avatar, ecosystem.time);

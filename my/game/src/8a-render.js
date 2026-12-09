@@ -2502,6 +2502,8 @@ export const graphics = {
   _casterSnaps: [new Float64Array(8).fill(NaN), new Float64Array(8).fill(NaN)],   // compared exactly
   _aim: new THREE.Vector3(),
 
+  onApply: null,   // 9-main's hook after every apply (marks the intro card's Quality row)
+
   shadowsOn() { return SHADOWS_ENABLED && this.high && !!providers.active && providers.active.shadows; },
 
   apply() {
@@ -2530,9 +2532,10 @@ export const graphics = {
     this.force = true;
     this.placeSun();
     invalidate();
+    if (this.onApply) this.onApply();
   },
 
-  // Set high or low without saving (AUTO GRAPHICS); toggle saves.
+  // Set high or low without saving (AUTO GRAPHICS); choose and toggle save.
   set(high) {
     if (high === this.high) return;
     this.high = high;
@@ -2541,11 +2544,13 @@ export const graphics = {
     this.apply();
   },
 
-  toggle() {
-    this.set(!this.high);
-    // next load's setting
+  // Set high or low and save it as the next load's setting.
+  choose(high) {
+    this.set(high);
     try { localStorage.setItem(GRAPHICS_KEY, this.high ? 'high' : 'low'); } catch (e) { }
   },
+
+  toggle() { this.choose(!this.high); },
 
   // Keep the light's direction, aimed so the box sits around and ahead of the player.
   placeSun() {

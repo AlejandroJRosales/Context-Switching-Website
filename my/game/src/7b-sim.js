@@ -21,7 +21,7 @@ import {
   BUMP_HEALTH_PER_J, CORPSE_S, CORPSE_MAX, GAME_START_HOUR, GAME_START_SKY, HUMAN_RIG, HUMAN_ARM_FLARE, RAGDOLL_G, RAGDOLL_DAMP, RAGDOLL_ITERS,
   RAGDOLL_FRICTION, RAGDOLL_STATIC_MS, RAGDOLL_MAX_DV, RAGDOLL_TOP_SHARE, RAGDOLL_BASE_SHARE, FALL_SETTLE_MS, FALL_SETTLE_S,
   RAGDOLL_SOFT_DEG, RAGDOLL_NEUTRAL_K, RAGDOLL_NEUTRAL_DAMPING, RAGDOLL_ARM_SWING, RAGDOLL_LEG_SWING, RAGDOLL_SWING_SPREAD,
-  BULLET_G, bulletDragPerM, BULLET_MAX, BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, CARRION_MASK,
+  RAGDOLL_MASS_SHARES, BULLET_G, bulletDragPerM, BULLET_MAX, BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, CARRION_MASK,
   RULE_PEOPLE, WEAPONS, PLAYER_HEIGHT, PLAYER_RADIUS, ZOMBIES, NPC_KIND_SPECS, NPC_KINDS, NPC_KIND_IDS, NPC_KIND_COUNT,
   HUMAN_KIND_ID, ZOMBIE_KIND_ID, SHOOTS_ON_SIGHT_MASK, ARMED_STANDS_MASK, NPC_GENE_START, NPC_FOOD_PER_HEALTH_TICK, BROKEN_BONE
 } from './1-config.js';
@@ -136,6 +136,7 @@ class VerletBody {
     this.kp = 0; this.ground = 0;
     this.boundX = 0; this.boundY = 0; this.boundZ = 0; this.boundR = 0;   // bounding sphere
     this.cx = 0; this.cz = 0;              // anchors' centre (anchorCentre)
+    this.hitPart = -1;                     // the particle segmentHit last struck
   }
 
   // Place particle i at v, launched by (lx, lz) per step.
@@ -425,6 +426,39 @@ class VerletBody {
 
   // particle i into out
   at(i, out) { const o = i * 3; return out.set(this.pos[o], this.pos[o + 1], this.pos[o + 2]); }
+
+  // Particle i's velocity changed by (dvx, dvy, dvz), m/s: its last position moved back by that change per step.
+  kick(i, dvx, dvy, dvz) {
+    const o = i * 3, h = NPC_TICK_S;
+    this.prev[o] -= dvx * h; this.prev[o + 1] -= dvy * h; this.prev[o + 2] -= dvz * h;
+  }
+
+  // Every particle's velocity stopped.
+  still() { this.prev.set(this.pos); }
+
+  // The particle nearest (x, y, z).
+  nearest(x, y, z) {
+    const pos = this.pos;
+    let best = 0, bestSq = Infinity;
+    for (let i = 0, o = 0; i < this.n; i++, o += 3) {
+      const dx = pos[o] - x, dy = pos[o + 1] - y, dz = pos[o + 2] - z, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < bestSq) { bestSq = d2; best = i; }
+    }
+    return best;
+  }
+
+  // Entry t in [0, 1] of segment a + d t into the first particle sphere it meets (radius radii x kp), or Infinity; the
+  // particle hit is left in hitPart. The bounding sphere is tested first.
+  segmentHit(ax, ay, az, dx, dy, dz) {
+    if (sphereHit(ax, ay, az, dx, dy, dz, this.boundX, this.boundY, this.boundZ, this.boundR) === Infinity) return Infinity;
+    const pos = this.pos, kp = this.kp;
+    let best = Infinity;
+    for (let i = 0, o = 0; i < this.n; i++, o += 3) {
+      const t = sphereHit(ax, ay, az, dx, dy, dz, pos[o], pos[o + 1], pos[o + 2], this.radii[i] * kp);
+      if (t < best) { best = t; this.hitPart = i; }
+    }
+    return best;
+  }
 }
 
 // Every fall's launch: the hit's push heading and speed (capped at RAGDOLL_MAX_DV) per step, x then z.
@@ -454,11 +488,27 @@ const BOX_RAG_LINKS = (() => {
   return links;
 })();
 const BOX_RAG_SHARES = [RAGDOLL_BASE_SHARE, RAGDOLL_BASE_SHARE, RAGDOLL_TOP_SHARE, ...Array(4).fill(RAGDOLL_BASE_SHARE), ...Array(4).fill(0)];
-class BoxFall {
-  constructor(rig) {
-    this.rig = rig; this.owner = null; this.type = null; this.stillS = 0; this.asleep = false;
-    this.body = new VerletBody(11, BOX_RAG_LINKS, [rig.bodyR, rig.bodyR, rig.bodyR, ...Array(8).fill(rig.footR)], [0, 1]);
+// A fall's body and what BoxFall and HumanFall share: its owner, sleep state, and each particle's share of the body's
+// mass (RAGDOLL_MASS_SHARES), for bullet impacts.
+class Fall {
+  constructor(body, massShares) {
+    this.body = body; this.massShares = massShares;
+    this.owner = null; this.type = null; this.stillS = 0; this.asleep = false;
     this._v = new THREE.Vector3();
+  }
+
+  // BULLET IMPACT: a bullet of kg at velocity (vx, vy, vz), m/s, stops at particle i and gives it all its momentum, so
+  // the particle's velocity changes by kg x velocity over its mass (its share of bodyKg). A sleeping body wakes.
+  shot(i, kg, vx, vy, vz, bodyKg) {
+    const perKg = kg / (this.massShares[i] * bodyKg);   // velocity change per unit bullet velocity
+    this.body.kick(i, vx * perKg, vy * perKg, vz * perKg);
+    this.asleep = false; this.stillS = 0;
+  }
+}
+class BoxFall extends Fall {
+  constructor(rig) {
+    super(new VerletBody(11, BOX_RAG_LINKS, [rig.bodyR, rig.bodyR, rig.bodyR, ...Array(8).fill(rig.footR)], [0, 1]), RAGDOLL_MASS_SHARES.box);
+    this.rig = rig;
   }
 
   // From the standing pose at world / quat on `ground`.
@@ -543,13 +593,12 @@ function humanRagRest(shape) {
     arm(1, R.shoulder), arm(-1, R.shoulder), arm(1, R.elbow), arm(-1, R.elbow), arm(1, at(0.44)), arm(-1, at(0.44)),
     leg(1, R.hip), leg(-1, R.hip), leg(1, R.knee), leg(-1, R.knee), leg(1, R.ankle), leg(-1, R.ankle)];
 }
-export class HumanFall {
+export class HumanFall extends Fall {
   constructor() {
-    this.owner = null; this.type = null; this.stillS = 0; this.asleep = false; this.rest = null;
+    super(new VerletBody(15, HUMAN_RAG_LINKS, HUMAN_RAG_RADII, [0, 1], HUMAN_RAG_HINGES, HUMAN_RAG_CONES, HUMAN_RAG_FRAME), RAGDOLL_MASS_SHARES.human);
+    this.rest = null;
     this.lieReach = 0;   // the player's ragdoll: anchors' reach from the feet once lying, metres (bodyDown's pull)
-    this.body = new VerletBody(15, HUMAN_RAG_LINKS, HUMAN_RAG_RADII, [0, 1], HUMAN_RAG_HINGES, HUMAN_RAG_CONES, HUMAN_RAG_FRAME);
     this.shares = new Float64Array(HUMAN_RAG_SHARES.length);   // this fall's launch shares (humanLaunchShares)
-    this._v = new THREE.Vector3();
   }
 
   start(a, world, quat, kp, ground) {
@@ -2016,6 +2065,16 @@ function cylinderHit(ax, ay, az, dx, dy, dz, cx, cz, r, lo, hi) {
   return clipSpanY(t0, t1, ay, dy, lo, hi);
 }
 
+// Entry t in [0, 1] of segment a + d t into the sphere at (cx, cy, cz) of radius r, or Infinity; 0 from inside it.
+function sphereHit(ax, ay, az, dx, dy, dz, cx, cy, cz, r) {
+  const fx = ax - cx, fy = ay - cy, fz = az - cz, c = fx * fx + fy * fy + fz * fz - r * r;
+  if (c <= 0) return 0;
+  const a2 = dx * dx + dy * dy + dz * dz, b = fx * dx + fy * dy + fz * dz, disc = b * b - a2 * c;
+  if (a2 < 1e-12 || b >= 0 || disc < 0) return Infinity;   // no length, heading away, or passing wide
+  const t = (-b - Math.sqrt(disc)) / a2;
+  return t <= 1 ? t : Infinity;
+}
+
 // Entry t in [0, 1] of segment a + d t into the car's box (Ecosystem.fallBox's shape), or Infinity.
 function boxHit(ax, ay, az, dx, dy, dz, b) {
   const rx = ax - b.cx, rz = az - b.cz;
@@ -2039,7 +2098,9 @@ class Projectiles {
     this.eco = eco;
     this.list = [];   // bullets in flight, oldest first
     this._q = [];
-    this._hit = { t: Infinity, body: null, zone: null };   // cast's result: t along the segment (Infinity: clear), the body hit or null, its HIT_DAMAGE zone
+    // cast's result: t along the segment (Infinity: clear), the body hit or null, its HIT_DAMAGE zone, and the fall
+    // particle hit (-1: the body was not in a fall)
+    this._hit = { t: Infinity, body: null, zone: null, part: -1 };
   }
 
   clear() { this.list.length = 0; }
@@ -2066,10 +2127,11 @@ class Projectiles {
   }
 
   // What segment a to b meets first: solids and building slabs, the ground and water, the car, live bodies (the avatar
-  // while it is alive). `skip`: a body it passes through (the shooter's own).
+  // while it is alive), and bodies in a fall, living or dead (Collision: Ragdoll). `skip`: a body it passes through (the
+  // shooter's own).
   cast(ax, ay, az, bx, by, bz, out = this._hit, skip = null) {
     const eco = this.eco, dx = bx - ax, dy = by - ay, dz = bz - az;
-    let best = segmentHit(ax, ay, az, bx, by, bz), body = null, zone = null;
+    let best = segmentHit(ax, ay, az, bx, by, bz), body = null, zone = null, part = -1;
     // ground and water tops, sampled; the crossing is placed between the samples
     const n = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / BULLET_GROUND_STEP_M));
     let h0 = ay - this.surfaceAt(ax, az), t0 = 0;   // height over the surface at t0
@@ -2088,7 +2150,7 @@ class Projectiles {
       const nq = eco.animalGrid.queryInto(this._q, ax + dx / 2, az + dz / 2, reach);
       for (let i = 0; i < nq; i++) {
         const a = this._q[i];
-        if (!a.alive || a === skip) continue;
+        if (!a.alive || a === skip || a.fall) continue;   // a body in a fall is hit on its particles, below
         const feet = a.position.y - a.footLift() * NPC_UNIT;
         const top = feet + (a.isDown(now) ? BULLET_DOWN_HIT_M : a.bodyHeightM());
         const t = cylinderHit(ax, ay, az, dx, dy, dz, a.position.x, a.position.z, r, feet, top);
@@ -2097,6 +2159,12 @@ class Projectiles {
         if (z !== null) { best = t; body = a; zone = z; }
       }
     }
+    // FALLS (Collision: Ragdoll): living and dead bodies in a fall, struck on their particle spheres; a lying body is all body
+    for (const f of eco.falls) {
+      if (f.owner === skip) continue;
+      const t = f.body.segmentHit(ax, ay, az, dx, dy, dz);
+      if (t < best) { best = t; body = f.owner; zone = 'body'; part = f.body.hitPart; }
+    }
     // the avatar: a PLAYER_RADIUS column PLAYER_HEIGHT tall about its body centre, zoned by height as a person's
     const av = eco.avatar;
     if (av && av.alive && av !== skip) {
@@ -2104,10 +2172,10 @@ class Projectiles {
       const t = cylinderHit(ax, ay, az, dx, dy, dz, av.position.x, av.position.z, PLAYER_RADIUS, feet, feet + PLAYER_HEIGHT);
       if (t < best) {
         const Z = HIT_ZONES.human, share = (ay + dy * t - feet) / PLAYER_HEIGHT;
-        best = t; body = av; zone = share < Z.limbBelow ? 'limb' : share >= Z.headAbove ? 'head' : 'body';
+        best = t; body = av; zone = share < Z.limbBelow ? 'limb' : share >= Z.headAbove ? 'head' : 'body'; part = -1;
       }
     }
-    out.t = best; out.body = body; out.zone = zone;
+    out.t = best; out.body = body; out.zone = zone; out.part = part;
     return out;
   }
 
@@ -2140,17 +2208,34 @@ class Projectiles {
       b.vx *= keep; b.vy = b.vy * keep - BULLET_G * dt; b.vz *= keep;
       const nx = b.x + b.vx * dt, ny = b.y + b.vy * dt, nz = b.z + b.vz * dt;
       this.cast(b.x, b.y, b.z, nx, ny, nz, hit, b.shooter);
-      if (hit.t <= 1) { if (hit.body) this.strike(b, hit.body, hit.zone); L.splice(i, 1); continue; }
+      if (hit.t <= 1) {
+        if (hit.body) this.strike(b, hit, b.x + (nx - b.x) * hit.t, b.y + (ny - b.y) * hit.t, b.z + (nz - b.z) * hit.t);
+        L.splice(i, 1);
+        continue;
+      }
       b.x = nx; b.y = ny; b.z = nz;
       if (now - b.firedAt > b.gun.flightS || nx < eco.minX || nx > eco.maxX || nz < eco.minZ || nz > eco.maxZ) L.splice(i, 1);
     }
   }
 
-  // A body hit: the bullet's impact pushes it against its hold (Ecosystem.impact); a hurting bullet costs its zone's share
-  // of the body's base health (HIT_DAMAGE x startHealth), so toughness's extra max health takes more shots.
-  strike(b, body, zone) {
-    const hit = Ecosystem.impact(b.gun.bulletKg, body.bodyMassKg(), Math.hypot(b.vx, b.vy, b.vz));
-    this.eco.applyHit(body, b.shooter, b.hurts ? HIT_DAMAGE[zone] * body.startHealth : 0, hit.pushN, b.feeds);
+  // A body hit at (px, py, pz) (cast's result `hit`). A living body: the bullet's impact pushes it against its hold
+  // (Ecosystem.impact), and a hurting bullet costs its zone's share of the body's base health (HIT_DAMAGE x
+  // startHealth), so toughness's extra max health takes more shots. A corpse takes no damage. RAGDOLL: a body in a fall
+  // after the hit takes the bullet's momentum at the particle struck (Fall.shot); a fall this hit starts (a kill or a
+  // knockdown) starts still, so that momentum is its only launch.
+  strike(b, hit, px, py, pz) {
+    const body = hit.body, zone = hit.zone, struckPart = hit.part;   // read before applyHit, as `hit` is shared scratch
+    const hadFall = !!body.fall;   // true: the body was already in a fall when struck
+    if (body.alive) {
+      const push = Ecosystem.impact(b.gun.bulletKg, body.bodyMassKg(), Math.hypot(b.vx, b.vy, b.vz));
+      this.eco.applyHit(body, b.shooter, b.hurts ? HIT_DAMAGE[zone] * body.startHealth : 0, push.pushN, b.feeds);
+    }
+    const f = body.fall;
+    if (!f) return;
+    if (!hadFall) f.body.still();
+    // the particle the bullet met: cast's for a body already falling, else the nearest to the hit on the fresh body
+    const part = hadFall ? struckPart : f.body.nearest(px, py, pz);
+    f.shot(part, b.gun.bulletKg, b.vx, b.vy, b.vz, body.bodyMassKg());
   }
 }
 

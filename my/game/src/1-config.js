@@ -211,9 +211,10 @@ export const WILDERNESS_STEPS = [
 
 // LOW-POWER (Graphics: low).
 export const LOW_PIXEL_RATIO = 1.5;
-// the WebGL context's GPU request when the page starts on low ('low-power': the integrated GPU on dual-GPU laptops);
-// high starts with the browser's default. Fixed for the page's life: a later Graphics toggle keeps the context.
-export const LOW_POWER_PREFERENCE = 'low-power';
+// The WebGL context's GPU request. Always the browser's default, at any saved Graphics choice: the context is made
+// before the start card, is fixed for the page's life, and a 'low-power' request (the integrated GPU on dual-GPU
+// laptops) would stay under a later High pick (the intro card's Quality row or the settings chip).
+export const POWER_PREFERENCE = 'default';
 export const LOW_RENDER_FPS = 60;
 // FOG: Tinyworld's walk-mode haze, 1 - exp(-FOG_DENSITY * distance), plus a ramp to full fog over the last stretch of
 // the camera's reach (FOG_EDGE: where it starts and ends, as shares of the far plane), so nothing pops at the far plane.
@@ -1199,6 +1200,17 @@ export const RAGDOLL_NEUTRAL_DAMPING = 0.8;  // damping ratio of that pull (1 = 
 export const RAGDOLL_ARM_SWING = 0.6;        // extra launch share at the hands, half at the elbows
 export const RAGDOLL_LEG_SWING = 0.3;        // launch share taken from the feet, half from the knees
 export const RAGDOLL_SWING_SPREAD = 0.4;     // each limb's swing scaled by 1 +- this at random, so limbs differ
+// BULLET IMPACTS ON RAGDOLLS (Collision: Ragdoll, Projectiles.strike): a bullet stops in the body and gives all of its
+// momentum (bullet kg x velocity) to the fall particle it hits, whose velocity changes by that over the particle's mass
+// (f = ma over the hit): its share below of the body's mass. Links, hinges and cones then carry the push to the rest of
+// the body. Fall mode has no fall bodies, so bullets push nothing there. Shares sum to 1 per rig: each body segment's
+// mass split between its end particles. People after de Leva's adult segment masses; box rigs are estimates to tune.
+export const RAGDOLL_MASS_SHARES = {
+  // pelvis, chest, head, shoulders, elbows, hands, hips, knees, feet (pairs: +x side, then -x)
+  human: [0.15, 0.2, 0.069, 0.0385, 0.0385, 0.0215, 0.0215, 0.014, 0.014, 0.0885, 0.0885, 0.0925, 0.0925, 0.0355, 0.0355],
+  // rear, front (the head's end), top, 4 hips, 4 feet
+  box: [0.25, 0.3, 0.15, 0.04, 0.04, 0.04, 0.04, 0.035, 0.035, 0.035, 0.035]
+};
 export const FALL_SETTLE_MS = 0.05;          // a body whose every particle moves slower than this, m/s,
 export const FALL_SETTLE_S = 0.5;            // for this long, sleeps (no steps) until the car's box reaches it
 export const CAR_GLANCE = 0.7;     // |heading . wall normal| under this (~45 deg) deflects
@@ -1349,13 +1361,13 @@ export const GUN_BUTTON_FACE = {
 // Time chips set the game clock to their hour (FALLBACK_HOURS), and it keeps running from there; 'Game', the first,
 // leaves the clock where it is. Weather presets replace the game's weather ('Game', the first chip).
 export const TIMES = ['Game', 'Dawn', 'Morning', 'Noon', 'Afternoon', 'Sunset', 'Night'];
-// The game clock's hour and weather at every world start, New ecosystem included (16 = 4 pm); the weather changes
-// randomly from there.
-export const GAME_START_HOUR = 16;
-export const GAME_START_SKY = 'Clear';   // a SKIES key
 export const FALLBACK_HOURS = {
   Dawn: 6, Morning: 9, Noon: 12, Afternoon: 15, Sunset: 18.5, Night: 0
 };
+// The game clock's hour and weather at every world start, New ecosystem included (the Morning chip's hour); the
+// weather changes randomly from there.
+export const GAME_START_HOUR = FALLBACK_HOURS.Morning;
+export const GAME_START_SKY = 'Clear';   // a SKIES key
 
 // cloud drives sky and sun; kind picks the fog branch
 export const SKIES = {

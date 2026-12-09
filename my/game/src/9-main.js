@@ -1019,7 +1019,7 @@ async function finishLoad(provider, autoGraphics = false) {
   cat.place(provider.companion);
   labels.setRayVis(hudOn ? provider.rays : 'off');
   raysBeforeHud = provider.rays;
-  // measured only when the player has never picked a setting (graphics.toggle saves one), and never in VR
+  // measured only when the player has never picked a setting (graphics.choose saves one), and never in VR
   // const measure = autoGraphics && savedGraphics() === null && !renderer.xr.isPresenting;
   // if (measure) graphics.set(true);   // an earlier load's pick may have dropped to low; set() applies it
   graphics.apply();
@@ -1431,16 +1431,15 @@ applyCollision();
 
 // START SETTINGS: shown once the world is ready; the switches only flip, Go launches (in the Mode row's choice).
 const chooseGoEl = document.getElementById('chooseGo');
-// Fullscreen, Third person, High graphics and Sound switches: only flipped here, applied when Go is pressed
+// Fullscreen, Third person and Sound switches (Graphics quality is the intro card's Quality row): only flipped here, applied when Go is pressed
 const chooseFsSwitchEl = document.getElementById('chooseFsSwitch');
 const choosePovSwitchEl = document.getElementById('choosePovSwitch');
-const chooseGfxSwitchEl = document.getElementById('chooseGfxSwitch');
 const chooseSoundSwitchEl = document.getElementById('chooseSoundSwitch');
 function setSwitch(el, on) {
   el.classList.toggle('on', on);
   el.setAttribute('aria-checked', String(on));
 }
-for (const el of [chooseFsSwitchEl, choosePovSwitchEl, chooseGfxSwitchEl, chooseSoundSwitchEl]) {
+for (const el of [chooseFsSwitchEl, choosePovSwitchEl, chooseSoundSwitchEl]) {
   el.addEventListener('click', () => { setSwitch(el, !el.classList.contains('on')); el.blur(); });
 }
 function chooseSettings() {
@@ -1448,7 +1447,6 @@ function chooseSettings() {
   return new Promise(resolve => {
     setSwitch(chooseFsSwitchEl, !!fullscreenElement());
     setSwitch(choosePovSwitchEl, pov.mode === '3rd');
-    setSwitch(chooseGfxSwitchEl, graphics.high);
     setSwitch(chooseSoundSwitchEl, audio.enabled);
     chooseGoEl.onclick = () => {
       cardEl.classList.remove('choosing');
@@ -1456,7 +1454,6 @@ function chooseSettings() {
       // Go is the user gesture fullscreen needs; fsEl's handler toggles it (and locks landscape)
       if (chooseFsSwitchEl.classList.contains('on') !== !!fullscreenElement()) fsEl.click();
       if (choosePovSwitchEl.classList.contains('on') !== (pov.mode === '3rd')) pov.cycle();
-      if (chooseGfxSwitchEl.classList.contains('on') !== graphics.high) graphics.toggle();
       if (chooseSoundSwitchEl.classList.contains('on') !== audio.enabled) setSound(!audio.enabled);   // Go is the tap audio needs
       resolve();
     };
@@ -1502,6 +1499,21 @@ function setNextMode(m) {
 }
 for (const b of modeBtns) b.addEventListener('click', () => { setNextMode(b.dataset.play); b.blur(); });
 setNextMode(nextMode);
+
+// QUALITY: the intro card's Graphics row (its data-quality keys); a click applies and saves it. Every graphics.apply
+// marks the current quality, so a settings chip change keeps the row in step.
+const qualityBtns = [...document.querySelectorAll('#qualityrow .sizebtn[data-quality]')];
+function markQuality() {
+  const current = graphics.high ? 'high' : 'low';   // the data-quality key of the setting in use
+  for (const b of qualityBtns) {
+    const on = b.dataset.quality === current;   // true: this button is the setting in use
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  }
+}
+for (const b of qualityBtns) b.addEventListener('click', () => { graphics.choose(b.dataset.quality === 'high'); b.blur(); });
+graphics.onApply = markQuality;
+markQuality();
 
 // START SCREEN: the City switch picks a city in the wilderness ('city') or the wilderness alone ('wilderness').
 const citySwitchEl = document.querySelector('#more .switch[data-opt="city"]');
