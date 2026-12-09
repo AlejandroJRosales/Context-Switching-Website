@@ -1,13 +1,13 @@
 // 6-worlds.js: WORLDS. What the providers build and the providers themselves.
 // Owns: city construction (elevation and terrain draping, buildings with shells, doors, roofs and the facade material,
 // ground layers, trees, barriers, props, signs, streets with curbs, markings, parking and lamps, cityWater, waterClip,
-// indoorClip, lampLight, places, foodBoxes with its sight grid), the wilderness (WildTerrain, HeightGrid, WildWater,
-// cabins and shelters, pebbles, groves), groundMatch, and the providers CityWorld, WildernessWorld, IntroWorld with
+// indoorClip, lampLight, places, foodBoxes with its sight grid), the wilderness in Tinyworld's look (WildTerrain,
+// HeightGrid, groundBake, groundLook, WildWater, cabins and shelters, pebbles, pines), groundMatch, and the providers CityWorld, WildernessWorld, IntroWorld with
 // INTRO_SCENE.
 // May import: 1-config.js to 5-collision.js and three. No sim, render or main: what it once called upward (isOpen,
 // the food-box cull, the intro's renderers, the sky clock) now lives below it or is handed in.
 // Config blocks it reads: buildings, layers, roads, signs, trees, food boxes, streets and lamps, coast, cabins, mix,
-// groves, wild floating depth.
+// wild look, wild floating depth.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -24,7 +24,7 @@ import {
   MARK_WHITE, MARK_YELLOW, LANE_W, PARKING_KINDS, PARK_MIN_HALF, PARK_GAP, PARK_CURB_GAP, PARK_P, PARK_CLEAR,
   PARKED_COLORS, LAMP_SPACING, LAMP_H, LAMP_ARM, LAMP_CURB_IN, LAMP_NEAR, LAMP_DOOR_CLEAR, LAMP_POLE_R,
   LAMP_ROAD_REACH, LAMP_REACH, LAMP_MAP_CELL, LAMP_GAIN, CONFIG, DEFAULT_SEED, WILD_FLOAT_DEPTH, COAST_SEA, COAST_LAND,
-  COAST_WOBBLE, OCEAN_DEPTH, OCEAN_REACH, CABIN_SCALE, CABIN_M, WILD_GROVES, MIX_BLEND, MIX_RING_MIN, MIX_RING_MAX,
+  COAST_WOBBLE, OCEAN_REACH, CABIN_SCALE, CABIN_M, WILD_LOOK, MIX_BLEND, MIX_RING_MIN, MIX_RING_MAX,
   MIX_PARK_SHARE, MIX_SINK, CAR_SCALE, CAR_LEN, CAR_WID, CAR_TOP, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, ZOMBIES
 } from './1-config.js';
 import {
@@ -48,10 +48,10 @@ export const groundMatch = {
   half: 0
 };
 
-// Per vertex after draping: green toward wild grass (full at the edge), then paintSlope's rock blend, like the wild mesh.
+// Per vertex after draping: green toward Tinyworld's grass (full at the edge), then its rock on slopes, like the wild ground.
 function matchWildGround(g, green) {
   const p = g.attributes.position.array, n = g.attributes.normal.array, c = g.attributes.color.array;
-  const gr = wildTerrain.grassColor, r = wildTerrain.rockColor;
+  const gr = groundLook.color(WILD_LOOK.colors.grass), r = groundLook.color(WILD_LOOK.colors.rock);
   const half = groundMatch.half || 1;
   for (let i = 0; i < n.length; i += 3) {
     if (green) {
@@ -63,7 +63,7 @@ function matchWildGround(g, green) {
       c[i + 1] += (gr.g - c[i + 1]) * k;
       c[i + 2] += (gr.b - c[i + 2]) * k;
     }
-    const t = Math.max(0, Math.min(1, (0.12 - Math.abs(n[i + 2])) / (0.12 - 0.84)));
+    const t = wildTerrain.smoothstep(0.28, 0.45, 1 - n[i + 1]);   // Tinyworld's slope rock, without its noise
     c[i] += (r.r - c[i]) * t;
     c[i + 1] += (r.g - c[i + 1]) * t;
     c[i + 2] += (r.b - c[i + 2]) * t;
@@ -992,7 +992,7 @@ function buildGround(features) {
   for (const g of greens) matchWildGround(g, true);
   // DETAIL ground maps go on last (outermost), over the clips and lamp light
   const areaMesh = addLayer(areas.concat(greens),
-    groundDetail(indoorClip.apply(lampLight.apply(waterClip.apply(litMaterial(LAYER_BIAS.area)))), SURFACE.natural));
+    groundDetail(indoorClip.apply(lampLight.apply(waterClip.apply(groundLook.apply(litMaterial(LAYER_BIAS.area), groundLook.LAYER)))), SURFACE.natural));
   // the wild ground takes shadows, so land cover must too or it reads lighter than the grass around it
   if (areaMesh) cellCull(areaMesh, true).receiveShadow = true;
   // the wild water's surface (reflective, moving, see-through, both faces), UVs in metres for its normal maps
@@ -1005,9 +1005,9 @@ function buildGround(features) {
     waterMesh.renderOrder = 1;
   }
   // roads and paths take the buildings' and animals' shadows like the ground under them
-  const roadMesh = rg ? addLayer(lay([rg]), groundDetail(indoorClip.apply(lampLight.apply(litMaterial(LAYER_BIAS.road))), SURFACE.road)) : null;
+  const roadMesh = rg ? addLayer(lay([rg]), groundDetail(indoorClip.apply(lampLight.apply(groundLook.apply(litMaterial(LAYER_BIAS.road), groundLook.LAYER))), SURFACE.road)) : null;
   if (roadMesh) cellCull(roadMesh).receiveShadow = true;
-  const pathMesh = pg ? addLayer(lay([pg]), groundDetail(indoorClip.apply(lampLight.apply(litMaterial(LAYER_BIAS.path))), SURFACE.path)) : null;
+  const pathMesh = pg ? addLayer(lay([pg]), groundDetail(indoorClip.apply(lampLight.apply(groundLook.apply(litMaterial(LAYER_BIAS.path), groundLook.LAYER))), SURFACE.path)) : null;
   if (pathMesh) cellCull(pathMesh).receiveShadow = true;
 }
 
@@ -2534,39 +2534,18 @@ export const streets = {
     const mg = bufGeom(buf);
     if (!mg) return;
     const geoms = elevation.active ? [drape(mg)].filter(Boolean) : [mg];
-    const mesh = addLayer(geoms, indoorClip.apply(lampLight.apply(litMaterial(LAYER_BIAS.mark))));
+    const mesh = addLayer(geoms, indoorClip.apply(lampLight.apply(groundLook.apply(litMaterial(LAYER_BIAS.mark), groundLook.LAYER))));
     if (mesh) mesh.receiveShadow = true;
   }
 };
 
+// WILD TERRAIN: Tinyworld's island generator (its numbers are WILD_LOOK). The heights live in a grid, not a formula:
+// erosion works on the grid, so the grid is the one source of truth for the wild ground's shape.
 class WildTerrain {
   constructor() {
-    this.params = {
-      amplitude: 260,
-      baseScale: 20,
-      noiseSpan: 6.0,
-      biomeSpan: 2.2,
-      mountainThreshold: 0.55,
-      mountainBlend: 0.15,
-      mountainGain: 7.0,
-      ridgeSharp: 1.0,
-      ridgeScale: 1.6,
-      ridgeOctaves: 4,
-      ridgeGain: 0.4,
-      ridgeAdd: 0.0,
-      waterCoverage: 0.3,
-      waterLevelOverride: null,
-      lakeDepthBoost: 7,
-      lakeDepthFalloff: 0.10,
-    };
-    this.seed = { ox: 0, oz: 0, seed: 1337, f: 0 };
-    this.grassColor = new THREE.Color(0x2d5016);
-    this.rockColor = new THREE.Color(0x6e6e6e);
-    this.lakeRef = null;
-  }
-
-  amplitude() {
-    return this.params.amplitude * (CONFIG.scale / this.params.baseScale);
+    this.hashSeed = 1337;   // value noise for the coast wobble and the city blend
+    this.rnd = Math.random; // the seed's random sequence: noise tables, erosion drops, pine candidates
+    this.noise = null;      // Tinyworld's four Perlin tables: warp, coast, range, forest
   }
 
   // FNV-1a: turns the seed text into a 32-bit integer, so leading zeros and arbitrary length both survive.
@@ -2593,17 +2572,15 @@ class WildTerrain {
   }
 
   initSeed(seedText) {
-    const rng = this.makeRNG(this.seedToInt(seedText || DEFAULT_SEED));
-    this.seed.ox = rng() * 1000;
-    this.seed.oz = rng() * 1000;
-    this.seed.seed = (rng() * 0x7fffffff) | 0;
-    this.seed.f = rng() * 100;
-    this.lakeRef = null;
+    const rnd = this.makeRNG(this.seedToInt(seedText || DEFAULT_SEED));
+    this.hashSeed = (rnd() * 0x7fffffff) | 0;
+    this.rnd = rnd;
+    this.noise = { warp: this.perlin(rnd), coast: this.perlin(rnd), range: this.perlin(rnd), forest: this.perlin(rnd) };
   }
 
   hash2(ix, iz) {
     let h = (Math.imul(ix, 374761393) + Math.imul(iz, 668265263)
-      + Math.imul(this.seed.seed, 1274126177)) | 0;
+      + Math.imul(this.hashSeed, 1274126177)) | 0;
     h = (h ^ (h >>> 13)) | 0;
     h = Math.imul(h, 1274126177) | 0;
     h = (h ^ (h >>> 16)) >>> 0;
@@ -2624,98 +2601,142 @@ class WildTerrain {
     return nx0 + (nx1 - nx0) * uz;
   }
 
-  fbm(x, z, octaves, lacunarity, gain) {
-    let amp = 1, freq = 1, sum = 0, norm = 0;
-    for (let o = 0; o < octaves; o++) {
-      sum += amp * this.valueNoise(x * freq, z * freq);
-      norm += amp;
-      amp *= gain;
-      freq *= lacunarity;
-    }
-    return sum / norm;
-  }
-
-  ridged(x, z, octaves, lacunarity, gain) {
-    let amp = 1, freq = 1, sum = 0, norm = 0;
-    for (let o = 0; o < octaves; o++) {
-      const n = this.valueNoise(x * freq, z * freq);
-      const r = 1 - Math.abs(n * 2 - 1);
-      sum += r * r * (3 - 2 * r) * amp;
-      norm += amp;
-      amp *= gain;
-      freq *= lacunarity;
-    }
-    return sum / norm;
-  }
-
   smoothstep(e0, e1, x) {
     const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
     return t * t * (3 - 2 * t);
   }
 
-  // Arena units in, Arena units out; the Arena's world spans [0, worldWidth] x [0, worldHeight] (the noise runs past it).
-  baseHeightAt(wx, wz) {
-    const T = this.params;
-    const s = this.seed.f;
-    const u = wx / CONFIG.worldWidth;
-    const v = wz / CONFIG.worldHeight;
+  // 2D Perlin gradient noise from a shuffled table, roughly in [-1, 1]
+  perlin(rnd) {
+    const perm = [...Array(256).keys()];
+    for (let i = 255; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; [perm[i], perm[j]] = [perm[j], perm[i]]; }
+    const p = new Uint8Array(512);
+    for (let i = 0; i < 512; i++) p[i] = perm[i & 255];
+    const GX = [1, -1, 1, -1, 1, -1, 0, 0], GY = [1, 1, -1, -1, 0, 0, 1, -1];
+    const grad = (h, x, y) => GX[h & 7] * x + GY[h & 7] * y;
+    const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
+    return (x, y) => {
+      const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, X = xi & 255, Y = yi & 255;
+      const a = grad(p[p[X] + Y], xf, yf), b = grad(p[p[X + 1] + Y], xf - 1, yf);
+      const c = grad(p[p[X] + Y + 1], xf, yf - 1), d = grad(p[p[X + 1] + Y + 1], xf - 1, yf - 1);
+      const u = fade(xf), v = fade(yf), top = a + u * (b - a);
+      return top + v * (c + u * (d - c) - top);
+    };
+  }
 
-    const bx = u * T.noiseSpan + s;
-    const bz = v * T.noiseSpan + s * 1.7;
+  fbm(n, x, y, oct) {
+    let s = 0, amp = 1, f = 1, total = 0;
+    for (let o = 0; o < oct; o++) { s += amp * n(x * f, y * f); total += amp; f *= 2; amp *= 0.5; }
+    return s / total;
+  }
 
-    const plains = this.fbm(bx, bz, 5, 2.03, 0.5);
-
-    const mask = this.fbm(u * T.biomeSpan + s * 3.1, v * T.biomeSpan - s * 1.9, 5, 2.03, 0.5);
-    const mtn = this.smoothstep(T.mountainThreshold, T.mountainThreshold + T.mountainBlend, mask);
-
-    let h01 = plains;
-    if (mtn > 0) {
-      const ridged = this.ridged(bx * T.ridgeScale + 33.0, bz * T.ridgeScale - 21.0, T.ridgeOctaves, 2.13, T.ridgeGain);
-      const peaks = Math.pow(Math.max(ridged, 1e-4), T.ridgeSharp);
-      h01 = plains + (Math.max(plains, peaks) - plains) * mtn;
-      if (T.ridgeAdd > 0) h01 += peaks * mtn * T.ridgeAdd;
+  // sharp ridges where noise crosses zero; each octave is weighted by the previous, so peaks get detail and valleys stay smooth
+  ridged(n, x, y, oct) {
+    let s = 0, amp = 0.5, f = 1, w = 1;
+    for (let o = 0; o < oct; o++) {
+      let r = 1 - Math.abs(n(x * f, y * f));
+      r *= r * w;
+      w = Math.max(0, Math.min(1, r * 2));
+      s += r * amp; f *= 2; amp *= 0.5;
     }
-    const lift = mtn * T.mountainGain;
-    return CONFIG.groundY + h01 * this.amplitude() * (1 + lift);
+    return s;
   }
 
-  lakeCarve(h) {
-    const ref = this.lakeRef;
-    if (ref === null) return h;
-    const boost = this.params.lakeDepthBoost;
-    if (boost <= 0) return h;
-    const d = ref - h;
-    if (d <= 0) return h;
-    const soft = Math.max(1e-3, this.params.lakeDepthFalloff * this.amplitude());
-    return h - boost * (d * d) / (d + soft);
+  // Normalized height at u, v in [-1, 1] (the map's half width): an island with one dominant mountain range, faded out
+  // inside `clear` (u, v square half sizes [none, full]: a city's square and its blend, so the city meets low ground;
+  // null: no fade).
+  // The shaping constants are Tinyworld's shape(), kept inline as it keeps them.
+  shape(u, v, clear) {
+    const nz = this.noise, sm = this.smoothstep;
+    const x = u + 0.45 * this.fbm(nz.warp, u * 1.2 + 3.1, v * 1.2 - 1.7, 4);
+    const y = v + 0.45 * this.fbm(nz.warp, u * 1.2 - 5.3, v * 1.2 + 2.9, 4);
+    const r = Math.hypot(x, y * 1.1) + 0.35 * this.fbm(nz.coast, u * 2.5, v * 2.5, 5);
+    const land = 1 - sm(0.7, 1.05, r);
+    const hills = this.fbm(nz.coast, x * 4, y * 4, 6) + 0.5;
+    const fade = clear ? sm(clear[0], clear[1], Math.max(Math.abs(u), Math.abs(v))) : 1;
+    const range = sm(0.0, 0.35, this.fbm(nz.range, x * 1.3 + 7, y * 1.3 - 3, 3)) * fade;
+    const h = 0.02 + 0.12 * hills * hills + 0.9 * range * this.ridged(nz.range, x * 2.2, y * 2.2, 7);
+    return land * h + (1 - land) * WILD_LOOK.oceanFloor;
   }
 
-  heightAt(wx, wz) {
-    return this.lakeCarve(this.baseHeightAt(wx, wz));
+  // Highest peak in metres for a map `half` metres wide each way.
+  peak(half) { return WILD_LOOK.peakPerHalf * half; }
+
+  // The island into `grid` (square, centred), in metres with sea level at 0: shape, peak to 1, erode, peak to 1, scale.
+  // `clear` (metres, or null for none): the square half size the range stays out of and how far past it it fades in.
+  island(grid, half, clear = null) {
+    const { nx, x0, z0, step, data } = grid, c = clear && [clear[0] / half, (clear[0] + clear[1]) / half];
+    for (let j = 0; j < nx; j++) {
+      for (let i = 0; i < nx; i++) data[j * nx + i] = this.shape((x0 + i * step) / half, (z0 + j * step) / half, c);
+    }
+    const normalizePeak = () => {
+      let max = 0;
+      for (const h of data) if (h > max) max = h;
+      for (let k = 0; k < data.length; k++) if (data[k] > 0) data[k] /= max;
+    };
+    normalizePeak();
+    this.erode(data, nx);
+    normalizePeak();
+    const H = this.peak(half);
+    for (let k = 0; k < data.length; k++) data[k] *= H;
   }
 
-  // Metres, centred: the Arena's world centre sits at the origin.
-  arenaX(x) { return x / NPC_UNIT + CONFIG.worldWidth / 2; }
-  arenaZ(z) { return z / NPC_UNIT + CONFIG.worldHeight / 2; }
-  baseMetresAt(x, z) { return this.baseHeightAt(this.arenaX(x), this.arenaZ(z)) * NPC_UNIT; }
-  metresAt(x, z) { return this.heightAt(this.arenaX(x), this.arenaZ(z)) * NPC_UNIT; }
-
-  // The Arena's water.computeLevel: uncarved height under `waterCoverage` of samples in a region; `skip` drops points.
-  computeLevel(b, skip = null) {
-    if (this.params.waterLevelOverride !== null) return this.params.waterLevelOverride * NPC_UNIT;
-    const N = 96;
-    const samples = [];
-    for (let iz = 0; iz < N; iz++) {
-      const z = b.minZ + (iz / (N - 1)) * (b.maxZ - b.minZ);
-      for (let ix = 0; ix < N; ix++) {
-        const x = b.minX + (ix / (N - 1)) * (b.maxX - b.minX);
-        if (skip && skip(x, z)) continue;
-        samples.push(this.baseMetresAt(x, z));
+  // Droplet hydraulic erosion (after Sebastian Lague / Hans Beyer) on an n x n normalized heightmap.
+  erode(map, n) {
+    const E = WILD_LOOK.erosion, R = E.radius, brush = [];
+    let wsum = 0;
+    for (let oy = -R; oy <= R; oy++) {
+      for (let ox = -R; ox <= R; ox++) {
+        const w = R - Math.hypot(ox, oy);
+        if (w > 0) { brush.push([ox, oy, w]); wsum += w; }
       }
     }
-    samples.sort((a, c) => a - c);
-    const cov = Math.max(0, Math.min(1, this.params.waterCoverage));
-    return samples[Math.floor(cov * (samples.length - 1))];
+    for (const b of brush) b[2] /= wsum;
+
+    const heightGrad = (x, y) => {
+      const i = x | 0, j = y | 0, fx = x - i, fy = y - j, k = j * n + i;
+      const a = map[k], b = map[k + 1], c = map[k + n], d = map[k + n + 1];
+      return { h: a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy,
+               gx: (b - a) * (1 - fy) + (d - c) * fy, gy: (c - a) * (1 - fx) + (d - b) * fx };
+    };
+
+    const rnd = this.rnd, drops = Math.floor(n * n * E.dropsPerCell);
+    for (let d = 0; d < drops; d++) {
+      let x = rnd() * (n - 1), y = rnd() * (n - 1), dx = 0, dy = 0, speed = 1, water = 1, sed = 0;
+      for (let life = 0; life < E.lifetime; life++) {
+        const i = x | 0, j = y | 0, fx = x - i, fy = y - j, k = j * n + i;
+        const g = heightGrad(x, y);
+        dx = dx * E.inertia - g.gx * (1 - E.inertia);
+        dy = dy * E.inertia - g.gy * (1 - E.inertia);
+        const len = Math.hypot(dx, dy);
+        if (len === 0) break;
+        dx /= len; dy /= len; x += dx; y += dy;
+        if (x < 0 || y < 0 || x >= n - 1 || y >= n - 1) break;
+        const dh = heightGrad(x, y).h - g.h;
+        const cap = Math.max(-dh * speed * water * E.capacity, E.minCapacity);
+        if (sed > cap || dh > 0) {
+          const amt = dh > 0 ? Math.min(dh, sed) : (sed - cap) * E.deposit;
+          sed -= amt;
+          map[k] += amt * (1 - fx) * (1 - fy); map[k + 1] += amt * fx * (1 - fy);
+          map[k + n] += amt * (1 - fx) * fy; map[k + n + 1] += amt * fx * fy;
+        } else {
+          const amt = Math.min((cap - sed) * E.erode, -dh);
+          for (const [ox, oy, w] of brush) {
+            const bi = i + ox, bj = j + oy;
+            if (bi < 0 || bj < 0 || bi >= n || bj >= n) continue;
+            const take = amt * w;   // no clamp to the cell's height: sea floor heights are negative
+            map[bj * n + bi] -= take; sed += take;
+          }
+        }
+        speed = Math.sqrt(Math.max(0, speed * speed - dh * E.gravity));
+        water *= 1 - E.evaporate;
+      }
+    }
+  }
+
+  // Forest density at u, v in [-1, 1] before the height, slope and city masks (Tinyworld's forest noise).
+  forestNoise(u, v) {
+    return this.smoothstep(0.02, 0.2, this.fbm(this.noise.forest, (u + 1) * 6, (v + 1) * 6, 4));
   }
 }
 
@@ -2747,31 +2768,265 @@ class HeightGrid {
   }
 }
 
-// The Arena's paintBySlope: reads the normal's world z, so rock shows on north- and south-facing slopes, as it drew it.
-export function paintSlope(geometry) {
-  const normals = geometry.getAttribute('normal').array;
-  const count = normals.length / 3;
-  let colorAttr = geometry.getAttribute('color');
-  if (!colorAttr) {
-    colorAttr = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
-    geometry.setAttribute('color', colorAttr);
-  }
-  const colors = colorAttr.array;
-  const g = wildTerrain.grassColor, r = wildTerrain.rockColor;
-  const ROCK_START = 0.12;
-  const ROCK_FULL = 0.84;
-  for (let i = 0; i < count; i++) {
-    const ny = Math.abs(normals[i * 3 + 2]);
-    let t = (ROCK_START - ny) / (ROCK_START - ROCK_FULL);
-    t = Math.max(0, Math.min(1, t));
-    colors[i * 3] = g.r + (r.r - g.r) * t;
-    colors[i * 3 + 1] = g.g + (r.g - g.g) * t;
-    colors[i * 3 + 2] = g.b + (r.b - g.b) * t;
-  }
-  colorAttr.needsUpdate = true;
+// Box blur of an n x n grid, radius r cells (Tinyworld's, for the cavity occlusion).
+function boxBlur(src, n, r) {
+  const tmp = new Float32Array(src.length), out = new Float32Array(src.length);
+  const pass = (a, b, step, stride) => {
+    for (let line = 0; line < n; line++) {
+      for (let p = 0; p < n; p++) {
+        let s = 0, c = 0;
+        for (let o = -r; o <= r; o++) { const q = p + o; if (q >= 0 && q < n) { s += a[line * stride + q * step]; c++; } }
+        b[line * stride + p * step] = s / c;
+      }
+    }
+  };
+  pass(src, tmp, 1, n); pass(tmp, out, n, 1);
+  return out;
 }
 
-// Terrain mesh straight from a HeightGrid, drawn by ground cell. `skip(i, j)` drops a quad (inside the city); `sink(x, z)` lowers a vertex.
+// Tinyworld's soft terrain shadow: from 1 m above each vertex, march toward the sun and keep the narrowest clearance.
+// Writes 0 (shadow) to 255 (lit) per vertex into `out`. It also runs inside the bake worker from its own source text,
+// so it must stay self-contained: no outer names and no string literals.
+function bakeSunShadow(H, n, cell, soft, sun, out) {
+  const sy = sun[1], hl = Math.hypot(sun[0], sun[2]);
+  if (sy <= 0) { out.fill(0); return; }
+  if (hl < 1e-6) { out.fill(255); return; }
+  let maxY = -Infinity;
+  for (let k = 0; k < H.length; k++) if (H[k] > maxY) maxY = H[k];
+  const sdx = sun[0] / hl, sdz = sun[2] / hl, rise = cell * sy / hl, last = n - 1.001;
+  const at = (x, z) => {
+    x = x < 0 ? 0 : x > last ? last : x; z = z < 0 ? 0 : z > last ? last : z;
+    const i = x | 0, j = z | 0, fx = x - i, fz = z - j, k = j * n + i;
+    return (H[k] * (1 - fx) + H[k + 1] * fx) * (1 - fz) + (H[k + n] * (1 - fx) + H[k + n + 1] * fx) * fz;
+  };
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i, h0 = H[k] + 1;
+      let res = 1, x = i, z = j;
+      for (let t = 1; ; t++) {
+        x += sdx; z += sdz;
+        if (x < 0 || z < 0 || x > n - 1 || z > n - 1) break;
+        const ry = h0 + rise * t;
+        if (ry > maxY) break;
+        res = Math.min(res, soft * (ry - at(x, z)) / (t * cell));
+        if (res <= 0) { res = 0; break; }
+      }
+      out[k] = Math.round(res * res * (3 - 2 * res) * 255);
+    }
+  }
+}
+
+// GROUND BAKE: Tinyworld's baked light over the wild grid, one RGBA8 texture that ground materials sample by world xz:
+// r sun shadow, g cavity occlusion, b forest density. Outside it everything reads lit, open and bare. The shadow is
+// baked for one sun direction, so it is baked again (in a worker) each time the sun moves WILD_LOOK.bakeSunStepDeg.
+const BAKE_STEP_COS = Math.cos(WILD_LOOK.bakeSunStepDeg * Math.PI / 180);
+export const groundBake = {
+  uniforms: {
+    uBakeMap: { value: null },
+    uBakeBox: { value: new THREE.Vector4(0, 0, 0, 0) },   // xy: the map's corner, zw: 1 / its size (world xz to uv)
+    uBakeSun: { value: new THREE.Vector3(0, 1, 0) },     // the sun direction the shadow channel was baked for
+    uBakeOn: { value: 0 }                                // 1 once a shadow is baked for this world
+  },
+  neutral: null,     // 1 x 1: lit, open, bare
+  tex: null, data: null,
+  heights: null, n: 0, cell: 1,
+  world: 0,          // counts builds, so a bake that finishes after its world is gone is dropped
+  asked: new THREE.Vector3(),   // the last direction sent to bake
+  busy: false, pending: null,
+  worker: undefined, // undefined: not made yet; null: workers unavailable, bake on the main thread
+
+  reset() {
+    this.world++;
+    if (this.tex) { this.tex.dispose(); this.tex = null; }
+    if (!this.neutral) {
+      this.neutral = new THREE.DataTexture(new Uint8Array([255, 255, 0, 255]), 1, 1, THREE.RGBAFormat);
+      this.neutral.needsUpdate = true;
+    }
+    this.data = null;
+    this.heights = null;
+    this.busy = false;
+    this.pending = null;
+    const u = this.uniforms;
+    u.uBakeMap.value = this.neutral;
+    u.uBakeBox.value.set(0, 0, 0, 0);
+    u.uBakeOn.value = 0;
+  },
+
+  // The grid's static channels (`ao`, `forest`: 0..1 per vertex); the shadow starts lit until the first bake lands.
+  build(grid, ao, forest) {
+    this.reset();
+    const n = grid.nx, data = new Uint8Array(n * n * 4);
+    for (let k = 0; k < n * n; k++) {
+      data[k * 4] = 255;
+      data[k * 4 + 1] = Math.round(ao[k] * 255);
+      data[k * 4 + 2] = Math.round(forest[k] * 255);
+      data[k * 4 + 3] = 255;
+    }
+    const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+    tex.minFilter = tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    this.tex = tex;
+    this.data = data;
+    this.n = n;
+    this.cell = grid.step;
+    this.heights = grid.data.slice();
+    // texel centres sit on the grid's vertices
+    const size = n * grid.step;
+    this.uniforms.uBakeMap.value = tex;
+    this.uniforms.uBakeBox.value.set(grid.x0 - grid.step / 2, grid.z0 - grid.step / 2, 1 / size, 1 / size);
+    this.asked.set(0, 0, 0);
+    const w = this.ensureWorker();
+    if (w) w.postMessage({ heights: this.heights, n, cell: this.cell, soft: WILD_LOOK.shadowSoftness });
+  },
+
+  ensureWorker() {
+    if (this.worker !== undefined) return this.worker;
+    try {
+      const src = `const bake = ${bakeSunShadow.toString()};
+let H = null, n = 0, cell = 1, soft = 1;
+onmessage = e => {
+  const m = e.data;
+  if (m.heights) { H = m.heights; n = m.n; cell = m.cell; soft = m.soft; return; }
+  const out = new Uint8Array(n * n);
+  bake(H, n, cell, soft, m.sun, out);
+  postMessage({ world: m.world, sun: m.sun, shadow: out }, [out.buffer]);
+};`;
+      const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      this.worker = new Worker(url);
+      URL.revokeObjectURL(url);
+      this.worker.onmessage = e => this.receive(e.data.world, e.data.sun, e.data.shadow);
+    } catch (e) {
+      console.warn('Terrain shadow bakes on the main thread: no worker', e);
+      this.worker = null;
+    }
+    return this.worker;
+  },
+
+  // Called with the sun's world direction whenever the sky moves; bakes again once it has turned far enough.
+  aim(sunDir) {
+    if (!this.data || sunDir.y <= 0) return;   // the sun is down: its light is off, the last bake waits for sunrise
+    if (sunDir.dot(this.asked) >= BAKE_STEP_COS) return;
+    this.asked.copy(sunDir);
+    const sun = [sunDir.x, sunDir.y, sunDir.z];
+    if (this.busy) { this.pending = sun; return; }
+    this.request(sun);
+  },
+
+  request(sun) {
+    this.busy = true;
+    if (this.worker) { this.worker.postMessage({ world: this.world, sun }); return; }
+    const out = new Uint8Array(this.n * this.n);
+    bakeSunShadow(this.heights, this.n, this.cell, WILD_LOOK.shadowSoftness, sun, out);
+    this.receive(this.world, sun, out);
+  },
+
+  receive(world, sun, shadow) {
+    if (world !== this.world || !this.data) return;
+    const d = this.data;
+    for (let k = 0; k < shadow.length; k++) d[k * 4] = shadow[k];
+    this.tex.needsUpdate = true;
+    this.uniforms.uBakeSun.value.set(sun[0], sun[1], sun[2]);
+    this.uniforms.uBakeOn.value = 1;
+    this.busy = false;
+    invalidate();
+    if (this.pending) { const p = this.pending; this.pending = null; this.request(p); }
+  }
+};
+
+// three's lights chunk with the baked sun shadow multiplied into each directional light before it is applied.
+const LIGHTS_WITH_BAKED_SUN = (() => {
+  const chunk = THREE.ShaderChunk.lights_fragment_begin, at = 'getDirectionalLightInfo( directionalLight, directLight );';
+  const parts = chunk.split(at);
+  if (parts.length !== 2 || !parts[1].includes('RE_Direct( directLight')) {
+    console.warn('Baked terrain shadow not applied: three\'s lights chunk changed');
+    return null;
+  }
+  return parts[0] + at + parts[1].replace('RE_Direct( directLight',
+    'directLight.color *= lookSun( directLight.direction, lookBake.r );\n\t\tRE_Direct( directLight');
+})();
+
+// GROUND LOOK: Tinyworld's ground on built-in lit materials. Every user gets the baked sun shadow; `ao` adds the cavity
+// occlusion to the ambient light; `palette` paints Tinyworld's ground colours by height over the sea, slope and forest.
+// Apply it first (innermost): later patches (waterClip, lampLight, groundDetail) build on its colour.
+export const groundLook = {
+  uniforms: { uLookSea: { value: 0 }, uLookPeak: { value: 1 } },   // sea level and highest peak, metres (WildernessWorld)
+  TERRAIN: { palette: true, ao: true },
+  LAYER: { palette: false, ao: true },   // city ground layers draped on the terrain
+  TREE: { palette: false, ao: false },
+
+  // A Tinyworld colour (sRGB) as linear: a THREE.Color, or GLSL text.
+  color(rgb) { return new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace); },
+  glsl(rgb) { const c = this.color(rgb); return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; },
+
+  fragmentHeader() {
+    const C = WILD_LOOK.colors, B = WILD_LOOK.biome, g = c => this.glsl(c), f = x => x.toFixed(5);
+    const [m0, m1] = WILD_LOOK.bakeMatchDeg.map(d => Math.cos(d * Math.PI / 180));
+    return `uniform sampler2D uBakeMap;
+uniform vec4 uBakeBox;
+uniform vec3 uBakeSun;
+uniform float uBakeOn, uLookSea, uLookPeak;
+varying vec3 vLookW, vLookN;
+vec4 lookBakeAt(vec2 xz) {
+  vec2 uv = (xz - uBakeBox.xy) * uBakeBox.zw;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec4(1.0, 1.0, 0.0, 1.0);
+  return texture2D(uBakeMap, uv);
+}
+// the baked shadow for the light that is the baked sun (view-space directions), none for any other
+float lookSun(vec3 lightDir, float shadow) {
+  vec3 baked = normalize((viewMatrix * vec4(uBakeSun, 0.0)).xyz);
+  return mix(1.0, shadow, uBakeOn * smoothstep(${f(m0)}, ${f(m1)}, dot(lightDir, baked)));
+}
+float lookHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float lookNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(lookHash(i), lookHash(i + vec2(1, 0)), f.x), mix(lookHash(i + vec2(0, 1)), lookHash(i + 1.0), f.x), f.y);
+}
+// Tinyworld's ground colour: grass and dry grass, forest, beach sand, seabed, rock on slopes and above the treeline, snow
+vec3 lookGround(vec3 w, vec3 n, float forest) {
+  float y = w.y - uLookSea, slope = 1.0 - n.y;
+  float d = lookNoise(w.xz * 2.0) * 0.15 + lookNoise(w.xz * 0.35) * 0.35 + lookNoise(w.xz * 0.06) * 0.3 + lookNoise(w.xz * 0.012) * 0.2;
+  vec3 c = mix(${g(C.grass)}, ${g(C.dry)}, smoothstep(0.45, 0.8, d) * 0.8);
+  c = mix(c, ${g(C.forest)}, forest);
+  c = mix(c, ${g(C.sand)}, 1.0 - smoothstep(${f(B.beach * 0.5)}, ${f(B.beach)} + d * 3.0, y));
+  c = mix(c, ${g(C.seabed)}, 1.0 - smoothstep(-4.0, 0.0, y));
+  float alpine = smoothstep(uLookPeak * ${f(B.treeline * 0.85)}, uLookPeak * ${f(B.treeline * 1.2)}, y + d * 40.0);
+  c = mix(c, ${g(C.rock)} * (0.75 + 0.5 * d), max(smoothstep(0.28, 0.45, slope + d * 0.1), alpine * 0.7));
+  return mix(c, ${g(C.snow)}, smoothstep(uLookPeak * ${f(B.snowline)}, uLookPeak * ${f(B.snowline * 1.12)}, y + d * 60.0)
+    * (1.0 - smoothstep(0.45, 0.65, slope)));
+}
+`;
+  },
+
+  apply(mat, opts) {
+    if (!groundBake.uniforms.uBakeMap.value) groundBake.reset();
+    const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
+    const u = { ...groundBake.uniforms, ...this.uniforms }, header = this.fragmentHeader();
+    mat.onBeforeCompile = (sh, r) => {
+      prev.call(mat, sh, r);
+      Object.assign(sh.uniforms, u);
+      sh.vertexShader = 'varying vec3 vLookW, vLookN;\n' + sh.vertexShader
+        .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+  vLookN = mat3(modelMatrix) * objectNormal;`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+  vec4 lookW = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+  lookW = instanceMatrix * lookW;
+  #endif
+  vLookW = (modelMatrix * lookW).xyz;`);
+      let fs = header + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+  vec4 lookBake = lookBakeAt(vLookW.xz);` + (opts.palette ? `
+  diffuseColor.rgb = lookGround(vLookW, normalize(vLookN), lookBake.b);` : ''));
+      if (LIGHTS_WITH_BAKED_SUN) fs = fs.replace('#include <lights_fragment_begin>', LIGHTS_WITH_BAKED_SUN);
+      if (opts.ao) fs = fs.replace('#include <aomap_fragment>', `#include <aomap_fragment>
+  reflectedLight.indirectDiffuse *= lookBake.g;`);
+      sh.fragmentShader = fs;
+    };
+    mat.customProgramCacheKey = () => prevKey.call(mat) + `|groundlook${opts.palette ? 'p' : ''}${opts.ao ? 'a' : ''}`;
+    return mat;
+  }
+};
+
+// Terrain mesh straight from a HeightGrid, drawn by ground cell in Tinyworld's ground look. `skip(i, j)` drops a quad (inside the city); `sink(x, z)` lowers a vertex.
 function heightMesh(grid, skip = null, sink = null) {
   const { nx, nz, x0, z0, step, data } = grid;
   const pos = new Float32Array(nx * nz * 3);
@@ -2793,9 +3048,9 @@ function heightMesh(grid, skip = null, sink = null) {
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setIndex(nx * nz > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
   g.computeVertexNormals();
-  paintSlope(g);
   g.computeBoundingSphere();
-  const mesh = cellCull(new THREE.Mesh(g, groundDetail(new THREE.MeshLambertMaterial({ vertexColors: true }), SURFACE.natural)), false, TERRAIN_CELL_M);
+  const mat = groundDetail(groundLook.apply(new THREE.MeshLambertMaterial(), groundLook.TERRAIN), SURFACE.natural);
+  const mesh = cellCull(new THREE.Mesh(g, mat), false, TERRAIN_CELL_M);
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -2867,13 +3122,12 @@ export function clearWildLayers() {
   invalidate();
 }
 
-// Height `h` at (x, z) inside bounds `b`, lowered toward the sea floor near the edge; small worlds get a narrower coast.
-function coastHeight(x, z, h, b, level) {
+// Height `h` at (x, z) inside bounds `b`, lowered toward the sea floor (`floor`) near the edge; small worlds get a narrower coast.
+function coastHeight(x, z, h, b, floor) {
   const k = Math.min(1, Math.min(b.maxX - b.minX, b.maxZ - b.minZ) / 500);
   const d = Math.min(x - b.minX, b.maxX - x, z - b.minZ, b.maxZ - z);
   const w = (wildTerrain.valueNoise(x / 90 + 3.7, z / 90 - 5.2) * 2 - 1) * COAST_WOBBLE * k;
   const t = wildTerrain.smoothstep(COAST_SEA * k, (COAST_SEA + COAST_LAND) * k, d + w);
-  const floor = level - OCEAN_DEPTH;
   return floor + (h - floor) * t;
 }
 
@@ -2893,6 +3147,8 @@ class WildWater {
     this.SEGMENTS = 64;
     this.plane = null;
     this.seabed = null;
+    this.depthTex = null;           // the wild sea's depth under the surface (createPlane)
+    this.time = { value: 0 };       // seconds, the wild sea's wave clock (update)
     this.cityMaps = null;
     this.normalA = null;
     this.normalB = null;
@@ -2965,7 +3221,6 @@ class WildWater {
     return this.envMap;
   }
 
-  // Surface over bounds `b` at `level`, minus the `hole` square (city water); sea runs OCEAN_REACH past bounds at OCEAN_DEPTH.
   ensureNormals() {
     if (this.normalA) return;
     this.normalA = this.buildNormalTexture(this.NORMAL_SIZE, this.NORMAL_CELLS, this.NORMAL_STRENGTH);
@@ -2997,6 +3252,76 @@ class WildWater {
     });
   }
 
+  // The wild sea in Tinyworld's look: colour and opacity by depth (`depthTex` over `box`, `deep` metres past it), shore
+  // foam, its four summed waves as the surface normal and its Fresnel sky. The physical surface adds the sun glint.
+  wildMaterial(depthTex, box, deep) {
+    const W = WILD_LOOK.water, g = c => groundLook.glsl(c), f = x => x.toFixed(5);
+    const m = new THREE.MeshPhysicalMaterial({
+      roughness: W.roughness,
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: W.clearcoatRoughness,
+      envMap: this.getEnvMap(),
+      envMapIntensity: this.ENV_INTENSITY,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: this.DEPTH_OFFSET_FACTOR,
+      polygonOffsetUnits: this.DEPTH_OFFSET_UNITS,
+    });
+    const uniforms = { uDepthMap: { value: depthTex }, uDepthBox: { value: box }, uDeepDepth: { value: deep },
+      uWaterTime: this.time };
+    const waves = W.waves.map(([dx, dz, freq, speed, amp]) => {
+      const l = Math.hypot(dx, dz), d = `vec2(${f(dx / l)}, ${f(dz / l)})`;
+      return `${d} * cos(dot(p, ${d}) * ${f(freq)} + uWaterTime * ${f(speed)}) * ${f(amp)}`
+        + ` * (1.0 - smoothstep(${f(W.waveAlias[0])}, ${f(W.waveAlias[1])}, ${f(freq)} * px))`;
+    }).join('\n    + ');
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, uniforms);
+      sh.vertexShader = 'varying vec3 vWaterW;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n  vWaterW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = `uniform sampler2D uDepthMap;
+uniform vec4 uDepthBox;
+uniform float uDeepDepth, uWaterTime;
+varying vec3 vWaterW;
+float waterDepthAt(vec2 xz) {
+  vec2 uv = (xz - uDepthBox.xy) * uDepthBox.zw;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return uDeepDepth;
+  return texture2D(uDepthMap, uv).r;
+}
+// px: metres per pixel here; a wave whose radians per pixel pass waveAlias fades out instead of aliasing far off
+vec2 waterSlope(vec2 p) {
+  float px = length(fwidth(p));
+  return ${waves};
+}
+` + sh.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+  float wDepth = waterDepthAt(vWaterW.xz);
+  float wFoam = (1.0 - smoothstep(0.0, ${f(W.foamDepth)}, wDepth)) * (0.55 + 0.45 * sin(wDepth * 8.0 - uWaterTime * 2.0)) * 0.5;
+  diffuseColor.rgb = mix(mix(${g(W.shallow)}, ${g(W.deep)}, 1.0 - exp(-wDepth * ${f(W.tintPerMetre)})), ${g(W.foam)}, wFoam);
+  diffuseColor.a = mix(${f(W.alpha[0])}, ${f(W.alpha[1])}, 1.0 - exp(-wDepth * ${f(W.alphaPerMetre)}));`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  vec2 wSlope = waterSlope(vWaterW.xz);
+  normal = normalize((viewMatrix * vec4(-wSlope.x * ${f(W.waveSlope)}, 1.0, -wSlope.y * ${f(W.waveSlope)}, 0.0)).xyz) * faceDirection;
+  // a wave never faces away from the eye (Tinyworld clamps dot(n, v) at 0); at grazing angles it would shade dark
+  vec3 wView = normalize(vViewPosition);
+  normal = normalize(normal + wView * max(0.0, ${f(W.minFacing)} - dot(normal, wView)));`)
+        .replace('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
+  #ifdef USE_CLEARCOAT
+  clearcoatNormal = normal;
+  #endif`)
+        // Tinyworld's Fresnel sky: toward the sky colour (the game's fog colour, which follows the hour) at grazing angles
+        .replace('#include <opaque_fragment>', `#ifdef USE_FOG
+  float wFres = 0.02 + 0.98 * pow(1.0 - max(dot(normal, wView), 0.0), 5.0);
+  outgoingLight = mix(outgoingLight, fogColor, wFres * ${f(W.skyReflect)});
+  #endif
+  #include <opaque_fragment>`);
+    };
+    m.customProgramCacheKey = () => 'wildwater';
+    return m;
+  }
+
   // The same surface for city water: draped mesh, world-metre UVs, own normal maps, pulled toward the camera over the ground.
   cityMaterial(bias) {
     this.ensureNormals();
@@ -3008,9 +3333,10 @@ class WildWater {
     return this.surfaceMaterial(a, b, -bias, -bias);
   }
 
-  createPlane(b, level, hole = 0) {
+  // Surface over bounds `b` at `level`, minus the `hole` square (city water); sea runs OCEAN_REACH past bounds, its floor
+  // `floorDepth` below the surface. `grid` gives the depth under the surface inside the bounds.
+  createPlane(b, level, hole, grid, floorDepth) {
     this.dispose();
-    const W = b.maxX - b.minX, D = b.maxZ - b.minZ;
     const piece = (x0, x1, z0, z1, seg) => {
       const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0, seg, seg);
       g.rotateX(-Math.PI / 2);
@@ -3032,17 +3358,17 @@ class WildWater {
       piece(b.minX - R, b.minX, b.minZ, b.maxZ, 8), piece(b.maxX, b.maxX + R, b.minZ, b.maxZ, 8)
     ];
     geometry = mergeGeometries([geometry, ...sea()], false);
-    // UVs from world position, so both normal maps tile evenly across the pieces
-    const p = geometry.attributes.position, uv = geometry.attributes.uv;
-    for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) - b.minX) / W, 1 - (p.getZ(i) - b.minZ) / D);
-    uv.needsUpdate = true;
 
-    this.ensureNormals();
-    this.normalA.repeat.set(W / this.TILE_A, D / this.TILE_A);
-    this.normalB.repeat.set(W / this.TILE_B, D / this.TILE_B);
+    // depth under the surface at each grid vertex (half float, so the shore foam bands stay smooth)
+    const n = grid.nx, depth = new Uint16Array(n * grid.nz);
+    for (let k = 0; k < depth.length; k++) depth[k] = THREE.DataUtils.toHalfFloat(Math.max(0, level - grid.data[k]));
+    const tex = new THREE.DataTexture(depth, n, grid.nz, THREE.RedFormat, THREE.HalfFloatType);
+    tex.minFilter = tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    this.depthTex = tex;
+    const box = new THREE.Vector4(grid.x0 - grid.step / 2, grid.z0 - grid.step / 2, 1 / (n * grid.step), 1 / (grid.nz * grid.step));
 
-    const material = this.surfaceMaterial(this.normalA, this.normalB, this.DEPTH_OFFSET_FACTOR, this.DEPTH_OFFSET_UNITS);
-    const mesh = new THREE.Mesh(geometry, material);
+    const mesh = new THREE.Mesh(geometry, this.wildMaterial(tex, box, floorDepth));
     mesh.position.y = level;
     mesh.renderOrder = 1;
     mesh.frustumCulled = false;
@@ -3051,8 +3377,8 @@ class WildWater {
 
     // the sea floor past the edge, meeting the terrain's own floor at the bounds
     const bed = new THREE.Mesh(mergeGeometries(sea(), false),
-      new THREE.MeshLambertMaterial({ color: wildTerrain.grassColor }));
-    bed.position.y = level - OCEAN_DEPTH;
+      new THREE.MeshLambertMaterial({ color: groundLook.color(WILD_LOOK.colors.seabed) }));
+    bed.position.y = level - floorDepth;
     bed.frustumCulled = false;
     scene.add(bed);
     this.seabed = bed;
@@ -3068,6 +3394,7 @@ class WildWater {
       this.seabed.material.dispose();
       this.seabed = null;
     }
+    if (this.depthTex) { this.depthTex.dispose(); this.depthTex = null; }
     if (!this.plane) return;
     scene.remove(this.plane);
     this.plane.geometry.dispose();
@@ -3080,16 +3407,7 @@ class WildWater {
       this.cityMaps[0].offset.set((this.FLOW_A.x * timeSeconds) % 1, (this.FLOW_A.y * timeSeconds) % 1);
       this.cityMaps[1].offset.set((this.FLOW_B.x * timeSeconds) % 1, (this.FLOW_B.y * timeSeconds) % 1);
     }
-    if (!this.plane) return;
-    const m = this.plane.material;
-    m.normalMap.offset.set(
-      (this.FLOW_A.x * timeSeconds) % 1,
-      (this.FLOW_A.y * timeSeconds) % 1
-    );
-    m.clearcoatNormalMap.offset.set(
-      (this.FLOW_B.x * timeSeconds) % 1,
-      (this.FLOW_B.y * timeSeconds) % 1
-    );
+    this.time.value = timeSeconds;   // the wild sea's waves and foam
   }
 }
 
@@ -3567,16 +3885,50 @@ export class CityWorld {
     return null;
   }
 }
-let wildGroveList = null;
-function wildGroves() {
-  if (!wildGroveList) {
-    wildGroveList = WILD_GROVES.split('|').map(g => {
-      const v = g.split(' ').map(Number), pts = [];
-      for (let i = 0; i + 1 < v.length; i += 2) pts.push([v[i] / 10, v[i + 1] / 10]);
-      return pts;
-    });
+// WILD PINES: Tinyworld's unit-height pine, [radius, base, top, part] per cone: a trunk (part 0) and two needle cones.
+const PINE_CONES = [[0.07, 0.0, 0.3, 0], [0.36, 0.15, 0.72, 1], [0.25, 0.45, 1.0, 1]];
+
+function pineGeometry(seg = 7) {
+  const pos = [], nrm = [], part = [];
+  for (const [r, y0, y1, p] of PINE_CONES) {
+    const h = y1 - y0, side = a => { const v = new THREE.Vector3(Math.cos(a) * h, r, Math.sin(a) * h).normalize(); return [v.x, v.y, v.z]; };
+    for (let s = 0; s < seg; s++) {
+      const a0 = s / seg * Math.PI * 2, a1 = (s + 1) / seg * Math.PI * 2, am = (a0 + a1) / 2;
+      pos.push(Math.cos(a1) * r, y0, Math.sin(a1) * r, Math.cos(a0) * r, y0, Math.sin(a0) * r, 0, y1, 0);
+      nrm.push(...side(a1), ...side(a0), ...side(am));
+      part.push(p, p, p);
+    }
   }
-  return wildGroveList;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 1));
+  return g;
+}
+
+// One instanced draw of `list` ({ x, y, z, size, tint }); coloured as Tinyworld colours them: a brown trunk, needles
+// between its dark and light green by each tree's tint, under the baked terrain shadow.
+function buildPines(list) {
+  const g = pineGeometry(), C = WILD_LOOK.colors, f = c => groundLook.glsl(c);
+  g.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(list.map(t => t.tint)), 1));
+  const mat = groundLook.apply(new THREE.MeshLambertMaterial(), groundLook.TREE);
+  const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
+  mat.onBeforeCompile = (sh, r) => {
+    prev.call(mat, sh, r);
+    sh.vertexShader = 'attribute float aPart, aTint;\nvarying float vPinePart, vPineTint;\n' + sh.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n  vPinePart = aPart; vPineTint = aTint;');
+    sh.fragmentShader = 'varying float vPinePart, vPineTint;\n' + sh.fragmentShader.replace('#include <color_fragment>',
+      `#include <color_fragment>
+  diffuseColor.rgb = mix(${f(C.trunk)}, mix(${f(C.needlesDark)}, ${f(C.needlesLight)}, vPineTint), vPinePart);`);
+  };
+  mat.customProgramCacheKey = () => prevKey.call(mat) + '|pine';
+  const mesh = new THREE.InstancedMesh(g, mat, list.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+  list.forEach((t, i) => mesh.setMatrixAt(i, m.compose(p.set(t.x, t.y, t.z), q, sc.setScalar(t.size))));
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.computeBoundingSphere();
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
 export class WildernessWorld {
@@ -3589,8 +3941,11 @@ export class WildernessWorld {
     this.h = !city ? 0 : elevation.active ? Math.min(this.R + ELEV_MARGIN, elevation.half) : this.R;
     const ring = Math.min(MIX_RING_MAX, Math.max(MIX_RING_MIN,
       0.6 * Math.max(CONFIG.worldWidth, CONFIG.worldHeight) * NPC_UNIT));
-    this.step = Number.isInteger(this.h / 10) ? 10 : 5;
-    const M = this.h + Math.ceil(ring / this.step) * this.step;
+    // Tinyworld's grid (WILD_LOOK.grid a side) over the whole map; its step divides the measured square's half, so the
+    // wild mesh meets the city's on a grid line
+    const fine = (this.h + ring) / ((WILD_LOOK.grid - 1) / 2);
+    this.step = this.h > 0 ? this.h / Math.max(1, Math.round(this.h / fine)) : fine;
+    const M = this.h + Math.ceil(ring / this.step - 1e-9) * this.step;
     this.bounds = { minX: -M, maxX: M, minZ: -M, maxZ: M };
     this.wraps = false;
     this.shadows = true;
@@ -3599,7 +3954,12 @@ export class WildernessWorld {
     this.level = 0;
     this.offset = 0;
     this.edgeMean = 0;
-    this.grid = null;
+    this.peak = 0;           // highest island peak, metres over its sea level
+    this.floorDepth = 0;     // open sea floor below the water level, metres
+    this.island = null;      // the eroded island, sea level 0 (HeightGrid)
+    this.grid = null;        // the ground: the island lifted by offset, the measured ground inside and blended past it
+    this.ny = null;          // per grid vertex: the normal's y (slope) and forest density (bakeGround)
+    this.forest = null;
     this.locations = [];
     this.cabins = [];
     // the wilderness as a spawn source of its own (the city spawns its own people, deer and plants)
@@ -3613,7 +3973,7 @@ export class WildernessWorld {
 
   // Height outside the measured square: the edge's height fades to its mean, then into the offset procedural ground.
   blend(x, z) {
-    if (!this.city) return wildTerrain.metresAt(x, z) + this.offset;
+    if (!this.city) return this.island.at(x, z) + this.offset;
     const h = this.h;
     const ex = Math.max(Math.abs(x) - h, 0), ez = Math.max(Math.abs(z) - h, 0);
     const d = Math.hypot(ex, ez);
@@ -3623,23 +3983,26 @@ export class WildernessWorld {
     const real = edge + (this.edgeMean - edge) * wildTerrain.smoothstep(0, MIX_BLEND * 0.6, d);
     const n = wildTerrain.valueNoise(x / 170 + 11.3, z / 170 - 7.1);
     const t = wildTerrain.smoothstep(0, MIX_BLEND, d * (0.6 + 0.8 * n));
-    const proc = wildTerrain.metresAt(x, z) + this.offset;
+    const proc = this.island.at(x, z) + this.offset;
     return real + (proc - real) * t;
   }
 
-  // Level, offset and heights: procedural median lifted to the city edge's mean; lakes kept below the lowest edge point.
+  // The island at a sea level just under the city's lowest edge point (so the city's own water meets the sea), its range
+  // kept out of the measured square and the blend around it; the blended heights, the mesh and the baked light.
   terrainStep() {
-    const b = this.bounds, h = this.h;
+    const b = this.bounds, h = this.h, step = this.step, half = b.maxX;
     wildTerrain.initSeed(this.seed);
-    const outside = (x, z) => this.inside(x, z);
-    const raw = wildTerrain.computeLevel(b, outside);
-    wildTerrain.lakeRef = raw / NPC_UNIT;
+    const nx = Math.round((b.maxX - b.minX) / step) + 1;
+    this.island = new HeightGrid(b.minX, b.minZ, step, nx, nx);
+    wildTerrain.island(this.island, half, this.city ? [h, MIX_BLEND] : null);
+    this.peak = wildTerrain.peak(half);
+    this.floorDepth = -WILD_LOOK.oceanFloor * this.peak;
 
     if (!this.city) {
-      // no city to meet: the procedural land as generated, its own water level
+      // no city to meet: the island as generated, at its own sea level
       this.offset = 0;
       this.edgeMean = 0;
-      this.level = raw;
+      this.level = 0;
     } else {
       let sum = 0, n = 0, lo = Infinity;
       for (let s = -h; s <= h; s += 5) {
@@ -3650,24 +4013,12 @@ export class WildernessWorld {
         }
       }
       this.edgeMean = sum / n;
-
-      const samples = [];
-      for (let iz = 0; iz < 64; iz++) {
-        for (let ix = 0; ix < 64; ix++) {
-          const x = b.minX + (ix + 0.5) / 64 * (b.maxX - b.minX), z = b.minZ + (iz + 0.5) / 64 * (b.maxZ - b.minZ);
-          if (!this.inside(x, z)) samples.push(wildTerrain.metresAt(x, z));
-        }
-      }
-      samples.sort((a, c) => a - c);
-      const median = samples.length ? samples[samples.length >> 1] : 0;
-      this.offset = this.edgeMean - median;
-      this.level = Math.min(raw + this.offset, lo - 0.5);
+      this.level = lo - 0.5;
+      this.offset = this.level;   // the island's sea level (its 0) on the water level
     }
 
-    const step = this.step;
-    const nx = Math.round((b.maxX - b.minX) / step) + 1;
     this.grid = new HeightGrid(b.minX, b.minZ, step, nx, nx);
-    this.grid.fill((x, z) => coastHeight(x, z, this.blend(x, z), b, this.level));
+    this.grid.fill((x, z) => coastHeight(x, z, this.blend(x, z), b, this.level - this.floorDepth));
 
     // The wild mesh drops quads inside the city's terrain mesh and tucks a one-quad ring under it, so no crack opens.
     const inner = h - step + 1e-6;
@@ -3677,12 +4028,38 @@ export class WildernessWorld {
     };
     const sink = (x, z) => (Math.abs(x) < h - 1e-6 && Math.abs(z) < h - 1e-6) ? MIX_SINK : 0;
     addWildLayer(heightMesh(this.grid, skip, sink));
+    this.bakeGround();
     ground.visible = false;
     providers.version++;
   }
 
+  // Tinyworld's static light over the grid: slope, cavity occlusion and forest density, into groundBake; the sun shadow
+  // is baked there as the sky moves. Forest fades in past the measured square over MIX_BLEND.
+  bakeGround() {
+    const g = this.grid, n = g.nx, Y = g.data, c2 = 2 * g.step, A = WILD_LOOK.ao, B = WILD_LOOK.biome, sm = wildTerrain.smoothstep;
+    const ny = new Float32Array(n * n), ao = new Float32Array(n * n), forest = new Float32Array(n * n);
+    const avg = boxBlur(Y, n, A.radius), tl = B.treeline * this.peak, half = this.bounds.maxX;
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i, x = g.x0 + i * g.step, z = g.z0 + j * g.step, y = Y[k] - this.level;
+        const dx = (Y[j * n + Math.min(i + 1, n - 1)] - Y[j * n + Math.max(i - 1, 0)]) / c2;
+        const dz = (Y[Math.min(j + 1, n - 1) * n + i] - Y[Math.max(j - 1, 0) * n + i]) / c2;
+        ny[k] = 1 / Math.hypot(dx, 1, dz);
+        ao[k] = Math.max(A.min, Math.min(1, 1 - (avg[k] - Y[k]) * A.strength));
+        const wild = this.city ? sm(0, MIX_BLEND, Math.max(Math.abs(x), Math.abs(z)) - this.h) : 1;
+        forest[k] = wildTerrain.forestNoise(x / half, z / half) * sm(B.beach, B.beach * 2, y) * (1 - sm(tl * 0.8, tl, y))
+          * sm(0.8, 0.9, ny[k]) * wild;
+      }
+    }
+    this.ny = ny;
+    this.forest = forest;
+    groundBake.build(g, ao, forest);
+    groundLook.uniforms.uLookSea.value = this.level;
+    groundLook.uniforms.uLookPeak.value = this.peak;
+  }
+
   waterStep() {
-    wildWater.createPlane(this.bounds, this.level, this.h);
+    wildWater.createPlane(this.bounds, this.level, this.h, this.grid, this.floorDepth);
     this.locations = shoreline(this.grid, this.level, (x, z) => this.inside(x, z));
   }
 
@@ -3705,53 +4082,26 @@ export class WildernessWorld {
     pebbles.place(() => this.wildAnyPoint(), (x, z) => this.heightAt(x, z));
   }
 
-  // WILD GROVES: each grove placed whole at a random spot and turn, off water, city, cabins and edges; tree count kept.
+  // WILD PINES: Tinyworld's placement. Random grid points on open ground (above the beach, under the treeline, gentle
+  // slope) keep a tree as often as the forest density says, plus a few scattered ones; none in the city or by a cabin.
   treeStep() {
-    const GROVE_TRIES = 60, TREE_TRIES = 40;
-    const b = this.bounds, dry = this.level + 0.3, clear = 44 * CABIN_SCALE * CABIN_M;
-    const ok = (x, z) => x > b.minX + 2 && x < b.maxX - 2 && z > b.minZ + 2 && z < b.maxZ - 2 &&
-      !this.inside(x, z) && this.grid.at(x, z) > dry &&
-      !this.cabins.some(c => Math.hypot(c.x - x, c.z - z) < clear);
-    const anywhere = () => [b.minX + Math.random() * (b.maxX - b.minX), b.minZ + Math.random() * (b.maxZ - b.minZ)];
-
-    const out = [];
-    let placed = 0;
-    for (const grove of wildGroves()) {
-      let best = null;
-      for (let k = 0; k < GROVE_TRIES && !(best && best.fit === grove.length); k++) {
-        const [ax, az] = anywhere();
-        const turn = Math.random() * Math.PI * 2, co = Math.cos(turn), si = Math.sin(turn);
-        const pts = [];
-        let fit = 0;
-        for (const [dx, dz] of grove) {
-          const x = ax + dx * co - dz * si, z = az + dx * si + dz * co, good = ok(x, z);
-          if (good) fit++;
-          pts.push(good ? [x, z] : null);
-        }
-        if (!best || fit > best.fit) best = { ax, az, pts, fit };
-      }
-      let reach = 15;
-      for (const [dx, dz] of grove) reach = Math.max(reach, Math.hypot(dx, dz));
-      let any = false;
-      for (let p of best.pts) {
-        for (let k = 0; !p && k < TREE_TRIES * 2; k++) {
-          let x, z;
-          if (k < TREE_TRIES) {
-            const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * reach;
-            x = best.ax + Math.cos(a) * r; z = best.az + Math.sin(a) * r;
-          } else {
-            [x, z] = anywhere();
-          }
-          if (ok(x, z)) p = [x, z];
-        }
-        if (p) { out.push({ x: p[0], z: p[1] }); any = true; }
-      }
-      if (any) placed++;
+    const T = WILD_LOOK.trees, g = this.grid, n = g.nx, rnd = wildTerrain.rnd;
+    const beach = WILD_LOOK.biome.beach * 2, tl = WILD_LOOK.biome.treeline * this.peak, clear = 44 * CABIN_SCALE * CABIN_M;
+    const list = [], solids = [], candidates = n * n * T.candidatesPerCell;
+    for (let c = 0; c < candidates && list.length < T.max; c++) {
+      const gx = rnd() * (n - 1), gz = rnd() * (n - 1), k = Math.round(gz) * n + Math.round(gx);
+      const x = g.x0 + gx * g.step, z = g.z0 + gz * g.step, y = g.data[k] - this.level;
+      const open = y > beach && y < tl && this.ny[k] > 0.85 && !this.inside(x, z) &&
+        !this.cabins.some(cb => Math.hypot(cb.x - x, cb.z - z) < clear);
+      if (!open || rnd() > this.forest[k] * 0.9 + T.scattered) continue;
+      const size = T.minSize + rnd() * (T.maxSize - T.minSize), base = g.at(x, z);
+      list.push({ x, y: base - size * 0.03, z, size, tint: rnd() });
+      solids.push(poleSolid(x, z, PINE_CONES[0][0] * size, base, base + size));
     }
-    const trunkSolids = buildTrees(out, (x, z) => this.grid.at(x, z), addWildLayer);
-    addSolids(trunkSolids);
-    cover.add(trunkSolids);
-    return [out.length, placed];
+    if (list.length) addWildLayer(buildPines(list));
+    addSolids(solids);
+    cover.add(solids);
+    return list.length;
   }
 
   // Nearest dry, level spot outside the measured square: rings outward, flattest spot on the first ring with one.
@@ -3791,6 +4141,7 @@ export class WildernessWorld {
   teardown() {
     clearWildLayers();
     wildWater.dispose();
+    groundBake.reset();
     pebbles.dispose();
     shelters.list = [];
     ground.visible = true;

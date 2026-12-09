@@ -38,7 +38,7 @@ import {
   pointInShell, collision
 } from './5-collision.js';
 import {
-  facadeLit, foodBoxes, streets, shelters
+  facadeLit, foodBoxes, streets, shelters, groundBake
 } from './6-worlds.js';
 import {
   humanFightAct, sampleFightKeys, personInfoKey, personInfoFields, personBodyFields, Animal, averageHumanLook, plantView, ecosystem,
@@ -3567,6 +3567,7 @@ export function updateSky() {
   graphics.sunDir.set(s.east, s.up, -s.north).normalize();
   graphics.placeSun();
   graphics.sunTurned();
+  groundBake.aim(graphics.sunDir);   // the terrain's baked shadow follows the sun
   sun.color.copy(sunCol);
   sun.intensity = power;
   // not dimmed by cloud, for facade readability

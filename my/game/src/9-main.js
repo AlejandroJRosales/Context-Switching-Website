@@ -46,7 +46,7 @@ import {
 } from './5-collision.js';
 import {
   groundMatch, layers, clearLayers, buildCity, elevation, buildTerrainBase, waterClip, indoorClip, cityWater,
-  lampLight, streets, paintSlope, clearWildLayers, shelters, wildWater, pebbles, CityWorld, WildernessWorld,
+  lampLight, streets, groundLook, groundBake, clearWildLayers, shelters, wildWater, pebbles, CityWorld, WildernessWorld,
   INTRO_SCENE, IntroWorld
 } from './6-worlds.js';
 import {
@@ -958,6 +958,7 @@ function teardownWorld() {
   clearLayers();
   clearWildLayers();
   wildWater.reset();
+  groundBake.reset();
   pebbles.reset();
   shelters.reset();
   resetObstacles();
@@ -1108,8 +1109,8 @@ async function loadWilderness(seed) {
     steps.start('cabins');
     await paint();
     w.cabinStep();
-    const [groveTrees, groves] = w.treeStep();
-    steps.done('cabins', `${w.cabins.length} cabins, ${fmt(groveTrees)} trees in ${fmt(groves)} groves, ` +
+    const pines = w.treeStep();
+    steps.done('cabins', `${w.cabins.length} cabins, ${fmt(pines)} pines, ` +
       `${fmt(pebbles.data.length)} pebbles.`);
 
     current = 'people';
@@ -1273,7 +1274,7 @@ async function loadPlace(query) {
     groundMatch.half = elevation.active ? Math.min(radius + ELEV_MARGIN, elevation.half) : radius;
     const { count, skipped } = buildCity(o.buildings ? features : { ...features, buildings: [] });
     // the measured square is painted like the wild ground, so the city sits in the same land
-    buildTerrainBase(radius, g => { paintSlope(g); return new THREE.MeshLambertMaterial({ vertexColors: true }); });
+    buildTerrainBase(radius, () => groundLook.apply(new THREE.MeshLambertMaterial(), groundLook.TERRAIN));
 
     if (!count && o.buildings) {
       steps.error('build', `No mapped buildings within ${radius} m.`);
@@ -1303,11 +1304,11 @@ async function loadPlace(query) {
       providers.active = mw;
       mw.waterStep();
       mw.cabinStep();
-      const [groveTrees, groves] = mw.treeStep();
+      const pines = mw.treeStep();
       const b = mw.bounds;
       steps.done('wilderness', `${Math.round(b.maxX - b.minX)} m square of wilderness from seed ${seed}, blended into the ` +
         `measured ground over ${MIX_BLEND} m; ${mw.cabins.length} cabins, ${mw.locations.length} shore points, ` +
-        `${fmt(groveTrees)} trees in ${fmt(groves)} groves.`);
+        `${fmt(pines)} pines.`);
       providers.active = mw;
     }
     const provider = providers.active;
