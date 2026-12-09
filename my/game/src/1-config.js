@@ -3,9 +3,9 @@
 // World size: `scale` sets wilderness extent and populations; levels 1..10 give scale 20 + 10 per level.
 export const MAP_SIZE_SCALES = Array.from({ length: 10 }, (_, i) => 20 + 10 * i);
 export const WORLD_SIZES = {
-  small: { mapSize: 4, people: 1000 },
-  medium: { mapSize: 5, people: 2000 },
-  large: { mapSize: 6, people: 4000 }
+  small: { mapSize: 4, people: 500 },
+  medium: { mapSize: 5, people: 1000 },
+  large: { mapSize: 6, people: 2000 }
 };
 export const CITY_LADDER = [500, 350, 200];
 export const DEFAULT_LEVELS = 3;
@@ -215,15 +215,18 @@ export const LOW_PIXEL_RATIO = 1.5;
 // high starts with the browser's default. Fixed for the page's life: a later Graphics toggle keeps the context.
 export const LOW_POWER_PREFERENCE = 'low-power';
 export const LOW_RENDER_FPS = 60;
-export const HIGH_FOG_FAR = 900, LOW_FOG_FAR = 500;        // metres; fog near stays FOG_NEAR
-export const FOG_NEAR = 120;
-export const HIGH_CAMERA_FAR = 2000, LOW_CAMERA_FAR = 600;  // past the fog's far edge, so nothing pops
+// FOG: Tinyworld's walk-mode haze, 1 - exp(-FOG_DENSITY * distance), plus a ramp to full fog over the last stretch of
+// the camera's reach (FOG_EDGE: where it starts and ends, as shares of the far plane), so nothing pops at the far plane.
+export const FOG_DENSITY = 0.00035;   // per metre (Tinyworld's)
+export const FOG_EDGE = [0.75, 1.0];
+export const HIGH_CAMERA_FAR = 2000, LOW_CAMERA_FAR = 600;
 export const LOW_NPC_LOD_DIST = 70;     // metres (high: HIGH_NPC_LOD_DIST)
 export const LOW_FAR_STAT_DIST = 120;    // metres (high: HIGH_FAR_STAT_DIST)
 export const HIGH_LABEL_TICKS = 2, LOW_LABEL_TICKS = 4;    // ticks between stat-label target picks
 export const HIGH_HUD_TICKS = 60, LOW_HUD_TICKS = 120;     // ticks between HUD refreshes
 export const LOW_WATER_FPS = 15;
-// AUTO GRAPHICS: with no saved choice, a city load drops to low below AUTO_GRAPHICS_LOW_FPS.
+// AUTO GRAPHICS: with no saved choice, a city load drops to low below AUTO_GRAPHICS_LOW_FPS. Off: the tester in
+// 9-main.js (measureFps, finishLoad) is commented out, so every load starts on high unless the player saved low.
 export const AUTO_GRAPHICS_LOW_FPS = 30;
 export const AUTO_GRAPHICS_SAMPLE_MS = 1500;
 export const AUTO_GRAPHICS_WARMUP_FRAMES = 10;        // water-flow offsets advance at most this often on low
@@ -239,8 +242,13 @@ export const PERF_PROBE_PARAM = 'perf';
 export const PERF_PROBE_WINDOW = 300;   // frames per report window
 export const DEBUG_COPY_FEEDBACK_MS = 1500;   // how long the Debug Copy button shows Copied or Copy failed
 
-export const HEMI_DAY = 1.5;
-export const HEMI_NIGHT = 0.8;
+// TINYWORLD LIGHT: Tinyworld's day light as it writes it (display values): its sun colour and direction, its sky
+// ambient (no light from below) and its horizon colour. lightUnits (3-gfx-io.js) turns them into three's linear units.
+export const TINYWORLD_LIGHT = {
+  sun: [1.25, 1.15, 0.98], sunDir: [0.55, 0.42, 0.3], ambient: [0.35, 0.42, 0.55], horizon: [0.72, 0.80, 0.88]
+};
+// Night ambient (the game's own): the hemisphere light eases from this to Tinyworld's ambient as the sun rises.
+export const HEMI_NIGHT = { sky: 0xbdd3e6, ground: 0x4a4640, intensity: 0.8 };
 export const MOON_MAX = 0.9;
 // Shadow box: SHADOW_BOX_HALF round a centre SHADOW_AHEAD of the player.
 export const SHADOW_BOX_HALF = 120;   // ~190 m ahead, ~6 cm per texel at 4096
@@ -905,7 +913,7 @@ export const MIX_SINK = 0.6;    // wild mesh dip under the city's terrain where 
 export const BLOB_DIST = 40;            // metres from the camera
 export const BLOB_MAX = 2048;
 export const BLOB_OPACITY = 0.42;
-export const BLOB_FULL_SUN = 1.35;      // sun intensity where blobs reach BLOB_OPACITY
+export const BLOB_FULL_SUN = 0.84;      // sun intensity, as a share of Tinyworld's sun (SKY), where blobs reach BLOB_OPACITY
 export const BLOB_LIFT = 0.04;          // above the feet, against z-fighting
 export const BLOB_SPREAD = 1.25;        // size over the footprint
 
@@ -1374,15 +1382,16 @@ export const SWIM_DRAG = 4;                  // 1/s, vertical
 export const NPC_DRINK_SECONDS = 10;   // seconds in water to fill an empty water bar
 export const NPC_TICK_SLACK = 0.004;   // rAF jitter allowance so 60 Hz never skips a tick
 
-// Sun altitude (deg), sky and fog colour, sun colour, sun intensity.
+// Sun altitude (deg), sky and fog colour, sun colour, sun intensity as a share of Tinyworld's sun. null colours are
+// Tinyworld's (its horizon for the sky, its sun for the sun): by day the light is Tinyworld's, the dusk is the game's.
 export const SKY = [
   [-12, 0x05070f, 0x2a3a5c, 0.00],
   [-6, 0x101a2e, 0x46587c, 0.00],
-  [-2, 0x34405e, 0xc27a52, 0.06],
-  [0, 0x6e6b74, 0xff8c46, 0.35],
-  [4, 0x98979f, 0xffb271, 0.85],
-  [12, 0x9fb0c4, 0xffe0bb, 1.35],
-  [30, 0x9fb4c8, 0xfff2dd, 1.60]
+  [-2, 0x34405e, 0xc27a52, 0.04],
+  [0, 0x6e6b74, 0xff8c46, 0.22],
+  [4, 0x98979f, 0xffb271, 0.53],
+  [12, null, null, 0.84],
+  [30, null, null, 1.00]
 ];
 
 // SUN AND MOON: camera-facing quads along true directions, ~3x real size.

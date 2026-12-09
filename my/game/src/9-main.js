@@ -989,28 +989,30 @@ function setBusy(on) {
   for (const b of picksEl.querySelectorAll('button')) b.disabled = on;
 }
 
-// AUTO GRAPHICS: the loaded scene's frame rate on high, counted from requestAnimationFrame while the frame loop draws
-// every frame (invalidate) behind the loading card; the first AUTO_GRAPHICS_WARMUP_FRAMES are not counted.
-function measureFps() {
-  return new Promise(resolve => {
-    let seen = 0, t0 = 0;
-    const tick = now => {
-      seen++;
-      if (seen === AUTO_GRAPHICS_WARMUP_FRAMES) t0 = now;
-      if (seen > AUTO_GRAPHICS_WARMUP_FRAMES && now - t0 >= AUTO_GRAPHICS_SAMPLE_MS) {
-        resolve((seen - AUTO_GRAPHICS_WARMUP_FRAMES) * 1000 / (now - t0));
-        return;
-      }
-      invalidate();
-      requestAnimationFrame(tick);
-    };
-    invalidate();
-    requestAnimationFrame(tick);
-  });
-}
+// AUTO GRAPHICS (commented out: every load starts on high unless the player saved low): the loaded scene's frame rate
+// on high, counted from requestAnimationFrame while the frame loop draws every frame (invalidate) behind the loading
+// card; the first AUTO_GRAPHICS_WARMUP_FRAMES are not counted.
+// function measureFps() {
+//   return new Promise(resolve => {
+//     let seen = 0, t0 = 0;
+//     const tick = now => {
+//       seen++;
+//       if (seen === AUTO_GRAPHICS_WARMUP_FRAMES) t0 = now;
+//       if (seen > AUTO_GRAPHICS_WARMUP_FRAMES && now - t0 >= AUTO_GRAPHICS_SAMPLE_MS) {
+//         resolve((seen - AUTO_GRAPHICS_WARMUP_FRAMES) * 1000 / (now - t0));
+//         return;
+//       }
+//       invalidate();
+//       requestAnimationFrame(tick);
+//     };
+//     invalidate();
+//     requestAnimationFrame(tick);
+//   });
+// }
 
 // Shared tail of every load: warm the shaders, then hand the world to the player. autoGraphics (city loads): with no
-// saved Graphics choice, the scene is warmed and measured on high, and drops to low below AUTO_GRAPHICS_LOW_FPS.
+// saved Graphics choice, the scene is warmed and measured on high, and drops to low below AUTO_GRAPHICS_LOW_FPS
+// (the measuring is commented out below, so autoGraphics currently does nothing).
 async function finishLoad(provider, autoGraphics = false) {
   steps.start('scene');
   await paint();
@@ -1018,8 +1020,8 @@ async function finishLoad(provider, autoGraphics = false) {
   labels.setRayVis(hudOn ? provider.rays : 'off');
   raysBeforeHud = provider.rays;
   // measured only when the player has never picked a setting (graphics.toggle saves one), and never in VR
-  const measure = autoGraphics && savedGraphics() === null && !renderer.xr.isPresenting;
-  if (measure) graphics.set(true);   // an earlier load's pick may have dropped to low; set() applies it
+  // const measure = autoGraphics && savedGraphics() === null && !renderer.xr.isPresenting;
+  // if (measure) graphics.set(true);   // an earlier load's pick may have dropped to low; set() applies it
   graphics.apply();
   camera.position.copy(player.pos);
   camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
@@ -1035,13 +1037,13 @@ async function finishLoad(provider, autoGraphics = false) {
     // warm-up only: the scene still draws, compiling on first use
     console.warn('Shader warm-up failed:', e);
   }
-  if (measure) {
-    steps.note('scene', 'Measuring the frame rate on high graphics…');
-    const fps = await measureFps();
-    const high = fps >= AUTO_GRAPHICS_LOW_FPS;
-    graphics.set(high);
-    steps.note('scene', `${Math.round(fps)} fps on high graphics: Graphics set to ${high ? 'high' : 'low'}.`);
-  }
+  // if (measure) {
+  //   steps.note('scene', 'Measuring the frame rate on high graphics…');
+  //   const fps = await measureFps();
+  //   const high = fps >= AUTO_GRAPHICS_LOW_FPS;
+  //   graphics.set(high);
+  //   steps.note('scene', `${Math.round(fps)} fps on high graphics: Graphics set to ${high ? 'high' : 'low'}.`);
+  // }
   refreshHud();
   steps.done('scene');
   steps.finish(true);

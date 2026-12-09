@@ -3,8 +3,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  EYE_HEIGHT, GRID_CELL, LOW_PIXEL_RATIO, BAR_TEXT_WIDTHS_MAX, HIGH_FOG_FAR, LOW_FOG_FAR, HIGH_CAMERA_FAR, LOW_CAMERA_FAR,
-  LOW_NPC_LOD_DIST, LOW_FAR_STAT_DIST, GRAPHICS_KEY, HEMI_DAY, HEMI_NIGHT, FACADE_LIGHTS_DEG, MOON_MAX, SHADOW_AHEAD, MOON_BLEND_DEG,
+  EYE_HEIGHT, GRID_CELL, LOW_PIXEL_RATIO, BAR_TEXT_WIDTHS_MAX, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR,
+  LOW_NPC_LOD_DIST, LOW_FAR_STAT_DIST, GRAPHICS_KEY, HEMI_NIGHT, FACADE_LIGHTS_DEG, MOON_MAX, SHADOW_AHEAD, MOON_BLEND_DEG,
   NPC_TICK_S, GAIT_MAX_HZ, GAIT_GALLOP_SWING, GAIT_CADENCE_SCALE, NPC_FIGHT_MOVES,
   NPC_RIG_TOP, NPC_UNIT, PLAYER_HS, NPC_TYPES, NPC_TYPE_IDS, NPC_TYPE_COUNT, HUMAN_TYPE_ID,
   HIGH_NPC_LOD_DIST, HIGH_FAR_STAT_DIST, NPC_BODY_R, NPC_STATS_R, NPC_STATS_UP, HUMAN_ATLAS, HUMAN_FACE_TILE,
@@ -29,7 +29,7 @@ import {
 } from './2-core.js';
 import {
   startLowPower, renderer, scene, camera, viewPos, viewQuat, hemi, sun, MOON_FALLBACK, moon, msaa, perf, radialAlphaCanvas,
-  detailOn
+  detailOn, lightUnits
 } from './3-gfx-io.js';
 import {
   providers
@@ -2517,9 +2517,11 @@ export const graphics = {
     perf.lowPower = !this.high;
     perf.npcLodDist = this.high ? HIGH_NPC_LOD_DIST : LOW_NPC_LOD_DIST;
     perf.farStatDist = this.high ? HIGH_FAR_STAT_DIST : LOW_FAR_STAT_DIST;
-    scene.fog.far = this.high ? HIGH_FOG_FAR : LOW_FOG_FAR;
     const far = this.high ? HIGH_CAMERA_FAR : LOW_CAMERA_FAR;
     if (camera.far !== far) { camera.far = far; camera.updateProjectionMatrix(); }
+    // the fog's ramp to full ends at the far plane (the haze itself is Tinyworld's, the same at every quality)
+    scene.fog.near = far * FOG_EDGE[0];
+    scene.fog.far = far * FOG_EDGE[1];
     if (renderer.shadowMap.enabled !== on) {
       renderer.shadowMap.enabled = on;
       scene.traverse(o => { if (o.material) { for (const m of [].concat(o.material)) m.needsUpdate = true; } });
@@ -2700,7 +2702,7 @@ class BlobShadows {
   // Blob strength from the light, as the material opacity.
   applyLight() {
     // DETAIL: on High graphics only, a floor share stays with no sun (overcast, night)
-    const sunShare = Math.min(1, sun.intensity / BLOB_FULL_SUN);
+    const sunShare = Math.min(1, sun.intensity / (BLOB_FULL_SUN * lightUnits.sunPower));
     const light = providers.active ? (graphics.high ? Math.max(sunShare, DETAIL.blobFloor) : sunShare) : 0;
     this.material.opacity = BLOB_OPACITY * light;
     return light;
@@ -3425,6 +3427,8 @@ const skyCol = new THREE.Color();
 const sunCol = new THREE.Color();
 const scratch = new THREE.Color();
 const OVERCAST = new THREE.Color(0x8b8f96);
+// the night ambient; by day the hemisphere light is Tinyworld's ambient (lightUnits)
+const NIGHT_SKY = new THREE.Color(HEMI_NIGHT.sky), NIGHT_GROUND = new THREE.Color(HEMI_NIGHT.ground), NO_LIGHT = new THREE.Color(0);
 const FOGGY = new THREE.Color(0xb9bcc0);
 
 function skyDisc(canvas) {
@@ -3500,14 +3504,17 @@ export function placeSkyBodies() {
   moonDisc.position.copy(camera.position).addScaledVector(moonDir, dist);
 }
 
+// Sky colour and sun colour into skyCol and sunCol at sun altitude `alt`; returns the sun's intensity. A null colour in
+// SKY is Tinyworld's (lightUnits), and SKY's power is a share of Tinyworld's sun.
 function sampleSky(alt) {
   let i = 0;
   while (i < SKY.length - 2 && alt > SKY[i + 1][0]) i++;
   const a = SKY[i], b = SKY[i + 1];
   const t = Math.min(Math.max((alt - a[0]) / (b[0] - a[0]), 0), 1);
-  skyCol.setHex(a[1]).lerp(scratch.setHex(b[1]), t);
-  sunCol.setHex(a[2]).lerp(scratch.setHex(b[2]), t);
-  return a[3] + (b[3] - a[3]) * t;
+  const pick = (out, hex, tiny) => hex === null ? out.copy(tiny) : out.setHex(hex);
+  pick(skyCol, a[1], lightUnits.horizon).lerp(pick(scratch, b[1], lightUnits.horizon), t);
+  pick(sunCol, a[2], lightUnits.sunColor).lerp(pick(scratch, b[2], lightUnits.sunColor), t);
+  return (a[3] + (b[3] - a[3]) * t) * lightUnits.sunPower;
 }
 
 export const skyFade = {
@@ -3574,7 +3581,9 @@ export function updateSky() {
   moon.intensity = MOON_MAX * (1 - day);
   // lamps: on at dusk and heavy cloud
   streets.setGlow(Math.min(Math.max(((1 - day) + 0.35 * cloud - 0.3) / 0.45, 0), 1));
-  hemi.intensity = HEMI_NIGHT + (HEMI_DAY - HEMI_NIGHT) * day;
+  hemi.color.copy(NIGHT_SKY).lerp(lightUnits.ambientColor, day);
+  hemi.groundColor.copy(NIGHT_GROUND).lerp(NO_LIGHT, day);
+  hemi.intensity = HEMI_NIGHT.intensity + (lightUnits.ambientPower - HEMI_NIGHT.intensity) * day;
 
   // FACADE: windows on at dusk, thinning after 22:00.
   const hour = simSky.hour;

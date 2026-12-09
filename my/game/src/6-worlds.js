@@ -2817,7 +2817,8 @@ function bakeSunShadow(H, n, cell, soft, sun, out) {
 }
 
 // GROUND BAKE: Tinyworld's baked light over the wild grid, one RGBA8 texture that ground materials sample by world xz:
-// r sun shadow, g cavity occlusion, b forest density. Outside it everything reads lit, open and bare. The shadow is
+// r sun shadow, g cavity occlusion, b forest density, a shore (1 where the beach and seabed colours apply, 0 in the
+// city, which sits just above the sea). Outside it everything reads lit, open, bare and wild. The shadow is
 // baked for one sun direction, so it is baked again (in a worker) each time the sun moves WILD_LOOK.bakeSunStepDeg.
 const BAKE_STEP_COS = Math.cos(WILD_LOOK.bakeSunStepDeg * Math.PI / 180);
 export const groundBake = {
@@ -2852,15 +2853,15 @@ export const groundBake = {
     u.uBakeOn.value = 0;
   },
 
-  // The grid's static channels (`ao`, `forest`: 0..1 per vertex); the shadow starts lit until the first bake lands.
-  build(grid, ao, forest) {
+  // The grid's static channels (`ao`, `forest`, `shore`: 0..1 per vertex); the shadow starts lit until the first bake lands.
+  build(grid, ao, forest, shore) {
     this.reset();
     const n = grid.nx, data = new Uint8Array(n * n * 4);
     for (let k = 0; k < n * n; k++) {
       data[k * 4] = 255;
       data[k * 4 + 1] = Math.round(ao[k] * 255);
       data[k * 4 + 2] = Math.round(forest[k] * 255);
-      data[k * 4 + 3] = 255;
+      data[k * 4 + 3] = Math.round(shore[k] * 255);
     }
     const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
     tex.minFilter = tex.magFilter = THREE.LinearFilter;
@@ -2981,14 +2982,15 @@ float lookNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(lookHash(i), lookHash(i + vec2(1, 0)), f.x), mix(lookHash(i + vec2(0, 1)), lookHash(i + 1.0), f.x), f.y);
 }
-// Tinyworld's ground colour: grass and dry grass, forest, beach sand, seabed, rock on slopes and above the treeline, snow
-vec3 lookGround(vec3 w, vec3 n, float forest) {
+// Tinyworld's ground colour: grass and dry grass, forest, beach sand and seabed (where shore), rock on slopes and
+// above the treeline, snow
+vec3 lookGround(vec3 w, vec3 n, float forest, float shore) {
   float y = w.y - uLookSea, slope = 1.0 - n.y;
   float d = lookNoise(w.xz * 2.0) * 0.15 + lookNoise(w.xz * 0.35) * 0.35 + lookNoise(w.xz * 0.06) * 0.3 + lookNoise(w.xz * 0.012) * 0.2;
   vec3 c = mix(${g(C.grass)}, ${g(C.dry)}, smoothstep(0.45, 0.8, d) * 0.8);
   c = mix(c, ${g(C.forest)}, forest);
-  c = mix(c, ${g(C.sand)}, 1.0 - smoothstep(${f(B.beach * 0.5)}, ${f(B.beach)} + d * 3.0, y));
-  c = mix(c, ${g(C.seabed)}, 1.0 - smoothstep(-4.0, 0.0, y));
+  c = mix(c, ${g(C.sand)}, (1.0 - smoothstep(${f(B.beach * 0.5)}, ${f(B.beach)} + d * 3.0, y)) * shore);
+  c = mix(c, ${g(C.seabed)}, (1.0 - smoothstep(-4.0, 0.0, y)) * shore);
   float alpine = smoothstep(uLookPeak * ${f(B.treeline * 0.85)}, uLookPeak * ${f(B.treeline * 1.2)}, y + d * 40.0);
   c = mix(c, ${g(C.rock)} * (0.75 + 0.5 * d), max(smoothstep(0.28, 0.45, slope + d * 0.1), alpine * 0.7));
   return mix(c, ${g(C.snow)}, smoothstep(uLookPeak * ${f(B.snowline)}, uLookPeak * ${f(B.snowline * 1.12)}, y + d * 60.0)
@@ -3015,7 +3017,7 @@ vec3 lookGround(vec3 w, vec3 n, float forest) {
   vLookW = (modelMatrix * lookW).xyz;`);
       let fs = header + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
   vec4 lookBake = lookBakeAt(vLookW.xz);` + (opts.palette ? `
-  diffuseColor.rgb = lookGround(vLookW, normalize(vLookN), lookBake.b);` : ''));
+  diffuseColor.rgb = lookGround(vLookW, normalize(vLookN), lookBake.b, lookBake.a);` : ''));
       if (LIGHTS_WITH_BAKED_SUN) fs = fs.replace('#include <lights_fragment_begin>', LIGHTS_WITH_BAKED_SUN);
       if (opts.ao) fs = fs.replace('#include <aomap_fragment>', `#include <aomap_fragment>
   reflectedLight.indirectDiffuse *= lookBake.g;`);
@@ -4033,11 +4035,12 @@ export class WildernessWorld {
     providers.version++;
   }
 
-  // Tinyworld's static light over the grid: slope, cavity occlusion and forest density, into groundBake; the sun shadow
-  // is baked there as the sky moves. Forest fades in past the measured square over MIX_BLEND.
+  // Tinyworld's static light over the grid: slope, cavity occlusion, forest density and shore, into groundBake; the sun
+  // shadow is baked there as the sky moves. Forest and shore fade in past the measured square over MIX_BLEND.
   bakeGround() {
     const g = this.grid, n = g.nx, Y = g.data, c2 = 2 * g.step, A = WILD_LOOK.ao, B = WILD_LOOK.biome, sm = wildTerrain.smoothstep;
     const ny = new Float32Array(n * n), ao = new Float32Array(n * n), forest = new Float32Array(n * n);
+    const shore = new Float32Array(n * n);
     const avg = boxBlur(Y, n, A.radius), tl = B.treeline * this.peak, half = this.bounds.maxX;
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
@@ -4046,14 +4049,16 @@ export class WildernessWorld {
         const dz = (Y[Math.min(j + 1, n - 1) * n + i] - Y[Math.max(j - 1, 0) * n + i]) / c2;
         ny[k] = 1 / Math.hypot(dx, 1, dz);
         ao[k] = Math.max(A.min, Math.min(1, 1 - (avg[k] - Y[k]) * A.strength));
+        // 0 in the measured square, 1 past its blend: forest and the beach and seabed colours keep out of the city
         const wild = this.city ? sm(0, MIX_BLEND, Math.max(Math.abs(x), Math.abs(z)) - this.h) : 1;
+        shore[k] = wild;
         forest[k] = wildTerrain.forestNoise(x / half, z / half) * sm(B.beach, B.beach * 2, y) * (1 - sm(tl * 0.8, tl, y))
           * sm(0.8, 0.9, ny[k]) * wild;
       }
     }
     this.ny = ny;
     this.forest = forest;
-    groundBake.build(g, ao, forest);
+    groundBake.build(g, ao, forest, shore);
     groundLook.uniforms.uLookSea.value = this.level;
     groundLook.uniforms.uLookPeak.value = this.peak;
   }

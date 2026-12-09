@@ -14,8 +14,8 @@ import {
   OVERPASS_MAX_PARALLEL, OVERPASS_MIRRORS, NOMINATIM_URL, TERRAIN_URL, TERRAIN_MAX_Z, TERRAIN_MIN_Z, TERRAIN_TILE_PX,
   TERRAIN_MAX_TILES, TERRAIN_TIMEOUT_MS, ELEV_STEP, ELEV_MARGIN, ROAD_WIDTH,
   AREA_COLOR, WATERWAY_WIDTH, BARRIER, TREE_ROW_SPACING, LANDUSE_RE, LEISURE_RE, BARRIER_RE, PLACE_KEYS, PLACE_OF,
-  PLACE_RE, LOW_PIXEL_RATIO, LOW_POWER_PREFERENCE, HIGH_FOG_FAR, LOW_FOG_FAR, FOG_NEAR, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, LOW_NPC_LOD_DIST,
-  LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, HEMI_DAY, SHADOW_BOX_HALF, SHADOW_EDGE_FADE, SHADOW_MAP_MAX,
+  PLACE_RE, LOW_PIXEL_RATIO, LOW_POWER_PREFERENCE, FOG_DENSITY, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, LOW_NPC_LOD_DIST,
+  LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, TINYWORLD_LIGHT, SHADOW_BOX_HALF, SHADOW_EDGE_FADE, SHADOW_MAP_MAX,
   SHADOW_DEPTH, SHADOW_BIAS_M, GROUND_CELL_M, SHADOW_SOFTNESS, CITY_FILE_DIR, CITY_FILES, HIGH_NPC_LOD_DIST,
   HIGH_FAR_STAT_DIST, DETAIL
 } from './1-config.js';
@@ -42,13 +42,37 @@ renderer.shadowMap.enabled = false;          // Graphics: high turns sun shadows
 renderer.shadowMap.type = THREE.PCFShadowMap;
 export const MSAA_SAMPLES = Math.min(MSAA_SAMPLES_WANTED, renderer.capabilities.maxSamples || 4);
 
+// LIGHT UNITS: Tinyworld lights in display values (colour times light, shown as is); three lights in linear values and
+// divides diffuse light by pi. Its ambient converts directly; its sun is fitted so flat ground under Tinyworld's sun,
+// lit and in shadow, shows the brightness Tinyworld shows.
+export const lightUnits = (() => {
+  const T = TINYWORLD_LIGHT, toLinear = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  const up = T.sunDir[1] / Math.hypot(...T.sunDir);
+  const sun = T.sun.map((c, i) => (toLinear(c * up + T.ambient[i]) - toLinear(T.ambient[i])) / up);
+  const peak = Math.max(...sun);
+  return {
+    sunColor: new THREE.Color(sun[0] / peak, sun[1] / peak, sun[2] / peak), sunPower: peak * Math.PI,
+    ambientColor: new THREE.Color().setRGB(...T.ambient, THREE.SRGBColorSpace), ambientPower: Math.PI,
+    horizon: new THREE.Color().setRGB(...T.horizon, THREE.SRGBColorSpace)
+  };
+})();
+
+// FOG: Tinyworld's exponential haze; fog.near to fog.far is the ramp to full fog at the camera's far plane
+{
+  const chunk = THREE.ShaderChunk.fog_fragment, at = 'float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );';
+  if (chunk.split(at).length === 2) {
+    THREE.ShaderChunk.fog_fragment = chunk.replace(at,
+      `float fogFactor = max( 1.0 - exp( - ${FOG_DENSITY.toFixed(6)} * vFogDepth ), smoothstep( fogNear, fogFar, vFogDepth ) );`);
+  } else console.warn('Tinyworld fog not applied: three\'s fog chunk changed');
+}
+
 export const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x9fb4c8);
-scene.fog = new THREE.Fog(0x9fb4c8, FOG_NEAR, startLowPower ? LOW_FOG_FAR : HIGH_FOG_FAR);
+scene.background = lightUnits.horizon.clone();
+const startFar = startLowPower ? LOW_CAMERA_FAR : HIGH_CAMERA_FAR;
+scene.fog = new THREE.Fog(lightUnits.horizon.clone(), startFar * FOG_EDGE[0], startFar * FOG_EDGE[1]);
 
 // near stays inside PLAYER_RADIUS; 0.1 would starve depth precision for the ground layers
-export const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.25,
-  startLowPower ? LOW_CAMERA_FAR : HIGH_CAMERA_FAR);
+export const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.25, startFar);
 // VR moves this rig; out of VR it stays at the origin, so camera.position is the world position.
 export const rig = new THREE.Group();
 rig.add(camera);
@@ -56,9 +80,10 @@ scene.add(rig);
 // Where the eye is in the world this frame (the headset's pose inside the rig while in VR).
 export const viewPos = new THREE.Vector3();
 export const viewQuat = new THREE.Quaternion();
-export const hemi = new THREE.HemisphereLight(0xbdd3e6, 0x4a4640, HEMI_DAY);
+// Tinyworld's ambient: sky light from above, none from below (updateSky eases it to the night ambient)
+export const hemi = new THREE.HemisphereLight(lightUnits.ambientColor, 0x000000, lightUnits.ambientPower);
 scene.add(hemi);
-export const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
+export const sun = new THREE.DirectionalLight(lightUnits.sunColor, lightUnits.sunPower);
 sun.position.set(-0.5, 1, 0.4).multiplyScalar(100);
 scene.add(sun);
 scene.add(sun.target);
