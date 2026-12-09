@@ -473,7 +473,7 @@ const fbm = (x, z, freq, amp, octaves, offX, offZ, ridged) => {
 
 // WORLD STATE
 
-let worldScale = 20,
+let worldScale = 35,
 worldSize = 0,
 worldHalf = 0,
 waterLevel = 0,
@@ -1211,6 +1211,11 @@ const texture = (unit, tex, cols, rows, format, type, data, filter) => {
   return tex;
 };
 
+// cached GL state so passes only send changes: attribState[loc] is 0 while disabled, else divisor + 1
+const attribState = [];
+
+let passFlags = -1;
+
 const bindLayout = (prog, buf, layout, divisor) => {
   let stride = 0,
     offset = 0;
@@ -1219,9 +1224,12 @@ const bindLayout = (prog, buf, layout, divisor) => {
   for (let k = 0; k < layout.length; k += 2) {
     const at = loc(prog, layout[k], 1);
     if (at >= 0) {
-      gl.enableVertexAttribArray(at);
+      if (attribState[at] !== divisor + 1) {
+        if (!attribState[at]) gl.enableVertexAttribArray(at);
+        if (EXT_INSTANCE) EXT_INSTANCE.vertexAttribDivisorANGLE(at, divisor);
+        attribState[at] = divisor + 1;
+      }
       gl.vertexAttribPointer(at, layout[k + 1], FLOAT, false, stride, offset);
-      if (EXT_INSTANCE) EXT_INSTANCE.vertexAttribDivisorANGLE(at, divisor);
     }
     offset += layout[k + 1] * 4;
   }
@@ -1241,6 +1249,8 @@ const uniforms = (prog, list) => {
 const toggle = (cap, enabled) => (enabled ? gl.enable(cap) : gl.disable(cap));
 
 const passState = (flags) => {
+  if (flags === passFlags) return;
+  passFlags = flags;
   toggle(DEPTH_TEST, !(flags & NO_DEPTH_TEST));
   gl.depthMask(!(flags & NO_DEPTH_WRITE));
   toggle(BLEND, flags & BLENDED);
@@ -1250,6 +1260,8 @@ const passState = (flags) => {
 const renderTarget = (fb, cols, rows, rgb) => {
   gl.bindFramebuffer(FRAMEBUFFER, fb);
   gl.viewport(0, 0, cols, rows);
+  // clear only reaches the depth buffer while depth writes are on
+  passState(0);
   gl.clearColor(rgb[0], rgb[1], rgb[2], 1);
   gl.clear(COLOR_BUFFER_BIT | DEPTH_BUFFER_BIT);
 };
@@ -1266,8 +1278,6 @@ const pass = (prog, geo, flags, inst, instances, extra = []) => {
   if (inst) EXT_INSTANCE.drawArraysInstancedANGLE(TRIANGLES, 0, geo[3], instances);
   else if (geo[2]) gl.drawElements(TRIANGLES, geo[3], UNSIGNED_INT, 0);
   else gl.drawArrays(TRIANGLES, 0, geo[3]);
-  if (inst) bindLayout(prog, inst[0], inst[1], 0);
-  passState(0);
 };
 
 // SHADERS
