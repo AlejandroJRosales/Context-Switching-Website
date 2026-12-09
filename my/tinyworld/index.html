@@ -8,11 +8,6 @@
 html,body{margin:0;height:100%;background:#333;overflow:hidden;overscroll-behavior:none;font:13px/1.5 system-ui,sans-serif;color:#eee;-webkit-user-select:none;user-select:none}
 canvas{display:block;width:100%;height:100%;touch-action:none}
 #hud{position:fixed;left:12px;top:10px;pointer-events:none}
-#ui{position:fixed;right:calc(12px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));display:none;flex-direction:column;align-items:flex-end;gap:10px}
-#ui button{font:600 15px system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.35);border-radius:22px;padding:11px 18px;touch-action:manipulation}
-#ui #bJump{width:72px;height:72px;border-radius:50%;padding:0}
-#stick{position:fixed;display:none;border:2px solid rgba(255,255,255,.4);border-radius:50%;pointer-events:none}
-#stick div{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px;border-radius:50%;background:rgba(255,255,255,.35)}
 .chip{pointer-events:auto;cursor:pointer;font:inherit;color:#eee;background:none;border:0;padding:0 2px;display:inline-flex;align-items:center;gap:10px;touch-action:manipulation}
 .chip i{position:relative;width:30px;height:14px;border-radius:7px;background:rgba(255,255,255,.35);transition:background .15s}
 .chip i::after{content:'';position:absolute;top:-3px;left:-2px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .15s}
@@ -25,8 +20,6 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 <body>
 <canvas id="c"></canvas>
 <div id="hud"><button id="chipWalk" class="chip" aria-pressed="false"><span></span><i></i></button></div>
-<div id="stick"><div></div></div>
-<div id="ui"><button id="bJump">Jump</button></div>
 <div id="load">Generating world…</div>
 <script>
 'use strict';
@@ -517,18 +510,13 @@ function setMode(mode) {
   cam.mode = mode;
   resetPointers();
   if (mode === 'walk') spawn(); else if (document.pointerLockElement) document.exitPointerLock();
-  updateUi();
+  syncWalkSwitch();
 }
 
 const TOUCH = matchMedia('(pointer: coarse)').matches;
-const ui = { walk: document.getElementById('chipWalk'), jump: document.getElementById('bJump') };
-ui.walk.firstChild.textContent = TOUCH ? 'Walk' : 'Walk (V)';   // label span; the <i> after it is the switch
-
-// sync the walk switch and the touch Jump button to the current camera mode
-function updateUi() {
-  ui.walk.setAttribute('aria-pressed', cam.mode === 'walk');
-  ui.jump.style.display = cam.mode === 'walk' ? '' : 'none';
-}
+const walkSwitch = document.getElementById('chipWalk');
+walkSwitch.firstChild.textContent = TOUCH ? 'Walk' : 'Walk (V)';   // label span; the <i> after it is the switch
+const syncWalkSwitch = () => walkSwitch.setAttribute('aria-pressed', cam.mode === 'walk');
 
 // V and the walk switch share toggleMode; R calls newWorld
 const toggleMode = () => setMode(cam.mode === 'orbit' ? 'walk' : 'orbit');
@@ -542,16 +530,11 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 
-if (TOUCH) document.getElementById('ui').style.display = 'flex';
-ui.walk.onclick = () => { toggleMode(); ui.walk.blur(); };   // blur so Space jumps instead of re-pressing the chip
-ui.jump.addEventListener('pointerdown', () => { keys.Space = true; });
-for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) ui.jump.addEventListener(ev, () => { keys.Space = false; });
+walkSwitch.onclick = () => { toggleMode(); walkSwitch.blur(); };   // blur so Space jumps instead of re-pressing the switch
 
 // active canvas pointers: id -> { x, y, role } where role is 'orbit', 'stick' or 'look'
 const pointers = new Map();
 const stick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0 };      // dx, dy in [-1, 1], screen down = +dy
-const stickEl = document.getElementById('stick'), knobEl = stickEl.firstElementChild;
-stickEl.style.width = stickEl.style.height = CFG.touch.stickRadius * 2 + 'px';
 let pinch = null;                                              // { span, dist } captured when the second finger lands
 let lastTap = { t: -Infinity, x: 0, y: 0 };                   // previous touch down in walk mode, for double-tap jump
 
@@ -560,10 +543,8 @@ const look = (dx, dy, k) => {
   player.yaw += dx * k;
   player.pitch = clamp(player.pitch - dy * k, -1.5, 1.5);
 };
-function resetPointers() {
-  pointers.clear(); pinch = null;
-  Object.assign(stick, { id: null, dx: 0, dy: 0 }); stickEl.style.display = 'none';
-}
+const releaseStick = () => Object.assign(stick, { id: null, dx: 0, dy: 0 });
+function resetPointers() { pointers.clear(); pinch = null; releaseStick(); }
 
 canvas.addEventListener('pointerdown', e => {
   let role = 'orbit';
@@ -577,11 +558,7 @@ canvas.addEventListener('pointerdown', e => {
   }
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, role });
-  if (role === 'stick') {
-    Object.assign(stick, { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 });
-    Object.assign(stickEl.style, { display: 'block', left: e.clientX - CFG.touch.stickRadius + 'px', top: e.clientY - CFG.touch.stickRadius + 'px' });
-    knobEl.style.transform = '';
-  }
+  if (role === 'stick') Object.assign(stick, { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 });
   if (cam.mode === 'orbit' && pointers.size === 2) pinch = { span: fingerSpan(), dist: cam.dist };
 });
 canvas.addEventListener('pointermove', e => {
@@ -600,13 +577,12 @@ canvas.addEventListener('pointermove', e => {
     let sx = (e.clientX - stick.x0) / R, sy = (e.clientY - stick.y0) / R;
     const m = Math.hypot(sx, sy); if (m > 1) { sx /= m; sy /= m; }
     stick.dx = sx; stick.dy = sy;
-    knobEl.style.transform = `translate(${sx * R}px, ${sy * R}px)`;
   }
 });
 const endPointer = e => {
   const p = pointers.get(e.pointerId); pointers.delete(e.pointerId);
   if (pointers.size < 2) pinch = null;
-  if (p && p.role === 'stick') { Object.assign(stick, { id: null, dx: 0, dy: 0 }); stickEl.style.display = 'none'; }
+  if (p && p.role === 'stick') releaseStick();
 };
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
@@ -699,7 +675,7 @@ function build(seed) {
     world = generate(seed);
     upload(world);
     if (cam.mode === 'walk') spawn();
-    updateUi();
+    syncWalkSwitch();
     load.style.display = 'none';
   }, 30);
 }
