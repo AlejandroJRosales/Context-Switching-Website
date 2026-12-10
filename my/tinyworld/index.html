@@ -52,7 +52,7 @@ const CFG = {
     walk: { fov: 70, near: 0.2, far: 12000, fog: 0.00035, sky: true, diorama: false },
   },
   background: [0.2, 0.2, 0.2],
-  touch: { stickRadius: 60, look: 0.005, runAt: 0.85,     // stick radius in CSS px; push beyond runAt to run
+  touch: { stickRadius: 60, look: 0.005, runAt: 0.85,    // stick radius in CSS px; push beyond runAt to run
            doubleTapMs: 300, doubleTapPx: 60 },          // second tap within this time and distance jumps
   maxPixelRatio: { mouse: 2, touch: 1.5 },               // lower on phones to keep the frame rate up
 };
@@ -251,7 +251,7 @@ function generate(seed) {
   erode(map, nz.rnd);
   normalizePeak(map);
 
-  const Y = map.map(h => h * H);                         // heights in meters
+  const Y = map.map(h => h * H);  // heights in meters
   let maxY = 0, peak = 0;
   for (let k = 0; k < Y.length; k++) if (Y[k] > maxY) { maxY = Y[k]; peak = k; }
 
@@ -571,33 +571,33 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 
-const onPress = (button, action) => { button.onclick = () => { action(); button.blur(); }; };   // blur so Space jumps instead of re-pressing the button
+const onPress = (button, action) => { button.onclick = () => { action(); button.blur(); }; };  // blur so Space jumps instead of re-pressing the button
 onPress(walkSwitch, toggleMode);
 onPress(document.getElementById('refresh'), newWorld);
 
 // fullscreen toggle; on touch devices also lock landscape, which browsers only allow while fullscreen
 const fullscreenButton = document.getElementById('fullscreen'), root = document.documentElement;
-const requestFullscreen = root.requestFullscreen || root.webkitRequestFullscreen;      // webkit prefix for older Safari on iPad
+const requestFullscreen = root.requestFullscreen || root.webkitRequestFullscreen;  // webkit prefix for older Safari on iPad
 const exitFullscreen = document.exitFullscreen || document.webkitExitFullscreen;
 const fullscreenActive = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
-if (!requestFullscreen) fullscreenButton.style.display = 'none';                       // e.g. iPhone Safari has no page fullscreen
+if (!requestFullscreen) fullscreenButton.style.display = 'none';  // e.g. iPhone Safari has no page fullscreen
 fullscreenButton.onclick = async () => {
   fullscreenButton.blur();
   try {
     if (fullscreenActive()) return await exitFullscreen.call(document);
     await requestFullscreen.call(root);
     if (TOUCH) await screen.orientation?.lock?.('landscape');
-  } catch {}   // a refused or unsupported lock leaves things as they are
+  } catch {}  // a refused or unsupported lock leaves things as they are
 };
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange'])
   document.addEventListener(ev, () => { if (!fullscreenActive()) screen.orientation?.unlock?.(); });
 
 // active canvas pointers by id, each { x, y, role } where role is 'orbit', 'stick' or 'look'
 const pointers = new Map();
-const stick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0 };      // dx, dy in [-1, 1], screen down = +dy
-let pinch = null;                                              // { a, b, span, dist } captured when the second finger lands
+const stick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0 };  // dx, dy in [-1, 1], screen down = +dy
+let pinch = null;                                        // { a, b, span, dist } captured when the second finger lands
 const NO_TAP = -Infinity;
-const lastTap = { t: NO_TAP, x: 0, y: 0 };                    // previous touch down in walk mode, for double-tap jump
+const lastTap = { t: NO_TAP, x: 0, y: 0 };               // previous touch down in walk mode, for double-tap jump
 
 const fingerSpan = (a, b) => { const p = pointers.get(a), q = pointers.get(b); return Math.hypot(p.x - q.x, p.y - q.y); };
 const look = (dx, dy, k) => {
@@ -749,7 +749,7 @@ const frame = (() => {
 function build(seed) {
   const load = document.getElementById('load');
   load.style.display = 'flex';
-  setTimeout(() => {           // let the overlay paint before the blocking generation
+  setTimeout(() => {  // let the overlay paint before the blocking generation
     world = generate(seed);
     upload(world);
     if (cam.mode === 'walk') spawn();
