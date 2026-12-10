@@ -492,6 +492,8 @@ const treeVerts = treeMesh();
 const waterQuad = new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, -1, 1, 0, 1, -1, 0, 1]);
 const skyTriangle = new Float32Array([-1, -1, 3, -1, -1, 3]);
 
+const drawable = (prog, data, lay) => ({ vao: vao(prog, data, lay), count: data.length / lay.stride });
+
 function upload(w) {
   owned.forEach(f => f()); owned = [];
   const L = LAYOUT.terrain, verts = new Float32Array(N * N * L.stride);
@@ -514,12 +516,12 @@ function upload(w) {
     gl.texParameteri(GL_TEXTURE_2D, k, v);
 
   G = {
-    terrain: vao(P.terrain, verts, L, null, idx), terrainCount: idx.length,
-    trees: vao(P.trees, treeVerts, LAYOUT.treeMesh, { data: w.trees, layout: LAYOUT.treeInst }),
-    treeVertCount: treeVerts.length / LAYOUT.treeMesh.stride, treeCount: w.trees.length / LAYOUT.treeInst.stride,
-    sides: vao(P.sides, sides, LAYOUT.sides), sideCount: sides.length / LAYOUT.sides.stride,
-    water: vao(P.water, waterQuad, LAYOUT.water), waterCount: waterQuad.length / LAYOUT.water.stride,
-    sky: vao(P.sky, skyTriangle, LAYOUT.sky), skyCount: skyTriangle.length / LAYOUT.sky.stride,
+    terrain: { vao: vao(P.terrain, verts, L, null, idx), count: idx.length, indexed: true },
+    trees: { vao: vao(P.trees, treeVerts, LAYOUT.treeMesh, { data: w.trees, layout: LAYOUT.treeInst }),
+             count: treeVerts.length / LAYOUT.treeMesh.stride, instances: w.trees.length / LAYOUT.treeInst.stride },
+    sides: drawable(P.sides, sides, LAYOUT.sides),
+    water: drawable(P.water, waterQuad, LAYOUT.water),
+    sky: drawable(P.sky, skyTriangle, LAYOUT.sky),
     tex,
   };
 }
@@ -690,7 +692,11 @@ const frame = (() => {
   const apply = (prog, block) => {
     for (let i = 0; i < block.names.length; i++) setUniform(prog, block.names[i], block.values[block.names[i]]);
   };
-  const use = name => { const prog = P[name]; gl.useProgram(prog.p); apply(prog, shared); apply(prog, perProgram[name]); };
+  const draw = name => {
+    const prog = P[name], item = G[name]; gl.useProgram(prog.p); apply(prog, shared); apply(prog, perProgram[name]);
+    gl.bindVertexArray(item.vao);
+    if (item.indexed) gl.drawElements(GL_TRIANGLES, item.count, GL_UNSIGNED_INT, 0); else gl.drawArraysInstanced(GL_TRIANGLES, 0, item.count, item.instances || 1);
+  };
 
   return function frame(now) {
     requestAnimationFrame(frame);
@@ -722,26 +728,21 @@ const frame = (() => {
     if (V.sky) {
       const ty = Math.tan(fov * Math.PI / 360);
       uTan[0] = ty * aspect; uTan[1] = ty;
-      use('sky');
-      gl.depthMask(false); gl.bindVertexArray(G.sky); gl.drawArrays(GL_TRIANGLES, 0, G.skyCount); gl.depthMask(true);
+      gl.depthMask(false); draw('sky'); gl.depthMask(true);
     }
 
-    use('terrain');
-    gl.bindVertexArray(G.terrain); gl.drawElements(GL_TRIANGLES, G.terrainCount, GL_UNSIGNED_INT, 0);
+    draw('terrain');
 
-    use('trees');
-    gl.bindVertexArray(G.trees); gl.drawArraysInstanced(GL_TRIANGLES, 0, G.treeVertCount, G.treeCount);
+    draw('trees');
 
     if (V.diorama) {
-      use('sides');
-      gl.bindVertexArray(G.sides); gl.drawArrays(GL_TRIANGLES, 0, G.sideCount);
+      draw('sides');
     }
 
     gl.enable(GL_BLEND); gl.blendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     perProgram.water.values.uExtent = V.diorama ? MAP_HALF : V.far; perProgram.water.values.uTime = now / 1000;
-    use('water');
     gl.bindTexture(GL_TEXTURE_2D, G.tex);
-    gl.bindVertexArray(G.water); gl.drawArrays(GL_TRIANGLES, 0, G.waterCount);
+    draw('water');
   };
 })();
 
