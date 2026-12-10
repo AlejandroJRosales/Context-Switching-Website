@@ -5,17 +5,20 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Tinyworld</title>
 <style>
+:root{--track-w:30px;--track-h:14px;--knob:20px;--overhang:2px;--fs-icon:23px}
 html,body{margin:0;height:100%;background:#333;overflow:hidden;overscroll-behavior:none;font:13px/1.5 system-ui,sans-serif;color:#eee;-webkit-user-select:none;user-select:none}
 canvas{display:block;width:100%;height:100%;touch-action:none}
 #hud{position:fixed;left:12px;top:10px;pointer-events:none;display:flex;align-items:center;gap:14px}
-.icon{pointer-events:auto;color:#eee;background:none;border:0;cursor:pointer;touch-action:manipulation}
-#fullscreen{position:fixed;top:calc(8px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));width:34px;height:34px;padding:4px}
-#refresh{width:26px;height:26px;padding:3px}
-.chip{pointer-events:auto;cursor:pointer;font:inherit;color:#eee;background:none;border:0;padding:0 2px;display:inline-flex;align-items:center;gap:10px;touch-action:manipulation}
-.chip i{position:relative;width:30px;height:14px;border-radius:7px;background:rgba(255,255,255,.35);transition:background .15s}
-.chip i::after{content:'';position:absolute;top:-3px;left:-2px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .15s}
-.chip[aria-pressed=true] i{background:#6fc283}
-.chip[aria-pressed=true] i::after{transform:translateX(14px)}
+.icon,.chip{pointer-events:auto;cursor:pointer;color:inherit;background:none;border:0;touch-action:manipulation}
+.icon svg{display:block}
+#fullscreen{position:fixed;top:calc(8px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));padding:4px}
+#fullscreen svg{width:var(--fs-icon);height:var(--fs-icon)}
+#refresh{padding:1px}
+#refresh svg{width:var(--knob);height:var(--knob)}
+.chip{font:inherit;padding:0 2px;display:inline-flex;align-items:center;gap:10px;
+ i{position:relative;width:var(--track-w);height:var(--track-h);border-radius:calc(var(--track-h)/2);background:rgba(255,255,255,.35);transition:background .15s;
+  &::after{content:'';position:absolute;top:calc((var(--track-h) - var(--knob))/2);left:calc(-1*var(--overhang));width:var(--knob);height:var(--knob);border-radius:50%;background:#fff;transition:transform .15s}}
+ &[aria-pressed=true] i{background:#6fc283;&::after{transform:translateX(calc(var(--track-w) - var(--knob) + 2*var(--overhang)))}}}
 @media (max-width:600px){#hud{font-size:11px;left:8px;top:8px}}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:20px;background:rgba(40,40,40,.75)}
 </style>
@@ -41,7 +44,7 @@ const CFG = {
   ao: { radius: 6, strength: 0.012, min: 0.45 },
   biome: { treeline: 0.42, snowline: 0.55, beach: 4, forestFlatness: [0.8, 0.9] }, // fractions of heightScale, beach in meters
   trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03 },
-  player: { eye: 1.7, walk: 6, run: 20, jump: 6, gravity: 20, swimDepth: 1.3, look: 0.0022, maxPitch: 1.5, spawnPitch: 0.05 },
+  player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, swimDepth: 1.3, look: 0.0022, maxPitch: 1.5, spawnPitch: 0.05 },
   spawn: { tries: 5000, maxHeight: 0.15, flatness: 0.95 },
   orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
   view: {
@@ -552,7 +555,6 @@ function setMode(mode) {
 
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 const walkSwitch = document.getElementById('chipWalk');
-walkSwitch.firstChild.textContent = TOUCH ? 'Walk' : 'Walk (V)';   // label span; the <i> after it is the switch
 const syncWalkSwitch = () => walkSwitch.setAttribute('aria-pressed', cam.mode === 'walk');
 
 // V and the walk switch share toggleMode; R calls newWorld
