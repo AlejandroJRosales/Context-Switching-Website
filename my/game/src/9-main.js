@@ -23,7 +23,7 @@
 // Placement per identifier (INVENTORY.md section 9), plan and decisions: INVENTORY.md.
 import * as THREE from 'three';
 import {
-  MAP_SIZE_SCALES, WORLD_SIZES, CITY_LADDER, EYE_HEIGHT, FEATURES_VERSION, ELEV_MARGIN, CITY_STEPS, WILDERNESS_STEPS,
+  MAP_SIZE_SCALES, WORLD_SIZES, CITY_LADDER, EYE_HEIGHT, FEATURES_VERSION, ELEV_MARGIN, CITY_STEPS, WILDERNESS_STEPS, LOAD_STEPS_SHOWN,
   LOW_RENDER_FPS, HIGH_LABEL_TICKS, LOW_LABEL_TICKS, HIGH_HUD_TICKS, LOW_HUD_TICKS, LOW_WATER_FPS, CITY_FILE_RADIUS,
   NPC_TICK_S, NPC_TYPE_IDS, HUMAN_TYPE_ID, NPC_BODY_R, CONFIG, DEFAULT_SEED, MIX_BLEND, VITALS_CYCLES,
   MIX_HABITAT, TIMES, SKIES, DEBUG_PROBE_LAYER, DEBUG_PROBE_PX, NPC_TICK_SLACK, PICKS, AUTO_GRAPHICS_LOW_FPS,
@@ -108,7 +108,7 @@ function say(msg, isError) {
 }
 
 // LOADING STEPS: one row per load() stage, parallel fetches can be active together (wait, active, done, off, error).
-// Only one row shows (showOne).
+// Only LOAD_STEPS_SHOWN rows show (showWindow).
 const cardEl = document.getElementById('card');
 const stepsEl = document.getElementById('steps');
 
@@ -131,7 +131,7 @@ const steps = {
       stepsEl.appendChild(li);
       this.rows[id] = li;
     }
-    this.showOne();
+    this.showWindow();
     stepsEl.hidden = false;
     cardEl.classList.add('loading');
     clearInterval(this.timer);
@@ -146,16 +146,19 @@ const steps = {
     if (detail != null) li.querySelector('.detail').textContent = detail;
     if (state !== 'active' && state !== 'wait' && this.t0[id]) this.stamp(id);
     this.lastChanged = id;
-    this.showOne();
+    this.showWindow();
   },
 
-  // The one row shown, a failed step first, else the latest started step still active, else the last to change (so a
-  // finished step stays up until the next one starts).
-  showOne() {
-    let pick = null;
-    for (const id of this.started) if (this.rows[id].className === 'active') pick = id;
-    pick = Object.keys(this.rows).find(id => this.rows[id].className === 'error') ?? pick ?? this.lastChanged;
-    for (const id in this.rows) this.rows[id].hidden = id !== pick;
+  // The rows shown, LOAD_STEPS_SHOWN in list order round the focus step, the one before it, it, then the next (held
+  // inside the list at its ends). The focus is a failed step first, else the latest started step still active, else
+  // the last to change, so a finished step stays in view until the next one starts.
+  showWindow() {
+    let focus = null;
+    for (const id of this.started) if (this.rows[id].className === 'active') focus = id;
+    const ids = Object.keys(this.rows);
+    focus = ids.find(id => this.rows[id].className === 'error') ?? focus ?? this.lastChanged;
+    const first = Math.max(0, Math.min(ids.indexOf(focus) - 1, ids.length - LOAD_STEPS_SHOWN));
+    ids.forEach((id, i) => { this.rows[id].hidden = i < first || i >= first + LOAD_STEPS_SHOWN; });
   },
   start(id, detail) { this.set(id, 'active', detail); },
   note(id, detail) { const li = this.rows[id]; if (li) li.querySelector('.detail').textContent = detail; },

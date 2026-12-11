@@ -189,6 +189,7 @@ export const WILDERNESS_STEPS = [
   ['people', 'Populating', 'Spawning people, coyotes, deer and plants and wiring the brains.'],
   ['scene', 'Preparing the scene', 'Compiling shaders and uploading textures so the first frame does not stall.']
 ];
+export const LOAD_STEPS_SHOWN = 3;   // rows the loading card shows at once, round the step under way
 
 
 export const LOW_PIXEL_RATIO = 1.5;

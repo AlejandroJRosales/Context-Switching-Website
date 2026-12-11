@@ -251,6 +251,10 @@
       display: none;
     }
 
+    #steps li:not([hidden]) ~ li:not([hidden]) {
+      border-top: 1px solid rgba(232, 228, 220, 0.08);
+    }
+
     #steps .mark {
       grid-row: 1 / span 2;
       text-align: center;
@@ -1476,7 +1480,7 @@
       <button id="go">Launch</button>
       <p id="status"></p>
       <ol id="steps" hidden></ol>
-      <p class="credit">1.0.1.1 by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
+      <p class="credit">1.0.1.2-opt by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
     </div>
   </div>
   <div id="dot"></div>
