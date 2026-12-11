@@ -870,7 +870,7 @@ export const SHADOW_FOLLOW_STEP = 20;       // box centre drift before a redraw
 const SHADOW_SUN_STEP_DEG = 0.5;            // High: the sun turns this far before the maps redraw
 const SHADOW_ANIMAL_HZ = 15;                // High: most animal-caused redraws a second
 const SHADOW_ANIMAL_DIST = 60;              // High: only animals this close trigger a redraw
-export const SUN_DIST = 300;                // box centre to light, inside SHADOW_DEPTH
+export const SUN_DIST = 300;                // movers' map, box centre to light, inside SHADOW_DEPTH
 export const SHADOWS_ENABLED = true;        // master switch
 
 // WILD LOOK: Tinyworld's island for the wilderness: its generator, ground colours, baked light, water and pines.
@@ -914,22 +914,25 @@ export const WILD_LOOK = {
 
 // SHADOWS BY GRAPHICS LEVEL. maps: shadow maps on. hillSoftness: the hills' edge sharpness (higher is sharper).
 // boxHalf: half width in metres of the box round the player that the near static map and the movers' map cover.
-// nearMapMax and moverMapMax: texels a side of those two maps. worldMapMax: texels a side of a second static map over
-// the whole loaded world (0: none), reaching staticHeightM above and below its centre; inside the box the near map
+// nearMapMax and moverMapMax: texels a side of those two maps. staticHeightM is how far above and below a static map's
+// centre its casters may sit (both static maps reach back toward the sun to the loaded world's farthest corner at this
+// height, so ridges far up-sun still shade the box). worldMapMax: texels a side of a second static map over
+// the whole loaded world (0: none); inside the box the near map
 // alone shades, and the world map takes over past it. Sizes shrink to the GPU's limit; an 8192 map with its depth
 // buffer is about 512 MB of GPU memory, a 4096 one about 128 MB. softness: every map's filter radius in texels (lower
 // is sharper). sunStepDeg: how far the sun turns before the maps redraw (0: on any turn). moverHz and moverDist: the
 // most animal-caused redraws a second, and how near an animal must be to cause one.
+const SHADOW_STATIC_HEIGHT_M = 600;   // metres above and below a static map's centre its casters may sit
 export const SHADOW_BY_LEVEL = {
   low: { maps: false, hillSoftness: WILD_LOOK.shadowSoftness },
   high: {
     maps: true, hillSoftness: WILD_LOOK.shadowSoftness, boxHalf: SHADOW_BOX_HALF, nearMapMax: SHADOW_MAP_MAX,
-    moverMapMax: SHADOW_MAP_MAX, worldMapMax: 0, softness: SHADOW_SOFTNESS,
+    moverMapMax: SHADOW_MAP_MAX, worldMapMax: 0, staticHeightM: SHADOW_STATIC_HEIGHT_M, softness: SHADOW_SOFTNESS,
     sunStepDeg: SHADOW_SUN_STEP_DEG, moverHz: SHADOW_ANIMAL_HZ, moverDist: SHADOW_ANIMAL_DIST
   },
   ultra: {
     maps: true, hillSoftness: 2 * WILD_LOOK.shadowSoftness, boxHalf: SHADOW_BOX_HALF, nearMapMax: SHADOW_MAP_MAX,
-    moverMapMax: SHADOW_MAP_MAX, worldMapMax: 8192, staticHeightM: 600, softness: 1,
+    moverMapMax: SHADOW_MAP_MAX, worldMapMax: 8192, staticHeightM: SHADOW_STATIC_HEIGHT_M, softness: 1,
     sunStepDeg: SHADOW_SUN_STEP_DEG, moverHz: SHADOW_ANIMAL_HZ, moverDist: SHADOW_ANIMAL_DIST   // High's update rate
   }
 };

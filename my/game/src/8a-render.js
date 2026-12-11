@@ -2501,7 +2501,7 @@ export const graphics = {
   staticCentreVersion: -1,   // providers.version when staticCentreY was taken (once per world's geometry)
   anchor: new THREE.Vector3(Infinity, 0, Infinity),
   sunDir: new THREE.Vector3(-0.5, 1, 0.4).normalize(),
-  drawnSunDir: new THREE.Vector3(),   // sunDir at the last map draw
+  staticSunDir: new THREE.Vector3(),   // sunDir at the last sun or world redraw of every static map
   lastRefresh: -1e9,
   force: true,
   staticVersion: -1,   // providers.version when the static map was last drawn (the world's geometry then)
@@ -2583,10 +2583,22 @@ export const graphics = {
 
   // Redraw once the sun has moved the level's sunStepDeg (at 0, on any turn).
   sunTurned() {
-    if (this.sunDir.dot(this.drawnSunDir) < this.sunStepCos) this.force = true;
+    if (this.sunDir.dot(this.staticSunDir) < this.sunStepCos) this.force = true;
   },
 
-  // The near static map's view (sunShade.drawStatic) for a SHADOW_BY_LEVEL entry: the movers' box round the player.
+  // How far from `centre` the farthest static caster can be, the distance to the loaded world's farthest corner with
+  // staticHeightM above or below. A static map's camera placed this far toward the sun holds every caster that can
+  // shade its box, at any sun direction.
+  staticReach(centre, S) {
+    const b = providers.active.bounds;
+    const farX = Math.max(centre.x - b.minX, b.maxX - centre.x), farZ = Math.max(centre.z - b.minZ, b.maxZ - centre.z);
+    return Math.hypot(farX, farZ, S.staticHeightM);
+  },
+
+  // The near static map's view (sunShade.drawStatic) for a SHADOW_BY_LEVEL entry, the movers' box round the player.
+  // Its camera reaches toward the sun as far as the world map's does (staticReach), so casters past SUN_DIST, such as
+  // ridge trees up-sun of a slope, shade the box too. Past the box centre it reaches as far as the movers' map does.
+  // Texel size is unchanged, only the depth range grows.
   nearBox(S) {
     const box = this._nearBox;
     box.sunDir = this.sunDir;
@@ -2594,28 +2606,29 @@ export const graphics = {
     box.softness = S.softness;
     box.target.copy(this.anchor);
     box.half = S.boxHalf;
-    box.distance = SUN_DIST;
-    box.near = sun.shadow.camera.near;
-    box.far = sun.shadow.camera.far;
+    const depthPastCentre = sun.shadow.camera.far - SUN_DIST;   // movers' map depth beyond its box centre
+    box.distance = this.staticReach(box.target, S) + 1;
+    box.near = 1;
+    box.far = box.distance + depthPastCentre;
     return box;
   },
 
-  // The world static map's view for a SHADOW_BY_LEVEL entry, over the whole loaded world from its centre: every static
-  // caster sits within `reach` of it (the world's half diagonal, with staticHeightM above and below the centre), so a
+  // The world static map's view for a SHADOW_BY_LEVEL entry, over the whole loaded world from its centre. Every static
+  // caster sits within staticReach of that centre (the world's half diagonal, with staticHeightM above and below), so a
   // view that wide from that far toward the sun holds them all at any sun direction. The centre's height is the
-  // player's ground when the world's geometry was first drawn, then held for that world: following the player would
-  // shift the map by part of a texel each redraw.
+  // player's ground when the world's geometry was first drawn, then held for that world, since following the player
+  // would shift the map by part of a texel each redraw.
   worldBox(S) {
     const box = this._worldBox, b = providers.active.bounds;
     box.sunDir = this.sunDir;
     box.size = Math.min(S.worldMapMax, renderer.capabilities.maxTextureSize);
     box.softness = S.softness;
-    const reach = Math.hypot((b.maxX - b.minX) / 2, (b.maxZ - b.minZ) / 2, S.staticHeightM);
     if (providers.version !== this.staticCentreVersion) {
       this.staticCentreY = renderInputs.player.pos.y - EYE_HEIGHT;
       this.staticCentreVersion = providers.version;
     }
     box.target.set((b.minX + b.maxX) / 2, this.staticCentreY, (b.minZ + b.maxZ) / 2);
+    const reach = this.staticReach(box.target, S);
     box.half = reach;
     box.distance = reach + 1;
     box.near = 1;
@@ -2691,7 +2704,9 @@ export const graphics = {
     this.staticVersion = providers.version;
     this.animalsChanged(true);
     this.castersChanged(true);
-    this.drawnSunDir.copy(this.sunDir);
+    // only a redraw of every static map resets the sun's turn, so mover-only and move-only redraws (every frame the
+    // player or cat moves) can't keep the world map from ever catching up with the sun
+    if (sunOrWorld) this.staticSunDir.copy(this.sunDir);
     this.lastRefresh = now;
     this.force = false;
   }
