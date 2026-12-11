@@ -13,7 +13,7 @@ import {
   HUMAN_LEG, HUMAN_JOINT_BLEND, HUMAN_CROUCH, HUMAN_FIGHT, HUMAN_CROUCH_DROP, HUMAN_ARM_FLARE, HUMAN_PET, PET_BEND_LEVELS, HUMAN_HAIR,
   NPC_BUILD_BASE_MEAN, NPC_WIDTH_LIMITS, NPC_GIRTH_STEPS, NPC_TORSO_REGIONS,
   BB_CELL, BB_DIRS, BB_BAKED_DIRS, BB_PHASES, BB_POSES, BB_BLOCK, BB_FRAME, BB_FACE_VARIANT, BB_HUMAN_SWING,
-  BB_STAND_SWING, BB_PHASE_K, BB_MIP_BIAS, PLANT_GRID, FOOD_BOX_SIZE, SHADOW_FOLLOW_STEP,
+  BB_STAND_SWING, BB_PHASE_K, BB_MIP_BIAS, PLANT_GRID, PLANT_LOOK, FOOD_BOX_SIZE, SHADOW_FOLLOW_STEP,
   SUN_DIST, SHADOWS_ENABLED, BLOB_DIST, BLOB_MAX, BLOB_OPACITY, BLOB_FULL_SUN,
   BLOB_LIFT, BLOB_SPREAD, DETAIL, BAR_STEPS, BAR_RELEASE_TICKS, ARROW_STEPS, BAR_W_M, BAR_ABOVE, BAR_COLORS, BAR_ICONS,
   EMOJI_FONT, FAR_STAT_MAX, FAR_PANEL_SCALE, FAR_PAGE_PX, FAR_CELL_GUTTER, FAR_REDRAW_MAX, BAR_CANVAS_W, BAR_CANVAS_H, BAR_ROW_H, BAR_TEXT_FONT, BAR_ROW_GAP, BAR_SPRITE_CANVAS_H,
@@ -1959,22 +1959,59 @@ class AnimalRenderer {
   }
 }
 
+// Tinyverse's plant geometry (PLANT_LOOK), two crossed quads with `aV` 0 at the ground to 1 at the tip, the colour ramp in
+// vertex colours, and every normal straight up so a quad lights the same from either side (Tinyverse lights its plants
+// without normals).
+function plantGeometry() {
+  const L = PLANT_LOOK, w = L.halfWidth, h = L.height;
+  const base = new THREE.Color().setRGB(...L.base, THREE.SRGBColorSpace);
+  const top = new THREE.Color().setRGB(...L.top, THREE.SRGBColorSpace);
+  const pos = [], nrm = [], v = [], col = [], idx = [];
+  for (const [ox, oz] of [[0, w], [w, 0]]) {   // one quad along z, one along x
+    const k = pos.length / 3;
+    for (const [s, up] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) {
+      pos.push(s * ox, up * h, s * oz);
+      nrm.push(0, 1, 0);
+      v.push(up);
+      const c = up ? top : base;
+      col.push(c.r, c.g, c.b);
+    }
+    idx.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aV', new THREE.Float32BufferAttribute(v, 1));
+  g.setIndex(idx);
+  return g;
+}
+
+// Tinyverse's sway on a lit material. The tip moves by sin(time x swayRate + phase) x sway x aV, along x and half that
+// along z, in the plant's own units, so a smaller plant sways less. The phase is hashed from the plant's position
+// (Tinyverse draws a random one per plant).
+function plantSway(material, time) {
+  const L = PLANT_LOOK;
+  material.onBeforeCompile = sh => {
+    sh.uniforms.uPlantTime = time;
+    sh.vertexShader = 'attribute float aV;\nuniform float uPlantTime;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+      `#include <begin_vertex>
+  float plantPhase = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+  float plantSwing = sin(uPlantTime * ${L.swayRate.toFixed(4)} + plantPhase) * ${L.sway.toFixed(4)} * aV;
+  transformed.x += plantSwing;
+  transformed.z += plantSwing * 0.5;`);
+  };
+  material.customProgramCacheKey = () => 'plantSway';
+  return material;
+}
+
 class PlantRenderer {
   constructor() {
     this.MAX_INSTANCES = 15000;   // most plants drawn
-    this.GEOMETRIES = {
-      stem: new THREE.CylinderGeometry(1, 1, 5, 3),
-      leaf: new THREE.SphereGeometry(1, 2, 2),
-    };
-    this.LEAF_OFFSETS_XZ = [0, 1, 2, 3].map(i => {
-      const angle = (i / 4) * Math.PI * 2;
-      return new THREE.Vector2(Math.cos(angle) * 2, Math.sin(angle) * 2);
-    });
-    this.MATERIAL = new THREE.MeshStandardMaterial({
-      color: 0x228b22,
-      roughness: 0.85,
-    });
-    // each cell: plant slots, a stem mesh and a leaf mesh (4 a plant), grown as it fills
+    this.GEOMETRY = plantGeometry();
+    this.time = { value: 0 };     // the sway's clock, sim seconds (update sets it)
+    this.MATERIAL = plantSway(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.time);
+    // each cell holds its plant slots and one instanced mesh, grown as it fills
     this.cells = null;
     this.grid = null;
     this.count = 0;
@@ -1992,7 +2029,7 @@ class PlantRenderer {
     for (let k = 0; k < n * n; k++) {
       this.cells.push({
         id: k, x0: bounds.minX + (k % n) * w, z0: bounds.minZ + Math.floor(k / n) * d,
-        slots: [], count: 0, cap: 0, stem: null, leaves: null, dirty: [], dirtyFlag: null, shown: -1,
+        slots: [], count: 0, cap: 0, mesh: null, dirty: [], dirtyFlag: null, shown: -1,
         minY: Infinity, maxY: -Infinity, sphere: new THREE.Sphere(), sphereDirty: false
       });
     }
@@ -2002,9 +2039,7 @@ class PlantRenderer {
 
   disposeCells() {
     if (!this.cells) return;
-    for (const c of this.cells) {
-      for (const mesh of [c.stem, c.leaves]) if (mesh) { scene.remove(mesh); mesh.dispose(); }
-    }
+    for (const c of this.cells) if (c.mesh) { scene.remove(c.mesh); c.mesh.dispose(); }
     this.cells = null;
   }
 
@@ -2049,7 +2084,7 @@ class PlantRenderer {
     if (p._slot >= 0) this.markDirty(p._cell, p._slot);
   }
 
-  // slots past the meshes need no mark
+  // slots past the mesh need no mark
   markDirty(c, slot) {
     if (slot >= c.cap || c.dirtyFlag[slot]) return;
     c.dirtyFlag[slot] = 1;
@@ -2073,20 +2108,17 @@ class PlantRenderer {
     }
   }
 
-  // New meshes a quarter larger, every slot written; old ones freed.
+  // A new mesh a quarter larger, every slot written; the old one freed.
   grow(c) {
-    const cap = Math.ceil(c.count * 1.25 / 64) * 64, geos = this.GEOMETRIES, old = [c.stem, c.leaves];
-    c.stem = new THREE.InstancedMesh(geometryView(geos.stem, c.id), this.MATERIAL, cap);
-    c.leaves = new THREE.InstancedMesh(geometryView(geos.leaf, c.id), this.MATERIAL, cap * 4);
-    for (const mesh of [c.stem, c.leaves]) {
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.boundingSphere = c.sphere;
-      mesh.count = 0;
-      mesh.visible = false;
-      scene.add(mesh);
-    }
-    for (const mesh of old) if (mesh) { scene.remove(mesh); mesh.dispose(); }
+    const cap = Math.ceil(c.count * 1.25 / 64) * 64, old = c.mesh;
+    const mesh = c.mesh = new THREE.InstancedMesh(geometryView(this.GEOMETRY, c.id), this.MATERIAL, cap);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.boundingSphere = c.sphere;
+    mesh.count = 0;
+    mesh.visible = false;
+    scene.add(mesh);
+    if (old) { scene.remove(old); old.dispose(); }
     c.cap = cap;
     c.dirtyFlag = new Uint8Array(cap);
     c.dirty.length = 0;
@@ -2094,65 +2126,46 @@ class PlantRenderer {
     for (let s = 0; s < c.count; s++) this.writeSlot(c, s);
   }
 
-  // The cell's padded bounds.
+  // The cell's padded bounds, a full-size plant's half width and sway past the cell's sides, its height above.
   placeSphere(c) {
-    const U = NPC_UNIT, g = this.grid, pad = 3 * U;
-    const x0 = c.x0 - pad, x1 = c.x0 + g.w + pad, z0 = c.z0 - pad, z1 = c.z0 + g.d + pad, y0 = c.minY, y1 = c.maxY + 8 * U;
+    const L = PLANT_LOOK, U = NPC_UNIT * L.scale, g = this.grid, pad = (L.halfWidth + L.sway) * U;
+    const x0 = c.x0 - pad, x1 = c.x0 + g.w + pad, z0 = c.z0 - pad, z1 = c.z0 + g.d + pad, y0 = c.minY, y1 = c.maxY + L.height * U;
     c.sphere.center.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
     c.sphere.radius = Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2;
     c.sphereDirty = false;
   }
 
+  // A plant at its ground point, scaled from Arena units to metres by PLANT_LOOK.scale and its health share.
   writeSlot(c, slot) {
     const p = c.slots[slot];
     if (!p) return;
-
-    const U = NPC_UNIT;
-    const h = p.health / p.maxHealth;
-    const hs = h * U;
-    const groundY = p.position.y;
-    const px = p.position.x, pz = p.position.z;
-    const stemArr = c.stem.instanceMatrix.array, leafArr = c.leaves.instanceMatrix.array;
-    const o = slot * 16;
-
-    stemArr[o] = hs;
-    stemArr[o + 5] = hs;
-    stemArr[o + 10] = hs;
-    stemArr[o + 12] = px;
-    stemArr[o + 13] = groundY + 5 * hs;
-    stemArr[o + 14] = pz;
-    stemArr[o + 15] = 1;
-
-    const leafY = groundY + 7 * hs;
-    for (let li = 0; li < 4; li++) {
-      const off = this.LEAF_OFFSETS_XZ[li];
-      const a = (slot * 4 + li) * 16;
-      leafArr[a] = hs;
-      leafArr[a + 5] = hs;
-      leafArr[a + 10] = hs;
-      leafArr[a + 12] = px + off.x * U;
-      leafArr[a + 13] = leafY;
-      leafArr[a + 14] = pz + off.y * U;
-      leafArr[a + 15] = 1;
-    }
+    const hs = p.health / p.maxHealth * NPC_UNIT * PLANT_LOOK.scale;
+    const arr = c.mesh.instanceMatrix.array, o = slot * 16;
+    arr[o] = hs;
+    arr[o + 5] = hs;
+    arr[o + 10] = hs;
+    arr[o + 12] = p.position.x;
+    arr[o + 13] = p.position.y;
+    arr[o + 14] = p.position.z;
+    arr[o + 15] = 1;
   }
 
   update(plants) {
     if (!this.cells) return;
+    this.time.value = ecosystem.time;
     if (this.fresh) {
       this.fresh = false;
       this.rebuild(plants);
     }
     for (const c of this.cells) {
       if (c.count > c.cap) this.grow(c);
-      if (!c.stem) continue;
+      if (!c.mesh) continue;
       if (c.sphereDirty) this.placeSphere(c);
       const count = c.count;
       if (count !== c.shown) {
         c.shown = count;
-        c.stem.count = count;
-        c.leaves.count = count * 4;
-        c.stem.visible = c.leaves.visible = count > 0;
+        c.mesh.count = count;
+        c.mesh.visible = count > 0;
       }
       const dirty = c.dirty;
       if (dirty.length === 0) continue;
@@ -2186,24 +2199,16 @@ class PlantRenderer {
     }
     runs.push(start, prev);
 
-    const nRuns = runs.length / 2;
-    const spanFrom = runs[0];
-    const spanTo = runs[runs.length - 1];
-    const useSpan = nRuns > this.MAX_RUNS;
-
-    // leaf ranges are 4x the stem's
-    for (const [mesh, per] of [[c.stem, 16], [c.leaves, 64]]) {
-      const attr = mesh.instanceMatrix;
-      attr.clearUpdateRanges();
-      if (useSpan) {
-        attr.addUpdateRange(spanFrom * per, (spanTo - spanFrom + 1) * per);
-      } else {
-        for (let r = 0; r < runs.length; r += 2) {
-          attr.addUpdateRange(runs[r] * per, (runs[r + 1] - runs[r] + 1) * per);
-        }
+    const attr = c.mesh.instanceMatrix, per = 16;
+    attr.clearUpdateRanges();
+    if (runs.length / 2 > this.MAX_RUNS) {
+      attr.addUpdateRange(runs[0] * per, (runs[runs.length - 1] - runs[0] + 1) * per);
+    } else {
+      for (let r = 0; r < runs.length; r += 2) {
+        attr.addUpdateRange(runs[r] * per, (runs[r + 1] - runs[r] + 1) * per);
       }
-      attr.needsUpdate = true;
     }
+    attr.needsUpdate = true;
   }
 }
 

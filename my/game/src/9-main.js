@@ -108,15 +108,20 @@ function say(msg, isError) {
 }
 
 // LOADING STEPS: one row per load() stage, parallel fetches can be active together (wait, active, done, off, error).
+// Only one row shows (showOne).
 const cardEl = document.getElementById('card');
 const stepsEl = document.getElementById('steps');
 
 const steps = {
   rows: {}, t0: {}, timer: 0,
+  started: [],      // step ids in the order they started
+  lastChanged: '',  // the step whose state last changed
 
   reset(list) {
     stepsEl.textContent = '';
     this.rows = {}; this.t0 = {};
+    this.started = [];
+    this.lastChanged = list.length ? list[0][0] : '';   // the first step shows until one starts
     for (const [id, name, what] of list) {
       const li = document.createElement('li');
       li.className = 'wait';
@@ -126,6 +131,7 @@ const steps = {
       stepsEl.appendChild(li);
       this.rows[id] = li;
     }
+    this.showOne();
     stepsEl.hidden = false;
     cardEl.classList.add('loading');
     clearInterval(this.timer);
@@ -135,10 +141,21 @@ const steps = {
   set(id, state, detail) {
     const li = this.rows[id];
     if (!li) return;
-    if (state === 'active' && !this.t0[id]) this.t0[id] = performance.now();
+    if (state === 'active' && !this.t0[id]) { this.t0[id] = performance.now(); this.started.push(id); }
     li.className = state;
     if (detail != null) li.querySelector('.detail').textContent = detail;
     if (state !== 'active' && state !== 'wait' && this.t0[id]) this.stamp(id);
+    this.lastChanged = id;
+    this.showOne();
+  },
+
+  // The one row shown, a failed step first, else the latest started step still active, else the last to change (so a
+  // finished step stays up until the next one starts).
+  showOne() {
+    let pick = null;
+    for (const id of this.started) if (this.rows[id].className === 'active') pick = id;
+    pick = Object.keys(this.rows).find(id => this.rows[id].className === 'error') ?? pick ?? this.lastChanged;
+    for (const id in this.rows) this.rows[id].hidden = id !== pick;
   },
   start(id, detail) { this.set(id, 'active', detail); },
   note(id, detail) { const li = this.rows[id]; if (li) li.querySelector('.detail').textContent = detail; },
@@ -307,10 +324,12 @@ function backToIntro() {
   loadIntroScene();   // tears the world down; populate resets the game (game.reset)
 }
 
-document.getElementById('tomenu').addEventListener('click', e => {
-  e.currentTarget.blur();
-  backToIntro();
-});
+for (const id of ['tomenu', 'runIntro']) {   // the settings sheet's button and the run-over card's
+  document.getElementById(id).addEventListener('click', e => {
+    e.currentTarget.blur();
+    backToIntro();
+  });
+}
 
 // open or close the settings sheet; the gear becomes its close X, and closing resumes the paused world
 function setSettingsOpen(open) {

@@ -245,11 +245,10 @@
       grid-template-columns: 18px 1fr auto;
       column-gap: 8px;
       padding: 7px 0;
-      border-top: 1px solid rgba(232, 228, 220, 0.08);
     }
 
-    #steps li:first-child {
-      border-top: 0;
+    #steps li[hidden] {
+      display: none;
     }
 
     #steps .mark {
@@ -1477,7 +1476,7 @@
       <button id="go">Launch</button>
       <p id="status"></p>
       <ol id="steps" hidden></ol>
-      <p class="credit">1.0.1.2 by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
+      <p class="credit">1.0.1.1 by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
     </div>
   </div>
   <div id="dot"></div>
@@ -1508,7 +1507,7 @@
       <h2>Run over</h2>
       <p id="runCause"></p>
       <dl id="runStats"></dl>
-      <div class="chips"><button id="runNew">New game</button></div>
+      <div class="chips"><button id="runNew">New game</button><button id="runIntro">Back to intro</button></div>
     </div>
   </div>
   <button id="fly" aria-label="Fly"><svg viewBox="0 0 48 48" aria-hidden="true">

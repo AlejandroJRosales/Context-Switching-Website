@@ -807,7 +807,7 @@ export class Animal extends Entity {
     this.foe = null; this.foeUntil = 0;                 // ARMED: the last attacker and until when it is a target
     this.avoidPlayerFrom = 0;                           // UNARMED: sim time from which a Survivor player who aimed at it is a threat
     this.avoidPlayerUntil = 0;                          // UNARMED: sim time until which a Survivor player who aimed at it is a threat
-    this.playerNoticedAt = NaN;                         // RULE AI: sim time it first saw a threatening player in view, NaN out of sight
+    this.playerNoticedAt = NaN;                         // RULE AI, sim time it first saw a threatening player in view, NaN out of sight
     this.lastShotAt = -Infinity;                        // ARMED: sim time of its last shot (drawn aim)
     this.nextShotAt = 0;                                // ARMED: sim time it may fire again (fire cadence, RULE_PEOPLE)
     this.pairShotDue = false;                           // ARMED: true while the second shot of a pair is pending
