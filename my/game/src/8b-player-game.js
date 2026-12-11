@@ -12,7 +12,7 @@ import {
   CABIN_M, CAT_HEAD_TOP, CAT_SCALE, CAT_SEAT, CAT_DOOR, CAT_RUN_FROM, CAT_WALK_WITHIN, CAT_RUN_SPEED, CAT_BOARD_SPEED,
   CAT_JUMP_TIME, CAT_BOARD_TIMEOUT, CAT_HEAD_FWD, CAT_PET_STEP_SPEED, CAT_PET_SETTLED, CAT_PET_TURN_RATE, TPP_BACK,
   CAT_RADIUS, CAT_BODY_H,
-  TPP_UP, PLAYER_JOG_ANIM, SURVIVOR_CONFIG, playerPlantFood, STICK_RADIUS, FLICK_RADIUS, TAP_GAP_MS, TAP_SLOP,
+  TPP_UP, GLOBAL_VIEW, CAMERA_FOV, PLAYER_JOG_ANIM, SURVIVOR_CONFIG, playerPlantFood, STICK_RADIUS, FLICK_RADIUS, TAP_GAP_MS, TAP_SLOP,
   TAP_SWALLOW_MS, TAP_BUTTONS, HOLD_SAFE, CAR_SCALE, CAR_LEN, CAR_WID, CAR_TOP, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R,
   CAR_R, CAR_CIRCLES, CAR_STEP_UP, CAR_SUBSTEP, CAR_ACCEL_MAX, CAR_POWER, CAR_BRAKE, CAR_HANDBRAKE, CAR_REV_MAX,
   CAR_REV_ACCEL, CAR_ROLL, CAR_ENGINE_BRK, CAR_MASS_KG, CAR_MAX_HEALTH, CAR_HEALTH_PER_J, carDragPerM, CAR_GRIP, CAR_DRIFT, CAR_STEER_MAX, CAR_STEER_FALL, CAR_STEER_RATE, CAR_G,
@@ -437,8 +437,14 @@ class CatCompanion {
 // The body's facing: the rig faces +z at 0, the camera -z.
 const bodyYaw = () => player.heading + Math.PI;
 
+// the View chip's modes and labels, in cycle order; Global is Observer only (pov.modes)
+const POV_LABELS = { '1st': '1st person', '3rd': '3rd person', global: 'Global' };
+
 export const pov = {
   mode: '3rd',
+  // GLOBAL VIEW (GLOBAL_VIEW): the orbit's yaw and elevation, radians, and its distance in shares of the world's half diagonal
+  orbit: { yaw: GLOBAL_VIEW.yaw, elev: GLOBAL_VIEW.elev, share: GLOBAL_VIEW.distShare },
+  get global() { return this.mode === 'global'; },
   body: null,
   // the player's body: a random person drawn each spawn; eye and collision stay PLAYER_HEIGHT's.
   look: null,
@@ -515,10 +521,51 @@ export const pov = {
     G.run = Math.max(0, Math.min(1, (vl - 2.6) / 2.6));
   },
 
+  // the modes the chip cycles in the current play mode
+  modes() { return Object.keys(POV_LABELS).filter(m => m !== 'global' || !game.on); },
+  setMode(mode) {
+    this.mode = mode;
+    povEl.textContent = POV_LABELS[mode];
+    graphics.applyView();   // the Global view's near and far planes and haze, on and off
+  },
   cycle() {
-    this.mode = this.mode === '1st' ? '3rd' : '1st';
-    povEl.textContent = this.mode === '1st' ? '1st person' : '3rd person';
-    invalidate();
+    const modes = this.modes();
+    this.setMode(modes[(modes.indexOf(this.mode) + 1) % modes.length]);
+  },
+  // a mode the play mode lacks (Global in Survivor) plays as 3rd person
+  fitMode() { if (!this.modes().includes(this.mode)) this.setMode('3rd'); },
+
+  // GLOBAL VIEW input: turn the orbit by look pixels times `rate`; zoom by a wheel exponent
+  turnOrbit(dx, dy, rate) {
+    const O = this.orbit, G = GLOBAL_VIEW;
+    O.yaw -= dx * rate;
+    O.elev = Math.max(G.minElev, Math.min(G.maxElev, O.elev + dy * rate));
+    wake();
+  },
+  zoomOrbit(exponent) {
+    const O = this.orbit, G = GLOBAL_VIEW;
+    O.share = Math.max(G.minShare, Math.min(G.maxShare, O.share * Math.exp(exponent)));
+    wake();
+  },
+  // the vertical fov: GLOBAL_VIEW.fov, widened in portrait so the horizontal view keeps it
+  globalFov() {
+    const half = GLOBAL_VIEW.fov * Math.PI / 360;
+    return camera.aspect < 1 ? 360 / Math.PI * Math.atan(Math.tan(half) / camera.aspect) : GLOBAL_VIEW.fov;
+  },
+  // After playerStep, in the Global view: the move input (keys, stick) orbits and zooms, and the camera circles the
+  // world's centre (Tinyworld's orbit camera). The player and car get no move input meanwhile (playerStep, driveStep).
+  stepGlobal(dt) {
+    const b = providers.active && providers.active.bounds;
+    if (!b || renderer.xr.isPresenting) return;
+    const move = moveInput(_globalMove);
+    if (move.x !== 0) this.turnOrbit(move.x * GLOBAL_VIEW.turnRate * dt, 0, 1);
+    if (move.z !== 0) this.zoomOrbit(-move.z * GLOBAL_VIEW.stickZoom * dt);   // push forward to zoom in
+    const O = this.orbit, cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+    const dist = O.share * Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) / 2, ce = Math.cos(O.elev);
+    const cy = groundAt(cx, cz);
+    camera.position.set(cx + Math.sin(O.yaw) * ce * dist, cy + Math.sin(O.elev) * dist, cz + Math.cos(O.yaw) * ce * dist);
+    camera.lookAt(cx, cy, cz);
+    loop.sceneDirty = true;
   },
 
   // Hide the body and its blob.
@@ -779,7 +826,6 @@ const gunView = {
   aimOn: false,          // Aim toggled on; off whenever the gun leaves the hand
   aiming: false,         // Aim is on with the gun drawn and the body free to aim
   recoil: 0,             // radians of the view's recoil climb not yet settled back
-  baseFov: NaN,          // the camera's own fov, before the aim zoom
   _terms: {}, _at: {}, _atGrab: {}, _w: {}, _sup: {}, _v: new THREE.Vector3(), _p: new THREE.Vector3(), _q: new THREE.Quaternion(), _hq: new THREE.Quaternion(),
   _roll: new THREE.Quaternion(), _rv: [0, 0, 0, 0, 0],
   _flip: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI),
@@ -792,7 +838,6 @@ const gunView = {
     this.view.castShadow = this.magView.castShadow = false;
     this.view.add(this.magView);   // in the gun's frame, below its well
     scene.add(this.view);
-    this.baseFov = camera.fov;
   },
 
   // drawn all the way and still: it may aim and fire
@@ -826,11 +871,15 @@ const gunView = {
     wake();
   },
 
+  // the camera's fov before the aim zoom: the Global view's, else CAMERA_FOV
+  baseFov() { return pov.global ? pov.globalFov() : CAMERA_FOV; },
+
   // In the car: no aim and no view model (the body and its guns hide with pov.hideBody).
   stow() {
     this.aimOn = this.aiming = false; this.aim = 0; this.recoil = 0;
     if (this.view) this.view.visible = false;
-    if (!Number.isNaN(this.baseFov) && camera.fov !== this.baseFov) { camera.fov = this.baseFov; camera.updateProjectionMatrix(); }
+    const fov = this.baseFov();
+    if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   },
 
   // Before pov.apply: the draw's progress, what is drawn where, and the aim share and zoom.
@@ -854,7 +903,7 @@ const gunView = {
     this.inHand = game.weapon !== null && !petting.on;
     if (!this.ready) this.aimOn = false;
     // Aim stays on through a reload, the arms lowered until it ends
-    this.aiming = this.inHand && this.aimOn && play.active && !player.inCar && !down && this.reload < 0;   // flying aims too
+    this.aiming = this.inHand && this.aimOn && play.active && !player.inCar && !down && this.reload < 0 && !pov.global;   // flying aims too
     if (this.recoil > 0) {
       const settle = this.recoil * (1 - Math.exp(-dt / GUN_RECOIL.recoverS));   // this frame's share back
       player.pitch -= settle; this.recoil -= settle;
@@ -863,10 +912,8 @@ const gunView = {
     const to = this.aiming ? 1 : 0, rate = dt / GUN_POSE.aimS;
     this.aim = this.aim < to ? Math.min(to, this.aim + rate) : Math.max(to, this.aim - rate);
     if (this.aiming && !renderer.xr.isPresenting) player.heading = player.yaw;   // the body faces the view to aim
-    if (!Number.isNaN(this.baseFov)) {
-      const fov = this.baseFov / (1 + (GUN_POSE.zoom - 1) * this.aim);
-      if (fov !== camera.fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
-    }
+    const fov = this.baseFov() / (1 + (GUN_POSE.zoom - 1) * this.aim);
+    if (fov !== camera.fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   },
 
   // a gun carried but not in hand: Survivor's inventory gun, Observer's chosen one
@@ -1932,22 +1979,28 @@ export function bindKeys() {
 const MOUSE_SHOOT = 0, MOUSE_AIM = 2;   // MouseEvent.button values
 export function bindMouseButtons() {
   addEventListener('mousedown', e => {
-    if (!play.locked || game.weapon === null) return;
+    if (!play.locked || game.weapon === null || pov.global) return;   // no shooting from the Global view
     if (e.button === MOUSE_SHOOT) attackQueued = true;
     else if (e.button === MOUSE_AIM) gunView.toggleAim();
     wake();
   });
 }
 
-// BIND MOUSELOOK: look while the pointer is locked.
+// BIND MOUSELOOK: look while the pointer is locked; in the Global view it turns the orbit and the wheel zooms.
 export function bindMouseLook() {
   addEventListener('mousemove', e => {
     if (!play.locked) return;
+    if (pov.global) { pov.turnOrbit(e.movementX, e.movementY, GLOBAL_VIEW.drag); return; }
     player.yaw -= e.movementX * 0.0022;
     player.pitch -= e.movementY * 0.0022;
     player.pitch = Math.max(-LOOK_PITCH_MAX, Math.min(LOOK_PITCH_MAX, player.pitch));
     wake();
   });
+  renderer.domElement.addEventListener('wheel', e => {
+    if (!play.active || !pov.global) return;
+    e.preventDefault();
+    pov.zoomOrbit(e.deltaY * GLOBAL_VIEW.zoom);
+  }, { passive: false });
 }
 
 const touchMove = { x: 0, z: 0 };
@@ -2031,6 +2084,9 @@ export function bindTouch() {
         touchKnob.dx = dx; touchKnob.dy = dy; touchKnob.dirty = true;
         touchMove.x = dx / reach;
         touchMove.z = -dy / reach;
+      } else if (e.pointerId === lookId && pov.global) {
+        pov.turnOrbit(e.clientX - lookX, e.clientY - lookY, GLOBAL_VIEW.drag);
+        lookX = e.clientX; lookY = e.clientY;
       } else if (e.pointerId === lookId) {
         player.yaw -= (e.clientX - lookX) * 0.005;
         player.pitch -= (e.clientY - lookY) * 0.005;
@@ -2952,7 +3008,9 @@ function driveStep(dt) {
   const starting = car.startLeftS > 0;   // the engine is still starting: no throttle or steering yet
   car.startLeftS = Math.max(0, car.startLeftS - dt);
   let throttle = 0, steer = 0;
-  if (play.active && !starting) {
+  // the driver's input counts: playing, the engine started, and not in the Global view (its move input orbits, pov.stepGlobal)
+  const driving = play.active && !starting && !pov.global;
+  if (driving) {
     if (keys.has('KeyW') || keys.has('ArrowUp')) throttle += 1;
     if (keys.has('KeyS') || keys.has('ArrowDown')) throttle -= 1;
     if (keys.has('KeyA') || keys.has('ArrowLeft')) steer += 1;
@@ -2962,7 +3020,7 @@ function driveStep(dt) {
     else if (pedal.gas) throttle += 1;
   }
   // the gas held this frame (forward key or the gas pedal, the engine running): the engine sound's only input
-  const gasHeld = play.active && !starting && (keys.has('KeyW') || keys.has('ArrowUp') || (pedal.gas && !pedal.brake));
+  const gasHeld = driving && (keys.has('KeyW') || keys.has('ArrowUp') || (pedal.gas && !pedal.brake));
   car.gasShare = Math.max(0, Math.min(1, car.gasShare + (gasHeld ? dt / SOUND.car.gasRiseS : -dt / SOUND.car.gasFallS)));
   sound.emit('carEngine', car.x, car.y, car.z, car);   // every driving frame: the engine follows the car and its gas share
   throttle = Math.max(-1, Math.min(1, throttle));
@@ -2996,6 +3054,18 @@ const fwd = new THREE.Vector3();
 const right = new THREE.Vector3();
 let swimming = false;
 
+// MOVE INPUT: the keys and the touch stick as x (right) and z (forward), written into `out`
+const _footMove = { x: 0, z: 0 }, _globalMove = { x: 0, z: 0 };
+function moveInput(out) {
+  out.x = out.z = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) out.z += 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) out.z -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) out.x += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) out.x -= 1;
+  if (stickId !== null) { out.x += touchMove.x; out.z += touchMove.z; }
+  return out;
+}
+
 export function playerStep(dt) {
   petting.update(dt);
   if (player.inCar) { player.running = false; swimming = false; pov.hideBody(); gunView.stow(); syncDot(); driveStep(dt); updateCarButton(); vr.placeRig(); return; }
@@ -3013,12 +3083,9 @@ export function playerStep(dt) {
 
   // knocked down: no moving, turning, jumping or punching until the hold ends
   const knockedDown = game.avatar.isDown(ecosystem.time);
+  // the Global view takes the move input for its orbit (pov.stepGlobal)
   let mx = 0, mz = 0;
-  if (keys.has('KeyW') || keys.has('ArrowUp')) mz += 1;
-  if (keys.has('KeyS') || keys.has('ArrowDown')) mz -= 1;
-  if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
-  if (stickId !== null) { mx += touchMove.x; mz += touchMove.z; }
+  if (!pov.global) { const move = moveInput(_footMove); mx = move.x; mz = move.z; }
   if (renderer.xr.isPresenting) { mx += vr.moveX; mz -= vr.moveY; }
 
   // moves relative to the view
@@ -3178,6 +3245,7 @@ renderInputs.casters = () => [cat.mesh, pov.body, car.mesh];
 renderInputs.survivor = () => game.on;
 renderInputs.pointerTaken = id => id === stickId || id === lookId;
 renderInputs.locked = () => play.locked;
+renderInputs.globalView = () => pov.global;
 // FALLS: the car as the falling bodies' box (Ecosystem.fallBox): centre, ground, front and right axes, half sizes, top
 const _carFallBox = { cx: 0, cz: 0, y: 0, fx: 0, fz: 1, sx: 1, sz: 0, halfLen: CAR_LEN / 2, halfWid: CAR_WID / 2, top: CAR_TOP };
 ecosystem.fallBox = () => {

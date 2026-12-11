@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  EYE_HEIGHT, GRID_CELL, LOW_PIXEL_RATIO, BAR_TEXT_WIDTHS_MAX, FOG_EDGE, GRAPHICS_LEVELS, SHADOW_BY_LEVEL, VIEW_BY_LEVEL,
+  EYE_HEIGHT, GRID_CELL, LOW_PIXEL_RATIO, CAMERA_NEAR, GLOBAL_VIEW, BAR_TEXT_WIDTHS_MAX, FOG_EDGE, GRAPHICS_LEVELS, SHADOW_BY_LEVEL, VIEW_BY_LEVEL,
   LOW_NPC_LOD_DIST, LOW_FAR_STAT_DIST, GRAPHICS_KEY, HEMI_NIGHT, FACADE_LIGHTS_DEG, MOON_MAX, SHADOW_AHEAD, MOON_BLEND_DEG,
   NPC_TICK_S, GAIT_MAX_HZ, GAIT_GALLOP_SWING, GAIT_CADENCE_SCALE, NPC_FIGHT_MOVES,
   NPC_RIG_TOP, NPC_UNIT, PLAYER_HS, NPC_TYPES, NPC_TYPE_IDS, NPC_TYPE_COUNT, HUMAN_TYPE_ID,
@@ -52,7 +52,8 @@ export const renderInputs = {
   casters: () => [],         // non-animal meshes whose moves redraw shadows
   survivor: () => false,     // Survivor: the sky ignores Observer presets
   pointerTaken: id => false, // the touch stick or look owns this pointer
-  locked: () => false        // pointer locked
+  locked: () => false,       // pointer locked
+  globalView: () => false    // the View chip is on Global (graphics.applyView)
 };
 
 // VIEW CULL: off-screen bodies, stats and brains are skipped.
@@ -2520,7 +2521,7 @@ export const graphics = {
   shadowsOn() { return SHADOWS_ENABLED && SHADOW_BY_LEVEL[this.level].maps && !!providers.active && providers.active.shadows; },
 
   apply() {
-    const on = this.shadowsOn(), high = this.highOrUltra, S = SHADOW_BY_LEVEL[this.level], V = VIEW_BY_LEVEL[this.level];
+    const on = this.shadowsOn(), high = this.highOrUltra, S = SHADOW_BY_LEVEL[this.level];
     gfxEl.textContent = `Graphics: ${this.level}`;
     // DETAIL for this quality: surface detail shaders read detailOn; the people rig swaps geometry and atlas
     const detail = DETAIL.on[this.level];
@@ -2532,14 +2533,7 @@ export const graphics = {
     perf.lowPower = !high;
     perf.npcLodDist = high ? HIGH_NPC_LOD_DIST : LOW_NPC_LOD_DIST;
     perf.farStatDist = high ? HIGH_FAR_STAT_DIST : LOW_FAR_STAT_DIST;
-    // a null far reaches the loaded world's far corners (High's far plane before any world is loaded)
-    const b = providers.active && providers.active.bounds;
-    const far = V.far ?? (b ? Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) + V.farMargin : VIEW_BY_LEVEL.high.far);
-    if (camera.far !== far) { camera.far = far; camera.updateProjectionMatrix(); }
-    // the fog's ramp to full ends at the far plane; with haze off, neither it nor Tinyworld's haze applies
-    scene.fog.near = far * FOG_EDGE[0];
-    scene.fog.far = far * FOG_EDGE[1];
-    hazeOff.value = V.haze ? 0 : 1;
+    this.applyView();
     sunShade.uniforms.uHorizonSoft.value = S.hillSoftness;
     if (S.maps) {
       sunShade.setMoverMap(S);
@@ -2556,6 +2550,24 @@ export const graphics = {
     this.placeSun();
     invalidate();
     if (this.onApply) this.onApply();
+  },
+
+  // VIEW: the camera's near and far planes and the haze, for this level and the View chip's mode. A null far reaches the
+  // loaded world's far corners (High's far plane before any world is loaded). The Global view (GLOBAL_VIEW) reaches the
+  // far side of the world from its farthest zoom, with its own near plane and no haze.
+  applyView() {
+    const V = VIEW_BY_LEVEL[this.level], global = renderInputs.globalView();
+    const b = providers.active && providers.active.bounds;
+    const diagonal = b ? Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) : 0;   // 0 before any world is loaded
+    const levelFar = V.far ?? (b ? diagonal + V.farMargin : VIEW_BY_LEVEL.high.far);
+    const far = global ? Math.max(levelFar, diagonal / 2 * (GLOBAL_VIEW.maxShare + 1)) : levelFar;
+    const near = global ? GLOBAL_VIEW.near : CAMERA_NEAR;
+    if (camera.far !== far || camera.near !== near) { camera.far = far; camera.near = near; camera.updateProjectionMatrix(); }
+    // the fog's ramp to full ends at the far plane; with haze off, neither it nor Tinyworld's haze applies
+    scene.fog.near = far * FOG_EDGE[0];
+    scene.fog.far = far * FOG_EDGE[1];
+    hazeOff.value = V.haze && !global ? 0 : 1;
+    invalidate();
   },
 
   // Set a level (one of GRAPHICS_LEVELS) without saving (AUTO GRAPHICS); choose and toggle save.

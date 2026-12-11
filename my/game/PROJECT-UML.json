@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-11T05:19:02.353Z",
+ "generated": "2026-12-11T07:07:46.733Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -94,6 +94,7 @@
     "+PLACE_KEYS: string[]",
     "+CITY_STEPS: string[][]",
     "+WILDERNESS_STEPS: string[][]",
+    "+LOAD_STEPS_SHOWN: number",
     "+LOW_PIXEL_RATIO: number",
     "+POWER_PREFERENCE: string",
     "+LOW_RENDER_FPS: number",
@@ -101,6 +102,8 @@
     "+FOG_EDGE: number[]",
     "+HIGH_CAMERA_FAR: number",
     "+LOW_CAMERA_FAR: number",
+    "+CAMERA_FOV: number",
+    "+CAMERA_NEAR: number",
     "+LOW_NPC_LOD_DIST: number",
     "+LOW_FAR_STAT_DIST: number",
     "+HIGH_LABEL_TICKS: number",
@@ -154,6 +157,7 @@
     "+NPC_CONTACT_CELL: number",
     "+DEER_CRUISE: number",
     "+DEER_THINK_TICKS: number",
+    "+NPC_REACT_S: number",
     "+DEER_SPRINT_DIST: number",
     "+DEER_SPRINT_OVER: number",
     "+DEER_SPRINT_ENERGY: number",
@@ -384,6 +388,7 @@
     "-SHADOW_ANIMAL_DIST: number",
     "+SUN_DIST: number",
     "+SHADOWS_ENABLED: boolean",
+    "-SHADOW_STATIC_HEIGHT_M: number",
     "+MIX_BLEND: number",
     "+MIX_RING_MIN: number",
     "+MIX_RING_MAX: number",
@@ -584,9 +589,11 @@
     "1-config.js#HUMAN_LEAN",
     "1-config.js#HUMAN_PET",
     "1-config.js#BB_FRAME",
+    "1-config.js#PLANT_LOOK",
     "1-config.js#FOOD_BOX_KINDS",
     "1-config.js#WorldConfig",
     "1-config.js#CAT_SEAT",
+    "1-config.js#GLOBAL_VIEW",
     "1-config.js#WILD_LOOK",
     "1-config.js#SHADOW_BY_LEVEL",
     "1-config.js#VIEW_BY_LEVEL",
@@ -1130,6 +1137,20 @@
    ],
    "methods": []
   },
+  "1-config.js#PLANT_LOOK": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "halfWidth: number",
+    "height: number",
+    "base: number[]",
+    "top: number[]",
+    "sway: number",
+    "swayRate: number",
+    "scale: number"
+   ],
+   "methods": []
+  },
   "1-config.js#FOOD_BOX_KINDS": {
    "kind": "object",
    "visibility": "+",
@@ -1166,6 +1187,26 @@
     "x: number",
     "y: number",
     "z: number"
+   ],
+   "methods": []
+  },
+  "1-config.js#GLOBAL_VIEW": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "fov: number",
+    "near: number",
+    "yaw: number",
+    "elev: number",
+    "minElev: number",
+    "maxElev: number",
+    "distShare: number",
+    "minShare: number",
+    "maxShare: number",
+    "drag: number",
+    "zoom: number",
+    "turnRate: number",
+    "stickZoom: number"
    ],
    "methods": []
   },
@@ -3137,7 +3178,9 @@
     "onSight: null|unknown",
     "foe: null|unknown",
     "foeUntil: number",
+    "avoidPlayerFrom: number",
     "avoidPlayerUntil: number",
+    "playerNoticedAt: number",
     "lastShotAt: number",
     "nextShotAt: number",
     "pairShotDue: boolean",
@@ -3202,6 +3245,8 @@
     "setFov(h, v): void",
     "footLift(): number",
     "eyeY(): number",
+    "static inCone(dx, dy, dz, h, ax, az, cosH, tanV): boolean",
+    "inFov(tx, ty, tz): boolean",
     "senseCloser(px, py, pz, ax, az, cosH, tanV, tx, ty, tz, beat): boolean",
     "outOfRange(mx, my, mz): boolean",
     "locate(grid): void",
@@ -3580,6 +3625,8 @@
     "-humanMaterials(paint, mask, ragdoll): object",
     "-billboardMaterials(atlases, grid): object",
     "-ragdollRise(a, now): number",
+    "-plantGeometry(): THREE.BufferGeometry",
+    "-plantSway(material, time): unknown",
     "-buildBrain(nn): object",
     "-disposeBrain(b): void",
     "-brainActivity(b, a): void",
@@ -3638,7 +3685,8 @@
     "casters(): array",
     "survivor(): boolean",
     "pointerTaken(id): boolean",
-    "locked(): boolean"
+    "locked(): boolean",
+    "globalView(): boolean"
    ]
   },
   "8a-render.js#GUN_PACK": {
@@ -3784,9 +3832,9 @@
    "visibility": "-",
    "attributes": [
     "MAX_INSTANCES: number",
-    "GEOMETRIES: object",
-    "LEAF_OFFSETS_XZ: array",
-    "MATERIAL: THREE.MeshStandardMaterial",
+    "GEOMETRY: THREE.BufferGeometry",
+    "time: object",
+    "MATERIAL: unknown",
     "cells: null|array",
     "grid: null|object",
     "count: number",
@@ -3889,12 +3937,12 @@
     "staticCentreVersion: number",
     "anchor: THREE.Vector3",
     "sunDir: unknown",
-    "drawnSunDir: THREE.Vector3",
+    "staticSunDir: THREE.Vector3",
     "lastRefresh: number",
     "force: boolean",
     "staticVersion: number",
     "nearAnimals: number",
-    "_casterSnaps: Float64Array[]",
+    "_casterSnaps: array",
     "_aim: THREE.Vector3",
     "onApply: null",
     "get highOrUltra: boolean"
@@ -3902,11 +3950,13 @@
    "methods": [
     "shadowsOn(): unknown",
     "apply(): void",
+    "applyView(): void",
     "set(level): void",
     "choose(level): void",
     "toggle(): void",
     "placeSun(): void",
     "sunTurned(): void",
+    "staticReach(centre, S): number",
     "nearBox(S): object",
     "worldBox(S): object",
     "animalsChanged(record): boolean",
@@ -4210,12 +4260,14 @@
     "-landFromCar(): void",
     "-toggleCar(): void",
     "-driveStep(dt): void",
+    "-moveInput(out): unknown",
     "+playerStep(dt): void",
     "-poseFrame(dt): void",
     "+movementHeld(): boolean"
    ],
    "contains": [
     "8b-player-game.js#CatCompanion",
+    "8b-player-game.js#POV_LABELS",
     "8b-player-game.js#pov",
     "8b-player-game.js#vr",
     "8b-player-game.js#petting",
@@ -4239,6 +4291,8 @@
     "8b-player-game.js#DRAW_FACES",
     "8b-player-game.js#CAR_FACES",
     "8b-player-game.js#_carAt",
+    "8b-player-game.js#_footMove",
+    "8b-player-game.js#_globalMove",
     "8b-player-game.js#_carFallBox"
    ]
   },
@@ -4283,17 +4337,29 @@
     "update(deltaTime): void"
    ]
   },
+  "8b-player-game.js#POV_LABELS": {
+   "kind": "object",
+   "visibility": "-",
+   "attributes": [
+    "1st: string",
+    "3rd: string",
+    "global: string"
+   ],
+   "methods": []
+  },
   "8b-player-game.js#pov": {
    "kind": "object",
    "visibility": "+",
    "attributes": [
     "mode: string",
+    "orbit: object",
     "body: null|unknown",
     "look: null|object",
     "heightScale: number",
     "ageBase: number",
     "gait: object",
-    "sex: unknown"
+    "sex: unknown",
+    "get global: boolean"
    ],
    "methods": [
     "ageYears(): number",
@@ -4302,7 +4368,14 @@
     "newBody(custom?: null): void",
     "writeLook(): void",
     "stepGait(dt, kp): void",
+    "modes(): array",
+    "setMode(mode): void",
     "cycle(): void",
+    "fitMode(): void",
+    "turnOrbit(dx, dy, rate): void",
+    "zoomOrbit(exponent): void",
+    "globalFov(): number",
+    "stepGlobal(dt): void",
     "hideBody(): void",
     "apply(dt): void"
    ]
@@ -4371,7 +4444,6 @@
     "aimOn: boolean",
     "aiming: boolean",
     "recoil: number",
-    "baseFov: number",
     "_terms: object",
     "_at: object",
     "_atGrab: object",
@@ -4393,6 +4465,7 @@
     "holster(then?: null): void",
     "toggleAim(): void",
     "kick(): void",
+    "baseFov(): number",
     "stow(): void",
     "step(dt): void",
     "carriedTucked(): boolean",
@@ -4736,6 +4809,24 @@
    ],
    "methods": []
   },
+  "8b-player-game.js#_footMove": {
+   "kind": "object",
+   "visibility": "-",
+   "attributes": [
+    "x: number",
+    "z: number"
+   ],
+   "methods": []
+  },
+  "8b-player-game.js#_globalMove": {
+   "kind": "object",
+   "visibility": "-",
+   "attributes": [
+    "x: number",
+    "z: number"
+   ],
+   "methods": []
+  },
   "8b-player-game.js#_carFallBox": {
    "kind": "object",
    "visibility": "-",
@@ -4982,11 +5073,14 @@
    "attributes": [
     "rows: object",
     "t0: object",
-    "timer: number"
+    "timer: number",
+    "started: array",
+    "lastChanged: string"
    ],
    "methods": [
     "reset(list): void",
     "set(id, state, detail): void",
+    "showWindow(): void",
     "start(id, detail): void",
     "note(id, detail): void",
     "done(id, detail): void",
@@ -5160,6 +5254,8 @@
     "FOG_EDGE",
     "HIGH_CAMERA_FAR",
     "LOW_CAMERA_FAR",
+    "CAMERA_FOV",
+    "CAMERA_NEAR",
     "LOW_NPC_LOD_DIST",
     "LOW_FAR_STAT_DIST",
     "MSAA_SAMPLES_WANTED",
@@ -5550,6 +5646,7 @@
     "NPC_CONTACT_CELL",
     "DEER_CRUISE",
     "DEER_THINK_TICKS",
+    "NPC_REACT_S",
     "DEER_SPRINT_DIST",
     "DEER_SPRINT_OVER",
     "DEER_SPRINT_ENERGY",
@@ -5828,6 +5925,8 @@
     "EYE_HEIGHT",
     "GRID_CELL",
     "LOW_PIXEL_RATIO",
+    "CAMERA_NEAR",
+    "GLOBAL_VIEW",
     "BAR_TEXT_WIDTHS_MAX",
     "FOG_EDGE",
     "GRAPHICS_LEVELS",
@@ -5899,6 +5998,7 @@
     "BB_PHASE_K",
     "BB_MIP_BIAS",
     "PLANT_GRID",
+    "PLANT_LOOK",
     "FOOD_BOX_SIZE",
     "SHADOW_FOLLOW_STEP",
     "SUN_DIST",
@@ -6157,6 +6257,8 @@
     "CAT_RADIUS",
     "CAT_BODY_H",
     "TPP_UP",
+    "GLOBAL_VIEW",
+    "CAMERA_FOV",
     "PLAYER_JOG_ANIM",
     "SURVIVOR_CONFIG",
     "playerPlantFood",
@@ -6410,6 +6512,7 @@
     "ELEV_MARGIN",
     "CITY_STEPS",
     "WILDERNESS_STEPS",
+    "LOAD_STEPS_SHOWN",
     "LOW_RENDER_FPS",
     "HIGH_LABEL_TICKS",
     "LOW_LABEL_TICKS",
@@ -7251,6 +7354,11 @@
    "type": "uses"
   },
   {
+   "from": "8a-render.js#PlantRenderer",
+   "to": "1-config.js#PLANT_LOOK",
+   "type": "uses"
+  },
+  {
    "from": "8a-render.js#foodBoxView",
    "to": "6-worlds.js#foodBoxes",
    "type": "uses"
@@ -7268,11 +7376,6 @@
   {
    "from": "8a-render.js#graphics",
    "to": "4-provider.js#providers",
-   "type": "uses"
-  },
-  {
-   "from": "8a-render.js#graphics",
-   "to": "1-config.js#VIEW_BY_LEVEL",
    "type": "uses"
   },
   {
@@ -7297,22 +7400,32 @@
   },
   {
    "from": "8a-render.js#graphics",
-   "to": "3-gfx-io.js#hazeOff",
-   "type": "uses"
-  },
-  {
-   "from": "8a-render.js#graphics",
    "to": "3-gfx-io.js#sunShade",
    "type": "uses"
   },
   {
    "from": "8a-render.js#graphics",
-   "to": "8a-render.js#avgFps",
+   "to": "1-config.js#VIEW_BY_LEVEL",
    "type": "uses"
   },
   {
    "from": "8a-render.js#graphics",
    "to": "8a-render.js#renderInputs",
+   "type": "uses"
+  },
+  {
+   "from": "8a-render.js#graphics",
+   "to": "1-config.js#GLOBAL_VIEW",
+   "type": "uses"
+  },
+  {
+   "from": "8a-render.js#graphics",
+   "to": "3-gfx-io.js#hazeOff",
+   "type": "uses"
+  },
+  {
+   "from": "8a-render.js#graphics",
+   "to": "8a-render.js#avgFps",
    "type": "uses"
   },
   {
@@ -7397,6 +7510,11 @@
   },
   {
    "from": "8b-player-game.js#pov",
+   "to": "1-config.js#GLOBAL_VIEW",
+   "type": "uses"
+  },
+  {
+   "from": "8b-player-game.js#pov",
    "to": "8b-player-game.js#game",
    "type": "uses"
   },
@@ -7422,6 +7540,31 @@
   },
   {
    "from": "8b-player-game.js#pov",
+   "to": "8b-player-game.js#POV_LABELS",
+   "type": "uses"
+  },
+  {
+   "from": "8b-player-game.js#pov",
+   "to": "8a-render.js#graphics",
+   "type": "uses"
+  },
+  {
+   "from": "8b-player-game.js#pov",
+   "to": "4-provider.js#providers",
+   "type": "uses"
+  },
+  {
+   "from": "8b-player-game.js#pov",
+   "to": "8b-player-game.js#_globalMove",
+   "type": "uses"
+  },
+  {
+   "from": "8b-player-game.js#pov",
+   "to": "2-core.js#loop",
+   "type": "uses"
+  },
+  {
+   "from": "8b-player-game.js#pov",
    "to": "8b-player-game.js#play",
    "type": "uses"
   },
@@ -7443,11 +7586,6 @@
   {
    "from": "8b-player-game.js#pov",
    "to": "5-collision.js#collision",
-   "type": "uses"
-  },
-  {
-   "from": "8b-player-game.js#pov",
-   "to": "2-core.js#loop",
    "type": "uses"
   },
   {

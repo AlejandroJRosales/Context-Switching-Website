@@ -196,7 +196,7 @@ addEventListener('resize', () => {
 });
 renderer.domElement.addEventListener('webglcontextrestored', () => invalidate());
 const vitalsEl = document.getElementById('vitals');
-const collisionEl = document.getElementById('collision');   // Observer's Collision chip (COLLISION_MODES), None at load
+const collisionEl = document.getElementById('collision');   // Observer's Collision chip (COLLISION_MODES), Ragdoll at load
 const animalDmgEl = document.getElementById('animaldmg');   // Observer's Animal damage chip (game.animalDamage), off at load
 const hudBtnEl = document.getElementById('hudbtn');
 const fsEl = document.getElementById('fs');
@@ -677,8 +677,8 @@ function setHud(on) {
 }
 hudBtnEl.addEventListener('click', () => { setHud(!hudOn); hudBtnEl.blur(); });
 gfxEl.addEventListener('click', () => { graphics.toggle(); gfxEl.blur(); });
-// COLLISION: the Collision chip cycles COLLISION_MODES in order (None at load). hits: the player on foot and the car
-// collide with animals (playerBumps, carHits: pushed aside, knocked down by enough momentum); without them they pass
+// COLLISION: the Collision chip cycles COLLISION_MODES in order (Ragdoll at load, on every Graphics level). hits: the
+// player on foot and the car collide with animals (playerBumps, carHits: pushed aside, knocked down by enough momentum); without them they pass
 // through. ragdolls: knocked-down and dying bodies fall as sim ragdolls (Ecosystem.beginFall), else the
 // lying pose (knockdowns between animals happen in every mode). A flying player always passes through animals.
 // Survivor keeps the chosen mode, except one without hits, which plays as SURVIVOR_NO_HITS_MODE; the choice itself is
@@ -690,8 +690,8 @@ const COLLISION_MODES = {
   ragdoll: { label: 'Ragdoll', hits: true, ragdolls: true, deathFall: true }
 };
 const COLLISION_ORDER = Object.keys(COLLISION_MODES);   // the chip's cycle
-const SURVIVOR_NO_HITS_MODE = 'ragdoll';   // so Survivor plays Ragdoll from the None default
-let collisionChoice = 'none';   // the chip's mode (a COLLISION_MODES key): Observer starts with no collision
+const SURVIVOR_NO_HITS_MODE = 'ragdoll';   // so Survivor plays Ragdoll when None is chosen
+let collisionChoice = 'ragdoll';   // the chip's mode (a COLLISION_MODES key): Observer and Survivor start with Ragdoll
 // the mode in play: the choice, or SURVIVOR_NO_HITS_MODE for a mode without hits in Survivor
 function activeCollision() {
   return game.on && !COLLISION_MODES[collisionChoice].hits ? SURVIVOR_NO_HITS_MODE : collisionChoice;
@@ -802,6 +802,7 @@ function frame(now) {
   loop.last = now;
   if (xr) vr.poll(dt);
   playerStep(dt);
+  if (pov.global) pov.stepGlobal(dt);   // the orbit camera over the player's own placement
   camera.updateMatrixWorld();
   camera.getWorldPosition(viewPos);
   camera.getWorldQuaternion(viewQuat);
@@ -1428,6 +1429,7 @@ let hudBeforeGame = true;
 // PLAY MODE: Survivor (true) or Observer, set at Go from the Mode row; switches the player's side of the game.
 function setPlayMode(survivor) {
   game.on = survivor;
+  pov.fitMode();   // Survivor has no Global view
   game.applyWeaponChoice();   // the Weapon chip's choice in the new mode
   game.showPanel();
   // collision: the chip's choice, a mode without hits playing as SURVIVOR_NO_HITS_MODE in Survivor
@@ -1479,7 +1481,8 @@ function chooseSettings() {
       chooseGoEl.onclick = null;
       // Go is the user gesture fullscreen needs; fsEl's handler toggles it (and locks landscape)
       if (chooseFsSwitchEl.classList.contains('on') !== !!fullscreenElement()) fsEl.click();
-      if (choosePovSwitchEl.classList.contains('on') !== (pov.mode === '3rd')) pov.cycle();
+      const thirdPerson = choosePovSwitchEl.classList.contains('on');
+      if (thirdPerson !== (pov.mode === '3rd')) pov.setMode(thirdPerson ? '3rd' : '1st');   // off keeps a Global view
       if (chooseSoundSwitchEl.classList.contains('on') !== audio.enabled) setSound(!audio.enabled);   // Go is the tap audio needs
       resolve();
     };

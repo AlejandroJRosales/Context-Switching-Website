@@ -15,7 +15,7 @@ import {
   OVERPASS_MAX_PARALLEL, OVERPASS_MIRRORS, NOMINATIM_URL, TERRAIN_URL, TERRAIN_MAX_Z, TERRAIN_MIN_Z, TERRAIN_TILE_PX,
   TERRAIN_MAX_TILES, TERRAIN_TIMEOUT_MS, ELEV_STEP, ELEV_MARGIN, ROAD_WIDTH,
   AREA_COLOR, WATERWAY_WIDTH, BARRIER, TREE_ROW_SPACING, LANDUSE_RE, LEISURE_RE, BARRIER_RE, PLACE_KEYS, PLACE_OF,
-  PLACE_RE, LOW_PIXEL_RATIO, POWER_PREFERENCE, FOG_DENSITY, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, LOW_NPC_LOD_DIST,
+  PLACE_RE, LOW_PIXEL_RATIO, POWER_PREFERENCE, FOG_DENSITY, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, CAMERA_FOV, CAMERA_NEAR, LOW_NPC_LOD_DIST,
   LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, TINYWORLD_LIGHT, SHADOW_EDGE_FADE,
   SHADOW_DEPTH, SHADOW_BIAS_M, GROUND_CELL_M, CITY_FILE_DIR, CITY_FILES, HIGH_NPC_LOD_DIST,
   HIGH_FAR_STAT_DIST, DETAIL, WILD_LOOK, STATIC_SHADOW_LAYER, GRAPHICS_LEVELS
@@ -78,8 +78,7 @@ scene.background = lightUnits.horizon.clone();
 const startFar = startLowPower ? LOW_CAMERA_FAR : HIGH_CAMERA_FAR;
 scene.fog = new THREE.Fog(lightUnits.horizon.clone(), startFar * FOG_EDGE[0], startFar * FOG_EDGE[1]);
 
-// near stays inside PLAYER_RADIUS; 0.1 would starve depth precision for the ground layers
-export const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.25, startFar);
+export const camera = new THREE.PerspectiveCamera(CAMERA_FOV, innerWidth / innerHeight, CAMERA_NEAR, startFar);
 // VR moves this rig; out of VR it stays at the origin, so camera.position is the world position.
 export const rig = new THREE.Group();
 rig.add(camera);

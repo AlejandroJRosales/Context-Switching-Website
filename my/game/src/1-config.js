@@ -203,6 +203,9 @@ export const LOW_RENDER_FPS = 60;
 export const FOG_DENSITY = 0.00035;
 export const FOG_EDGE = [0.75, 1.0];
 export const HIGH_CAMERA_FAR = 2000, LOW_CAMERA_FAR = 600;
+// the camera's vertical fov in degrees, before the aim zoom (the Global view has its own, GLOBAL_VIEW.fov), and its near
+// plane in metres, inside PLAYER_RADIUS; 0.1 would starve depth precision for the ground layers
+export const CAMERA_FOV = 72, CAMERA_NEAR = 0.25;
 export const LOW_NPC_LOD_DIST = 70;
 export const LOW_FAR_STAT_DIST = 120;
 export const HIGH_LABEL_TICKS = 2, LOW_LABEL_TICKS = 4;
@@ -750,6 +753,19 @@ export const CAT_BODY_H = 0.35;
 
 export const TPP_BACK = 70 * NPC_UNIT * PLAYER_HS;
 export const TPP_UP = 18 * NPC_UNIT * PLAYER_HS;
+
+// GLOBAL VIEW (Observer only, the View chip's third mode): Tinyworld's orbit camera over the whole loaded world. The
+// camera circles the world's centre at yaw and elevation (radians, elevation within minElev to maxElev), at a distance
+// in shares of the world's half diagonal (distShare at the start, minShare to maxShare by zooming).
+// fov is the vertical fov in degrees, widened in portrait so the horizontal view keeps it. near is the near plane in
+// metres, far enough out for depth precision across the whole world. drag turns the orbit in radians per pointer pixel
+// (mouse look, touch look). zoom is the wheel's exponent per deltaY pixel; the move input (keys, stick)
+// orbits at turnRate radians per second and zooms at stickZoom (exponent per second) at full push.
+export const GLOBAL_VIEW = {
+  fov: 40, near: 2, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5,
+  distShare: 1.9, minShare: 0.005, maxShare: 5,
+  drag: 0.005, zoom: 0.001, turnRate: 1.2, stickZoom: 1.5
+};
 
 export const PLAYER_JOG_ANIM = 0.5;
 
