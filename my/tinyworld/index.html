@@ -38,6 +38,7 @@ const CFG = {
   oceanFloor: -0.25,         // normalized height of open ocean floor
   erosion: { dropsPerCell: 0.8, radius: 2, inertia: 0.05, capacity: 4, minCapacity: 0.01,
              erode: 0.3, deposit: 0.3, evaporate: 0.01, gravity: 4, lifetime: 30 },
+  smoothPasses: 1,           // 3x3 blur passes over the heightmap after erosion, 0 keeps the raw eroded creases, more passes give rounder hills
   sun: [0.55, 0.42, 0.3],    // direction toward the sun
   shadowSoftness: 8,         // higher = sharper shadow edges
   shadowBias: 1,
@@ -251,6 +252,7 @@ function generate(seed) {
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) map[j * N + i] = shape(nz, i / HALF - 1, j / HALF - 1);
   normalizePeak(map);
   erode(map, nz.rnd);
+  for (let pass = 0; pass < CFG.smoothPasses; pass++) map.set(boxBlur(map, 1));
   normalizePeak(map);
 
   const Y = map.map(h => h * H);  // heights in meters
