@@ -542,9 +542,11 @@ export const pov = {
     O.elev = Math.max(G.minElev, Math.min(G.maxElev, O.elev + dy * rate));
     wake();
   },
-  zoomOrbit(exponent) {
-    const O = this.orbit, G = GLOBAL_VIEW;
-    O.share = Math.max(G.minShare, Math.min(G.maxShare, O.share * Math.exp(exponent)));
+  zoomOrbit(exponent) { this.setOrbitShare(this.orbit.share * Math.exp(exponent)); },
+  // the orbit distance in shares of the world's half diagonal, kept within minShare to maxShare (wheel and pinch)
+  setOrbitShare(share) {
+    const G = GLOBAL_VIEW;
+    this.orbit.share = Math.max(G.minShare, Math.min(G.maxShare, share));
     wake();
   },
   // the vertical fov: GLOBAL_VIEW.fov, widened in portrait so the horizontal view keeps it
@@ -552,14 +554,11 @@ export const pov = {
     const half = GLOBAL_VIEW.fov * Math.PI / 360;
     return camera.aspect < 1 ? 360 / Math.PI * Math.atan(Math.tan(half) / camera.aspect) : GLOBAL_VIEW.fov;
   },
-  // After playerStep, in the Global view: the move input (keys, stick) orbits and zooms, and the camera circles the
-  // world's centre (Tinyworld's orbit camera). The player and car get no move input meanwhile (playerStep, driveStep).
-  stepGlobal(dt) {
+  // After playerStep, in the Global view: the camera circles the world's centre (Tinyworld's orbit camera). The move
+  // input (keys, stick) is off meanwhile (playerStep, driveStep, and no stick on touch).
+  stepGlobal() {
     const b = providers.active && providers.active.bounds;
     if (!b || renderer.xr.isPresenting) return;
-    const move = moveInput(_globalMove);
-    if (move.x !== 0) this.turnOrbit(move.x * GLOBAL_VIEW.turnRate * dt, 0, 1);
-    if (move.z !== 0) this.zoomOrbit(-move.z * GLOBAL_VIEW.stickZoom * dt);   // push forward to zoom in
     const O = this.orbit, cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
     const dist = O.share * Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) / 2, ce = Math.cos(O.elev);
     const cy = groundAt(cx, cz);
@@ -2006,6 +2005,10 @@ export function bindMouseLook() {
 const touchMove = { x: 0, z: 0 };
 let stickId = null, stickCx = 0, stickCy = 0;
 let lookId = null, lookX = 0, lookY = 0;
+// PINCH (Global view): a second finger with the look finger down zooms the orbit, which stops turning until one lifts.
+// id, x, y are the second finger's; span and share are the fingers' spread and orbit.share when it landed.
+let pinch = null;
+const pinchSpan = () => Math.hypot(pinch.x - lookX, pinch.y - lookY);
 let jumpQueued = false;
 // double tap toggles crouch
 export let lastStickTapAt = 0, crouchY = 0;
@@ -2054,7 +2057,8 @@ export function bindTouch() {
     el.addEventListener('pointerdown', e => {
       if (!play.active || e.pointerType !== 'touch') return;
 
-      if (e.clientX < innerWidth / 2 && stickId === null) {
+      // no stick in the Global view: a touch on either half turns the orbit
+      if (e.clientX < innerWidth / 2 && stickId === null && !pov.global) {
         stickId = e.pointerId;
         stickCx = e.clientX; stickCy = e.clientY;
         stickEl.style.left = stickCx + 'px';
@@ -2070,6 +2074,9 @@ export function bindTouch() {
       } else if (lookId === null) {
         lookId = e.pointerId;
         lookX = e.clientX; lookY = e.clientY;
+      } else if (pov.global && pinch === null) {
+        pinch = { id: e.pointerId, x: e.clientX, y: e.clientY, span: 0, share: pov.orbit.share };
+        pinch.span = Math.max(pinchSpan(), 1);
       }
       wake();
     });
@@ -2084,6 +2091,10 @@ export function bindTouch() {
         touchKnob.dx = dx; touchKnob.dy = dy; touchKnob.dirty = true;
         touchMove.x = dx / reach;
         touchMove.z = -dy / reach;
+      } else if (pinch !== null && (e.pointerId === pinch.id || e.pointerId === lookId)) {
+        if (e.pointerId === pinch.id) { pinch.x = e.clientX; pinch.y = e.clientY; }
+        else { lookX = e.clientX; lookY = e.clientY; }
+        pov.setOrbitShare(pinch.share * pinch.span / Math.max(pinchSpan(), 1));   // spread apart to zoom in
       } else if (e.pointerId === lookId && pov.global) {
         pov.turnOrbit(e.clientX - lookX, e.clientY - lookY, GLOBAL_VIEW.drag);
         lookX = e.clientX; lookY = e.clientY;
@@ -2107,6 +2118,7 @@ export function bindTouch() {
       } else if (e.pointerId === lookId) {
         lookId = null;
       }
+      if (pinch !== null && (e.pointerId === pinch.id || lookId === null)) pinch = null;   // either finger up ends the pinch
       wake();
     };
     el.addEventListener('pointerup', endTouch);
@@ -2752,7 +2764,7 @@ export function bindCar() {
 }
 let attackQueued = false;
 
-// Touch sprint and jump on foot, hidden while flying; touch attack on foot, flying or not.
+// Touch sprint and jump on foot, hidden while flying; touch attack on foot, flying or not; none in the Global view.
 let footTouch = false, sprintShown = false, attackShown = false;
 function updateSprintButton() {
   const foot = play.active && !player.inCar && touchUi();
@@ -2766,7 +2778,8 @@ function updateSprintButton() {
     sprintEl.disabled = runBlocked;
     if (runBlocked) { pedal.sprint = false; sprintEl.classList.remove('held'); }
   }
-  const sprintShow = foot && !flying;   // sprint and jump: on foot, not flying (the climb buttons take their slots)
+  const footButtons = foot && !pov.global;   // sprint, jump and attack: none in the Global view, which has no move input
+  const sprintShow = footButtons && !flying;   // sprint and jump: not while flying (the climb buttons take their slots)
   if (sprintShow !== sprintShown) {
     sprintShown = sprintShow;
     for (const el of [sprintEl, jumpEl]) {
@@ -2775,10 +2788,10 @@ function updateSprintButton() {
     }
     if (!sprintShow) pedal.sprint = pedal.jump = false;
   }
-  if (foot !== attackShown) {   // attack: on foot, flying or not
-    attackShown = foot;
-    attackEl.classList.toggle('on', foot);
-    if (!foot) { attackEl.classList.remove('held'); pedal.attack = attackQueued = false; }
+  if (footButtons !== attackShown) {   // attack: on foot, flying or not
+    attackShown = footButtons;
+    attackEl.classList.toggle('on', footButtons);
+    if (!footButtons) { attackEl.classList.remove('held'); pedal.attack = attackQueued = false; }
   }
 }
 
@@ -2839,10 +2852,10 @@ function updateGunButtons() {
   if (aim !== aimShown) aimShown = showGunButton(aimEl, aim);
 }
 
-// Fly button: Observer on foot, unless the car takes its slot.
+// Fly button: Observer on foot, unless the car takes its slot or the Global view is on.
 let flyShown = false;
 function updateFlyButton(carState) {
-  const show = play.active && !game.on && carState === '';
+  const show = play.active && !game.on && carState === '' && !pov.global;
   if (show === flyShown) return;
   flyShown = show;
   flyEl.classList.toggle('on', show);
@@ -3008,7 +3021,7 @@ function driveStep(dt) {
   const starting = car.startLeftS > 0;   // the engine is still starting: no throttle or steering yet
   car.startLeftS = Math.max(0, car.startLeftS - dt);
   let throttle = 0, steer = 0;
-  // the driver's input counts: playing, the engine started, and not in the Global view (its move input orbits, pov.stepGlobal)
+  // the driver's input counts: playing, the engine started, and not in the Global view (move input off there)
   const driving = play.active && !starting && !pov.global;
   if (driving) {
     if (keys.has('KeyW') || keys.has('ArrowUp')) throttle += 1;
@@ -3054,18 +3067,6 @@ const fwd = new THREE.Vector3();
 const right = new THREE.Vector3();
 let swimming = false;
 
-// MOVE INPUT: the keys and the touch stick as x (right) and z (forward), written into `out`
-const _footMove = { x: 0, z: 0 }, _globalMove = { x: 0, z: 0 };
-function moveInput(out) {
-  out.x = out.z = 0;
-  if (keys.has('KeyW') || keys.has('ArrowUp')) out.z += 1;
-  if (keys.has('KeyS') || keys.has('ArrowDown')) out.z -= 1;
-  if (keys.has('KeyD') || keys.has('ArrowRight')) out.x += 1;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) out.x -= 1;
-  if (stickId !== null) { out.x += touchMove.x; out.z += touchMove.z; }
-  return out;
-}
-
 export function playerStep(dt) {
   petting.update(dt);
   if (player.inCar) { player.running = false; swimming = false; pov.hideBody(); gunView.stow(); syncDot(); driveStep(dt); updateCarButton(); vr.placeRig(); return; }
@@ -3083,9 +3084,15 @@ export function playerStep(dt) {
 
   // knocked down: no moving, turning, jumping or punching until the hold ends
   const knockedDown = game.avatar.isDown(ecosystem.time);
-  // the Global view takes the move input for its orbit (pov.stepGlobal)
+  // the move input (keys, stick) is off in the Global view
   let mx = 0, mz = 0;
-  if (!pov.global) { const move = moveInput(_footMove); mx = move.x; mz = move.z; }
+  if (!pov.global) {
+    if (keys.has('KeyW') || keys.has('ArrowUp')) mz += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) mz -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
+    if (stickId !== null) { mx += touchMove.x; mz += touchMove.z; }
+  }
   if (renderer.xr.isPresenting) { mx += vr.moveX; mz -= vr.moveY; }
 
   // moves relative to the view

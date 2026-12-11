@@ -802,7 +802,7 @@ function frame(now) {
   loop.last = now;
   if (xr) vr.poll(dt);
   playerStep(dt);
-  if (pov.global) pov.stepGlobal(dt);   // the orbit camera over the player's own placement
+  if (pov.global) pov.stepGlobal();   // the orbit camera over the player's own placement
   camera.updateMatrixWorld();
   camera.getWorldPosition(viewPos);
   camera.getWorldQuaternion(viewQuat);

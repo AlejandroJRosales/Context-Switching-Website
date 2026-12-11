@@ -759,12 +759,12 @@ export const TPP_UP = 18 * NPC_UNIT * PLAYER_HS;
 // in shares of the world's half diagonal (distShare at the start, minShare to maxShare by zooming).
 // fov is the vertical fov in degrees, widened in portrait so the horizontal view keeps it. near is the near plane in
 // metres, far enough out for depth precision across the whole world. drag turns the orbit in radians per pointer pixel
-// (mouse look, touch look). zoom is the wheel's exponent per deltaY pixel; the move input (keys, stick)
-// orbits at turnRate radians per second and zooms at stickZoom (exponent per second) at full push.
+// (mouse look, touch look anywhere on the screen). zoom is the wheel's exponent per deltaY pixel. The move input (keys,
+// stick) is off in the Global view.
 export const GLOBAL_VIEW = {
   fov: 40, near: 2, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5,
   distShare: 1.9, minShare: 0.005, maxShare: 5,
-  drag: 0.005, zoom: 0.001, turnRate: 1.2, stickZoom: 1.5
+  drag: 0.005, zoom: 0.001
 };
 
 export const PLAYER_JOG_ANIM = 0.5;

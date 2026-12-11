@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-11T07:07:46.733Z",
+ "generated": "2026-12-11T08:05:41.829Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -1204,9 +1204,7 @@
     "minShare: number",
     "maxShare: number",
     "drag: number",
-    "zoom: number",
-    "turnRate: number",
-    "stickZoom: number"
+    "zoom: number"
    ],
    "methods": []
   },
@@ -4161,6 +4159,7 @@
     "-lookId: null",
     "-lookX: number",
     "-lookY: number",
+    "-pinch: null",
     "-jumpQueued: boolean",
     "+lastStickTapAt: number",
     "+crouchY: number",
@@ -4217,6 +4216,7 @@
     "+bindKeys(): void",
     "+bindMouseButtons(): void",
     "+bindMouseLook(): void",
+    "-pinchSpan(): number",
     "+bindTouch(): void",
     "-holdClimb(btn, dir): void",
     "+toggleFly(): void",
@@ -4260,7 +4260,6 @@
     "-landFromCar(): void",
     "-toggleCar(): void",
     "-driveStep(dt): void",
-    "-moveInput(out): unknown",
     "+playerStep(dt): void",
     "-poseFrame(dt): void",
     "+movementHeld(): boolean"
@@ -4291,8 +4290,6 @@
     "8b-player-game.js#DRAW_FACES",
     "8b-player-game.js#CAR_FACES",
     "8b-player-game.js#_carAt",
-    "8b-player-game.js#_footMove",
-    "8b-player-game.js#_globalMove",
     "8b-player-game.js#_carFallBox"
    ]
   },
@@ -4374,8 +4371,9 @@
     "fitMode(): void",
     "turnOrbit(dx, dy, rate): void",
     "zoomOrbit(exponent): void",
+    "setOrbitShare(share): void",
     "globalFov(): number",
-    "stepGlobal(dt): void",
+    "stepGlobal(): void",
     "hideBody(): void",
     "apply(dt): void"
    ]
@@ -4801,24 +4799,6 @@
    "methods": []
   },
   "8b-player-game.js#_carAt": {
-   "kind": "object",
-   "visibility": "-",
-   "attributes": [
-    "x: number",
-    "z: number"
-   ],
-   "methods": []
-  },
-  "8b-player-game.js#_footMove": {
-   "kind": "object",
-   "visibility": "-",
-   "attributes": [
-    "x: number",
-    "z: number"
-   ],
-   "methods": []
-  },
-  "8b-player-game.js#_globalMove": {
    "kind": "object",
    "visibility": "-",
    "attributes": [
@@ -7551,11 +7531,6 @@
   {
    "from": "8b-player-game.js#pov",
    "to": "4-provider.js#providers",
-   "type": "uses"
-  },
-  {
-   "from": "8b-player-game.js#pov",
-   "to": "8b-player-game.js#_globalMove",
    "type": "uses"
   },
   {
