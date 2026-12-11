@@ -43,7 +43,7 @@ const CFG = {
   shadowBias: 1,
   ao: { radius: 6, strength: 0.012, min: 0.45 },
   biome: { treeline: 0.42, snowline: 0.55, beach: 4, forestFlatness: [0.8, 0.9] }, // fractions of heightScale, beach in meters
-  trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03 },
+  trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4 }, // sun factor left under a tree's baked shadow, and shadow texels per terrain cell
   player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, swimDepth: 1.3, look: 0.0022, maxPitch: 1.5, spawnPitch: 0.05 },
   spawn: { tries: 5000, maxHeight: 0.15, flatness: 0.95 },
   orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
@@ -60,6 +60,8 @@ const CFG = {
 const N = CFG.grid, HALF = (N - 1) / 2, H = CFG.heightScale, MAP_HALF = HALF * CFG.cell;
 const OCEAN_DEPTH = -CFG.oceanFloor * H * 1.3; // diorama base below sea level
 const BIOME = CFG.biome, SAND_TOP = BIOME.beach * 2, TREELINE = BIOME.treeline * H;
+const PINE_CONES = [[0.07, 0.0, 0.3, 0], [0.36, 0.15, 0.72, 1], [0.25, 0.45, 1.0, 1]];  // unit-height pine as [radius, bottom, top, part], trunk then foliage
+const PINE_RADIUS = Math.max(...PINE_CONES.map(c => c[0]));
 
 // math helpers
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
@@ -287,16 +289,38 @@ function generate(seed) {
 
   // tree instances follow the same forest mask the ground shader uses
   const T = CFG.trees, S = LAYOUT.treeInst.stride, trees = new Float32Array(T.max * S), candidates = N * N * T.candidatesPerCell;
-  let count = 0;
+  let count = 0; const placed = [];  // [gx, gz, k, size] per tree, in grid units
   for (let n = 0; n < candidates && count < T.max; n++) {
     const gx = nz.rnd() * (N - 1), gz = nz.rnd() * (N - 1), k = Math.round(gz) * N + Math.round(gx), l = k * LIT.STRIDE;
     if (nz.rnd() > lit[l + LIT.FOREST] * 0.9 + T.scattered * treeHabitat(Y[k], nrm[k * 3 + 1])) continue;
     const size = T.minSize + nz.rnd() * (T.maxSize - T.minSize), t = count++ * S;
     trees[t + TREE.X] = (gx - HALF) * CFG.cell; trees[t + TREE.Y] = sample(Y, gx, gz) - size * T.sink; trees[t + TREE.Z] = (gz - HALF) * CFG.cell;
-    trees[t + TREE.SIZE] = size; trees[t + TREE.SHADOW] = lit[l + LIT.SHADOW]; trees[t + TREE.TINT] = nz.rnd();
+    trees[t + TREE.SIZE] = size; trees[t + TREE.TINT] = nz.rnd(); placed.push([gx, gz, k, size]);
   }
 
-  return { seed, Y, nrm, lit, maxY, peak, trees: trees.slice(0, count * S), rnd: nz.rnd };
+  // tree shadows baked into a texture finer than the terrain grid, sampled per pixel by the terrain shader
+  const SR = N * T.shadowRes, tc = (N - 1) / SR, shade = new Uint8Array(SR * SR).fill(255);  // tc is cells per texel
+  const shadeAt = (x, z) => shade[(z / tc | 0) * SR + (x / tc | 0)];
+  const crown = size => PINE_RADIUS * size / CFG.cell;  // widest canopy radius in cells
+  for (const [gx, gz, , size] of placed) {
+    const len = size / rise, ex = -sdx * len, ez = -sdz * len, r = crown(size), reach = len / 2 + r;  // tip offset in cells, away from the sun
+    const cx = gx + ex / 2, cz = gz + ez / 2;
+    for (let tj = Math.max(0, (cz - reach) / tc | 0); tj <= Math.min(SR - 1, (cz + reach) / tc); tj++)
+      for (let ti = Math.max(0, (cx - reach) / tc | 0); ti <= Math.min(SR - 1, (cx + reach) / tc); ti++) {
+        const px = (ti + 0.5) * tc - gx, pz = (tj + 0.5) * tc - gz;
+        const f = clamp((px * ex + pz * ez) / (len * len), 0, 1), w = r * (1 - f);  // closest point along the shadow, and the cone's width there
+        const m = tj * SR + ti;
+        shade[m] = Math.min(shade[m], 255 * (T.shadow + (1 - T.shadow) * smooth(w - tc, w + tc, Math.hypot(px - ex * f, pz - ez * f))));
+      }
+  }
+  // read tree light after every shadow is baked so trees shade each other regardless of placement order,
+  // sampled sunward just past the tree's own shadow
+  placed.forEach(([gx, gz, k, size], n) => {
+    const o = crown(size) + tc;
+    trees[n * S + TREE.SHADOW] = lit[k * LIT.STRIDE + LIT.SHADOW] * shadeAt(gx + sdx * o, gz + sdz * o) / 255;
+  });
+
+  return { seed, Y, nrm, lit, shade, maxY, peak, trees: trees.slice(0, count * S), rnd: nz.rnd };
 }
 
 // WebGL
@@ -304,7 +328,7 @@ const GL_TRIANGLES = 0x0004, GL_DEPTH_BUFFER_BIT = 0x0100, GL_SRC_ALPHA = 0x0302
 const GL_DEPTH_TEST = 0x0B71, GL_BLEND = 0x0BE2, GL_TEXTURE_2D = 0x0DE1, GL_UNSIGNED_INT = 0x1405, GL_FLOAT = 0x1406;
 const GL_RED = 0x1903, GL_LINEAR = 0x2601, GL_TEXTURE_MAG_FILTER = 0x2800, GL_TEXTURE_MIN_FILTER = 0x2801;
 const GL_TEXTURE_WRAP_S = 0x2802, GL_TEXTURE_WRAP_T = 0x2803, GL_COLOR_BUFFER_BIT = 0x4000, GL_CLAMP_TO_EDGE = 0x812F;
-const GL_R16F = 0x822D, GL_ARRAY_BUFFER = 0x8892, GL_ELEMENT_ARRAY_BUFFER = 0x8893, GL_STATIC_DRAW = 0x88E4;
+const GL_R8 = 0x8229, GL_UNSIGNED_BYTE = 0x1401, GL_R16F = 0x822D, GL_ARRAY_BUFFER = 0x8892, GL_ELEMENT_ARRAY_BUFFER = 0x8893, GL_STATIC_DRAW = 0x88E4;
 const GL_FRAGMENT_SHADER = 0x8B30, GL_VERTEX_SHADER = 0x8B31, GL_COMPILE_STATUS = 0x8B81, GL_LINK_STATUS = 0x8B82;
 
 const canvas = document.getElementById('c');
@@ -338,7 +362,7 @@ float vnoise(vec2 p) {
 const SHADERS = {
   terrain: [`${VERT}in vec3 aPos, aNrm, aLit; out vec3 vW, vN, vL;
 void main() { vW = aPos; vN = aNrm; vL = aLit; gl_Position = project(aPos); }`,
-  `${FRAG}uniform float uH, uTreeline, uSnowline, uBeach;
+  `${FRAG}uniform sampler2D uShade; uniform float uMapHalf, uH, uTreeline, uSnowline, uBeach;
 in vec3 vW, vN, vL;
 void main() {
   vec3 n = normalize(vN);
@@ -353,7 +377,7 @@ void main() {
   float alpine = smoothstep(uH * uTreeline * 0.85, uH * uTreeline * 1.2, y + d * 40.0);
   c = mix(c, rock * (0.75 + 0.5 * d), max(smoothstep(0.28, 0.45, slope + d * 0.1), alpine * 0.7));
   c = mix(c, snow, smoothstep(uH * uSnowline, uH * uSnowline * 1.12, y + d * 60.0) * (1.0 - smoothstep(0.45, 0.65, slope)));
-  vec3 light = SUNC * max(dot(n, uSun), 0.0) * vL.x + AMB * (0.5 + 0.5 * n.y) * vL.y;
+  vec3 light = SUNC * max(dot(n, uSun), 0.0) * vL.x * texture(uShade, vW.xz / (2.0 * uMapHalf) + 0.5).r + AMB * (0.5 + 0.5 * n.y) * vL.y;
   outColor = vec4(fogged(c * light, vW), 1);
 }`],
 
@@ -458,8 +482,8 @@ if (gl) P = Object.fromEntries(Object.entries(SHADERS).map(([k, s]) => [k, progr
 
 // unit-height pine, a trunk plus two stacked cones, in LAYOUT.treeMesh order
 function treeMesh(seg = 7) {
-  const out = [], cones = [[0.07, 0.0, 0.3, 0], [0.36, 0.15, 0.72, 1], [0.25, 0.45, 1.0, 1]];
-  for (const [r, y0, y1, part] of cones) {
+  const out = [];
+  for (const [r, y0, y1, part] of PINE_CONES) {
     const h = y1 - y0, nrm = a => norm3([Math.cos(a) * h, r, Math.sin(a) * h]);
     for (let s = 0; s < seg; s++) {
       const a0 = s / seg * Math.PI * 2, a1 = (s + 1) / seg * Math.PI * 2, am = (a0 + a1) / 2;
@@ -510,11 +534,15 @@ function upload(w) {
   }
   const sides = sidesMesh(w.Y);
 
-  const tex = gl.createTexture(); owned.push(() => gl.deleteTexture(tex));
-  gl.bindTexture(GL_TEXTURE_2D, tex);
-  gl.texImage2D(GL_TEXTURE_2D, 0, GL_R16F, N, N, 0, GL_RED, GL_FLOAT, w.Y);
-  for (const [k, v] of [[GL_TEXTURE_MIN_FILTER, GL_LINEAR], [GL_TEXTURE_MAG_FILTER, GL_LINEAR], [GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE], [GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE]])
-    gl.texParameteri(GL_TEXTURE_2D, k, v);
+  // single-channel linear-filtered texture covering the tile, released with the world
+  const texture = (size, internal, type, data) => {
+    const t = gl.createTexture(); owned.push(() => gl.deleteTexture(t));
+    gl.bindTexture(GL_TEXTURE_2D, t);
+    gl.texImage2D(GL_TEXTURE_2D, 0, internal, size, size, 0, GL_RED, type, data);
+    for (const [k, v] of [[GL_TEXTURE_MIN_FILTER, GL_LINEAR], [GL_TEXTURE_MAG_FILTER, GL_LINEAR], [GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE], [GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE]])
+      gl.texParameteri(GL_TEXTURE_2D, k, v);
+    return t;
+  };
 
   G = {
     terrain: { vao: vao(P.terrain, verts, L, null, idx), count: idx.length, indexed: true },
@@ -523,7 +551,8 @@ function upload(w) {
     sides: drawable(P.sides, sides, LAYOUT.sides),
     water: drawable(P.water, waterQuad, LAYOUT.water),
     sky: drawable(P.sky, skyTriangle, LAYOUT.sky),
-    tex,
+    height: texture(N, GL_R16F, GL_FLOAT, w.Y),
+    shade: texture(N * CFG.trees.shadowRes, GL_R8, GL_UNSIGNED_BYTE, w.shade),
   };
 }
 
@@ -685,7 +714,7 @@ const frame = (() => {
   const shared = uniformBlock({ uVP: viewProj, uSun: new Float32Array(SUN), uEye: eye, uBg: bg, uFog: 0, uSky: 0, uDepth: OCEAN_DEPTH });
   const perProgram = {
     sky: uniformBlock({ uRight: camera.right, uUp: camera.up, uFwd: camera.fwd, uTan }),
-    terrain: uniformBlock({ uH: H, uTreeline: BIOME.treeline, uSnowline: BIOME.snowline, uBeach: BIOME.beach }),
+    terrain: uniformBlock({ uMapHalf: MAP_HALF, uH: H, uTreeline: BIOME.treeline, uSnowline: BIOME.snowline, uBeach: BIOME.beach }),
     trees: uniformBlock({}),
     sides: uniformBlock({}),
     water: uniformBlock({ uExtent: 0, uMapHalf: MAP_HALF, uTime: 0 }),
@@ -732,6 +761,7 @@ const frame = (() => {
       gl.depthMask(false); draw('sky'); gl.depthMask(true);
     }
 
+    gl.bindTexture(GL_TEXTURE_2D, G.shade);  // terrain and water samplers both read unit 0
     draw('terrain');
 
     draw('trees');
@@ -742,7 +772,7 @@ const frame = (() => {
 
     gl.enable(GL_BLEND); gl.blendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     perProgram.water.values.uExtent = V.diorama ? MAP_HALF : V.far; perProgram.water.values.uTime = now / 1000;
-    gl.bindTexture(GL_TEXTURE_2D, G.tex);
+    gl.bindTexture(GL_TEXTURE_2D, G.height);
     draw('water');
   };
 })();
