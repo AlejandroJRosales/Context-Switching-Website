@@ -235,7 +235,10 @@ export const MSAA_SAMPLES_WANTED = 4;   // high's MSAA, capped by the GPU (4: ha
 // high's MSAA colour target: true RGBA16F (where the GPU renders to half float), false RGBA8 sRGB (half the bytes per
 // sample; with no tone mapping both clip at 1, so the image matches but for edge-resolve rounding)
 export const MSAA_HALF_FLOAT = false;
-export const GRAPHICS_KEY = 'graphics';  // localStorage: 'high' | 'low'
+export const GRAPHICS_KEY = 'graphics';  // localStorage: one of GRAPHICS_LEVELS
+// the Graphics setting's choices, in the order the HUD chip cycles through them; Ultra is High with the limits lifted
+// (SHADOW_BY_LEVEL, VIEW_BY_LEVEL), so everything else High does, Ultra does too
+export const GRAPHICS_LEVELS = ['low', 'high', 'ultra'];
 // PERF PROBE (debug only): per-frame ms in named buckets, shown as medians and means in the Debug readout. On when
 // the page URL has ?perf (PERF_PROBE_PARAM), or set perfProbe.on from the console. Off costs one boolean read per
 // bucket per frame.
@@ -857,16 +860,15 @@ export const TPP_UP = 18 * NPC_UNIT * PLAYER_HS;
 
 export const PLAYER_JOG_ANIM = 0.5;   // share of the step the gait animates when not sprinting
 
-// GRAPHICS: high has shadow maps; blobs on both. Two maps share the box below: a static one (castStaticShadow: buildings,
-// trees, cabins, lamps, parked cars, pebbles) drawn again only when the sun turns, the box moves or the world changes,
-// and three's own map for the movers, which also redraws as they move. Hills shade every quality from the horizon bake.
+// GRAPHICS: high and ultra have shadow maps; blobs on all. Two maps: a static one (castStaticShadow: buildings, trees,
+// cabins, lamps, parked cars, pebbles) drawn again only when the sun turns, its box moves or the world changes, and
+// three's own map for the movers, which also redraws as they move. Hills shade every quality from the horizon bake.
+// Per-quality numbers are in SHADOW_BY_LEVEL (after WILD_LOOK).
 export const STATIC_SHADOW_LAYER = 6;       // the static casters' layer (the static map's camera sees only it)
 export const SHADOW_FOLLOW_STEP = 20;       // box centre drift before a redraw
-const SHADOW_SUN_STEP_DEG = 0.5;
-export const SHADOW_SUN_STEP_COS = Math.cos(SHADOW_SUN_STEP_DEG * Math.PI / 180);
-export const SHADOW_ANIMAL_HZ = 15;     // most animal-caused redraws a second
-// only animals this close trigger a redraw
-export const SHADOW_ANIMAL_DIST = 60;
+const SHADOW_SUN_STEP_DEG = 0.5;            // High: the sun turns this far before the maps redraw
+const SHADOW_ANIMAL_HZ = 15;                // High: most animal-caused redraws a second
+const SHADOW_ANIMAL_DIST = 60;              // High: only animals this close trigger a redraw
 export const SUN_DIST = 300;                // box centre to light, inside SHADOW_DEPTH
 export const SHADOWS_ENABLED = true;        // master switch
 
@@ -909,6 +911,35 @@ export const WILD_LOOK = {
   }
 };
 
+// SHADOWS BY GRAPHICS LEVEL. maps: shadow maps on. hillSoftness: the hills' edge sharpness (higher is sharper).
+// staticMapMax and moverMapMax: texels a side of the static and movers' maps (less on lower GPU limits); an 8192 map
+// with its depth buffer is about 512 MB of GPU memory, a 4096 one about 128 MB. softness: both maps' filter radius in
+// texels (lower is sharper). staticWholeWorld: the static map covers the whole loaded world (centred on it, reaching
+// staticHeightM above and below the player's ground) instead of the movers' box round the player. moverBoxHalf: the
+// movers' box half width, metres. sunStepDeg: how far the sun turns before the maps redraw (0: on any turn).
+// moverHz and moverDist: the most animal-caused redraws a second, and how near an animal must be to cause one.
+export const SHADOW_BY_LEVEL = {
+  low: { maps: false, hillSoftness: WILD_LOOK.shadowSoftness },
+  high: {
+    maps: true, hillSoftness: WILD_LOOK.shadowSoftness, staticMapMax: SHADOW_MAP_MAX, moverMapMax: SHADOW_MAP_MAX,
+    softness: SHADOW_SOFTNESS, staticWholeWorld: false, moverBoxHalf: SHADOW_BOX_HALF,
+    sunStepDeg: SHADOW_SUN_STEP_DEG, moverHz: SHADOW_ANIMAL_HZ, moverDist: SHADOW_ANIMAL_DIST
+  },
+  ultra: {
+    maps: true, hillSoftness: 2 * WILD_LOOK.shadowSoftness, staticMapMax: 8192, moverMapMax: SHADOW_MAP_MAX,
+    softness: 1, staticWholeWorld: true, staticHeightM: 600, moverBoxHalf: SHADOW_BOX_HALF,
+    sunStepDeg: 0, moverHz: Infinity, moverDist: Infinity
+  }
+};
+
+// VIEW BY GRAPHICS LEVEL. far: the camera's far plane in metres, or null to reach the loaded world's far corners
+// (its diagonal plus farMargin). haze: Tinyworld's distance haze and the fog ramp at the far plane.
+export const VIEW_BY_LEVEL = {
+  low: { far: LOW_CAMERA_FAR, haze: true },
+  high: { far: HIGH_CAMERA_FAR, haze: true },
+  ultra: { far: null, farMargin: 200, haze: false }
+};
+
 // WILDERNESS: procedural land round the city, blending over MIX_BLEND metres.
 export const MIX_BLEND = 250;    // measured edge to pure wilderness
 export const MIX_RING_MIN = 300;    // wilderness width round the city
@@ -928,8 +959,8 @@ export const BLOB_SPREAD = 1.25;        // size over the footprint
 // DETAIL: San Andreas-style surface detail. Read by 3-gfx-io.js (detailOn, the ground detail maps), 6-worlds.js (the
 // facade) and 8a-render.js (blobs, people). Lengths in metres.
 export const DETAIL = {
-  // which Graphics qualities draw the prelit walls, facade, ground maps and people detail (blobFloor is High only)
-  on: { high: true, low: true },
+  // which Graphics qualities draw the prelit walls, facade, ground maps and people detail (blobFloor is High and Ultra only)
+  on: { ultra: true, high: true, low: true },
   // PRELIT WALLS: outer walls darkened at the ground, under the eaves and into inside corners, as baked light would
   prelit: {
     base: 0.62, baseH: 2.2,       // brightness at the ground, rising to 1 over baseH

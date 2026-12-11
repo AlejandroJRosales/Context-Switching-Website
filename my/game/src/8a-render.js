@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  EYE_HEIGHT, GRID_CELL, LOW_PIXEL_RATIO, BAR_TEXT_WIDTHS_MAX, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR,
+  EYE_HEIGHT, GRID_CELL, LOW_PIXEL_RATIO, BAR_TEXT_WIDTHS_MAX, FOG_EDGE, GRAPHICS_LEVELS, SHADOW_BY_LEVEL, VIEW_BY_LEVEL,
   LOW_NPC_LOD_DIST, LOW_FAR_STAT_DIST, GRAPHICS_KEY, HEMI_NIGHT, FACADE_LIGHTS_DEG, MOON_MAX, SHADOW_AHEAD, MOON_BLEND_DEG,
   NPC_TICK_S, GAIT_MAX_HZ, GAIT_GALLOP_SWING, GAIT_CADENCE_SCALE, NPC_FIGHT_MOVES,
   NPC_RIG_TOP, NPC_UNIT, PLAYER_HS, NPC_TYPES, NPC_TYPE_IDS, NPC_TYPE_COUNT, HUMAN_TYPE_ID,
@@ -13,8 +13,8 @@ import {
   HUMAN_LEG, HUMAN_JOINT_BLEND, HUMAN_CROUCH, HUMAN_FIGHT, HUMAN_CROUCH_DROP, HUMAN_ARM_FLARE, HUMAN_PET, PET_BEND_LEVELS, HUMAN_HAIR,
   NPC_BUILD_BASE_MEAN, NPC_WIDTH_LIMITS, NPC_GIRTH_STEPS, NPC_TORSO_REGIONS,
   BB_CELL, BB_DIRS, BB_BAKED_DIRS, BB_PHASES, BB_POSES, BB_BLOCK, BB_FRAME, BB_FACE_VARIANT, BB_HUMAN_SWING,
-  BB_STAND_SWING, BB_PHASE_K, BB_MIP_BIAS, PLANT_GRID, FOOD_BOX_SIZE, SHADOW_FOLLOW_STEP, SHADOW_SUN_STEP_COS,
-  SHADOW_ANIMAL_HZ, SHADOW_ANIMAL_DIST, SUN_DIST, SHADOWS_ENABLED, BLOB_DIST, BLOB_MAX, BLOB_OPACITY, BLOB_FULL_SUN,
+  BB_STAND_SWING, BB_PHASE_K, BB_MIP_BIAS, PLANT_GRID, FOOD_BOX_SIZE, SHADOW_FOLLOW_STEP,
+  SUN_DIST, SHADOWS_ENABLED, BLOB_DIST, BLOB_MAX, BLOB_OPACITY, BLOB_FULL_SUN,
   BLOB_LIFT, BLOB_SPREAD, DETAIL, BAR_STEPS, BAR_RELEASE_TICKS, ARROW_STEPS, BAR_W_M, BAR_ABOVE, BAR_COLORS, BAR_ICONS,
   EMOJI_FONT, FAR_STAT_MAX, FAR_PANEL_SCALE, FAR_PAGE_PX, FAR_CELL_GUTTER, FAR_REDRAW_MAX, BAR_CANVAS_W, BAR_CANVAS_H, BAR_ROW_H, BAR_TEXT_FONT, BAR_ROW_GAP, BAR_SPRITE_CANVAS_H,
   BAR_PX, BAR_H_M, LOBE_RADIUS, LOBE_COLS, BRAIN_SCALE, BRAIN_HALF_H, BRAIN_ABOVE, VITALS_MODES, VITALS_CYCLES, BRAIN_TILT, BRAIN_DIM,
@@ -28,8 +28,8 @@ import {
   fmt, cellKey, fightClamp01, fightEase, invalidate, solarVector, moonVector, sound, footfallBetween
 } from './2-core.js';
 import {
-  startLowPower, renderer, scene, camera, viewPos, viewQuat, hemi, sun, MOON_FALLBACK, moon, msaa, perf, radialAlphaCanvas,
-  detailOn, lightUnits, sunShade
+  renderer, scene, camera, viewPos, viewQuat, hemi, sun, MOON_FALLBACK, moon, msaa, perf, radialAlphaCanvas,
+  detailOn, lightUnits, sunShade, savedGraphics, hazeOff
 } from './3-gfx-io.js';
 import {
   providers
@@ -2491,7 +2491,11 @@ class VisionRaySystem {
 }
 
 export const graphics = {
-  high: !startLowPower,
+  level: savedGraphics() ?? 'high',   // one of GRAPHICS_LEVELS; High unless the player last chose another
+  // the High path (MSAA, shadow maps, High's detail and update rates), which Ultra keeps
+  get highOrUltra() { return this.level !== 'low'; },
+  sunStepCos: 1,       // cos of the level's sunStepDeg: the sun turns past it before the maps redraw
+  _staticBox: { target: new THREE.Vector3() },   // the static map's view, filled by staticBox
   anchor: new THREE.Vector3(Infinity, 0, Infinity),
   sunDir: new THREE.Vector3(-0.5, 1, 0.4).normalize(),
   drawnSunDir: new THREE.Vector3(),   // sunDir at the last map draw
@@ -2505,26 +2509,34 @@ export const graphics = {
 
   onApply: null,   // 9-main's hook after every apply (marks the intro card's Quality row)
 
-  shadowsOn() { return SHADOWS_ENABLED && this.high && !!providers.active && providers.active.shadows; },
+  shadowsOn() { return SHADOWS_ENABLED && SHADOW_BY_LEVEL[this.level].maps && !!providers.active && providers.active.shadows; },
 
   apply() {
-    const on = this.shadowsOn();
-    gfxEl.textContent = `Graphics: ${this.high ? 'high' : 'low'}`;
+    const on = this.shadowsOn(), high = this.highOrUltra, S = SHADOW_BY_LEVEL[this.level], V = VIEW_BY_LEVEL[this.level];
+    gfxEl.textContent = `Graphics: ${this.level}`;
     // DETAIL for this quality: surface detail shaders read detailOn; the people rig swaps geometry and atlas
-    const detail = DETAIL.on[this.high ? 'high' : 'low'];
+    const detail = DETAIL.on[this.level];
     detailOn.value = detail ? 1 : 0;
     animalRenderer.humanDetail(detail);
-    const pr = Math.min(devicePixelRatio, this.high ? 2 : LOW_PIXEL_RATIO);
+    const pr = Math.min(devicePixelRatio, high ? 2 : LOW_PIXEL_RATIO);
     if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
-    if (!this.high) msaa.dispose();
-    perf.lowPower = !this.high;
-    perf.npcLodDist = this.high ? HIGH_NPC_LOD_DIST : LOW_NPC_LOD_DIST;
-    perf.farStatDist = this.high ? HIGH_FAR_STAT_DIST : LOW_FAR_STAT_DIST;
-    const far = this.high ? HIGH_CAMERA_FAR : LOW_CAMERA_FAR;
+    if (!high) msaa.dispose();
+    perf.lowPower = !high;
+    perf.npcLodDist = high ? HIGH_NPC_LOD_DIST : LOW_NPC_LOD_DIST;
+    perf.farStatDist = high ? HIGH_FAR_STAT_DIST : LOW_FAR_STAT_DIST;
+    // a null far reaches the loaded world's far corners (High's far plane before any world is loaded)
+    const b = providers.active && providers.active.bounds;
+    const far = V.far ?? (b ? Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) + V.farMargin : VIEW_BY_LEVEL.high.far);
     if (camera.far !== far) { camera.far = far; camera.updateProjectionMatrix(); }
-    // the fog's ramp to full ends at the far plane (the haze itself is Tinyworld's, the same at every quality)
+    // the fog's ramp to full ends at the far plane; with haze off, neither it nor Tinyworld's haze applies
     scene.fog.near = far * FOG_EDGE[0];
     scene.fog.far = far * FOG_EDGE[1];
+    hazeOff.value = V.haze ? 0 : 1;
+    sunShade.uniforms.uHorizonSoft.value = S.hillSoftness;
+    if (S.maps) {
+      sunShade.setMoverMap(S);
+      this.sunStepCos = Math.cos(S.sunStepDeg * Math.PI / 180);
+    }
     if (renderer.shadowMap.enabled !== on) {
       renderer.shadowMap.enabled = on;
       scene.traverse(o => { if (o.material) { for (const m of [].concat(o.material)) m.needsUpdate = true; } });
@@ -2537,22 +2549,23 @@ export const graphics = {
     if (this.onApply) this.onApply();
   },
 
-  // Set high or low without saving (AUTO GRAPHICS); choose and toggle save.
-  set(high) {
-    if (high === this.high) return;
-    this.high = high;
+  // Set a level (one of GRAPHICS_LEVELS) without saving (AUTO GRAPHICS); choose and toggle save.
+  set(level) {
+    if (level === this.level) return;
+    this.level = level;
     // average fps per quality setting
     avgFps.reset();
     this.apply();
   },
 
-  // Set high or low and save it as the next load's setting.
-  choose(high) {
-    this.set(high);
-    try { localStorage.setItem(GRAPHICS_KEY, this.high ? 'high' : 'low'); } catch (e) { }
+  // Set a level and save it as the next load's setting.
+  choose(level) {
+    this.set(level);
+    try { localStorage.setItem(GRAPHICS_KEY, this.level); } catch (e) { }
   },
 
-  toggle() { this.choose(!this.high); },
+  // The next level in GRAPHICS_LEVELS, round to the first after the last.
+  toggle() { this.choose(GRAPHICS_LEVELS[(GRAPHICS_LEVELS.indexOf(this.level) + 1) % GRAPHICS_LEVELS.length]); },
 
   // Keep the light's direction, aimed so the box sits around and ahead of the player.
   placeSun() {
@@ -2562,15 +2575,42 @@ export const graphics = {
     sun.position.copy(a).addScaledVector(this.sunDir, SUN_DIST);
   },
 
-  // Redraw once the sun has moved SHADOW_SUN_STEP_DEG.
+  // Redraw once the sun has moved the level's sunStepDeg (at 0, on any turn).
   sunTurned() {
-    if (this.sunDir.dot(this.drawnSunDir) < SHADOW_SUN_STEP_COS) this.force = true;
+    if (this.sunDir.dot(this.drawnSunDir) < this.sunStepCos) this.force = true;
+  },
+
+  // The static map's view (sunShade.drawStatic) for a SHADOW_BY_LEVEL entry. High shares the movers' box round the
+  // player. Ultra covers the whole loaded world from its centre: every static caster sits within `reach` of it (the
+  // world's half diagonal, with staticHeightM above and below the player's ground), so a view that wide from that far
+  // toward the sun holds them all at any sun direction.
+  staticBox(S) {
+    const box = this._staticBox, b = providers.active.bounds;
+    box.sunDir = this.sunDir;
+    box.size = Math.min(S.staticMapMax, renderer.capabilities.maxTextureSize);
+    box.softness = S.softness;
+    if (!S.staticWholeWorld) {
+      box.target.copy(this.anchor);
+      box.half = S.moverBoxHalf;
+      box.distance = SUN_DIST;
+      box.near = sun.shadow.camera.near;
+      box.far = sun.shadow.camera.far;
+      return box;
+    }
+    const reach = Math.hypot((b.maxX - b.minX) / 2, (b.maxZ - b.minZ) / 2, S.staticHeightM);
+    box.target.set((b.minX + b.maxX) / 2, renderInputs.player.pos.y - EYE_HEIGHT, (b.minZ + b.maxZ) / 2);
+    box.half = reach;
+    box.distance = reach + 1;
+    box.near = 1;
+    box.far = 2 * reach + 2;
+    return box;
   },
 
   // Did an animal near the player move, or the count change? `record` stores the count.
   animalsChanged(record) {
     const player = renderInputs.player;
-    const px = player.pos.x, pz = player.pos.z, r2 = SHADOW_ANIMAL_DIST * SHADOW_ANIMAL_DIST;
+    const moverDist = SHADOW_BY_LEVEL[this.level].moverDist;
+    const px = player.pos.x, pz = player.pos.z, r2 = moverDist * moverDist;
     let near = 0, moving = false;
     if (ecosystem.ready) for (const a of ecosystem.animals) {
       if (!a.alive) continue;
@@ -2611,11 +2651,13 @@ export const graphics = {
       player.pos.z - Math.cos(player.yaw) * SHADOW_AHEAD);
     const dx = aim.x - this.anchor.x, dz = aim.z - this.anchor.z;
     const moved = !(dx * dx + dz * dz <= SHADOW_FOLLOW_STEP * SHADOW_FOLLOW_STEP);
-    // the static map: when the sun turns (force), the box moves, or the world's geometry changes
-    const staticDue = this.force || moved || providers.version !== this.staticVersion;
-    // the movers' map: also when the cat and body move (every frame they do) and crowd animals (at most SHADOW_ANIMAL_HZ a second)
-    const due = staticDue || this.castersChanged(false) ||
-      (now - this.lastRefresh >= 1000 / SHADOW_ANIMAL_HZ && this.animalsChanged(false));
+    const S = SHADOW_BY_LEVEL[this.level];
+    // the static map: when the sun turns (force), the world's geometry changes, or its box moves with the player
+    const staticDue = this.force || providers.version !== this.staticVersion || (moved && !S.staticWholeWorld);
+    // the movers' map: also when its box moves, the cat and body move (every frame they do) and crowd animals (at most
+    // moverHz a second)
+    const due = staticDue || moved || this.castersChanged(false) ||
+      (now - this.lastRefresh >= 1000 / S.moverHz && this.animalsChanged(false));
     if (!due) return;
     if (this.force || moved) {
       this.anchor.copy(aim);
@@ -2627,7 +2669,7 @@ export const graphics = {
     sun.updateMatrixWorld();
     sun.shadow.updateMatrices(sun);
     if (staticDue) {
-      sunShade.drawStatic();
+      sunShade.drawStatic(this.staticBox(S));
       this.staticVersion = providers.version;
     }
     this.animalsChanged(true);
@@ -2714,9 +2756,9 @@ class BlobShadows {
 
   // Blob strength from the light, as the material opacity.
   applyLight() {
-    // DETAIL: on High graphics only, a floor share stays with no sun (overcast, night)
+    // DETAIL: on High and Ultra graphics only, a floor share stays with no sun (overcast, night)
     const sunShare = Math.min(1, sun.intensity / (BLOB_FULL_SUN * lightUnits.sunPower));
-    const light = providers.active ? (graphics.high ? Math.max(sunShare, DETAIL.blobFloor) : sunShare) : 0;
+    const light = providers.active ? (graphics.highOrUltra ? Math.max(sunShare, DETAIL.blobFloor) : sunShare) : 0;
     this.material.opacity = BLOB_OPACITY * light;
     return light;
   }

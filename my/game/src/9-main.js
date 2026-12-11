@@ -35,7 +35,7 @@ import {
 } from './2-core.js';
 import {
   renderer, scene, camera, viewPos, viewQuat, hemi, sun, moon, resetGroundPlane, msaa, perf, geocode, fetchBuildings,
-  MSAA_SAMPLES, shadowMapSize,
+  MSAA_SAMPLES, sunShade,
   cityFileFor, fetchCityFile, makeProjector, featuresFrom, fetchTerrain, savedGraphics
 } from './3-gfx-io.js';
 import {
@@ -470,12 +470,15 @@ const debugReadout = {
     const wait = P ? `interval - JS = ${Math.max(0, P.median.interval - P.median.frame).toFixed(1)} ms (median; GPU, display sync or idle)` :
       'interval - JS needs a perf window';
     // pixels drawn: high draws the scene into the MSAA target, low straight to the canvas
-    const samples = graphics.high ? MSAA_SAMPLES : 1, px = size.x * size.y;
-    const shadowPx = renderer.shadowMap.enabled ? shadowMapSize * shadowMapSize : 0;
+    const samples = graphics.highOrUltra ? MSAA_SAMPLES : 1, px = size.x * size.y;
+    // the shadow maps' sides: the movers' (three's) and the static one, 0 while not made
+    const moverSide = renderer.shadowMap.enabled && sun.shadow.map ? sun.shadow.mapSize.x : 0;
+    const staticSide = renderer.shadowMap.enabled && sunShade.target ? sunShade.target.width : 0;
+    const shadowPx = moverSide * moverSide + staticSide * staticSide;
     // framebuffer memory, est.: canvas (2 buffers x 4 B), the MSAA target's colour and depth per sample plus its
-    // resolved copy, and the shadow map's depth (4 B per texel)
+    // resolved copy, and the shadow maps' packed depth colour and depth buffer (8 B per texel)
     const colorB = MSAA_HALF_FLOAT ? 8 : 4;
-    const fbBytes = px * 8 + (graphics.high ? px * samples * (colorB + 4) + px * colorB : 0) + shadowPx * 4;
+    const fbBytes = px * 8 + (graphics.highOrUltra ? px * samples * (colorB + 4) + px * colorB : 0) + shadowPx * 8;
     const heap = performance.memory ? `JS heap ${mb(performance.memory.usedJSHeapSize)} of ${mb(performance.memory.jsHeapSizeLimit)} MB` :
       'JS heap: not reported by this browser';
     const B = this.battery;
@@ -487,7 +490,7 @@ const debugReadout = {
     return [
       `CPU: ${navigator.hardwareConcurrency || '?'} logical cores | ${busy}`,
       `GPU: ${wait} | ${(px / 1e6).toFixed(2)} M px x ${samples} sample${samples > 1 ? 's' : ''} = ` +
-      `${(px * samples / 1e6).toFixed(1)} M samples per frame | shadow map ${shadowPx ? `${shadowMapSize}^2` : 'off'}`,
+      `${(px * samples / 1e6).toFixed(1)} M samples per frame | shadow maps ${shadowPx ? `movers ${moverSide}^2, static ${staticSide}^2` : 'off'}`,
       `Memory: ${heap} | device ${navigator.deviceMemory ? `~${navigator.deviceMemory} GB` : 'not reported'} | ` +
       `framebuffers ~${mb(fbBytes)} MB (est.) | three: ${m.geometries} geometries, ${m.textures} textures`,
       `Battery: ${battery}`
@@ -539,7 +542,7 @@ const debugReadout = {
     cam.layers.set(DEBUG_PROBE_LAYER);
     cam.updateMatrixWorld();
     // the same output encoding as the real frame, so the probe uses the same shader variant
-    target.texture.colorSpace = graphics.high ? msaa.ensure().texture.colorSpace : THREE.SRGBColorSpace;
+    target.texture.colorSpace = graphics.highOrUltra ? msaa.ensure().texture.colorSpace : THREE.SRGBColorSpace;
     const bg = scene.background, prevTarget = renderer.getRenderTarget();
     scene.background = DEBUG_PROBE_BG;
     this.glErrors();
@@ -566,7 +569,7 @@ const debugReadout = {
         `Browser: ${navigator.userAgent}`,
         `Screen: ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}, render scale ${renderer.getPixelRatio()}, buffer ${size.x}x${size.y}`,
         `Limits: attributes ${gl.getParameter(gl.MAX_VERTEX_ATTRIBS)}, texture units ${gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)}, MSAA ${renderer.capabilities.maxSamples}`,
-        `Graphics: ${graphics.high ? 'high' : 'low'} | shadow map ${renderer.shadowMap.enabled ? 'on' : 'off'} | world ${providers.active ? providers.active.kind : 'none'}`,
+        `Graphics: ${graphics.level} | shadow map ${renderer.shadowMap.enabled ? 'on' : 'off'} | world ${providers.active ? providers.active.kind : 'none'}`,
         `Main render: ${this.mainCalls < 0 ? 'no frame drawn since Debug was turned on' : `${this.mainCalls} draw calls, ${this.mainTris} triangles in the last frame`}`,
         ...perfProbe.summary(),
         ...this.quickProbe(size),
@@ -759,7 +762,7 @@ function frame(now) {
     if (loop.sceneDirty) {
       placeSkyBodies();
       graphics.update(now);
-      if (graphics.high) msaa.render();
+      if (graphics.highOrUltra) msaa.render();
       else renderer.render(scene, camera);
       loop.sceneDirty = false;
     }
@@ -779,7 +782,7 @@ function frame(now) {
   camera.updateMatrixWorld();
   camera.getWorldPosition(viewPos);
   camera.getWorldQuaternion(viewQuat);
-  audio.update(viewPos, viewQuat, graphics.high);   // the listener on the camera; Graphics quality for new voices
+  audio.update(viewPos, viewQuat, graphics.highOrUltra);   // the listener on the camera; Graphics quality for new voices
   if (providers.active) cat.update(dt);
   simSky.update(now);
   skyFade.tick(now);
@@ -815,7 +818,7 @@ function frame(now) {
   const posed = !player.pos.equals(drawnPos) || player.yaw !== drawnYaw || player.pitch !== drawnPitch ||
     crouchY !== drawnCrouch;
   const wantDraw = xr || posed || loop.sceneDirty || rainDue || npcDue || drawPending;
-  const capped = !xr && !graphics.high && now - drawnAt < 1000 / LOW_RENDER_FPS - NPC_TICK_SLACK * 1000;
+  const capped = !xr && !graphics.highOrUltra && now - drawnAt < 1000 / LOW_RENDER_FPS - NPC_TICK_SLACK * 1000;
   drawPending = wantDraw && capped;
   // the touch knob moves with the drawn frames on low (a capped frame leaves it dirty for the next draw)
   if (touchKnob.dirty && !capped) {
@@ -825,7 +828,7 @@ function frame(now) {
   if (wantDraw && !capped) {
     drawnAt = now;
     placeSkyBodies();
-    if (graphics.high || now - waterAt >= 1000 / LOW_WATER_FPS) {
+    if (graphics.highOrUltra || now - waterAt >= 1000 / LOW_WATER_FPS) {
       waterAt = now;
       wildWater.update(now * 0.001);
     }
@@ -836,7 +839,7 @@ function frame(now) {
       tintEl.classList.toggle('on', _surf.dip < 0 && viewPos.y < _surf.base);
     }
     const tRender = perfProbe.t();
-    if (graphics.high && !xr) msaa.render();
+    if (graphics.highOrUltra && !xr) msaa.render();
     else renderer.render(scene, camera);
     perfProbe.add('render', tRender);
     drawnPos.copy(player.pos); drawnYaw = player.yaw; drawnPitch = player.pitch; drawnCrouch = crouchY;
@@ -1021,7 +1024,7 @@ async function finishLoad(provider, autoGraphics = false) {
   raysBeforeHud = provider.rays;
   // measured only when the player has never picked a setting (graphics.choose saves one), and never in VR
   // const measure = autoGraphics && savedGraphics() === null && !renderer.xr.isPresenting;
-  // if (measure) graphics.set(true);   // an earlier load's pick may have dropped to low; set() applies it
+  // if (measure) graphics.set('high');   // an earlier load's pick may have dropped to low; set() applies it
   graphics.apply();
   camera.position.copy(player.pos);
   camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
@@ -1030,7 +1033,7 @@ async function finishLoad(provider, autoGraphics = false) {
   camera.getWorldQuaternion(viewQuat);
   try {
     // compile for where the scene will be drawn (high graphics draws into the MSAA target, a different variant)
-    if (graphics.high && !renderer.xr.isPresenting) renderer.setRenderTarget(msaa.ensure());
+    if (graphics.highOrUltra && !renderer.xr.isPresenting) renderer.setRenderTarget(msaa.ensure());
     try { await renderer.compileAsync(scene, camera); } finally { renderer.setRenderTarget(null); }
     for (const m of layers) if (m.material && m.material.map) renderer.initTexture(m.material.map);
   } catch (e) {
@@ -1041,7 +1044,7 @@ async function finishLoad(provider, autoGraphics = false) {
   //   steps.note('scene', 'Measuring the frame rate on high graphics…');
   //   const fps = await measureFps();
   //   const high = fps >= AUTO_GRAPHICS_LOW_FPS;
-  //   graphics.set(high);
+  //   graphics.set(high ? 'high' : 'low');
   //   steps.note('scene', `${Math.round(fps)} fps on high graphics: Graphics set to ${high ? 'high' : 'low'}.`);
   // }
   refreshHud();
@@ -1504,14 +1507,14 @@ setNextMode(nextMode);
 // marks the current quality, so a settings chip change keeps the row in step.
 const qualityBtns = [...document.querySelectorAll('#qualityrow .sizebtn[data-quality]')];
 function markQuality() {
-  const current = graphics.high ? 'high' : 'low';   // the data-quality key of the setting in use
+  const current = graphics.level;   // the data-quality key of the setting in use
   for (const b of qualityBtns) {
     const on = b.dataset.quality === current;   // true: this button is the setting in use
     b.classList.toggle('on', on);
     b.setAttribute('aria-checked', String(on));
   }
 }
-for (const b of qualityBtns) b.addEventListener('click', () => { graphics.choose(b.dataset.quality === 'high'); b.blur(); });
+for (const b of qualityBtns) b.addEventListener('click', () => { graphics.choose(b.dataset.quality); b.blur(); });
 graphics.onApply = markQuality;
 markQuality();
 

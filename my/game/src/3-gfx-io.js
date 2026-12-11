@@ -17,16 +17,17 @@ import {
   AREA_COLOR, WATERWAY_WIDTH, BARRIER, TREE_ROW_SPACING, LANDUSE_RE, LEISURE_RE, BARRIER_RE, PLACE_KEYS, PLACE_OF,
   PLACE_RE, LOW_PIXEL_RATIO, POWER_PREFERENCE, FOG_DENSITY, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, LOW_NPC_LOD_DIST,
   LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, TINYWORLD_LIGHT, SHADOW_BOX_HALF, SHADOW_EDGE_FADE, SHADOW_MAP_MAX,
-  SHADOW_DEPTH, SHADOW_BIAS_M, GROUND_CELL_M, SHADOW_SOFTNESS, CITY_FILE_DIR, CITY_FILES, HIGH_NPC_LOD_DIST,
-  HIGH_FAR_STAT_DIST, DETAIL, WILD_LOOK, STATIC_SHADOW_LAYER
+  SHADOW_DEPTH, SHADOW_BIAS_M, GROUND_CELL_M, CITY_FILE_DIR, CITY_FILES, HIGH_NPC_LOD_DIST,
+  HIGH_FAR_STAT_DIST, DETAIL, WILD_LOOK, STATIC_SHADOW_LAYER, GRAPHICS_LEVELS
 } from './1-config.js';
 import {
   ringArea, pointInRing
 } from './2-core.js';
 
 // GFX HALF
+// The saved Graphics level (one of GRAPHICS_LEVELS), or null when none is saved.
 export function savedGraphics() {
-  try { const v = localStorage.getItem(GRAPHICS_KEY); return v === 'high' || v === 'low' ? v : null; }
+  try { const v = localStorage.getItem(GRAPHICS_KEY); return GRAPHICS_LEVELS.includes(v) ? v : null; }
   catch (e) { return null; }
 }
 const startGraphics = savedGraphics();
@@ -39,7 +40,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.debug.checkShaderErrors = false;
 renderer.xr.enabled = true;
 renderer.shadowMap.enabled = false;          // Graphics: high turns sun shadows on over wild terrain
-// PCF (not PCF soft): three's soft variant ignores shadow.radius; this one widens its taps by it (SHADOW_SOFTNESS)
+// PCF (not PCF soft): three's soft variant ignores shadow.radius; this one widens its taps by it (SHADOW_BY_LEVEL softness)
 renderer.shadowMap.type = THREE.PCFShadowMap;
 export const MSAA_SAMPLES = Math.min(MSAA_SAMPLES_WANTED, renderer.capabilities.maxSamples || 4);
 
@@ -59,11 +60,16 @@ export const lightUnits = (() => {
 })();
 
 // FOG: Tinyworld's exponential haze; fog.near to fog.far is the ramp to full fog at the camera's far plane
+// hazeOff.value 1 turns the haze and ramp off (VIEW_BY_LEVEL); every fogged material gets it as it builds (onBuild
+// below). Off is 1 rather than on is 1, so a material that somehow missed the uniform keeps the haze.
+export const hazeOff = { value: 0 };
 {
   const chunk = THREE.ShaderChunk.fog_fragment, at = 'float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );';
-  if (chunk.split(at).length === 2) {
+  const pars = THREE.ShaderChunk.fog_pars_fragment, atPars = 'uniform vec3 fogColor;';
+  if (chunk.split(at).length === 2 && pars.split(atPars).length === 2) {
+    THREE.ShaderChunk.fog_pars_fragment = pars.replace(atPars, `${atPars}\n\tuniform float uHazeOff;`);
     THREE.ShaderChunk.fog_fragment = chunk.replace(at,
-      `float fogFactor = max( 1.0 - exp( - ${FOG_DENSITY.toFixed(6)} * vFogDepth ), smoothstep( fogNear, fogFar, vFogDepth ) );`);
+      `float fogFactor = ( 1.0 - uHazeOff ) * max( 1.0 - exp( - ${FOG_DENSITY.toFixed(6)} * vFogDepth ), smoothstep( fogNear, fogFar, vFogDepth ) );`);
   } else console.warn('Tinyworld fog not applied: three\'s fog chunk changed');
 }
 
@@ -88,15 +94,15 @@ export const sun = new THREE.DirectionalLight(lightUnits.sunColor, lightUnits.su
 sun.position.set(-0.5, 1, 0.4).multiplyScalar(100);
 scene.add(sun);
 scene.add(sun.target);
-export const shadowMapSize = Math.min(SHADOW_MAP_MAX, renderer.capabilities.maxTextureSize);
-sun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
-sun.shadow.camera.left = sun.shadow.camera.bottom = -SHADOW_BOX_HALF;
-sun.shadow.camera.right = sun.shadow.camera.top = SHADOW_BOX_HALF;
+// the movers' box, size, bias and softness are set per Graphics level (sunShade.setMoverMap)
 sun.shadow.camera.near = 1;
 sun.shadow.camera.far = SHADOW_DEPTH;
-sun.shadow.bias = -SHADOW_BIAS_M / (SHADOW_DEPTH - 1);
-sun.shadow.radius = SHADOW_SOFTNESS;
 sun.shadow.autoUpdate = false;
+// A map's depth bias, in its depth units: SHADOW_BIAS_M at High's texel size (its box over SHADOW_MAP_MAX), scaled with
+// the texel, so a coarser map keeps the same bias in texels.
+function shadowBias(texelM, depthM) {
+  return -SHADOW_BIAS_M * texelM / (2 * SHADOW_BOX_HALF / SHADOW_MAP_MAX) / depthM;
+}
 // the edge fade, in three's shared shadow lookup (patched before any material compiles)
 {
   const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
@@ -114,9 +120,9 @@ sun.shadow.autoUpdate = false;
 //   static   a cached map of the static casters (castStaticShadow), drawn again only when the sun turns, the shadow box
 //            moves or the world changes (graphics.update decides)
 //   dynamic  three's own sun.shadow map, which now holds only the movers (people, animals, plants, the player, the cat)
-// The static and dynamic maps share the sun's shadow camera, box, size, bias and softness, so one set of settings
-// (SHADOW_*) drives both. Every lit material reads the layers in three's lights chunk, patched below; a material that
-// never got the uniforms reads every layer as lit.
+// Each map has its own camera, box, size, bias and softness, per Graphics level (SHADOW_BY_LEVEL): on High the static
+// map shares the movers' box round the player, on Ultra it covers the whole world. Every lit material reads the layers
+// in three's lights chunk, patched below; a material that never got the uniforms reads every layer as lit.
 export const sunShade = {
   uniforms: {
     uSunShadeSun: { value: new THREE.Vector3(0, 1, 0) },   // the sun's world direction; picks which light is the sun
@@ -127,21 +133,52 @@ export const sunShade = {
     uHorizonSun: { value: new THREE.Vector4() },           // x blend toward the second tile, y the sun's slope, zw 1 / atlas size
     uStaticShadowOn: { value: 0 },                         // 1 once the static map is drawn (high graphics)
     uStaticShadowMap: { value: null },
-    uStaticShadowMatrix: { value: new THREE.Matrix4() }    // world to the static map, from the shadow camera it was drawn with
+    uStaticShadowMatrix: { value: new THREE.Matrix4() },   // world to the static map, from the camera it was drawn with
+    uStaticShadowParams: { value: new THREE.Vector4() },   // x texels a side, y depth bias, z softness in texels
+    uHorizonSoft: { value: WILD_LOOK.shadowSoftness }      // the hills' edge sharpness (SHADOW_BY_LEVEL hillSoftness)
   },
   target: null,      // the static map, made on its first draw and freed while shadows are off
   depthBySide: null, // depth materials for the static pass, by the side three's shadow pass would draw
+  camera: null,      // the static map's camera; it sees only the static layer
 
-  // Draw the static casters into the static map from the sun's shadow camera, which graphics.update has just placed.
-  drawStatic() {
+  // The movers' map (three's sun.shadow) for a SHADOW_BY_LEVEL entry: its box, size, bias and softness.
+  setMoverMap(S) {
+    const size = Math.min(S.moverMapMax, renderer.capabilities.maxTextureSize), cam = sun.shadow.camera;
+    // three makes the map once, at its first draw, so a new size needs the old map gone
+    if (sun.shadow.mapSize.x !== size && sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    sun.shadow.mapSize.set(size, size);
+    cam.left = cam.bottom = -S.moverBoxHalf;
+    cam.right = cam.top = S.moverBoxHalf;
+    cam.updateProjectionMatrix();
+    sun.shadow.bias = shadowBias(2 * S.moverBoxHalf / size, cam.far - cam.near);
+    sun.shadow.radius = S.softness;
+  },
+
+  // Draw the static casters into the static map: `box` is { sunDir, target, half, distance, near, far, size, softness },
+  // an orthographic view `half` metres each way round `target`, from `distance` toward the sun, `size` texels a side.
+  drawStatic(box) {
+    if (this.target && this.target.width !== box.size) { this.target.dispose(); this.target = null; }
     if (!this.target) {
-      this.target = new THREE.WebGLRenderTarget(shadowMapSize, shadowMapSize,
+      this.target = new THREE.WebGLRenderTarget(box.size, box.size,
         { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
       const depth = side => new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side });
       this.depthBySide = { [THREE.FrontSide]: depth(THREE.FrontSide), [THREE.BackSide]: depth(THREE.BackSide),
         [THREE.DoubleSide]: depth(THREE.DoubleSide) };
       this.uniforms.uStaticShadowMap.value = this.target.texture;
     }
+    if (!this.camera) {
+      this.camera = new THREE.OrthographicCamera();
+      this.camera.layers.set(STATIC_SHADOW_LAYER);
+    }
+    const cam = this.camera;
+    cam.left = cam.bottom = -box.half;
+    cam.right = cam.top = box.half;
+    cam.near = box.near;
+    cam.far = box.far;
+    cam.updateProjectionMatrix();
+    cam.position.copy(box.target).addScaledVector(box.sunDir, box.distance);
+    cam.lookAt(box.target);
+    cam.updateMatrixWorld();
     // three's shadow-pass side rule: a material's shadowSide, else front faces draw their backs and back faces their fronts
     const flip = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
     const depthFor = m => this.depthBySide[m.shadowSide ?? flip[m.side]];
@@ -151,10 +188,9 @@ export const sunShade = {
       swapped.push(o, o.material);
       o.material = Array.isArray(o.material) ? o.material.map(depthFor) : depthFor(o.material);
     });
-    const cam = sun.shadow.camera, camMask = cam.layers.mask, bg = scene.background, xr = renderer.xr.enabled;
+    const bg = scene.background, xr = renderer.xr.enabled;
     const prevTarget = renderer.getRenderTarget(), prevColor = renderer.getClearColor(new THREE.Color());
     const prevAlpha = renderer.getClearAlpha(), prevAuto = renderer.autoClear;
-    cam.layers.set(STATIC_SHADOW_LAYER);
     scene.background = null;
     renderer.xr.enabled = false;   // while presenting, render() would swap in the headset camera
     renderer.autoClear = true;
@@ -166,9 +202,11 @@ export const sunShade = {
     renderer.autoClear = prevAuto;
     renderer.xr.enabled = xr;
     scene.background = bg;
-    cam.layers.mask = camMask;
     for (let i = 0; i < swapped.length; i += 2) swapped[i].material = swapped[i + 1];
-    this.uniforms.uStaticShadowMatrix.value.copy(sun.shadow.matrix);
+    // as three's shadow matrix: clip space to 0..1, times the camera's projection and view
+    this.uniforms.uStaticShadowMatrix.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
+      .multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
+    this.uniforms.uStaticShadowParams.value.set(box.size, shadowBias(2 * box.half / box.size, box.far - box.near), box.softness, 0);
     this.uniforms.uStaticShadowOn.value = 1;
   },
 
@@ -187,10 +225,12 @@ export function castStaticShadow(obj) {
   return obj;
 }
 
-// Every lit material gets the sun shade uniforms as it builds. onBuild runs just before onBeforeCompile, so the game's
-// own shader patches see them too; Material's onBuild does nothing and no material here sets one.
+// Every lit material gets the sun shade uniforms, and every fogged one the haze switch, as it builds. onBuild runs just
+// before onBeforeCompile, so the game's own shader patches see them too; Material's onBuild does nothing and no
+// material here sets one.
 THREE.Material.prototype.onBuild = function (object, sh) {
   if (sh.fragmentShader.includes('#include <lights_fragment_begin>')) Object.assign(sh.uniforms, sunShade.uniforms);
+  if (sh.fragmentShader.includes('#include <fog_fragment>')) sh.uniforms.uHazeOff = hazeOff;
 };
 
 // The lookups, in three's lights chunk (patched before any material compiles). The hills apply to the light that is the
@@ -207,7 +247,8 @@ THREE.Material.prototype.onBuild = function (object, sh) {
 uniform vec3 uSunShadeSun;
 uniform float uHorizonOn, uStaticShadowOn;
 uniform sampler2D uHorizonMap, uStaticShadowMap;
-uniform vec4 uHorizonGrid, uHorizonTiles, uHorizonSun;
+uniform float uHorizonSoft;
+uniform vec4 uHorizonGrid, uHorizonTiles, uHorizonSun, uStaticShadowParams;
 uniform mat4 uStaticShadowMatrix;
 // Tinyworld's soft hill shadow at world point w: 0 shadowed, 1 lit (lit outside the baked grid or before the bake)
 float sunShadeHills( vec3 w ) {
@@ -216,7 +257,7 @@ float sunShadeHills( vec3 w ) {
 	if ( g.x < 0.0 || g.y < 0.0 || g.x > uHorizonGrid.w || g.y > uHorizonGrid.w ) return 1.0;
 	float a = texture2D( uHorizonMap, ( uHorizonTiles.xy + g + 0.5 ) * uHorizonSun.zw ).r;
 	float b = texture2D( uHorizonMap, ( uHorizonTiles.zw + g + 0.5 ) * uHorizonSun.zw ).r;
-	float r = clamp( ${WILD_LOOK.shadowSoftness.toFixed(3)} * ( uHorizonSun.y - mix( a, b, uHorizonSun.x ) ), 0.0, 1.0 );
+	float r = clamp( uHorizonSoft * ( uHorizonSun.y - mix( a, b, uHorizonSun.x ) ), 0.0, 1.0 );
 	return r * r * ( 3.0 - 2.0 * r );
 }
 `;
@@ -229,7 +270,7 @@ float sunShade;   // per light; declared out here since three unrolls the loop w
 		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
 		if ( directLight.visible && receiveShadow ) {
 			sunShade = min( sunShade, getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) );
-			if ( uStaticShadowOn > 0.5 ) sunShade = min( sunShade, getShadow( uStaticShadowMap, directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, uStaticShadowMatrix * vec4( sunShadeW, 1.0 ) ) );
+			if ( uStaticShadowOn > 0.5 ) sunShade = min( sunShade, getShadow( uStaticShadowMap, uStaticShadowParams.xx, uStaticShadowParams.y, uStaticShadowParams.z, uStaticShadowMatrix * vec4( sunShadeW, 1.0 ) ) );
 		}
 		#endif
 		directLight.color *= sunShade;`);

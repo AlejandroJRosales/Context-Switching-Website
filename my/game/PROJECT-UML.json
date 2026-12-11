@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-11T01:53:09.633Z",
+ "generated": "2026-12-11T02:21:51.238Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -114,6 +114,7 @@
     "+MSAA_SAMPLES_WANTED: number",
     "+MSAA_HALF_FLOAT: boolean",
     "+GRAPHICS_KEY: string",
+    "+GRAPHICS_LEVELS: string[]",
     "+PERF_PROBE_PARAM: string",
     "+PERF_PROBE_WINDOW: number",
     "+DEBUG_COPY_FEEDBACK_MS: number",
@@ -379,9 +380,8 @@
     "+STATIC_SHADOW_LAYER: number",
     "+SHADOW_FOLLOW_STEP: number",
     "-SHADOW_SUN_STEP_DEG: number",
-    "+SHADOW_SUN_STEP_COS: number",
-    "+SHADOW_ANIMAL_HZ: number",
-    "+SHADOW_ANIMAL_DIST: number",
+    "-SHADOW_ANIMAL_HZ: number",
+    "-SHADOW_ANIMAL_DIST: number",
     "+SUN_DIST: number",
     "+SHADOWS_ENABLED: boolean",
     "+MIX_BLEND: number",
@@ -588,6 +588,8 @@
     "1-config.js#WorldConfig",
     "1-config.js#CAT_SEAT",
     "1-config.js#WILD_LOOK",
+    "1-config.js#SHADOW_BY_LEVEL",
+    "1-config.js#VIEW_BY_LEVEL",
     "1-config.js#MIX_HABITAT",
     "1-config.js#DETAIL",
     "1-config.js#ICON_STYLE",
@@ -1186,6 +1188,26 @@
    ],
    "methods": []
   },
+  "1-config.js#SHADOW_BY_LEVEL": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "low: object",
+    "high: object",
+    "ultra: object"
+   ],
+   "methods": []
+  },
+  "1-config.js#VIEW_BY_LEVEL": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "low: object",
+    "high: object",
+    "ultra: object"
+   ],
+   "methods": []
+  },
   "1-config.js#MIX_HABITAT": {
    "kind": "object",
    "visibility": "+",
@@ -1718,7 +1740,6 @@
     "+viewQuat: THREE.Quaternion",
     "+hemi: THREE.HemisphereLight",
     "+sun: THREE.DirectionalLight",
-    "+shadowMapSize: number",
     "+MOON_FALLBACK: unknown",
     "+moon: THREE.DirectionalLight",
     "+ground: THREE.Mesh",
@@ -1736,6 +1757,7 @@
    ],
    "functions": [
     "+savedGraphics(): string|null",
+    "-shadowBias(texelM, depthM): number",
     "+castStaticShadow(obj): unknown",
     "+resetGroundPlane(): void",
     "+cssColor(raw): null|unknown",
@@ -1784,6 +1806,7 @@
     "-decodePng(buffer): Promise<object>"
    ],
    "contains": [
+    "3-gfx-io.js#hazeOff",
     "3-gfx-io.js#sunShade",
     "3-gfx-io.js#msaa",
     "3-gfx-io.js#detailOn",
@@ -1792,16 +1815,26 @@
     "3-gfx-io.js#PNG_BYTES_PER_PIXEL"
    ]
   },
+  "3-gfx-io.js#hazeOff": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "value: number"
+   ],
+   "methods": []
+  },
   "3-gfx-io.js#sunShade": {
    "kind": "object",
    "visibility": "+",
    "attributes": [
     "uniforms: object",
     "target: null|THREE.WebGLRenderTarget",
-    "depthBySide: null|object"
+    "depthBySide: null|object",
+    "camera: null|THREE.OrthographicCamera"
    ],
    "methods": [
-    "drawStatic(): void",
+    "setMoverMap(S): void",
+    "drawStatic(box): void",
     "staticOff(): void"
    ]
   },
@@ -3842,7 +3875,9 @@
    "kind": "object",
    "visibility": "+",
    "attributes": [
-    "high: boolean",
+    "level: string|null",
+    "sunStepCos: number",
+    "_staticBox: object",
     "anchor: THREE.Vector3",
     "sunDir: unknown",
     "drawnSunDir: THREE.Vector3",
@@ -3852,16 +3887,18 @@
     "nearAnimals: number",
     "_casterSnaps: Float64Array[]",
     "_aim: THREE.Vector3",
-    "onApply: null"
+    "onApply: null",
+    "get highOrUltra: boolean"
    ],
    "methods": [
     "shadowsOn(): unknown",
     "apply(): void",
-    "set(high): void",
-    "choose(high): void",
+    "set(level): void",
+    "choose(level): void",
     "toggle(): void",
     "placeSun(): void",
     "sunTurned(): void",
+    "staticBox(S): object",
     "animalsChanged(record): boolean",
     "castersChanged(record): boolean",
     "update(now): void"
@@ -5125,14 +5162,14 @@
     "SHADOW_DEPTH",
     "SHADOW_BIAS_M",
     "GROUND_CELL_M",
-    "SHADOW_SOFTNESS",
     "CITY_FILE_DIR",
     "CITY_FILES",
     "HIGH_NPC_LOD_DIST",
     "HIGH_FAR_STAT_DIST",
     "DETAIL",
     "WILD_LOOK",
-    "STATIC_SHADOW_LAYER"
+    "STATIC_SHADOW_LAYER",
+    "GRAPHICS_LEVELS"
    ]
   },
   {
@@ -5785,8 +5822,9 @@
     "LOW_PIXEL_RATIO",
     "BAR_TEXT_WIDTHS_MAX",
     "FOG_EDGE",
-    "HIGH_CAMERA_FAR",
-    "LOW_CAMERA_FAR",
+    "GRAPHICS_LEVELS",
+    "SHADOW_BY_LEVEL",
+    "VIEW_BY_LEVEL",
     "LOW_NPC_LOD_DIST",
     "LOW_FAR_STAT_DIST",
     "GRAPHICS_KEY",
@@ -5855,9 +5893,6 @@
     "PLANT_GRID",
     "FOOD_BOX_SIZE",
     "SHADOW_FOLLOW_STEP",
-    "SHADOW_SUN_STEP_COS",
-    "SHADOW_ANIMAL_HZ",
-    "SHADOW_ANIMAL_DIST",
     "SUN_DIST",
     "SHADOWS_ENABLED",
     "BLOB_DIST",
@@ -5957,7 +5992,6 @@
    "to": "3-gfx-io.js",
    "type": "imports",
    "names": [
-    "startLowPower",
     "renderer",
     "scene",
     "camera",
@@ -5972,7 +6006,9 @@
     "radialAlphaCanvas",
     "detailOn",
     "lightUnits",
-    "sunShade"
+    "sunShade",
+    "savedGraphics",
+    "hazeOff"
    ]
   },
   {
@@ -6429,7 +6465,7 @@
     "geocode",
     "fetchBuildings",
     "MSAA_SAMPLES",
-    "shadowMapSize",
+    "sunShade",
     "cityFileFor",
     "fetchCityFile",
     "makeProjector",
@@ -6601,6 +6637,11 @@
    "type": "uses"
   },
   {
+   "from": "1-config.js#SHADOW_BY_LEVEL",
+   "to": "1-config.js#WILD_LOOK",
+   "type": "uses"
+  },
+  {
    "from": "1-config.js#SURVIVOR_CONFIG",
    "to": "1-config.js#ICONS",
    "type": "uses"
@@ -6618,6 +6659,11 @@
   {
    "from": "1-config.js#GUN_RELOAD",
    "to": "1-config.js#GUN_POSE",
+   "type": "uses"
+  },
+  {
+   "from": "3-gfx-io.js#sunShade",
+   "to": "1-config.js#WILD_LOOK",
    "type": "uses"
   },
   {
@@ -7207,7 +7253,17 @@
   },
   {
    "from": "8a-render.js#graphics",
+   "to": "1-config.js#SHADOW_BY_LEVEL",
+   "type": "uses"
+  },
+  {
+   "from": "8a-render.js#graphics",
    "to": "4-provider.js#providers",
+   "type": "uses"
+  },
+  {
+   "from": "8a-render.js#graphics",
+   "to": "1-config.js#VIEW_BY_LEVEL",
    "type": "uses"
   },
   {
@@ -7228,6 +7284,11 @@
   {
    "from": "8a-render.js#graphics",
    "to": "3-gfx-io.js#perf",
+   "type": "uses"
+  },
+  {
+   "from": "8a-render.js#graphics",
+   "to": "3-gfx-io.js#hazeOff",
    "type": "uses"
   },
   {
@@ -7698,6 +7759,11 @@
   {
    "from": "9-main.js#debugReadout",
    "to": "8a-render.js#graphics",
+   "type": "uses"
+  },
+  {
+   "from": "9-main.js#debugReadout",
+   "to": "3-gfx-io.js#sunShade",
    "type": "uses"
   },
   {
