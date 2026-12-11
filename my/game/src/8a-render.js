@@ -1674,14 +1674,14 @@ class AnimalRenderer {
         legBR: new THREE.InstancedMesh(geometryView(geom.leg, 3), mat, this.MAX_INSTANCES),
       };
       for (const mesh of Object.values(this.meshes[type])) {
-        mesh.castShadow = true;
+        mesh.castShadow = mesh.receiveShadow = true;
         mesh.frustumCulled = false;
         scene.add(mesh);
       }
       const ant = this.ANTLERS[type];
       if (ant) {
         const mesh = new THREE.InstancedMesh(ant.geom, ant.mat, this.MAX_INSTANCES);
-        mesh.castShadow = true;
+        mesh.castShadow = mesh.receiveShadow = true;
         mesh.frustumCulled = false;
         scene.add(mesh);
         this.antlers[type] = mesh;

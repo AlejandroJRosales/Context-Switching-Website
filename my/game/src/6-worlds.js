@@ -1057,8 +1057,8 @@ function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { sce
   if (crown.instanceColor) crown.instanceColor.needsUpdate = true;
   trunk.frustumCulled = false;
   crown.frustumCulled = false;
-  castStaticShadow(trunk);
-  castStaticShadow(crown);
+  castStaticShadow(trunk).receiveShadow = true;
+  castStaticShadow(crown).receiveShadow = true;
   add(trunk);
   add(crown);
   invalidate();
@@ -1103,7 +1103,8 @@ function buildBarriers(list) {
     }
   }
 
-  addLayer(geoms, litMaterial());
+  const barriers = addLayer(geoms, litMaterial());
+  if (barriers) barriers.receiveShadow = true;
   return boxes;
 }
 
@@ -1128,7 +1129,8 @@ function buildProps(list) {
     }
   }
 
-  addLayer(geoms, litMaterial());
+  const props = addLayer(geoms, litMaterial());
+  if (props) props.receiveShadow = true;
 }
 
 // ELEVATION: one height grid per city every ELEV_STEP m; elevation.at(x, z) is 0 without terrain.
