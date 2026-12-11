@@ -236,8 +236,9 @@ export const MSAA_SAMPLES_WANTED = 4;   // high's MSAA, capped by the GPU (4: ha
 // sample; with no tone mapping both clip at 1, so the image matches but for edge-resolve rounding)
 export const MSAA_HALF_FLOAT = false;
 export const GRAPHICS_KEY = 'graphics';  // localStorage: one of GRAPHICS_LEVELS
-// the Graphics setting's choices, in the order the HUD chip cycles through them; Ultra is High with the limits lifted
-// (SHADOW_BY_LEVEL, VIEW_BY_LEVEL), so everything else High does, Ultra does too
+// the Graphics setting's choices, in the order the HUD chip cycles through them; Ultra is High with the static shadows
+// and view reaching the whole world and sharper shadows, at High's shadow update rate (SHADOW_BY_LEVEL, VIEW_BY_LEVEL),
+// so everything else High does, Ultra does too
 export const GRAPHICS_LEVELS = ['low', 'high', 'ultra'];
 // PERF PROBE (debug only): per-frame ms in named buckets, shown as medians and means in the Debug readout. On when
 // the page URL has ?perf (PERF_PROBE_PARAM), or set perfProbe.on from the console. Off costs one boolean read per
@@ -915,7 +916,7 @@ export const WILD_LOOK = {
 // staticMapMax and moverMapMax: texels a side of the static and movers' maps (less on lower GPU limits); an 8192 map
 // with its depth buffer is about 512 MB of GPU memory, a 4096 one about 128 MB. softness: both maps' filter radius in
 // texels (lower is sharper). staticWholeWorld: the static map covers the whole loaded world (centred on it, reaching
-// staticHeightM above and below the player's ground) instead of the movers' box round the player. moverBoxHalf: the
+// staticHeightM above and below its centre) instead of the movers' box round the player. moverBoxHalf: the
 // movers' box half width, metres. sunStepDeg: how far the sun turns before the maps redraw (0: on any turn).
 // moverHz and moverDist: the most animal-caused redraws a second, and how near an animal must be to cause one.
 export const SHADOW_BY_LEVEL = {
@@ -928,7 +929,7 @@ export const SHADOW_BY_LEVEL = {
   ultra: {
     maps: true, hillSoftness: 2 * WILD_LOOK.shadowSoftness, staticMapMax: 8192, moverMapMax: SHADOW_MAP_MAX,
     softness: 1, staticWholeWorld: true, staticHeightM: 600, moverBoxHalf: SHADOW_BOX_HALF,
-    sunStepDeg: 0, moverHz: Infinity, moverDist: Infinity
+    sunStepDeg: SHADOW_SUN_STEP_DEG, moverHz: SHADOW_ANIMAL_HZ, moverDist: SHADOW_ANIMAL_DIST   // High's update rate
   }
 };
 
