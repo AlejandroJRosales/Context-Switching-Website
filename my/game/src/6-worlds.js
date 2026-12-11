@@ -29,12 +29,12 @@ import {
 } from './1-config.js';
 import {
   ringArea, bounds, dedupeRing, orientRing, offsetRing, gridOf, hash01, seededRandom, cellKey, pointInRing,
-  closestOnRing, wrapAngle, SpatialGrid, tools, invalidate
+  closestOnRing, wrapAngle, SpatialGrid, tools, invalidate, solarVector
 } from './2-core.js';
 import {
   renderer, scene, camera, ground, cssColor, rgb, newBuf, pushTri, pushQuad, bufGeom, tint, nonIndexed, UP, ribbon,
   areaGeom, cellCull, box, cyl, perf, parseLength, heightOf, minHeightOf, signLabel, radialAlphaCanvas, detailOn,
-  groundDetail, SURFACE
+  groundDetail, SURFACE, sunShade, castStaticShadow
 } from './3-gfx-io.js';
 import {
   providers
@@ -943,7 +943,7 @@ export function buildCity(features) {
   const facade = facadeMaterial();
   for (const c of chunks.values()) {
     const mesh = addLayer([bufGeom(c.buf), bufGeom(c.roofBuf)].filter(Boolean), facade);
-    if (mesh) mesh.castShadow = mesh.receiveShadow = true;
+    if (mesh) castStaticShadow(mesh).receiveShadow = true;
   }
   const fg = bufGeom(floorBuf);
   const floorMesh = fg ? addLayer([fg], litMaterial()) : null;
@@ -1057,6 +1057,8 @@ function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { sce
   if (crown.instanceColor) crown.instanceColor.needsUpdate = true;
   trunk.frustumCulled = false;
   crown.frustumCulled = false;
+  castStaticShadow(trunk);
+  castStaticShadow(crown);
   add(trunk);
   add(crown);
   invalidate();
@@ -2422,7 +2424,7 @@ export const streets = {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
-    mesh.castShadow = mesh.receiveShadow = true;
+    castStaticShadow(mesh).receiveShadow = true;
     scene.add(mesh);
     layers.push(mesh);
     invalidate();
@@ -2451,7 +2453,7 @@ export const streets = {
       solids.push(poleSolid(l.x, l.z, LAMP_POLE_R, base, topY));
     }
     const poles = addLayer(poleGeoms, litMaterial());
-    if (poles) poles.castShadow = poles.receiveShadow = true;
+    if (poles) castStaticShadow(poles).receiveShadow = true;
     this.headMat = new THREE.MeshLambertMaterial({ color: 0xf5ead0, emissive: 0x000000 });
     addLayer(headGeoms, this.headMat);
 
@@ -2784,76 +2786,159 @@ function boxBlur(src, n, r) {
   return out;
 }
 
-// Tinyworld's soft terrain shadow: from 1 m above each vertex, march toward the sun and keep the narrowest clearance.
-// Writes 0 (shadow) to 255 (lit) per vertex into `out`. It also runs inside the bake worker from its own source text,
-// so it must stay self-contained: no outer names and no string literals.
-function bakeSunShadow(H, n, cell, soft, sun, out) {
-  const sy = sun[1], hl = Math.hypot(sun[0], sun[2]);
-  if (sy <= 0) { out.fill(0); return; }
-  if (hl < 1e-6) { out.fill(255); return; }
-  let maxY = -Infinity;
-  for (let k = 0; k < H.length; k++) if (H[k] > maxY) maxY = H[k];
-  const sdx = sun[0] / hl, sdz = sun[2] / hl, rise = cell * sy / hl, last = n - 1.001;
+// HORIZON BAKE: Tinyworld's horizon slopes over the wild grid. For each compass direction in `angles` (radians in the xz
+// plane, as atan(z, x); see sunBins for how they are spread) and each vertex, the slope (rise over distance) from `bias` metres above
+// the vertex to the highest terrain ahead, or `none` for open sky. The sun is lit at a vertex when its own slope
+// (height over horizontal length) is above it, so the sun can move anywhere without a rebake.
+// Far field: parallel lines sweep the grid, far end first, keeping the upper convex hull of the terrain already passed;
+// a point's horizon is its tangent to that hull. The first `near` cells are marched exactly from the vertex itself,
+// since nearby terrain is sensitive to the half-cell offset of the nearest line.
+// Writes half floats (R16F bits) into `out` as an atlas `cols` tiles wide: angles[d] is the n x n tile at column
+// d % cols, row floor(d / cols). It also runs inside the bake worker from its own source text, so it must stay
+// self-contained: no outer names and no string literals.
+function bakeHorizons(H, n, cell, angles, cols, near, bias, none, out) {
+  const mid = (n - 1) / 2, R = mid * Math.SQRT2, M = Math.ceil(2 * R) + 2;   // M x M line grid covers the grid at any rotation
+  const last = n - 1.001, width = cols * n;
   const at = (x, z) => {
     x = x < 0 ? 0 : x > last ? last : x; z = z < 0 ? 0 : z > last ? last : z;
     const i = x | 0, j = z | 0, fx = x - i, fz = z - j, k = j * n + i;
     return (H[k] * (1 - fx) + H[k + 1] * fx) * (1 - fz) + (H[k + n] * (1 - fx) + H[k + n + 1] * fx) * fz;
   };
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      const k = j * n + i, h0 = H[k] + 1;
-      let res = 1, x = i, z = j;
-      for (let t = 1; ; t++) {
-        x += sdx; z += sdz;
-        if (x < 0 || z < 0 || x > n - 1 || z > n - 1) break;
-        const ry = h0 + rise * t;
-        if (ry > maxY) break;
-        res = Math.min(res, soft * (ry - at(x, z)) / (t * cell));
-        if (res <= 0) { res = 0; break; }
+  // float to half float bits, rounded to nearest; below half's normal range reads as 0, above it as its largest value
+  const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
+  const toHalf = v => {
+    f32[0] = v;
+    const x = u32[0], sign = (x >>> 16) & 0x8000, e = ((x >>> 23) & 0xff) - 112;
+    if (e <= 0) return sign;
+    const bits = (e << 10) + (((x & 0x7fffff) + 0x1000) >> 13);   // a mantissa carry moves into the exponent
+    return sign | (bits >= 0x7c00 ? 0x7bff : bits);
+  };
+  const lineH = new Float32Array(M * M), tanU = new Float32Array(M * M), tanH = new Float32Array(M * M);
+  const hullU = new Float32Array(M), hullH = new Float32Array(M);
+  for (let d = 0; d < angles.length; d++) {
+    const dx = Math.cos(angles[d]), dz = Math.sin(angles[d]);
+    // line l runs along the direction, m counts cells along it; each sample records its height and hull tangent point
+    for (let l = 0; l < M; l++) {
+      let top = -1;
+      for (let m = M - 1; m >= 0; m--) {
+        const x = mid + dx * (m - R) - dz * (l - R), z = mid + dz * (m - R) + dx * (l - R), q = l * M + m;
+        if (x < 0 || z < 0 || x > n - 1 || z > n - 1) { lineH[q] = NaN; continue; }
+        const h = at(x, z);
+        lineH[q] = h;
+        // drop hull points that sit below the line from here to the point after them
+        while (top >= 1 && (hullH[top] - h) / (hullU[top] - m) <= (hullH[top - 1] - h) / (hullU[top - 1] - m)) top--;
+        tanU[q] = top >= 0 ? hullU[top] : NaN;
+        tanH[q] = top >= 0 ? hullH[top] : 0;
+        hullU[++top] = m; hullH[top] = h;
       }
-      out[k] = Math.round(res * res * (3 - 2 * res) * 255);
+    }
+    const base = Math.floor(d / cols) * n * width + (d % cols) * n;
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const h0 = H[j * n + i] + bias;
+        let s = none;
+        for (let t = 1; t <= near; t++) {
+          const x = i + dx * t, z = j + dz * t;
+          if (x < 0 || z < 0 || x > n - 1 || z > n - 1) break;
+          s = Math.max(s, (at(x, z) - h0) / (t * cell));
+        }
+        // the far field from the first line sample beyond the near cells
+        const ci = i - mid, cj = j - mid, u = ci * dx + cj * dz + R;
+        const m = Math.floor(u + near) + 1, q = Math.round(cj * dx - ci * dz + R) * M + m;
+        if (m < M && !Number.isNaN(lineH[q])) {
+          s = Math.max(s, (lineH[q] - h0) / ((m - u) * cell));
+          if (!Number.isNaN(tanU[q])) s = Math.max(s, (tanH[q] - h0) / ((tanU[q] - u) * cell));
+        }
+        out[base + j * width + i] = toHalf(s);
+      }
     }
   }
 }
 
-// GROUND BAKE: Tinyworld's baked light over the wild grid, one RGBA8 texture that ground materials sample by world xz:
-// r sun shadow, g cavity occlusion, b forest density, a shore (1 where the beach and seabed colours apply, 0 in the
-// city, which sits just above the sea). Outside it everything reads lit, open, bare and wild. The shadow is
-// baked for one sun direction, so it is baked again (in a worker) each time the sun moves WILD_LOOK.bakeSunStepDeg.
-const BAKE_STEP_COS = Math.cos(WILD_LOOK.bakeSunStepDeg * Math.PI / 180);
+// SUN BINS: where the horizon bake's `count` compass directions go for a site at latitude `lat`. A horizon error between
+// two bins moves a shadow edge further the lower the sun (by about the ridge distance x error / tan(elevation)), so the
+// bins follow a year of sun positions, each daytime sample weighted 1 / tan(elevation) (elevation held at least
+// lowSunDeg): they crowd the sunrise and sunset arcs, thin out where the sun is high, and skip directions it never
+// reaches. Sampling evenly in time also counts the slow sweep near sunrise. The longitude only shifts the hour, so a
+// whole year of days covers it. Returns { start, offsets, wraps }: the arc's start angle (atan(z, x) convention),
+// each bin's angle past it in increasing order, and whether the arc is the whole circle (the last bin then blends on
+// into the first; otherwise the first and last bins sit on the arc's ends).
+function sunBins(lat, count) {
+  const P = WILD_LOOK.horizon.sunPath, BUCKETS = 1440, weight = new Float64Array(BUCKETS);
+  const minTan = Math.tan(P.lowSunDeg * Math.PI / 180), stepMs = P.stepMinutes * 60000, yearStart = Date.UTC(2026, 0, 1);
+  for (let day = 0; day < 365; day += P.stepDays) {
+    for (let t = 0; t < 86400000; t += stepMs) {
+      const s = solarVector(lat, 0, new Date(yearStart + day * 86400000 + t));
+      const across = Math.hypot(s.east, s.north);
+      if (s.up <= 0 || across < 1e-9) continue;
+      // world x is east and z is south (sunDir is (east, up, -north))
+      const b = Math.floor(wrapAngle(Math.atan2(-s.north, s.east)) / (2 * Math.PI) * BUCKETS) % BUCKETS;
+      weight[b] += 1 / Math.max(s.up / across, minTan);
+    }
+  }
+  // the arc starts right after the longest run of empty buckets, scanning twice around to catch a run that wraps
+  let gap = 0, gapEnd = -1, run = 0;
+  for (let i = 0; i < 2 * BUCKETS; i++) {
+    if (weight[i % BUCKETS] > 0) run = 0;
+    else if (++run > gap) { gap = Math.min(run, BUCKETS); gapEnd = i; }
+  }
+  const wraps = gap === 0, first = wraps ? 0 : (gapEnd + 1) % BUCKETS, span = BUCKETS - gap;
+  let total = 0;
+  for (let i = 0; i < span; i++) total += weight[(first + i) % BUCKETS];
+  // bin k sits where the running weight reaches its share, interpolated within the bucket that crosses it
+  const offsets = new Float64Array(count), share = wraps ? 1 / count : 1 / (count - 1);
+  let k = 0, below = 0;
+  for (let i = 0; i < span && k < count; i++) {
+    const w = weight[(first + i) % BUCKETS];
+    while (k < count && (below + w >= k * share * total || i === span - 1)) {
+      const frac = w > 0 ? Math.min(1, Math.max(0, (k * share * total - below) / w)) : 1;
+      offsets[k++] = (i + frac) / BUCKETS * 2 * Math.PI;
+    }
+    below += w;
+  }
+  return { start: first / BUCKETS * 2 * Math.PI, offsets, wraps };
+}
+
+// GROUND BAKE: Tinyworld's baked light over the wild grid. One RGBA8 texture that ground materials sample by world xz:
+// g cavity occlusion, b forest density, a shore (1 where the beach and seabed colours apply, 0 in the city, which sits
+// just above the sea); r is unused (255). Outside it everything reads open, bare and wild. The hills' sun shadow is the
+// horizon atlas (bakeHorizons), baked once per world in a worker and handed to sunShade; the sun then moves over it
+// with no rebake, and aim() only picks the two direction tiles the sun sits between. The bake waits for the first
+// aim() that brings the site's latitude (the sky's site is set after the world is built), since sunBins needs it.
 export const groundBake = {
   uniforms: {
     uBakeMap: { value: null },
-    uBakeBox: { value: new THREE.Vector4(0, 0, 0, 0) },   // xy: the map's corner, zw: 1 / its size (world xz to uv)
-    uBakeSun: { value: new THREE.Vector3(0, 1, 0) },     // the sun direction the shadow channel was baked for
-    uBakeOn: { value: 0 }                                // 1 once a shadow is baked for this world
+    uBakeBox: { value: new THREE.Vector4(0, 0, 0, 0) }    // xy: the map's corner, zw: 1 / its size (world xz to uv)
   },
-  neutral: null,     // 1 x 1: lit, open, bare
-  tex: null, data: null,
-  heights: null, n: 0, cell: 1,
+  neutral: null,     // 1 x 1: open, bare
+  tex: null,
+  horizon: null,     // the horizon atlas texture once baked
+  n: 0, dirs: 0, cols: 0, rows: 0,   // grid vertices a side; directions baked; atlas tiles across and down
+  job: null,         // the bake's inputs while it waits for the site's latitude
+  bins: null,        // sunBins' { start, offsets, wraps } for the baked directions
   world: 0,          // counts builds, so a bake that finishes after its world is gone is dropped
-  asked: new THREE.Vector3(),   // the last direction sent to bake
-  busy: false, pending: null,
+  sunDir: new THREE.Vector3(0, 1, 0),   // the last sun aimed, for a bake that lands later
   worker: undefined, // undefined: not made yet; null: workers unavailable, bake on the main thread
 
   reset() {
     this.world++;
+    this.job = null;
+    this.bins = null;
     if (this.tex) { this.tex.dispose(); this.tex = null; }
+    if (this.horizon) { this.horizon.dispose(); this.horizon = null; }
     if (!this.neutral) {
       this.neutral = new THREE.DataTexture(new Uint8Array([255, 255, 0, 255]), 1, 1, THREE.RGBAFormat);
       this.neutral.needsUpdate = true;
     }
-    this.data = null;
-    this.heights = null;
-    this.busy = false;
-    this.pending = null;
-    const u = this.uniforms;
+    const u = this.uniforms, s = sunShade.uniforms;
     u.uBakeMap.value = this.neutral;
     u.uBakeBox.value.set(0, 0, 0, 0);
-    u.uBakeOn.value = 0;
+    s.uHorizonOn.value = 0;
+    s.uHorizonMap.value = null;
   },
 
-  // The grid's static channels (`ao`, `forest`, `shore`: 0..1 per vertex); the shadow starts lit until the first bake lands.
+  // The grid's static channels (`ao`, `forest`, `shore`: 0..1 per vertex), and the horizon bake's inputs; the hills
+  // read lit until the bake lands.
   build(grid, ao, forest, shore) {
     this.reset();
     const n = grid.nx, data = new Uint8Array(n * n * 4);
@@ -2867,87 +2952,108 @@ export const groundBake = {
     tex.minFilter = tex.magFilter = THREE.LinearFilter;
     tex.needsUpdate = true;
     this.tex = tex;
-    this.data = data;
-    this.n = n;
-    this.cell = grid.step;
-    this.heights = grid.data.slice();
     // texel centres sit on the grid's vertices
     const size = n * grid.step;
     this.uniforms.uBakeMap.value = tex;
     this.uniforms.uBakeBox.value.set(grid.x0 - grid.step / 2, grid.z0 - grid.step / 2, 1 / size, 1 / size);
-    this.asked.set(0, 0, 0);
+
+    // the atlas: as many directions as asked that fit the GPU's largest texture, in rows of `cols` tiles
+    const Hz = WILD_LOOK.horizon, perSide = Math.floor(renderer.capabilities.maxTextureSize / n);
+    this.n = n;
+    this.dirs = Math.min(Hz.directions, perSide * perSide);
+    this.cols = Math.min(this.dirs, perSide);
+    this.rows = Math.ceil(this.dirs / this.cols);
+    if (this.dirs < Hz.directions) console.warn(`Hill shadows baked for ${this.dirs} directions: the GPU's textures are too small for more`);
+    sunShade.uniforms.uHorizonGrid.value.set(grid.x0, grid.z0, 1 / grid.step, n - 1);
+    this.job = { world: this.world, heights: grid.data, n, cell: grid.step, angles: null, cols: this.cols,
+      near: Hz.near, bias: Hz.bias, none: Hz.openSky, size: this.cols * n * this.rows * n };
+  },
+
+  // Spread the directions for latitude `lat` (sunBins) and bake, in the worker when there is one.
+  bake(lat) {
+    const job = this.job;
+    this.job = null;
+    this.bins = sunBins(lat, this.dirs);
+    job.angles = Float32Array.from(this.bins.offsets, o => this.bins.start + o);
     const w = this.ensureWorker();
-    if (w) w.postMessage({ heights: this.heights, n, cell: this.cell, soft: WILD_LOOK.shadowSoftness });
+    if (w) { w.postMessage(job); return; }
+    const out = new Uint16Array(job.size);
+    bakeHorizons(job.heights, job.n, job.cell, job.angles, job.cols, job.near, job.bias, job.none, out);
+    this.receive(job.world, out);
   },
 
   ensureWorker() {
     if (this.worker !== undefined) return this.worker;
     try {
-      const src = `const bake = ${bakeSunShadow.toString()};
-let H = null, n = 0, cell = 1, soft = 1;
+      const src = `const bake = ${bakeHorizons.toString()};
 onmessage = e => {
-  const m = e.data;
-  if (m.heights) { H = m.heights; n = m.n; cell = m.cell; soft = m.soft; return; }
-  const out = new Uint8Array(n * n);
-  bake(H, n, cell, soft, m.sun, out);
-  postMessage({ world: m.world, sun: m.sun, shadow: out }, [out.buffer]);
+  const m = e.data, out = new Uint16Array(m.size);
+  bake(m.heights, m.n, m.cell, m.angles, m.cols, m.near, m.bias, m.none, out);
+  postMessage({ world: m.world, horizon: out }, [out.buffer]);
 };`;
       const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
       this.worker = new Worker(url);
       URL.revokeObjectURL(url);
-      this.worker.onmessage = e => this.receive(e.data.world, e.data.sun, e.data.shadow);
+      this.worker.onmessage = e => this.receive(e.data.world, e.data.horizon);
     } catch (e) {
-      console.warn('Terrain shadow bakes on the main thread: no worker', e);
+      console.warn('Hill shadows bake on the main thread: no worker', e);
       this.worker = null;
     }
     return this.worker;
   },
 
-  // Called with the sun's world direction whenever the sky moves; bakes again once it has turned far enough.
-  aim(sunDir) {
-    if (!this.data || sunDir.y <= 0) return;   // the sun is down: its light is off, the last bake waits for sunrise
-    if (sunDir.dot(this.asked) >= BAKE_STEP_COS) return;
-    this.asked.copy(sunDir);
-    const sun = [sunDir.x, sunDir.y, sunDir.z];
-    if (this.busy) { this.pending = sun; return; }
-    this.request(sun);
-  },
-
-  request(sun) {
-    this.busy = true;
-    if (this.worker) { this.worker.postMessage({ world: this.world, sun }); return; }
-    const out = new Uint8Array(this.n * this.n);
-    bakeSunShadow(this.heights, this.n, this.cell, WILD_LOOK.shadowSoftness, sun, out);
-    this.receive(this.world, sun, out);
-  },
-
-  receive(world, sun, shadow) {
-    if (world !== this.world || !this.data) return;
-    const d = this.data;
-    for (let k = 0; k < shadow.length; k++) d[k * 4] = shadow[k];
-    this.tex.needsUpdate = true;
-    this.uniforms.uBakeSun.value.set(sun[0], sun[1], sun[2]);
-    this.uniforms.uBakeOn.value = 1;
-    this.busy = false;
+  receive(world, horizon) {
+    if (world !== this.world || !this.tex) return;
+    const tex = new THREE.DataTexture(horizon, this.cols * this.n, this.rows * this.n, THREE.RedFormat, THREE.HalfFloatType);
+    tex.minFilter = tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    tex.unpackAlignment = 2;   // rows of half floats
+    // the atlas is uploaded once and never changes, so its CPU copy (as large as the GPU one) is dropped after upload
+    tex.onUpdate = () => { tex.image.data = null; };
+    tex.needsUpdate = true;
+    this.horizon = tex;
+    const s = sunShade.uniforms;
+    s.uHorizonMap.value = tex;
+    s.uHorizonOn.value = 1;
+    this.aim(this.sunDir);
     invalidate();
-    if (this.pending) { const p = this.pending; this.pending = null; this.request(p); }
+  },
+
+  // Called with the sun's world direction and the site's latitude whenever the sky moves: starts a waiting bake, then
+  // picks the two direction tiles the sun sits between, the blend between them, and its slope.
+  aim(sunDir, lat) {
+    this.sunDir.copy(sunDir);
+    const s = sunShade.uniforms;
+    s.uSunShadeSun.value.copy(sunDir);
+    if (this.job && Number.isFinite(lat)) this.bake(lat);
+    if (!this.horizon) return;
+    const { start, offsets, wraps } = this.bins, last = offsets.length - 1, n = this.n;
+    const past = wrapAngle(Math.atan2(sunDir.z, sunDir.x) - start);   // the sun's angle past the arc's start
+    let d0, d1, blend;
+    if (past >= offsets[last] && wraps) {
+      // past the last bin round the whole circle: on into the first
+      d0 = last; d1 = 0;
+      blend = (past - offsets[last]) / (2 * Math.PI - offsets[last] + offsets[0]);
+    } else if (past >= offsets[last]) {
+      // in the gap the sun never crosses by day: held at the nearer end of the arc
+      d0 = d1 = past - offsets[last] < 2 * Math.PI - past ? last : 0;
+      blend = 0;
+    } else {
+      let lo = 0, hi = last;   // binary search for offsets[lo] <= past < offsets[lo + 1]
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (offsets[mid] <= past) lo = mid; else hi = mid; }
+      const width = offsets[lo + 1] - offsets[lo];
+      d0 = lo; d1 = lo + 1;
+      blend = width > 0 ? Math.max(0, (past - offsets[lo]) / width) : 0;
+    }
+    const across = Math.hypot(sunDir.x, sunDir.z);
+    s.uHorizonTiles.value.set((d0 % this.cols) * n, Math.floor(d0 / this.cols) * n, (d1 % this.cols) * n, Math.floor(d1 / this.cols) * n);
+    // overhead the slope is as steep as the half floats hold, so every vertex is lit
+    s.uHorizonSun.value.set(blend, across > 1e-6 ? sunDir.y / across : 65504, 1 / (this.cols * n), 1 / (this.rows * n));
   }
 };
 
-// three's lights chunk with the baked sun shadow multiplied into each directional light before it is applied.
-const LIGHTS_WITH_BAKED_SUN = (() => {
-  const chunk = THREE.ShaderChunk.lights_fragment_begin, at = 'getDirectionalLightInfo( directionalLight, directLight );';
-  const parts = chunk.split(at);
-  if (parts.length !== 2 || !parts[1].includes('RE_Direct( directLight')) {
-    console.warn('Baked terrain shadow not applied: three\'s lights chunk changed');
-    return null;
-  }
-  return parts[0] + at + parts[1].replace('RE_Direct( directLight',
-    'directLight.color *= lookSun( directLight.direction, lookBake.r );\n\t\tRE_Direct( directLight');
-})();
-
-// GROUND LOOK: Tinyworld's ground on built-in lit materials. Every user gets the baked sun shadow; `ao` adds the cavity
-// occlusion to the ambient light; `palette` paints Tinyworld's ground colours by height over the sea, slope and forest.
+// GROUND LOOK: Tinyworld's ground on built-in lit materials (the hills' sun shadow is sunShade's, on every lit material);
+// `ao` adds the cavity occlusion to the ambient light; `palette` paints Tinyworld's ground colours by height over the sea, slope and forest.
 // Apply it first (innermost): later patches (waterClip, lampLight, groundDetail) build on its colour.
 export const groundLook = {
   uniforms: { uLookSea: { value: 0 }, uLookPeak: { value: 1 } },   // sea level and highest peak, metres (WildernessWorld)
@@ -2961,21 +3067,14 @@ export const groundLook = {
 
   fragmentHeader() {
     const C = WILD_LOOK.colors, B = WILD_LOOK.biome, g = c => this.glsl(c), f = x => x.toFixed(5);
-    const [m0, m1] = WILD_LOOK.bakeMatchDeg.map(d => Math.cos(d * Math.PI / 180));
     return `uniform sampler2D uBakeMap;
 uniform vec4 uBakeBox;
-uniform vec3 uBakeSun;
-uniform float uBakeOn, uLookSea, uLookPeak;
+uniform float uLookSea, uLookPeak;
 varying vec3 vLookW, vLookN;
 vec4 lookBakeAt(vec2 xz) {
   vec2 uv = (xz - uBakeBox.xy) * uBakeBox.zw;
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec4(1.0, 1.0, 0.0, 1.0);
   return texture2D(uBakeMap, uv);
-}
-// the baked shadow for the light that is the baked sun (view-space directions), none for any other
-float lookSun(vec3 lightDir, float shadow) {
-  vec3 baked = normalize((viewMatrix * vec4(uBakeSun, 0.0)).xyz);
-  return mix(1.0, shadow, uBakeOn * smoothstep(${f(m0)}, ${f(m1)}, dot(lightDir, baked)));
 }
 float lookHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float lookNoise(vec2 p) {
@@ -3018,7 +3117,6 @@ vec3 lookGround(vec3 w, vec3 n, float forest, float shore) {
       let fs = header + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
   vec4 lookBake = lookBakeAt(vLookW.xz);` + (opts.palette ? `
   diffuseColor.rgb = lookGround(vLookW, normalize(vLookN), lookBake.b, lookBake.a);` : ''));
-      if (LIGHTS_WITH_BAKED_SUN) fs = fs.replace('#include <lights_fragment_begin>', LIGHTS_WITH_BAKED_SUN);
       if (opts.ao) fs = fs.replace('#include <aomap_fragment>', `#include <aomap_fragment>
   reflectedLight.indirectDiffuse *= lookBake.g;`);
       sh.fragmentShader = fs;
@@ -3512,8 +3610,7 @@ class Cabin extends THREE.Group {
     box(CHW + 4, 2.5, CHD + 4, M.logDark, CHX, topOfChimney + 1.25, CHZ);
 
     for (const [mat, geos] of parts) {
-      const mesh = new THREE.Mesh(mergeGeometries(geos, false), mat);
-      mesh.castShadow = true;
+      const mesh = castStaticShadow(new THREE.Mesh(mergeGeometries(geos, false), mat));
       mesh.receiveShadow = true;
       this.add(mesh);
       for (const g of geos) g.dispose();
@@ -3645,8 +3742,7 @@ class PebbleRenderer {
     this.dispose();
     this.meshes = this.GEOMETRIES.map((geo, i) => {
       const mesh = new THREE.InstancedMesh(geo, this.MATERIALS[i], this.MAX_INSTANCES);
-      mesh.receiveShadow = true;
-      mesh.castShadow = true;
+      castStaticShadow(mesh).receiveShadow = true;
       mesh.frustumCulled = false;
       mesh.count = 0;
       scene.add(mesh);
@@ -3929,7 +4025,7 @@ function buildPines(list) {
   list.forEach((t, i) => mesh.setMatrixAt(i, m.compose(p.set(t.x, t.y, t.z), q, sc.setScalar(t.size))));
   mesh.instanceMatrix.needsUpdate = true;
   mesh.computeBoundingSphere();
-  mesh.receiveShadow = true;
+  castStaticShadow(mesh).receiveShadow = true;
   return mesh;
 }
 

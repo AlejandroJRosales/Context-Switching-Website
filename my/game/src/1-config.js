@@ -857,7 +857,10 @@ export const TPP_UP = 18 * NPC_UNIT * PLAYER_HS;
 
 export const PLAYER_JOG_ANIM = 0.5;   // share of the step the gait animates when not sprinting
 
-// GRAPHICS: high has shadow maps; blobs on both.
+// GRAPHICS: high has shadow maps; blobs on both. Two maps share the box below: a static one (castStaticShadow: buildings,
+// trees, cabins, lamps, parked cars, pebbles) drawn again only when the sun turns, the box moves or the world changes,
+// and three's own map for the movers, which also redraws as they move. Hills shade every quality from the horizon bake.
+export const STATIC_SHADOW_LAYER = 6;       // the static casters' layer (the static map's camera sees only it)
 export const SHADOW_FOLLOW_STEP = 20;       // box centre drift before a redraw
 const SHADOW_SUN_STEP_DEG = 0.5;
 export const SHADOW_SUN_STEP_COS = Math.cos(SHADOW_SUN_STEP_DEG * Math.PI / 180);
@@ -876,12 +879,16 @@ export const WILD_LOOK = {
   erosion: { dropsPerCell: 0.8, radius: 2, inertia: 0.05, capacity: 4, minCapacity: 0.01,
              erode: 0.3, deposit: 0.3, evaporate: 0.01, gravity: 4, lifetime: 30 },
   shadowSoftness: 8,            // higher = sharper terrain shadow edges
+  // hill shadows: horizon slopes baked once per world for `directions` compass directions; `near` cells marched exactly
+  // before the far-field sweep, from `bias` metres above the ground; openSky is the slope stored where nothing rises
+  // (more directions = truer low-sun shadows, a slower bake and more memory: n x n half floats each). sunPath spreads
+  // the directions (sunBins): a year of sun positions every stepDays and stepMinutes, weighted 1 / tan(elevation)
+  // with the elevation held at least lowSunDeg, so the sunrise and sunset arcs get the most
+  horizon: { directions: 64, near: 2, bias: 1, openSky: -10, sunPath: { stepDays: 5, stepMinutes: 10, lowSunDeg: 2 } },
   ao: { radius: 6, strength: 0.012, min: 0.45 },   // radius in grid cells, strength per metre below the blurred ground
   biome: { treeline: 0.42, snowline: 0.55, beach: 4 },   // shares of the peak; beach in metres above sea level
   trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01 },   // pine heights in metres
-  // sun bake: the terrain shadow is baked for the sun's direction and baked again once the sun has moved this far
-  bakeSunStepDeg: 1,
-  bakeMatchDeg: [10, 8],        // a directional light this close to the baked sun (fade from the first to the second) is the sun
+  sunMatchDeg: [10, 8],         // a directional light this close to the sun (fade from the first to the second) gets the hill shadow
   colors: {
     grass: [0.36, 0.50, 0.20], dry: [0.56, 0.55, 0.31], forest: [0.15, 0.28, 0.11], sand: [0.78, 0.71, 0.52],
     seabed: [0.45, 0.42, 0.32], rock: [0.42, 0.39, 0.36], snow: [0.95, 0.96, 1.0],

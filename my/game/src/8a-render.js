@@ -29,7 +29,7 @@ import {
 } from './2-core.js';
 import {
   startLowPower, renderer, scene, camera, viewPos, viewQuat, hemi, sun, MOON_FALLBACK, moon, msaa, perf, radialAlphaCanvas,
-  detailOn, lightUnits
+  detailOn, lightUnits, sunShade
 } from './3-gfx-io.js';
 import {
   providers
@@ -2497,6 +2497,7 @@ export const graphics = {
   drawnSunDir: new THREE.Vector3(),   // sunDir at the last map draw
   lastRefresh: -1e9,
   force: true,
+  staticVersion: -1,   // providers.version when the static map was last drawn (the world's geometry then)
   // what the last map saw of the moving casters
   nearAnimals: -1,
   _casterSnaps: [new Float64Array(8).fill(NaN), new Float64Array(8).fill(NaN)],   // compared exactly
@@ -2529,6 +2530,7 @@ export const graphics = {
       scene.traverse(o => { if (o.material) { for (const m of [].concat(o.material)) m.needsUpdate = true; } });
     }
     sun.castShadow = on;
+    if (!on) sunShade.staticOff();
     this.force = true;
     this.placeSun();
     invalidate();
@@ -2609,8 +2611,10 @@ export const graphics = {
       player.pos.z - Math.cos(player.yaw) * SHADOW_AHEAD);
     const dx = aim.x - this.anchor.x, dz = aim.z - this.anchor.z;
     const moved = !(dx * dx + dz * dz <= SHADOW_FOLLOW_STEP * SHADOW_FOLLOW_STEP);
-    // the cat and body redraw every frame they move; crowd animals at most SHADOW_ANIMAL_HZ a second
-    const due = this.force || moved || this.castersChanged(false) ||
+    // the static map: when the sun turns (force), the box moves, or the world's geometry changes
+    const staticDue = this.force || moved || providers.version !== this.staticVersion;
+    // the movers' map: also when the cat and body move (every frame they do) and crowd animals (at most SHADOW_ANIMAL_HZ a second)
+    const due = staticDue || this.castersChanged(false) ||
       (now - this.lastRefresh >= 1000 / SHADOW_ANIMAL_HZ && this.animalsChanged(false));
     if (!due) return;
     if (this.force || moved) {
@@ -2622,6 +2626,10 @@ export const graphics = {
     // set here so the record is in the new map's space
     sun.updateMatrixWorld();
     sun.shadow.updateMatrices(sun);
+    if (staticDue) {
+      sunShade.drawStatic();
+      this.staticVersion = providers.version;
+    }
     this.animalsChanged(true);
     this.castersChanged(true);
     this.drawnSunDir.copy(this.sunDir);
@@ -3579,7 +3587,7 @@ export function updateSky() {
   graphics.sunDir.set(s.east, s.up, -s.north).normalize();
   graphics.placeSun();
   graphics.sunTurned();
-  groundBake.aim(graphics.sunDir);   // the terrain's baked shadow follows the sun
+  groundBake.aim(graphics.sunDir, simSky.site.lat);   // the hills' shadow follows the sun (the site places its bins)
   sun.color.copy(sunCol);
   sun.intensity = power;
   // not dimmed by cloud, for facade readability

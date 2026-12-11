@@ -1,6 +1,7 @@
 // 3-gfx-io.js: GFX and IO, two halves that do not import each other.
 // GFX half owns: the saved Graphics choice, renderer, scene, camera, rig, view pose, lights (hemi, sun, moon) and the
-// shadow setup with three's shadow-chunk edge fade (patched before any material compiles), the flat ground plane, the
+// shadow setup with three's shadow-chunk edge fade, the sun shade (hill, static and dynamic shadows combined by min in
+// three's lights chunk; both patched before any material compiles), the flat ground plane, the
 // high-graphics MSAA pass, the colour and buffer helpers (rgb, cssColor, pushTri, pushQuad, bufGeom, tint, ribbon,
 // areaGeom, box, cyl), the ground-cell splitters and cellCull, and perf (Graphics-low flag, LOD distances, instance
 // uploads, setText).
@@ -17,7 +18,7 @@ import {
   PLACE_RE, LOW_PIXEL_RATIO, POWER_PREFERENCE, FOG_DENSITY, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, LOW_NPC_LOD_DIST,
   LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, TINYWORLD_LIGHT, SHADOW_BOX_HALF, SHADOW_EDGE_FADE, SHADOW_MAP_MAX,
   SHADOW_DEPTH, SHADOW_BIAS_M, GROUND_CELL_M, SHADOW_SOFTNESS, CITY_FILE_DIR, CITY_FILES, HIGH_NPC_LOD_DIST,
-  HIGH_FAR_STAT_DIST, DETAIL
+  HIGH_FAR_STAT_DIST, DETAIL, WILD_LOOK, STATIC_SHADOW_LAYER
 } from './1-config.js';
 import {
   ringArea, pointInRing
@@ -106,6 +107,133 @@ sun.shadow.autoUpdate = false;
           shadow = mix( 1.0, shadow, smoothstep( 0.0, ${SHADOW_EDGE_FADE.toFixed(4)}, min( shadowEdge.x, shadowEdge.y ) ) );
           ${at}`);
   } else console.warn('Shadow edge fade not applied: three\'s shadow chunk changed');
+}
+// SUN SHADE: the sun's shadow in three layers, combined by min, so where they overlap it is never darker than the
+// darkest one (mixed lighting, like Unity's Shadowmask):
+//   hills    Tinyworld's baked horizon slopes (groundBake fills them in), at any sun direction and on every quality
+//   static   a cached map of the static casters (castStaticShadow), drawn again only when the sun turns, the shadow box
+//            moves or the world changes (graphics.update decides)
+//   dynamic  three's own sun.shadow map, which now holds only the movers (people, animals, plants, the player, the cat)
+// The static and dynamic maps share the sun's shadow camera, box, size, bias and softness, so one set of settings
+// (SHADOW_*) drives both. Every lit material reads the layers in three's lights chunk, patched below; a material that
+// never got the uniforms reads every layer as lit.
+export const sunShade = {
+  uniforms: {
+    uSunShadeSun: { value: new THREE.Vector3(0, 1, 0) },   // the sun's world direction; picks which light is the sun
+    uHorizonOn: { value: 0 },                              // 1 once this world's horizons are baked
+    uHorizonMap: { value: null },                          // the horizon atlas (R16F slopes, one tile per direction)
+    uHorizonGrid: { value: new THREE.Vector4() },          // xy the grid's first vertex, z 1 / its step, w its last index
+    uHorizonTiles: { value: new THREE.Vector4() },         // texel corners of the two direction tiles the sun sits between
+    uHorizonSun: { value: new THREE.Vector4() },           // x blend toward the second tile, y the sun's slope, zw 1 / atlas size
+    uStaticShadowOn: { value: 0 },                         // 1 once the static map is drawn (high graphics)
+    uStaticShadowMap: { value: null },
+    uStaticShadowMatrix: { value: new THREE.Matrix4() }    // world to the static map, from the shadow camera it was drawn with
+  },
+  target: null,      // the static map, made on its first draw and freed while shadows are off
+  depthBySide: null, // depth materials for the static pass, by the side three's shadow pass would draw
+
+  // Draw the static casters into the static map from the sun's shadow camera, which graphics.update has just placed.
+  drawStatic() {
+    if (!this.target) {
+      this.target = new THREE.WebGLRenderTarget(shadowMapSize, shadowMapSize,
+        { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      const depth = side => new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side });
+      this.depthBySide = { [THREE.FrontSide]: depth(THREE.FrontSide), [THREE.BackSide]: depth(THREE.BackSide),
+        [THREE.DoubleSide]: depth(THREE.DoubleSide) };
+      this.uniforms.uStaticShadowMap.value = this.target.texture;
+    }
+    // three's shadow-pass side rule: a material's shadowSide, else front faces draw their backs and back faces their fronts
+    const flip = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+    const depthFor = m => this.depthBySide[m.shadowSide ?? flip[m.side]];
+    const swapped = [];
+    scene.traverse(o => {
+      if (!o.isMesh || !o.layers.isEnabled(STATIC_SHADOW_LAYER)) return;
+      swapped.push(o, o.material);
+      o.material = Array.isArray(o.material) ? o.material.map(depthFor) : depthFor(o.material);
+    });
+    const cam = sun.shadow.camera, camMask = cam.layers.mask, bg = scene.background, xr = renderer.xr.enabled;
+    const prevTarget = renderer.getRenderTarget(), prevColor = renderer.getClearColor(new THREE.Color());
+    const prevAlpha = renderer.getClearAlpha(), prevAuto = renderer.autoClear;
+    cam.layers.set(STATIC_SHADOW_LAYER);
+    scene.background = null;
+    renderer.xr.enabled = false;   // while presenting, render() would swap in the headset camera
+    renderer.autoClear = true;
+    renderer.setClearColor(0xffffff, 1);   // as three clears its shadow maps: depth 1, nothing in the way
+    renderer.setRenderTarget(this.target);
+    renderer.render(scene, cam);
+    renderer.setRenderTarget(prevTarget);
+    renderer.setClearColor(prevColor, prevAlpha);
+    renderer.autoClear = prevAuto;
+    renderer.xr.enabled = xr;
+    scene.background = bg;
+    cam.layers.mask = camMask;
+    for (let i = 0; i < swapped.length; i += 2) swapped[i].material = swapped[i + 1];
+    this.uniforms.uStaticShadowMatrix.value.copy(sun.shadow.matrix);
+    this.uniforms.uStaticShadowOn.value = 1;
+  },
+
+  // Shadows off (low graphics, or a world without them): the static layer reads lit and its GPU memory is freed.
+  staticOff() {
+    this.uniforms.uStaticShadowOn.value = 0;
+    this.uniforms.uStaticShadowMap.value = null;
+    if (this.target) { this.target.dispose(); this.target = null; }
+  }
+};
+
+// A static mesh casts into the static map instead of three's: off three's shadow pass, on the static layer.
+export function castStaticShadow(obj) {
+  obj.castShadow = false;
+  obj.layers.enable(STATIC_SHADOW_LAYER);
+  return obj;
+}
+
+// Every lit material gets the sun shade uniforms as it builds. onBuild runs just before onBeforeCompile, so the game's
+// own shader patches see them too; Material's onBuild does nothing and no material here sets one.
+THREE.Material.prototype.onBuild = function (object, sh) {
+  if (sh.fragmentShader.includes('#include <lights_fragment_begin>')) Object.assign(sh.uniforms, sunShade.uniforms);
+};
+
+// The lookups, in three's lights chunk (patched before any material compiles). The hills apply to the light that is the
+// sun, fading in over WILD_LOOK.sunMatchDeg; the maps apply to the shadow-casting light, which is the sun.
+{
+  const [m0, m1] = WILD_LOOK.sunMatchDeg.map(d => Math.cos(d * Math.PI / 180).toFixed(5));
+  const pars = THREE.ShaderChunk.lights_pars_begin;
+  const chunk = THREE.ShaderChunk.lights_fragment_begin;
+  const atStart = 'vec3 geometryPosition = - vViewPosition;';
+  const atShadow = `directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+		#endif`;
+  if (chunk.split(atStart).length === 2 && chunk.split(atShadow).length === 2) {
+    THREE.ShaderChunk.lights_pars_begin = pars + `
+uniform vec3 uSunShadeSun;
+uniform float uHorizonOn, uStaticShadowOn;
+uniform sampler2D uHorizonMap, uStaticShadowMap;
+uniform vec4 uHorizonGrid, uHorizonTiles, uHorizonSun;
+uniform mat4 uStaticShadowMatrix;
+// Tinyworld's soft hill shadow at world point w: 0 shadowed, 1 lit (lit outside the baked grid or before the bake)
+float sunShadeHills( vec3 w ) {
+	if ( uHorizonOn < 0.5 ) return 1.0;
+	vec2 g = ( w.xz - uHorizonGrid.xy ) * uHorizonGrid.z;   // in grid vertices
+	if ( g.x < 0.0 || g.y < 0.0 || g.x > uHorizonGrid.w || g.y > uHorizonGrid.w ) return 1.0;
+	float a = texture2D( uHorizonMap, ( uHorizonTiles.xy + g + 0.5 ) * uHorizonSun.zw ).r;
+	float b = texture2D( uHorizonMap, ( uHorizonTiles.zw + g + 0.5 ) * uHorizonSun.zw ).r;
+	float r = clamp( ${WILD_LOOK.shadowSoftness.toFixed(3)} * ( uHorizonSun.y - mix( a, b, uHorizonSun.x ) ), 0.0, 1.0 );
+	return r * r * ( 3.0 - 2.0 * r );
+}
+`;
+    THREE.ShaderChunk.lights_fragment_begin = chunk.replace(atStart, `${atStart}
+vec3 sunShadeW = ( geometryPosition - viewMatrix[ 3 ].xyz ) * mat3( viewMatrix );   // world position (the view is rigid)
+vec3 sunShadeView = normalize( ( viewMatrix * vec4( uSunShadeSun, 0.0 ) ).xyz );
+float sunShadeTerrain = receiveShadow ? sunShadeHills( sunShadeW ) : 1.0;
+float sunShade;   // per light; declared out here since three unrolls the loop without a scope per light`).replace(atShadow, `#endif
+		sunShade = mix( 1.0, sunShadeTerrain, smoothstep( ${m0}, ${m1}, dot( directLight.direction, sunShadeView ) ) );
+		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+		if ( directLight.visible && receiveShadow ) {
+			sunShade = min( sunShade, getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) );
+			if ( uStaticShadowOn > 0.5 ) sunShade = min( sunShade, getShadow( uStaticShadowMap, directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, uStaticShadowMatrix * vec4( sunShadeW, 1.0 ) ) );
+		}
+		#endif
+		directLight.color *= sunShade;`);
+  } else console.warn('Sun shade not applied: three\'s lights chunk changed');
 }
 // Night key light: fixed low direction after sunset; always present (0 by day) so shaders never recompile; follows the moon.
 export const MOON_FALLBACK = new THREE.Vector3(Math.sin(0.35), Math.tan(35 * Math.PI / 180), -Math.cos(0.35)).normalize();

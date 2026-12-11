@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-09T03:12:54.010Z",
+ "generated": "2026-12-11T01:53:09.633Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -95,11 +95,10 @@
     "+CITY_STEPS: string[][]",
     "+WILDERNESS_STEPS: string[][]",
     "+LOW_PIXEL_RATIO: number",
-    "+LOW_POWER_PREFERENCE: string",
+    "+POWER_PREFERENCE: string",
     "+LOW_RENDER_FPS: number",
-    "+HIGH_FOG_FAR: number",
-    "+LOW_FOG_FAR: number",
-    "+FOG_NEAR: number",
+    "+FOG_DENSITY: number",
+    "+FOG_EDGE: number[]",
     "+HIGH_CAMERA_FAR: number",
     "+LOW_CAMERA_FAR: number",
     "+LOW_NPC_LOD_DIST: number",
@@ -118,8 +117,6 @@
     "+PERF_PROBE_PARAM: string",
     "+PERF_PROBE_WINDOW: number",
     "+DEBUG_COPY_FEEDBACK_MS: number",
-    "+HEMI_DAY: number",
-    "+HEMI_NIGHT: number",
     "+MOON_MAX: number",
     "+SHADOW_BOX_HALF: number",
     "+SHADOW_AHEAD: number",
@@ -358,7 +355,6 @@
     "+COAST_SEA: number",
     "+COAST_LAND: number",
     "+COAST_WOBBLE: number",
-    "+OCEAN_DEPTH: number",
     "+OCEAN_REACH: number",
     "+CABIN_SCALE: number",
     "+CABIN_M: number",
@@ -380,6 +376,7 @@
     "+TPP_BACK: number",
     "+TPP_UP: number",
     "+PLAYER_JOG_ANIM: number",
+    "+STATIC_SHADOW_LAYER: number",
     "+SHADOW_FOLLOW_STEP: number",
     "-SHADOW_SUN_STEP_DEG: number",
     "+SHADOW_SUN_STEP_COS: number",
@@ -387,7 +384,6 @@
     "+SHADOW_ANIMAL_DIST: number",
     "+SUN_DIST: number",
     "+SHADOWS_ENABLED: boolean",
-    "+WILD_GROVES: string",
     "+MIX_BLEND: number",
     "+MIX_RING_MIN: number",
     "+MIX_RING_MAX: number",
@@ -508,7 +504,7 @@
     "+TRACER_COLOR: number",
     "+AIM_BUTTON_GAP_PX: number",
     "+TIMES: string[]",
-    "+GAME_START_HOUR: number",
+    "+GAME_START_HOUR: unknown",
     "+GAME_START_SKY: string",
     "+DEBUG_PROBE_LAYER: number",
     "+DEBUG_PROBE_PX: number",
@@ -519,7 +515,7 @@
     "+SWIM_DRAG: number",
     "+NPC_DRINK_SECONDS: number",
     "+NPC_TICK_SLACK: number",
-    "+SKY: number[][]",
+    "+SKY: (number[]|(number|null)[])[]",
     "+SKY_DIST: number",
     "+SKY_FAR_FRACTION: number",
     "+SKY_BODY_DEG: number",
@@ -562,6 +558,8 @@
     "1-config.js#PLACE_KINDS",
     "1-config.js#PLACE_OF",
     "1-config.js#PLACE_RE",
+    "1-config.js#TINYWORLD_LIGHT",
+    "1-config.js#HEMI_NIGHT",
     "1-config.js#CITY_FILES",
     "1-config.js#NPC_FIGHT_MOVES",
     "1-config.js#NPC_POUNCES",
@@ -589,6 +587,7 @@
     "1-config.js#FOOD_BOX_KINDS",
     "1-config.js#WorldConfig",
     "1-config.js#CAT_SEAT",
+    "1-config.js#WILD_LOOK",
     "1-config.js#MIX_HABITAT",
     "1-config.js#DETAIL",
     "1-config.js#ICON_STYLE",
@@ -597,6 +596,7 @@
     "1-config.js#VITALS_MODES",
     "1-config.js#VITALS_CYCLES",
     "1-config.js#CAR_DRIFT",
+    "1-config.js#RAGDOLL_MASS_SHARES",
     "1-config.js#CAR_TRANSIT",
     "1-config.js#WEAPONS",
     "1-config.js#HIT_DAMAGE",
@@ -845,6 +845,27 @@
     "healthcare: array",
     "amenity: array",
     "shop: array"
+   ],
+   "methods": []
+  },
+  "1-config.js#TINYWORLD_LIGHT": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "sun: number[]",
+    "sunDir: number[]",
+    "ambient: number[]",
+    "horizon: number[]"
+   ],
+   "methods": []
+  },
+  "1-config.js#HEMI_NIGHT": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "sky: number",
+    "ground: number",
+    "intensity: number"
    ],
    "methods": []
   },
@@ -1146,6 +1167,25 @@
    ],
    "methods": []
   },
+  "1-config.js#WILD_LOOK": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "grid: number",
+    "peakPerHalf: number",
+    "oceanFloor: number",
+    "erosion: object",
+    "shadowSoftness: number",
+    "horizon: object",
+    "ao: object",
+    "biome: object",
+    "trees: object",
+    "sunMatchDeg: number[]",
+    "colors: object",
+    "water: object"
+   ],
+   "methods": []
+  },
   "1-config.js#MIX_HABITAT": {
    "kind": "object",
    "visibility": "+",
@@ -1251,6 +1291,15 @@
     "grip: number",
     "handbrakeGrip: number",
     "maxSlideDeg: number"
+   ],
+   "methods": []
+  },
+  "1-config.js#RAGDOLL_MASS_SHARES": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "human: number[]",
+    "box: number[]"
    ],
    "methods": []
   },
@@ -1654,13 +1703,15 @@
   },
   "3-gfx-io.js": {
    "kind": "file",
-   "role": "GFX and IO, two halves that do not import each other. GFX half owns: the saved Graphics choice, renderer, scene, camera, rig, view pose, lights (hemi, sun, moon) and the shadow setup with three's shadow-chunk edge fade (patched before any material compiles), the flat ground plane, the high-graphics MSAA pass, the colour and buffer helpers (rgb, cssColor, pushTri, pushQuad, bufGeom, tint, ribbon, areaGeom, box, cyl), the ground-cell splitters and cellCull, and perf (Graphics-low flag, LOD distances, instance uploads, setText). IO half owns: Nominatim geocoding, hedged Overpass requests, the hosted city files, Terrarium elevation tiles, and the OSM parsers (featuresFrom and its helpers).",
+   "role": "GFX and IO, two halves that do not import each other. GFX half owns: the saved Graphics choice, renderer, scene, camera, rig, view pose, lights (hemi, sun, moon) and the shadow setup with three's shadow-chunk edge fade, the sun shade (hill, static and dynamic shadows combined by min in three's lights chunk; both patched before any material compiles), the flat ground plane, the high-graphics MSAA pass, the colour and buffer helpers (rgb, cssColor, pushTri, pushQuad, bufGeom, tint, ribbon, areaGeom, box, cyl), the ground-cell splitters and cellCull, and perf (Graphics-low flag, LOD distances, instance uploads, setText). IO half owns: Nominatim geocoding, hedged Overpass requests, the hosted city files, Terrarium elevation tiles, and the OSM parsers (featuresFrom and its helpers).",
    "attributes": [
     "-startGraphics: string|null",
     "+startLowPower: boolean",
     "+renderer: THREE.WebGLRenderer",
     "+MSAA_SAMPLES: number",
+    "+lightUnits: unknown",
     "+scene: THREE.Scene",
+    "-startFar: number",
     "+camera: THREE.PerspectiveCamera",
     "+rig: THREE.Group",
     "+viewPos: THREE.Vector3",
@@ -1685,6 +1736,7 @@
    ],
    "functions": [
     "+savedGraphics(): string|null",
+    "+castStaticShadow(obj): unknown",
     "+resetGroundPlane(): void",
     "+cssColor(raw): null|unknown",
     "+radialAlphaCanvas(size, stops): HTMLElement",
@@ -1732,11 +1784,25 @@
     "-decodePng(buffer): Promise<object>"
    ],
    "contains": [
+    "3-gfx-io.js#sunShade",
     "3-gfx-io.js#msaa",
     "3-gfx-io.js#detailOn",
     "3-gfx-io.js#SURFACE",
     "3-gfx-io.js#perf",
     "3-gfx-io.js#PNG_BYTES_PER_PIXEL"
+   ]
+  },
+  "3-gfx-io.js#sunShade": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "uniforms: object",
+    "target: null|THREE.WebGLRenderTarget",
+    "depthBySide: null|object"
+   ],
+   "methods": [
+    "drawStatic(): void",
+    "staticOff(): void"
    ]
   },
   "3-gfx-io.js#msaa": {
@@ -1961,7 +2027,7 @@
     "-wildTerrain: WildTerrain",
     "+wildWater: WildWater",
     "+pebbles: PebbleRenderer",
-    "-wildGroveList: null"
+    "-PINE_CONES: number[][]"
    ],
    "functions": [
     "-matchWildGround(g, green): void",
@@ -2020,15 +2086,18 @@
     "-roadGap(idx, x, z, maxR, skip?: number): number",
     "-haloTexture(): THREE.CanvasTexture",
     "-parkedCarGeometry(): null",
-    "+paintSlope(geometry): void",
+    "-boxBlur(src, n, r): Float32Array",
+    "-bakeHorizons(H, n, cell, angles, cols, near, bias, none, out): void",
+    "-sunBins(lat, count): object",
     "-heightMesh(grid, skip?: null, sink?: null): unknown",
     "-shoreline(grid, level, skip?: null): array",
     "-addWildLayer(obj): unknown",
     "+clearWildLayers(): void",
-    "-coastHeight(x, z, h, b, level): number",
+    "-coastHeight(x, z, h, b, floor): number",
     "-cabinObstacles(cx, cz, s, rotationY, baseY): object",
     "-placeCabins(count, first, firstYaw, pick, heightAt, level): array",
-    "-wildGroves(): null"
+    "-pineGeometry(seg?: number): THREE.BufferGeometry",
+    "-buildPines(list): THREE.InstancedMesh"
    ],
    "contains": [
     "6-worlds.js#groundMatch",
@@ -2044,6 +2113,8 @@
     "6-worlds.js#streets",
     "6-worlds.js#WildTerrain",
     "6-worlds.js#HeightGrid",
+    "6-worlds.js#groundBake",
+    "6-worlds.js#groundLook",
     "6-worlds.js#WildWater",
     "6-worlds.js#Cabin",
     "6-worlds.js#shelters",
@@ -2244,31 +2315,26 @@
    "kind": "class",
    "visibility": "-",
    "attributes": [
-    "params: object",
-    "seed: object",
-    "grassColor: THREE.Color",
-    "rockColor: THREE.Color",
-    "lakeRef: null"
+    "hashSeed: number",
+    "rnd: unknown",
+    "noise: null|object"
    ],
    "methods": [
     "+constructor()",
-    "amplitude(): number",
     "seedToInt(str): number",
     "makeRNG(seedInt): function",
     "initSeed(seedText): void",
     "hash2(ix, iz): number",
     "valueNoise(x, z): number",
-    "fbm(x, z, octaves, lacunarity, gain): number",
-    "ridged(x, z, octaves, lacunarity, gain): number",
     "smoothstep(e0, e1, x): number",
-    "baseHeightAt(wx, wz): number",
-    "lakeCarve(h): number",
-    "heightAt(wx, wz): unknown",
-    "arenaX(x): number",
-    "arenaZ(z): number",
-    "baseMetresAt(x, z): number",
-    "metresAt(x, z): number",
-    "computeLevel(b, skip?: null): number"
+    "perlin(rnd): function",
+    "fbm(n, x, y, oct): number",
+    "ridged(n, x, y, oct): number",
+    "shape(u, v, clear): number",
+    "peak(half): number",
+    "island(grid, half, clear?: null): void",
+    "erode(map, n): void",
+    "forestNoise(u, v): unknown"
    ]
   },
   "6-worlds.js#HeightGrid": {
@@ -2286,6 +2352,49 @@
     "+constructor(x0, z0, step, nx, nz)",
     "fill(fn): void",
     "at(x, z): number"
+   ]
+  },
+  "6-worlds.js#groundBake": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "uniforms: object",
+    "neutral: null|THREE.DataTexture",
+    "tex: null|unknown",
+    "horizon: null|unknown",
+    "n: number",
+    "dirs: number",
+    "cols: number",
+    "rows: number",
+    "job: null|object",
+    "bins: null|object",
+    "world: number",
+    "sunDir: THREE.Vector3",
+    "worker: undefined|Worker|null"
+   ],
+   "methods": [
+    "reset(): void",
+    "build(grid, ao, forest, shore): void",
+    "bake(lat): void",
+    "ensureWorker(): undefined|Worker|null",
+    "receive(world, horizon): void",
+    "aim(sunDir, lat): void"
+   ]
+  },
+  "6-worlds.js#groundLook": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "uniforms: object",
+    "TERRAIN: object",
+    "LAYER: object",
+    "TREE: object"
+   ],
+   "methods": [
+    "color(rgb): unknown",
+    "glsl(rgb): string",
+    "fragmentHeader(): string",
+    "apply(mat, opts): unknown"
    ]
   },
   "6-worlds.js#WildWater": {
@@ -2306,6 +2415,8 @@
     "SEGMENTS: number",
     "plane: null|unknown",
     "seabed: null|unknown",
+    "depthTex: null|unknown",
+    "time: object",
     "cityMaps: null|unknown[]",
     "normalA: null|unknown",
     "normalB: null|unknown",
@@ -2317,8 +2428,9 @@
     "getEnvMap(): null|unknown",
     "ensureNormals(): void",
     "surfaceMaterial(normalA, normalB, offsetFactor, offsetUnits): THREE.MeshPhysicalMaterial",
+    "wildMaterial(depthTex, box, deep): THREE.MeshPhysicalMaterial",
     "cityMaterial(bias): unknown",
-    "createPlane(b, level, hole?: number): THREE.Mesh",
+    "createPlane(b, level, hole, grid, floorDepth): THREE.Mesh",
     "reset(): void",
     "dispose(): void",
     "update(timeSeconds): void"
@@ -2427,7 +2539,12 @@
     "level: number",
     "offset: number",
     "edgeMean: number",
+    "peak: number",
+    "floorDepth: number",
+    "island: null|HeightGrid",
     "grid: null|HeightGrid",
+    "ny: null|unknown",
+    "forest: null|unknown",
     "locations: array",
     "cabins: array",
     "wild: object"
@@ -2438,9 +2555,10 @@
     "inCity(x, z): boolean",
     "blend(x, z): number",
     "terrainStep(): void",
+    "bakeGround(): void",
     "waterStep(): void",
     "cabinStep(): void",
-    "treeStep(): number[]",
+    "treeStep(): number",
     "cabinSite(): unknown[]|null",
     "playerStart(): object",
     "teardown(): void",
@@ -2678,12 +2796,14 @@
     "-packHumanLook(L): void",
     "-inheritHumanLook(L, a, b): void",
     "-cylinderHit(ax, ay, az, dx, dy, dz, cx, cz, r, lo, hi): number",
+    "-sphereHit(ax, ay, az, dx, dy, dz, cx, cy, cz, r): number",
     "-boxHit(ax, ay, az, dx, dy, dz, b): number",
     "+presetHour(name): unknown"
    ],
    "contains": [
     "7b-sim.js#VerletBody",
     "7b-sim.js#fallRigs",
+    "7b-sim.js#Fall",
     "7b-sim.js#BoxFall",
     "7b-sim.js#HUMAN_RAG_JOINTS",
     "7b-sim.js#HumanFall",
@@ -2746,7 +2866,8 @@
     "boundZ: number",
     "boundR: number",
     "cx: number",
-    "cz: number"
+    "cz: number",
+    "hitPart: number"
    ],
    "methods": [
     "+constructor(n, links, radii, anchors, hinges?: array, cones?: array, frame?: null)",
@@ -2771,7 +2892,11 @@
     "maxStepSq(): number",
     "translate(dx, dz): void",
     "stopAxis(x, z): void",
-    "at(i, out): unknown"
+    "at(i, out): unknown",
+    "kick(i, dvx, dvy, dvz): void",
+    "still(): void",
+    "nearest(x, y, z): number",
+    "segmentHit(ax, ay, az, dx, dy, dz): number"
    ]
   },
   "7b-sim.js#fallRigs": {
@@ -2780,17 +2905,28 @@
    "attributes": [],
    "methods": []
   },
-  "7b-sim.js#BoxFall": {
+  "7b-sim.js#Fall": {
    "kind": "class",
    "visibility": "-",
    "attributes": [
-    "rig: unknown",
+    "body: unknown",
+    "massShares: unknown",
     "owner: null",
     "type: null",
     "stillS: number",
     "asleep: boolean",
-    "body: VerletBody",
     "_v: THREE.Vector3"
+   ],
+   "methods": [
+    "+constructor(body, massShares)",
+    "shot(i, kg, vx, vy, vz, bodyKg): void"
+   ]
+  },
+  "7b-sim.js#BoxFall": {
+   "kind": "class",
+   "visibility": "-",
+   "attributes": [
+    "rig: unknown"
    ],
    "methods": [
     "+constructor(rig)",
@@ -2812,15 +2948,9 @@
    "kind": "class",
    "visibility": "+",
    "attributes": [
-    "owner: null",
-    "type: null",
-    "stillS: number",
-    "asleep: boolean",
     "rest: null|THREE.Vector3[]",
     "lieReach: number",
-    "body: VerletBody",
-    "shares: Float64Array",
-    "_v: THREE.Vector3"
+    "shares: Float64Array"
    ],
    "methods": [
     "+constructor()",
@@ -3172,7 +3302,7 @@
     "cast(ax, ay, az, bx, by, bz, out?: object, skip?: null): object",
     "zoneOf(a, ax, ay, az, dx, dy, dz, t, feet, now): string|null",
     "step(): void",
-    "strike(b, body, zone): void"
+    "strike(b, hit, px, py, pz): void"
    ]
   },
   "7b-sim.js#Ecosystem": {
@@ -3356,6 +3486,9 @@
     "-sunCol: THREE.Color",
     "-scratch: THREE.Color",
     "-OVERCAST: THREE.Color",
+    "-NIGHT_SKY: THREE.Color",
+    "-NIGHT_GROUND: THREE.Color",
+    "-NO_LIGHT: THREE.Color",
     "-FOGGY: THREE.Color",
     "-sunCanvas: HTMLElement",
     "-sunDisc: THREE.Mesh",
@@ -3715,14 +3848,17 @@
     "drawnSunDir: THREE.Vector3",
     "lastRefresh: number",
     "force: boolean",
+    "staticVersion: number",
     "nearAnimals: number",
     "_casterSnaps: Float64Array[]",
-    "_aim: THREE.Vector3"
+    "_aim: THREE.Vector3",
+    "onApply: null"
    ],
    "methods": [
     "shadowsOn(): unknown",
     "apply(): void",
     "set(high): void",
+    "choose(high): void",
     "toggle(): void",
     "placeSun(): void",
     "sunTurned(): void",
@@ -4699,11 +4835,11 @@
     "-chooseGoEl: HTMLElement",
     "-chooseFsSwitchEl: HTMLElement",
     "-choosePovSwitchEl: HTMLElement",
-    "-chooseGfxSwitchEl: HTMLElement",
     "-chooseSoundSwitchEl: HTMLElement",
     "-nextMode: string",
     "-modeBtns: array",
     "-modeNoteEl: HTMLElement",
+    "-qualityBtns: array",
     "-citySwitchEl: HTMLElement",
     "-playerBody: unknown",
     "-playerSex: unknown",
@@ -4757,7 +4893,6 @@
     "-clearEcosystem(): void",
     "-teardownWorld(): void",
     "-setBusy(on): void",
-    "-measureFps(): Promise",
     "-finishLoad(provider, autoGraphics?: boolean): Promise<void>",
     "-populationMade(): object",
     "-peopleText(m): string",
@@ -4769,6 +4904,7 @@
     "-setSwitch(el, on): void",
     "-chooseSettings(): Promise",
     "-setNextMode(m): void",
+    "-markQuality(): void",
     "-setMode(m): void",
     "-startWorld(): void",
     "-loadChoice(key): any|null",
@@ -4972,10 +5108,9 @@
     "PLACE_OF",
     "PLACE_RE",
     "LOW_PIXEL_RATIO",
-    "LOW_POWER_PREFERENCE",
-    "HIGH_FOG_FAR",
-    "LOW_FOG_FAR",
-    "FOG_NEAR",
+    "POWER_PREFERENCE",
+    "FOG_DENSITY",
+    "FOG_EDGE",
     "HIGH_CAMERA_FAR",
     "LOW_CAMERA_FAR",
     "LOW_NPC_LOD_DIST",
@@ -4983,7 +5118,7 @@
     "MSAA_SAMPLES_WANTED",
     "MSAA_HALF_FLOAT",
     "GRAPHICS_KEY",
-    "HEMI_DAY",
+    "TINYWORLD_LIGHT",
     "SHADOW_BOX_HALF",
     "SHADOW_EDGE_FADE",
     "SHADOW_MAP_MAX",
@@ -4995,7 +5130,9 @@
     "CITY_FILES",
     "HIGH_NPC_LOD_DIST",
     "HIGH_FAR_STAT_DIST",
-    "DETAIL"
+    "DETAIL",
+    "WILD_LOOK",
+    "STATIC_SHADOW_LAYER"
    ]
   },
   {
@@ -5207,11 +5344,10 @@
     "COAST_SEA",
     "COAST_LAND",
     "COAST_WOBBLE",
-    "OCEAN_DEPTH",
     "OCEAN_REACH",
     "CABIN_SCALE",
     "CABIN_M",
-    "WILD_GROVES",
+    "WILD_LOOK",
     "MIX_BLEND",
     "MIX_RING_MIN",
     "MIX_RING_MAX",
@@ -5246,7 +5382,8 @@
     "wrapAngle",
     "SpatialGrid",
     "tools",
-    "invalidate"
+    "invalidate",
+    "solarVector"
    ]
   },
   {
@@ -5280,7 +5417,9 @@
     "radialAlphaCanvas",
     "detailOn",
     "groundDetail",
-    "SURFACE"
+    "SURFACE",
+    "sunShade",
+    "castStaticShadow"
    ]
   },
   {
@@ -5319,6 +5458,16 @@
    "names": [
     "tools"
    ]
+  },
+  {
+   "from": "7b-sim.js#BoxFall",
+   "to": "7b-sim.js#Fall",
+   "type": "extends"
+  },
+  {
+   "from": "7b-sim.js#HumanFall",
+   "to": "7b-sim.js#Fall",
+   "type": "extends"
   },
   {
    "from": "7b-sim.js#Animal",
@@ -5478,6 +5627,7 @@
     "RAGDOLL_ARM_SWING",
     "RAGDOLL_LEG_SWING",
     "RAGDOLL_SWING_SPREAD",
+    "RAGDOLL_MASS_SHARES",
     "BULLET_G",
     "bulletDragPerM",
     "BULLET_MAX",
@@ -5634,14 +5784,12 @@
     "GRID_CELL",
     "LOW_PIXEL_RATIO",
     "BAR_TEXT_WIDTHS_MAX",
-    "HIGH_FOG_FAR",
-    "LOW_FOG_FAR",
+    "FOG_EDGE",
     "HIGH_CAMERA_FAR",
     "LOW_CAMERA_FAR",
     "LOW_NPC_LOD_DIST",
     "LOW_FAR_STAT_DIST",
     "GRAPHICS_KEY",
-    "HEMI_DAY",
     "HEMI_NIGHT",
     "FACADE_LIGHTS_DEG",
     "MOON_MAX",
@@ -5822,7 +5970,9 @@
     "msaa",
     "perf",
     "radialAlphaCanvas",
-    "detailOn"
+    "detailOn",
+    "lightUnits",
+    "sunShade"
    ]
   },
   {
@@ -5850,7 +6000,8 @@
     "facadeLit",
     "foodBoxes",
     "streets",
-    "shelters"
+    "shelters",
+    "groundBake"
    ]
   },
   {
@@ -6326,7 +6477,8 @@
     "cityWater",
     "lampLight",
     "streets",
-    "paintSlope",
+    "groundLook",
+    "groundBake",
     "clearWildLayers",
     "shelters",
     "wildWater",
@@ -6560,7 +6712,47 @@
   },
   {
    "from": "6-worlds.js#streets",
+   "to": "6-worlds.js#groundLook",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#streets",
    "to": "1-config.js#LAYER_BIAS",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#WildTerrain",
+   "to": "1-config.js#WILD_LOOK",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#groundBake",
+   "to": "3-gfx-io.js#sunShade",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#groundBake",
+   "to": "1-config.js#WILD_LOOK",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#groundLook",
+   "to": "1-config.js#WILD_LOOK",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#groundLook",
+   "to": "6-worlds.js#groundBake",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#WildWater",
+   "to": "1-config.js#WILD_LOOK",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#WildWater",
+   "to": "6-worlds.js#groundLook",
    "type": "uses"
   },
   {
@@ -6620,12 +6812,27 @@
   },
   {
    "from": "6-worlds.js#WildernessWorld",
+   "to": "1-config.js#WILD_LOOK",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#WildernessWorld",
    "to": "6-worlds.js#HeightGrid",
    "type": "uses"
   },
   {
    "from": "6-worlds.js#WildernessWorld",
    "to": "4-provider.js#providers",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#WildernessWorld",
+   "to": "6-worlds.js#groundBake",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#WildernessWorld",
+   "to": "6-worlds.js#groundLook",
    "type": "uses"
   },
   {
@@ -6655,12 +6862,32 @@
   },
   {
    "from": "7b-sim.js#BoxFall",
+   "to": "7b-sim.js#Fall",
+   "type": "uses"
+  },
+  {
+   "from": "7b-sim.js#BoxFall",
    "to": "7b-sim.js#VerletBody",
+   "type": "uses"
+  },
+  {
+   "from": "7b-sim.js#BoxFall",
+   "to": "1-config.js#RAGDOLL_MASS_SHARES",
+   "type": "uses"
+  },
+  {
+   "from": "7b-sim.js#HumanFall",
+   "to": "7b-sim.js#Fall",
    "type": "uses"
   },
   {
    "from": "7b-sim.js#HumanFall",
    "to": "7b-sim.js#VerletBody",
+   "type": "uses"
+  },
+  {
+   "from": "7b-sim.js#HumanFall",
+   "to": "1-config.js#RAGDOLL_MASS_SHARES",
    "type": "uses"
   },
   {
@@ -7001,6 +7228,11 @@
   {
    "from": "8a-render.js#graphics",
    "to": "3-gfx-io.js#perf",
+   "type": "uses"
+  },
+  {
+   "from": "8a-render.js#graphics",
+   "to": "3-gfx-io.js#sunShade",
    "type": "uses"
   },
   {
