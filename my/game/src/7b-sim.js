@@ -2,7 +2,7 @@
 // 6-worlds.js, 7a-ml.js and three. Never calls render, player or main; they read its state and fill its hooks.
 import * as THREE from 'three';
 import {
-  RUN_SPEED, STEP_UP, NPC_TICK_S, DIET_WATER_SHARE, PLANT_SIGHT_CELL, NPC_CONTACT_CELL, DEER_CRUISE, DEER_THINK_TICKS,
+  RUN_SPEED, STEP_UP, NPC_TICK_S, DIET_WATER_SHARE, PLANT_SIGHT_CELL, NPC_CONTACT_CELL, DEER_CRUISE, DEER_THINK_TICKS, NPC_REACT_S,
   DEER_SPRINT_DIST, DEER_SPRINT_OVER, DEER_SPRINT_ENERGY, NPC_SUBSTEP, DEER_EXPLORE_P, NPC_ATTACK_COOLDOWN_S,
   NPC_ATTACK_DAMAGE_PER_S, NPC_BITE_COOLDOWN_S, NPC_HIT_NO_EAT_S, PLANT_MAX_HEALTH, PLANT_BITE_NUTRITION,
   NPC_FIGHT_DAMAGE_PER_S, NPC_FIGHT_REF_STRENGTH, NPC_REF_BODY_FAT, fightMassShare, NPC_ANIMAL_FIGHT_SHARE,
@@ -805,7 +805,9 @@ export class Animal extends Entity {
     this.prey = null;                                   // the rule AI's food pick in sight (searchDeer), or null
     this.onSight = null;                                // ARMED: nearest in-sight body of a kind it shoots on sight, or null
     this.foe = null; this.foeUntil = 0;                 // ARMED: the last attacker and until when it is a target
+    this.avoidPlayerFrom = 0;                           // UNARMED: sim time from which a Survivor player who aimed at it is a threat
     this.avoidPlayerUntil = 0;                          // UNARMED: sim time until which a Survivor player who aimed at it is a threat
+    this.playerNoticedAt = NaN;                         // RULE AI: sim time it first saw a threatening player in view, NaN out of sight
     this.lastShotAt = -Infinity;                        // ARMED: sim time of its last shot (drawn aim)
     this.nextShotAt = 0;                                // ARMED: sim time it may fire again (fire cadence, RULE_PEOPLE)
     this.pairShotDue = false;                           // ARMED: true while the second shot of a pair is pending
@@ -868,6 +870,19 @@ export class Animal extends Entity {
     return this.position.y + this.eyeOffset * this.heightScale * NPC_UNIT;
   }
 
+  // Is a target (dx, dy, dz) from the eye, h across the ground, within the field of view along facing (ax, az)? cosH and
+  // tanV are the animal's cosFovH and tanFovV. The one cone test, for senseCloser and inFov.
+  static inCone(dx, dy, dz, h, ax, az, cosH, tanV) {
+    return dx * ax + dz * az >= cosH * h && Math.abs(dy) <= tanV * h;
+  }
+
+  // Is (tx, ty, tz) inside the eye's field of view? Cover is not checked (inSight does that).
+  inFov(tx, ty, tz) {
+    const dx = tx - this.position.x, dy = ty - this.eyeY(), dz = tz - this.position.z, h = Math.hypot(dx, dz);
+    if (h === 0) return false;
+    return Animal.inCone(dx, dy, dz, h, Math.sin(this.facingAngle), Math.cos(this.facingAngle), this.cosFovH, this.tanFovV);
+  }
+
   // Is (tx, ty, tz) in the vision cone, in sight and nearer than `beat` (squared 3D distance)? A target at or past
   // `beat` cannot replace the current best under locate's strict `<`, so it is rejected before the cone and the
   // line-of-sight test; the targets locate picks are the same as testing everything.
@@ -879,8 +894,7 @@ export class Animal extends Entity {
     if (!(d3sq < beat)) return false;
     if (d3sq > this.visionDistSq) return false;
     const h = Math.sqrt(h2);
-    if ((dx * ax + dz * az) < cosH * h) return false;
-    if (Math.abs(dy) > tanV * h) return false;
+    if (!Animal.inCone(dx, dy, dz, h, ax, az, cosH, tanV)) return false;
     if (cover.blocks(px, py, pz, tx, ty, tz)) return false;
     const d3 = Math.sqrt(d3sq);
     const hit = Animal._hit;
@@ -1345,13 +1359,21 @@ export class Animal extends Entity {
     const gp = ecosystem.avatar;
     // night quarry (isPreyFor) or food by day and night (isFoodFor: zombies)
     const avatarQuarry = gp.isPreyFor(tid), avatarPrey = avatarQuarry || gp.isFoodFor(foodId);
-    // a threat by kind, or a player who aimed at it lately (aimedAtBy)
-    const avatarThreat = gp.isThreatTo(tid) || (gp.alive && ecosystem.time < this.avoidPlayerUntil);
+    // a threat by kind, or a player who aimed at it lately (aimedAtBy, which starts NPC_REACT_S after it saw the aim)
+    const now = ecosystem.time;
+    const aimThreat = gp.alive && now >= this.avoidPlayerFrom && now < this.avoidPlayerUntil;
+    const avatarThreat = gp.isThreatTo(tid) || aimThreat;
+    if (!avatarThreat) this.playerNoticedAt = NaN;
     if (avatarThreat || avatarPrey) {
-      const ox = gp.position.x, oz = gp.position.z;
+      const ox = gp.position.x, oy = gp.position.y, oz = gp.position.z;
       const d2 = (ox - x) * (ox - x) + (oz - z) * (oz - z);
       if (avatarThreat) {
-        if (d2 <= vd && d2 <= bP && this.inSight(ox, gp.position.y, oz)) { bP = d2; this.seen(0, ox, gp.position.y, oz); this.avoidNeed = Infinity; }
+        // a threat by kind is noticed once in view and fled NPC_REACT_S later, then for as long as it stays in sight
+        const visible = d2 <= vd && this.inSight(ox, oy, oz);
+        if (!visible) this.playerNoticedAt = NaN;
+        else if (Number.isNaN(this.playerNoticedAt) && this.inFov(ox, oy, oz)) this.playerNoticedAt = now;
+        const reacted = aimThreat || now >= this.playerNoticedAt + NPC_REACT_S;   // false while NaN
+        if (visible && reacted && d2 <= bP) { bP = d2; this.seen(0, ox, oy, oz); this.avoidNeed = Infinity; }
       } else if (d2 <= vd) addPrey(gp, d2, -1, 1);   // the avatar never wins a tie
     }
     // a pack hunter joins the nearest packmate's attack unless its own pick ranks ahead
@@ -1663,11 +1685,16 @@ export class Animal extends Entity {
     this.actionTimer = this.ACTION_HOLD;
   }
 
-  // AIMED AT (Survivor): the player's aim line on a rule person; armed, the player is its foe, else a threat it flees.
+  // AIMED AT (Survivor): the player's aim line on a rule person; armed, the player is its foe, else a threat it flees
+  // NPC_REACT_S after first seeing the aim, only when the player is in its field of view.
   aimedAtBy(player, now) {
     if (this.brain !== null || this.zombie) return;
-    if (this.gun !== null) { this.foe = player; this.foeUntil = now + RULE_PEOPLE.foeS; }
-    else this.avoidPlayerUntil = now + RULE_PEOPLE.foeS;
+    if (this.gun !== null) { this.foe = player; this.foeUntil = now + RULE_PEOPLE.foeS; return; }
+    const p = player.position;
+    if (!this.inFov(p.x, p.y, p.z)) return;
+    // a new sighting starts the reaction delay; aiming again while it is pending or running only extends it
+    if (!(now < this.avoidPlayerUntil)) this.avoidPlayerFrom = now + NPC_REACT_S;
+    this.avoidPlayerUntil = Math.max(this.avoidPlayerFrom, now) + RULE_PEOPLE.foeS;
   }
 
   // Head toward (1) or away from (-1) (x, z): people turn there at turnRate (move), a kind with no TURN_RATES entry

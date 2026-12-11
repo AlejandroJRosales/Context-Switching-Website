@@ -329,6 +329,9 @@ export const NPC_CONTACT_CELL = 1.5;     // ContactGrid cell, ~two contact radii
 export const DEER_CRUISE = 0.3;      // speed share when not fleeing
 // Deer decide once per DEER_THINK_TICKS (a third of a second).
 export const DEER_THINK_TICKS = 20;
+// REACTION: seconds from a rule AI noticing the Survivor player as a threat (in its field of view) to fleeing. Rule AI
+// acts on its next think, so the flee starts up to DEER_THINK_TICKS later than this.
+export const NPC_REACT_S = 0.5;
 // Deer near a predator (DEER_SPRINT_DIST) sprint.
 export const DEER_SPRINT_DIST = 10;     // metres
 export const DEER_SPRINT_OVER = 1;

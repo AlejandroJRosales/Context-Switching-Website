@@ -2507,7 +2507,7 @@ export const graphics = {
   staticVersion: -1,   // providers.version when the static map was last drawn (the world's geometry then)
   // what the last map saw of the moving casters
   nearAnimals: -1,
-  _casterSnaps: [new Float64Array(8).fill(NaN), new Float64Array(8).fill(NaN)],   // compared exactly
+  _casterSnaps: [],   // one per renderInputs.casters entry, made on first use, compared exactly
   _aim: new THREE.Vector3(),
 
   onApply: null,   // 9-main's hook after every apply (marks the intro card's Quality row)
@@ -2654,12 +2654,12 @@ export const graphics = {
     return changed;
   },
 
-  // Did the cat or the player's body move or show? `record` stores them.
+  // Did any of renderInputs.casters (the cat, the player's body, the car) move or show? `record` stores them.
   castersChanged(record) {
     let changed = false;
     const movers = renderInputs.casters();
     for (let i = 0; i < movers.length; i++) {
-      const o = movers[i], snap = this._casterSnaps[i];
+      const o = movers[i], snap = this._casterSnaps[i] ??= new Float64Array(8).fill(NaN);
       const vis = o && o.visible ? 1 : 0;
       const p = o ? o.position : null, q = o ? o.quaternion : null;
       if (record) {

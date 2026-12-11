@@ -2289,6 +2289,7 @@ export function facePlayer(yaw, pitch) {
     car.wheels.push(w);
     if (sz < 0) car.front.push(pivot);
   }
+  root.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });   // a mover, in three's sun.shadow map
   root.rotation.order = 'YXZ';
   root.visible = false;
   scene.add(root);
@@ -3173,7 +3174,7 @@ export function movementHeld() {
 
 // RENDER INPUTS: what 8a-render reads, wired last.
 renderInputs.player = player;
-renderInputs.casters = () => [cat.mesh, pov.body];
+renderInputs.casters = () => [cat.mesh, pov.body, car.mesh];
 renderInputs.survivor = () => game.on;
 renderInputs.pointerTaken = id => id === stickId || id === lookId;
 renderInputs.locked = () => play.locked;
