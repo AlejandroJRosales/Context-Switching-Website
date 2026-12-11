@@ -358,16 +358,17 @@ void main() {
 }`],
 
   trees: [`${VERT}in vec3 aPos, aNrm; in float aPart; in vec4 aInst; in vec2 aInst2;
-out vec3 vW, vN; out float vPart, vSh, vTint;
+out vec3 vW, vN; out float vPart, vSh, vTint, vY;
 void main() {
-  vW = aInst.xyz + aPos * aInst.w; vN = aNrm; vPart = aPart; vSh = aInst2.x; vTint = aInst2.y;
+  float a = aInst2.y * 6.3; mat2 r = mat2(cos(a), sin(a), -sin(a), cos(a));  // tint doubles as yaw so facets never line up across trees
+  vW = aInst.xyz + vec3(r * aPos.xz, aPos.y).xzy * aInst.w; vN = vec3(r * aNrm.xz, aNrm.y).xzy; vPart = aPart; vSh = aInst2.x; vTint = aInst2.y; vY = aPos.y;
   gl_Position = project(vW);
 }`,
-  `${FRAG}in vec3 vW, vN; in float vPart, vSh, vTint;
+  `${FRAG}in vec3 vW, vN; in float vPart, vSh, vTint, vY;
 void main() {
   vec3 n = normalize(vN);
-  vec3 c = mix(vec3(0.25, 0.17, 0.10), mix(vec3(0.09, 0.20, 0.08), vec3(0.19, 0.31, 0.11), vTint), vPart);
-  vec3 light = SUNC * max(dot(n, uSun), 0.0) * vSh + AMB * (0.6 + 0.4 * n.y);
+  vec3 c = mix(vec3(0.25, 0.17, 0.10), mix(vec3(0.09, 0.20, 0.08), vec3(0.19, 0.31, 0.11), vTint), vPart) * (0.75 + 0.5 * vnoise(vW.xz * 2.0 + vW.y));  // same mottling as terrain rock
+  vec3 light = SUNC * max(dot(n, uSun), 0.0) * vSh + AMB * (0.6 + 0.4 * n.y) * (0.45 + 0.55 * vY);  // darker toward the base, like terrain AO
   outColor = vec4(fogged(c * light, vW), 1);
 }`],
 
