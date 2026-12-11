@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-11T04:51:42.124Z",
+ "generated": "2026-12-11T05:19:02.353Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -1740,6 +1740,8 @@
     "+viewQuat: THREE.Quaternion",
     "+hemi: THREE.HemisphereLight",
     "+sun: THREE.DirectionalLight",
+    "-staticNear: object",
+    "-staticWorld: object",
     "-_snapX: THREE.Vector3",
     "-_snapY: THREE.Vector3",
     "-_worldUp: THREE.Vector3",
@@ -1760,7 +1762,8 @@
    ],
    "functions": [
     "+savedGraphics(): string|null",
-    "-shadowBias(texelM, depthM): number",
+    "-shadowBias(depthM): number",
+    "-staticMap(): object",
     "+snapToTexels(point, sunDir, texelM): unknown",
     "+castStaticShadow(obj): unknown",
     "+resetGroundPlane(): void",
@@ -1832,14 +1835,13 @@
    "visibility": "+",
    "attributes": [
     "uniforms: object",
-    "target: null|THREE.WebGLRenderTarget",
-    "depthBySide: null|object",
-    "camera: null|THREE.OrthographicCamera"
+    "statics: object",
+    "depthBySide: null|object"
    ],
    "methods": [
     "setMoverMap(S): void",
-    "drawStatic(box): void",
-    "staticOff(): void"
+    "drawStatic(name, box): void",
+    "staticOff(name): void"
    ]
   },
   "3-gfx-io.js#msaa": {
@@ -3881,7 +3883,8 @@
    "attributes": [
     "level: string|null",
     "sunStepCos: number",
-    "_staticBox: object",
+    "_nearBox: object",
+    "_worldBox: object",
     "staticCentreY: number",
     "staticCentreVersion: number",
     "anchor: THREE.Vector3",
@@ -3904,7 +3907,8 @@
     "toggle(): void",
     "placeSun(): void",
     "sunTurned(): void",
-    "staticBox(S): object",
+    "nearBox(S): object",
+    "worldBox(S): object",
     "animalsChanged(record): boolean",
     "castersChanged(record): boolean",
     "update(now): void"
@@ -5162,9 +5166,7 @@
     "MSAA_HALF_FLOAT",
     "GRAPHICS_KEY",
     "TINYWORLD_LIGHT",
-    "SHADOW_BOX_HALF",
     "SHADOW_EDGE_FADE",
-    "SHADOW_MAP_MAX",
     "SHADOW_DEPTH",
     "SHADOW_BIAS_M",
     "GROUND_CELL_M",

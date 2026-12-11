@@ -471,10 +471,11 @@ const debugReadout = {
       'interval - JS needs a perf window';
     // pixels drawn: high draws the scene into the MSAA target, low straight to the canvas
     const samples = graphics.highOrUltra ? MSAA_SAMPLES : 1, px = size.x * size.y;
-    // the shadow maps' sides: the movers' (three's) and the static one, 0 while not made
-    const moverSide = renderer.shadowMap.enabled && sun.shadow.map ? sun.shadow.mapSize.x : 0;
-    const staticSide = renderer.shadowMap.enabled && sunShade.target ? sunShade.target.width : 0;
-    const shadowPx = moverSide * moverSide + staticSide * staticSide;
+    // the shadow maps' sides: the movers' (three's) and the near and world static ones, 0 while not made
+    const side = target => renderer.shadowMap.enabled && target ? target.width : 0;
+    const moverSide = side(sun.shadow.map), nearSide = side(sunShade.statics.near.target);
+    const worldSide = side(sunShade.statics.world.target);
+    const shadowPx = moverSide * moverSide + nearSide * nearSide + worldSide * worldSide;
     // framebuffer memory, est.: canvas (2 buffers x 4 B), the MSAA target's colour and depth per sample plus its
     // resolved copy, and the shadow maps' packed depth colour and depth buffer (8 B per texel)
     const colorB = MSAA_HALF_FLOAT ? 8 : 4;
@@ -490,7 +491,7 @@ const debugReadout = {
     return [
       `CPU: ${navigator.hardwareConcurrency || '?'} logical cores | ${busy}`,
       `GPU: ${wait} | ${(px / 1e6).toFixed(2)} M px x ${samples} sample${samples > 1 ? 's' : ''} = ` +
-      `${(px * samples / 1e6).toFixed(1)} M samples per frame | shadow maps ${shadowPx ? `movers ${moverSide}^2, static ${staticSide}^2` : 'off'}`,
+      `${(px * samples / 1e6).toFixed(1)} M samples per frame | shadow maps ${shadowPx ? `movers ${moverSide}^2, near ${nearSide}^2, world ${worldSide ? `${worldSide}^2` : 'off'}` : 'off'}`,
       `Memory: ${heap} | device ${navigator.deviceMemory ? `~${navigator.deviceMemory} GB` : 'not reported'} | ` +
       `framebuffers ~${mb(fbBytes)} MB (est.) | three: ${m.geometries} geometries, ${m.textures} textures`,
       `Battery: ${battery}`

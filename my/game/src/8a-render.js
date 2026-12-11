@@ -2495,7 +2495,8 @@ export const graphics = {
   // the High path (MSAA, shadow maps, High's detail and update rates), which Ultra keeps
   get highOrUltra() { return this.level !== 'low'; },
   sunStepCos: 1,       // cos of the level's sunStepDeg: the sun turns past it before the maps redraw
-  _staticBox: { target: new THREE.Vector3() },   // the static map's view, filled by staticBox
+  _nearBox: { target: new THREE.Vector3() },    // the near static map's view, filled by nearBox
+  _worldBox: { target: new THREE.Vector3() },   // the world static map's view, filled by worldBox
   staticCentreY: 0,    // Ultra: the whole-world static map's centre height, the player's ground when it was taken
   staticCentreVersion: -1,   // providers.version when staticCentreY was taken (once per world's geometry)
   anchor: new THREE.Vector3(Infinity, 0, Infinity),
@@ -2545,6 +2546,7 @@ export const graphics = {
     }
     sun.castShadow = on;
     if (!on) sunShade.staticOff();
+    else if (!S.worldMapMax) sunShade.staticOff('world');
     this.force = true;
     this.placeSun();
     invalidate();
@@ -2584,24 +2586,30 @@ export const graphics = {
     if (this.sunDir.dot(this.drawnSunDir) < this.sunStepCos) this.force = true;
   },
 
-  // The static map's view (sunShade.drawStatic) for a SHADOW_BY_LEVEL entry. High shares the movers' box round the
-  // player. Ultra covers the whole loaded world from its centre: every static caster sits within `reach` of it (the
-  // world's half diagonal, with staticHeightM above and below the centre), so a view that wide from that far toward the
-  // sun holds them all at any sun direction. The centre's height is the player's ground when the world's geometry was
-  // first drawn, then held for that world: following the player would shift the map by part of a texel each redraw.
-  staticBox(S) {
-    const box = this._staticBox, b = providers.active.bounds;
+  // The near static map's view (sunShade.drawStatic) for a SHADOW_BY_LEVEL entry: the movers' box round the player.
+  nearBox(S) {
+    const box = this._nearBox;
     box.sunDir = this.sunDir;
-    box.size = Math.min(S.staticMapMax, renderer.capabilities.maxTextureSize);
+    box.size = Math.min(S.nearMapMax, renderer.capabilities.maxTextureSize);
     box.softness = S.softness;
-    if (!S.staticWholeWorld) {
-      box.target.copy(this.anchor);
-      box.half = S.moverBoxHalf;
-      box.distance = SUN_DIST;
-      box.near = sun.shadow.camera.near;
-      box.far = sun.shadow.camera.far;
-      return box;
-    }
+    box.target.copy(this.anchor);
+    box.half = S.boxHalf;
+    box.distance = SUN_DIST;
+    box.near = sun.shadow.camera.near;
+    box.far = sun.shadow.camera.far;
+    return box;
+  },
+
+  // The world static map's view for a SHADOW_BY_LEVEL entry, over the whole loaded world from its centre: every static
+  // caster sits within `reach` of it (the world's half diagonal, with staticHeightM above and below the centre), so a
+  // view that wide from that far toward the sun holds them all at any sun direction. The centre's height is the
+  // player's ground when the world's geometry was first drawn, then held for that world: following the player would
+  // shift the map by part of a texel each redraw.
+  worldBox(S) {
+    const box = this._worldBox, b = providers.active.bounds;
+    box.sunDir = this.sunDir;
+    box.size = Math.min(S.worldMapMax, renderer.capabilities.maxTextureSize);
+    box.softness = S.softness;
     const reach = Math.hypot((b.maxX - b.minX) / 2, (b.maxZ - b.minZ) / 2, S.staticHeightM);
     if (providers.version !== this.staticCentreVersion) {
       this.staticCentreY = renderInputs.player.pos.y - EYE_HEIGHT;
@@ -2661,11 +2669,12 @@ export const graphics = {
     const dx = aim.x - this.anchor.x, dz = aim.z - this.anchor.z;
     const moved = !(dx * dx + dz * dz <= SHADOW_FOLLOW_STEP * SHADOW_FOLLOW_STEP);
     const S = SHADOW_BY_LEVEL[this.level];
-    // the static map: when the sun turns (force), the world's geometry changes, or its box moves with the player
-    const staticDue = this.force || providers.version !== this.staticVersion || (moved && !S.staticWholeWorld);
-    // the movers' map: also when its box moves, the cat and body move (every frame they do) and crowd animals (at most
-    // moverHz a second)
-    const due = staticDue || moved || this.castersChanged(false) ||
+    // the static maps: when the sun turns (force) or the world's geometry changes, and the near one also when its box
+    // moves with the player; the world one only where the level has it
+    const sunOrWorld = this.force || providers.version !== this.staticVersion;
+    const nearDue = sunOrWorld || moved, worldDue = sunOrWorld && S.worldMapMax > 0;
+    // the movers' map: also when the cat and body move (every frame they do) and crowd animals (at most moverHz a second)
+    const due = nearDue || this.castersChanged(false) ||
       (now - this.lastRefresh >= 1000 / S.moverHz && this.animalsChanged(false));
     if (!due) return;
     if (this.force || moved) {
@@ -2677,10 +2686,9 @@ export const graphics = {
     // set here so the record is in the new map's space
     sun.updateMatrixWorld();
     sun.shadow.updateMatrices(sun);
-    if (staticDue) {
-      sunShade.drawStatic(this.staticBox(S));
-      this.staticVersion = providers.version;
-    }
+    if (nearDue) sunShade.drawStatic('near', this.nearBox(S));
+    if (worldDue) sunShade.drawStatic('world', this.worldBox(S));
+    this.staticVersion = providers.version;
     this.animalsChanged(true);
     this.castersChanged(true);
     this.drawnSunDir.copy(this.sunDir);
