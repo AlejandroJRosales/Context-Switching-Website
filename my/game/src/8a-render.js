@@ -29,7 +29,7 @@ import {
 } from './2-core.js';
 import {
   renderer, scene, camera, viewPos, viewQuat, hemi, sun, MOON_FALLBACK, moon, msaa, perf, radialAlphaCanvas,
-  detailOn, lightUnits, sunShade, savedGraphics, hazeOff
+  detailOn, lightUnits, sunShade, savedGraphics, hazeOff, snapToTexels
 } from './3-gfx-io.js';
 import {
   providers
@@ -2496,6 +2496,8 @@ export const graphics = {
   get highOrUltra() { return this.level !== 'low'; },
   sunStepCos: 1,       // cos of the level's sunStepDeg: the sun turns past it before the maps redraw
   _staticBox: { target: new THREE.Vector3() },   // the static map's view, filled by staticBox
+  staticCentreY: 0,    // Ultra: the whole-world static map's centre height, the player's ground when it was taken
+  staticCentreVersion: -1,   // providers.version when staticCentreY was taken (once per world's geometry)
   anchor: new THREE.Vector3(Infinity, 0, Infinity),
   sunDir: new THREE.Vector3(-0.5, 1, 0.4).normalize(),
   drawnSunDir: new THREE.Vector3(),   // sunDir at the last map draw
@@ -2567,12 +2569,14 @@ export const graphics = {
   // The next level in GRAPHICS_LEVELS, round to the first after the last.
   toggle() { this.choose(GRAPHICS_LEVELS[(GRAPHICS_LEVELS.indexOf(this.level) + 1) % GRAPHICS_LEVELS.length]); },
 
-  // Keep the light's direction, aimed so the box sits around and ahead of the player.
+  // Keep the light's direction, aimed so the box sits around and ahead of the player, snapped to the movers' map's
+  // whole texels (snapToTexels) so its static-looking edges hold still as the box moves.
   placeSun() {
     const a = Number.isFinite(this.anchor.x) ? this.anchor : this.anchor.set(0, 0, 0);
-    sun.target.position.copy(a);
+    const texelM = 2 * sun.shadow.camera.right / sun.shadow.mapSize.x;
+    snapToTexels(sun.target.position.copy(a), this.sunDir, texelM);
     sun.target.updateMatrixWorld();
-    sun.position.copy(a).addScaledVector(this.sunDir, SUN_DIST);
+    sun.position.copy(sun.target.position).addScaledVector(this.sunDir, SUN_DIST);
   },
 
   // Redraw once the sun has moved the level's sunStepDeg (at 0, on any turn).
@@ -2582,8 +2586,9 @@ export const graphics = {
 
   // The static map's view (sunShade.drawStatic) for a SHADOW_BY_LEVEL entry. High shares the movers' box round the
   // player. Ultra covers the whole loaded world from its centre: every static caster sits within `reach` of it (the
-  // world's half diagonal, with staticHeightM above and below the player's ground), so a view that wide from that far
-  // toward the sun holds them all at any sun direction.
+  // world's half diagonal, with staticHeightM above and below the centre), so a view that wide from that far toward the
+  // sun holds them all at any sun direction. The centre's height is the player's ground when the world's geometry was
+  // first drawn, then held for that world: following the player would shift the map by part of a texel each redraw.
   staticBox(S) {
     const box = this._staticBox, b = providers.active.bounds;
     box.sunDir = this.sunDir;
@@ -2598,7 +2603,11 @@ export const graphics = {
       return box;
     }
     const reach = Math.hypot((b.maxX - b.minX) / 2, (b.maxZ - b.minZ) / 2, S.staticHeightM);
-    box.target.set((b.minX + b.maxX) / 2, renderInputs.player.pos.y - EYE_HEIGHT, (b.minZ + b.maxZ) / 2);
+    if (providers.version !== this.staticCentreVersion) {
+      this.staticCentreY = renderInputs.player.pos.y - EYE_HEIGHT;
+      this.staticCentreVersion = providers.version;
+    }
+    box.target.set((b.minX + b.maxX) / 2, this.staticCentreY, (b.minZ + b.maxZ) / 2);
     box.half = reach;
     box.distance = reach + 1;
     box.near = 1;

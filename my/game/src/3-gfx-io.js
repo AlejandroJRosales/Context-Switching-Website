@@ -155,7 +155,8 @@ export const sunShade = {
   },
 
   // Draw the static casters into the static map: `box` is { sunDir, target, half, distance, near, far, size, softness },
-  // an orthographic view `half` metres each way round `target`, from `distance` toward the sun, `size` texels a side.
+  // an orthographic view `half` metres each way round `target` (snapped to whole texels), from `distance` toward the
+  // sun, `size` texels a side.
   drawStatic(box) {
     if (this.target && this.target.width !== box.size) { this.target.dispose(); this.target = null; }
     if (!this.target) {
@@ -176,6 +177,7 @@ export const sunShade = {
     cam.near = box.near;
     cam.far = box.far;
     cam.updateProjectionMatrix();
+    snapToTexels(box.target, box.sunDir, 2 * box.half / box.size);
     cam.position.copy(box.target).addScaledVector(box.sunDir, box.distance);
     cam.lookAt(box.target);
     cam.updateMatrixWorld();
@@ -217,6 +219,20 @@ export const sunShade = {
     if (this.target) { this.target.dispose(); this.target = null; }
   }
 };
+
+// Moves `point` (a shadow camera's target) to the nearest whole texel across the sun's view, in the same axes a camera
+// looking along -sunDir with world up builds (Object3D.lookAt). Every texel edge then sits on a lattice fixed in the
+// world, so when a map's camera moves, static edges keep their texels instead of hopping between them each redraw.
+const _snapX = new THREE.Vector3(), _snapY = new THREE.Vector3(), _worldUp = new THREE.Vector3(0, 1, 0);
+export function snapToTexels(point, sunDir, texelM) {
+  _snapX.crossVectors(_worldUp, sunDir);
+  if (_snapX.lengthSq() < 1e-12) return point;   // sun straight overhead: lookAt picks other axes, leave it be
+  _snapX.normalize();
+  _snapY.crossVectors(sunDir, _snapX);
+  const u = point.dot(_snapX), v = point.dot(_snapY);
+  return point.addScaledVector(_snapX, Math.round(u / texelM) * texelM - u)
+    .addScaledVector(_snapY, Math.round(v / texelM) * texelM - v);
+}
 
 // A static mesh casts into the static map instead of three's: off three's shadow pass, on the static layer.
 export function castStaticShadow(obj) {

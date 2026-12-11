@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-11T02:21:51.238Z",
+ "generated": "2026-12-11T02:55:02.068Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -1740,6 +1740,9 @@
     "+viewQuat: THREE.Quaternion",
     "+hemi: THREE.HemisphereLight",
     "+sun: THREE.DirectionalLight",
+    "-_snapX: THREE.Vector3",
+    "-_snapY: THREE.Vector3",
+    "-_worldUp: THREE.Vector3",
     "+MOON_FALLBACK: unknown",
     "+moon: THREE.DirectionalLight",
     "+ground: THREE.Mesh",
@@ -1758,6 +1761,7 @@
    "functions": [
     "+savedGraphics(): string|null",
     "-shadowBias(texelM, depthM): number",
+    "+snapToTexels(point, sunDir, texelM): unknown",
     "+castStaticShadow(obj): unknown",
     "+resetGroundPlane(): void",
     "+cssColor(raw): null|unknown",
@@ -3878,6 +3882,8 @@
     "level: string|null",
     "sunStepCos: number",
     "_staticBox: object",
+    "staticCentreY: number",
+    "staticCentreVersion: number",
     "anchor: THREE.Vector3",
     "sunDir: unknown",
     "drawnSunDir: THREE.Vector3",
@@ -6008,7 +6014,8 @@
     "lightUnits",
     "sunShade",
     "savedGraphics",
-    "hazeOff"
+    "hazeOff",
+    "snapToTexels"
    ]
   },
   {
