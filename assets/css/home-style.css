@@ -66,6 +66,10 @@
 	/* padding: 0% 10% 0% 17%; */
 }
 
+.home-nav-bttn {
+	font-size: 1.2em !important;
+}
+
 h5 {
 	color: white;
 }
@@ -138,7 +142,7 @@ footer a:hover {
 
 .featured-section {
 	text-align: center;
-	margin: 3em 0em 2em 0em !important;
+	margin: 7em 0em 2em 0em !important;
 	padding: 0% 10% 0% 10%;
 }
 
