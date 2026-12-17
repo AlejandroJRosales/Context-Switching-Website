@@ -30,14 +30,13 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 <div id="load">Generating world...</div>
 <script type="module">
 
-const { PI, abs, atan2, ceil, cos, exp, floor, imul, max, min, random, round, sin, sqrt, tan } = Math;
+const { PI, abs, atan2, cos, exp, floor, imul, max, min, random, round, sin, sqrt, tan } = Math;
 const byId = id => document.getElementById(id);
 const hypot = (x, y, z = 0) => sqrt(x * x + y * y + z * z); // far cheaper than Math.hypot
 // every tunable number lives here
 const CFG = {
 	grid: 512, // vertices per side of the heightmap
 	cell: 5, // meters between vertices
-	chunk: 32, // cells per side of a culling chunk
 	heightScale: 520, // meters at the highest peak
 	oceanFloor: -0.25, // normalized height of open ocean floor
 	erosion: { dropsPerCell: 0.8, radius: 2, inertia: 0.05, capacity: 4, minCapacity: 0.01,
@@ -48,8 +47,7 @@ const CFG = {
 	shadowBias: 1,
 	ao: { radius: 6, strength: 0.012, min: 0.45 },
 	biome: { treeline: 0.42, snowline: 0.55, beach: 4, forestFlatness: [0.8, 0.9] }, // fractions of heightScale, beach in meters
-	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4, // shadow is sun left under a tree, shadowRes is texels per cell
-		sides: [7, 4], farPixels: 24 }, // cone sides near and far, far pines are under farPixels tall
+	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4 }, // shadow is sun left under a tree, shadowRes is texels per cell
 	player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, look: 0.0022, maxPitch: 1.5, landPitch: 0.05 },
 	orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
 	view: {
@@ -65,11 +63,10 @@ const CFG = {
 
 const N = CFG.grid, HALF = (N - 1) / 2, H = CFG.heightScale, MAP_HALF = HALF * CFG.cell, WALK_LIMIT = MAP_HALF - CFG.cell;
 const OCEAN_DEPTH = -CFG.oceanFloor * H * 1.3; // diorama base below sea level
-const CHUNK = CFG.chunk, CHUNKS = ceil((N - 1) / CHUNK);
 const meters = cells => (cells - HALF) * CFG.cell; // grid units to world position
 const BIOME = CFG.biome, TREELINE = BIOME.treeline * H;
 const PINE_CONES = [[0.07, 0, 0.3, 0], [0.36, 0.15, 0.72, 1], [0.25, 0.45, 1, 1]]; // [radius, bottom, top, part] at unit height, trunk then foliage
-const SIDE_VERTS = PINE_CONES.length * 3, PINE_RADIUS = max(...PINE_CONES.map(c => c[0]));
+const PINE_RADIUS = max(...PINE_CONES.map(c => c[0]));
 
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -231,16 +228,12 @@ function generate(seed) {
 	}
 
 	// trees follow the ground shader's forest mask
-	const T = CFG.trees, chunks = Array.from({ length: CHUNKS * CHUNKS }, () => []);
-	for (let n = 0, count = 0; n < N * N * T.candidatesPerCell && count < T.max; n++) {
+	const T = CFG.trees, placed = []; // [gx, gz, k, size, tint] per tree, in grid units
+	for (let n = 0; n < N * N * T.candidatesPerCell && placed.length < T.max; n++) {
 		const gx = rnd() * (N - 1), gz = rnd() * (N - 1), k = round(gz) * N + round(gx);
 		if (rnd() > lit[k * 3 + 2] * 0.9 + T.scattered * treeHabitat(Y[k], nrm[k * 3 + 1])) continue;
-		count++; // each tree is [gx, gz, k, size, tint] in grid units
-		chunks[(gz / CHUNK | 0) * CHUNKS + (gx / CHUNK | 0)].push([gx, gz, k, T.minSize + rnd() * (T.maxSize - T.minSize), rnd()]);
+		placed.push([gx, gz, k, T.minSize + rnd() * (T.maxSize - T.minSize), rnd()]);
 	}
-
-	const placed = chunks.flat(), treeStart = [0];
-	for (const chunk of chunks) treeStart.push(treeStart.at(-1) + chunk.length);
 
 	// tree shadows, finer than the terrain grid
 	const SR = N * T.shadowRes, tc = (N - 1) / SR, shade = new Uint8Array(SR * SR).fill(255); // tc is cells per texel
@@ -263,7 +256,7 @@ function generate(seed) {
 		return [meters(gx), sample(Y, gx, gz) - size * T.sink, meters(gz), size, light, tint];
 	}));
 
-	return { Y, nrm, lit, shade, peak: map.indexOf(1), trees, treeStart }; // peak is a vertex index
+	return { Y, nrm, lit, shade, peak: map.indexOf(1), trees }; // peak is a vertex index
 }
 
 const canvas = byId('c');
@@ -409,26 +402,23 @@ function buffer(data, target = gl.ARRAY_BUFFER) {
 // buffers lists [data, [[attribute, size], ...], divisor], interleaved in that order
 function drawItem(prog, buffers, index) {
 	const v = vertexArrays.createVertexArrayOES(); vertexArrays.bindVertexArrayOES(v); owned.push(() => vertexArrays.deleteVertexArrayOES(v));
-	let startAt; // offsets the last buffer, WebGL 1 has no base instance
 	for (const [data, attrs, divisor = 0] of buffers) {
-		const stride = floatsPerVertex(attrs) * 4, b = buffer(data), slots = attrs.map(([name, size]) => [gl.getAttribLocation(prog.p, name), size]);
-		startAt = first => {
-			let offset = first * stride; gl.bindBuffer(gl.ARRAY_BUFFER, b);
-			for (const [loc, size] of slots) {
-				if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, offset); instancing.vertexAttribDivisorANGLE(loc, divisor); }
-				offset += size * 4;
-			}
-		};
-		startAt(0);
+		const stride = floatsPerVertex(attrs) * 4; let offset = 0;
+		buffer(data);
+		for (const [name, size] of attrs) {
+			const loc = gl.getAttribLocation(prog.p, name);
+			if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, offset); instancing.vertexAttribDivisorANGLE(loc, divisor); }
+			offset += size * 4;
+		}
 	}
 	if (index) buffer(index, gl.ELEMENT_ARRAY_BUFFER);
 	vertexArrays.bindVertexArrayOES(null);
-	return { vao: v, startAt, indexed: !!index, count: buffers[0][0].length / floatsPerVertex(buffers[0][1]) };
+	return { vao: v, indexCount: index?.length, count: buffers[0][0].length / floatsPerVertex(buffers[0][1]) };
 }
 const floatsPerVertex = attrs => attrs.reduce((sum, [, size]) => sum + size, 0);
 
 // unit-height pine, a trunk and two cones
-function treeMesh(sides) {
+function treeMesh(sides = 7) {
 	const out = [];
 	for (const [r, y0, y1, part] of PINE_CONES) {
 		const h = y1 - y0, nrm = a => norm3([cos(a) * h, r, sin(a) * h]);
@@ -437,7 +427,7 @@ function treeMesh(sides) {
 			out.push(...rim(a + turn), ...rim(a), 0, y1, 0, ...nrm(a + turn / 2), part);
 		}
 	}
-	return out;
+	return new Float32Array(out);
 }
 
 // diorama walls, earth below terrain and water down to the seabed
@@ -470,14 +460,9 @@ function upload(w) {
 	owned.forEach(f => f()); owned = [];
 	const pos = new Float32Array(N * N * 3);
 	for (let k = 0; k < N * N; k++) pos.set([meters(k % N), w.Y[k], meters((k / N | 0))], k * 3);
-	const idx = new Uint32Array((N - 1) ** 2 * 6), indexStart = [0]; let p = 0;
-	for (let c = 0; c < CHUNKS * CHUNKS; c++) {
-		for (let q = 0; q < CHUNK * CHUNK; q++) {
-			const i = c % CHUNKS * CHUNK + q % CHUNK, j = (c / CHUNKS | 0) * CHUNK + (q / CHUNK | 0);
-			if (i < N - 1 && j < N - 1) for (const v of [0, N, 1, 1, N, N + 1]) idx[p++] = j * N + i + v;
-		}
-		indexStart.push(p);
-	}
+	const idx = new Uint32Array((N - 1) ** 2 * 6); let p = 0;
+	for (let j = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++)
+		for (const v of [0, N, 1, 1, N, N + 1]) idx[p++] = j * N + i + v;
 
 	// single-channel texture covering the tile
 	const texture = (size, type, data) => {
@@ -490,8 +475,8 @@ function upload(w) {
 	};
 
 	G = {
-		terrain: { ...drawItem(P.terrain, [[pos, [POS]], [w.nrm, [NRM]], [w.lit, [['aLit', 3]]]], idx), start: indexStart },
-		trees: { ...drawItem(P.trees, [[new Float32Array(CFG.trees.sides.flatMap(treeMesh)), [POS, NRM, ['aPart', 1]]], [w.trees, [['aInst', 4], ['aInst2', 2]], 1]]), start: w.treeStart },
+		terrain: drawItem(P.terrain, [[pos, [POS]], [w.nrm, [NRM]], [w.lit, [['aLit', 3]]]], idx),
+		trees: { ...drawItem(P.trees, [[treeMesh(), [POS, NRM, ['aPart', 1]]], [w.trees, [['aInst', 4], ['aInst2', 2]], 1]]), instances: w.trees.length / 6 },
 		sides: drawItem(P.sides, [[sidesMesh(w.Y), [POS, NRM, ['aKind', 1]]]]),
 		water: drawItem(P.water, [[new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, -1, 1, 0, 1, -1, 0, 1]), [POS]]]),
 		sky: drawItem(P.sky, [[new Float32Array([-1, -1, 0.9999, 3, -1, 0.9999, -1, 3, 0.9999]), [POS]]]),
@@ -639,21 +624,6 @@ function clipRow(row, axis, scale, offset) {
 	for (let k = 0; k < 3; k++) { const v = viewProj[k * 4 + row] = axis[k] * scale; offset -= v * eye[k]; }
 	viewProj[12 + row] = offset;
 }
-const visible = [], PAD = ceil(PINE_RADIUS * CFG.trees.maxSize / CFG.cell); // [first chunk, end chunk, far] runs, crown overhang in cells
-const clip = (p, k) => viewProj[k * 4 + 3] + (p & 1 ? -1 : 1) * viewProj[k * 4 + (p >> 1)]; // p is left, right, bottom, top, near
-const reach = (p, k, a, b) => max(clip(p, k) * a, clip(p, k) * b);
-// chunks count as columns from seabed to treetops, so nothing on screen is dropped
-function cull(farRange) {
-	visible.length = 0;
-	const size = (CHUNK + 2 * PAD) * CFG.cell;
-	for (let c = 0; c < CHUNKS * CHUNKS; c++) {
-		const x0 = meters(c % CHUNKS * CHUNK - PAD), z0 = meters((c / CHUNKS | 0) * CHUNK - PAD), x1 = x0 + size, z1 = z0 + size; let p = 0;
-		while (p < 5 && clip(p, 3) + reach(p, 0, x0, x1) + reach(p, 1, -OCEAN_DEPTH, H + CFG.trees.maxSize) + reach(p, 2, z0, z1) > 0) p++;
-		if (p < 5) continue;
-		const far = +(hypot(max(0, x0 - eye[0], eye[0] - x1), max(0, eye[1] - H), max(0, z0 - eye[2], eye[2] - z1)) > farRange), last = visible.length - 2;
-		if (visible[last] === c && visible[last + 1] === far) visible[last]++; else visible.push(c, c + 1, far); // neighbors share a draw
-	}
-}
 const uniforms = {
 	uVP: viewProj, uSun: SUN, uEye: eye, uBg: CFG.background, uFog: 0, uSky: 0, uDepth: OCEAN_DEPTH, uMurk: 0, uMapHalf: MAP_HALF,
 	uRight: right, uUp: up, uFwd: fwd, uTan: [0, 0], uExtent: 0, uTime: 0,
@@ -669,12 +639,9 @@ function draw(name) {
 		else if (v.length) gl[`uniform${v.length}fv`](location, v); else gl.uniform1f(location, v);
 	}
 	vertexArrays.bindVertexArrayOES(item.vao);
-	if (!item.start) return gl.drawArrays(gl.TRIANGLES, 0, item.count);
-	for (let v = 0; v < visible.length; v += 3) {
-		const first = item.start[visible[v]], count = item.start[visible[v + 1]] - first, far = visible[v + 2], { sides } = CFG.trees;
-		if (item.indexed) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4);
-		else { item.startAt(first); instancing.drawArraysInstancedANGLE(gl.TRIANGLES, far * sides[0] * SIDE_VERTS, sides[far] * SIDE_VERTS, count); }
-	}
+	if (item.indexCount) gl.drawElements(gl.TRIANGLES, item.indexCount, gl.UNSIGNED_INT, 0);
+	else if (item.instances) instancing.drawArraysInstancedANGLE(gl.TRIANGLES, 0, item.count, item.instances);
+	else gl.drawArrays(gl.TRIANGLES, 0, item.count);
 }
 function frame(now) {
 	requestAnimationFrame(frame);
@@ -691,7 +658,6 @@ function frame(now) {
 		if (aspect < 1) tanHalf /= aspect; // in portrait the whole tile still fits
 	}
 	aimCamera(yaw, pitch, tanHalf, aspect, V.near, V.far);
-	cull(CFG.trees.maxSize * canvas.height / 2 / tanHalf / CFG.trees.farPixels);
 	uniforms.uFog = V.fog; uniforms.uSky = +V.sky;
 	uniforms.uMurk = eye[1] < 0 ? CFG.underwaterMurk : 0; // sea level is y = 0
 
