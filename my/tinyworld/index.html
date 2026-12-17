@@ -49,7 +49,7 @@ const CFG = {
 	ao: { radius: 6, strength: 0.012, min: 0.45 },
 	biome: { treeline: 0.42, snowline: 0.55, beach: 4, forestFlatness: [0.8, 0.9] }, // fractions of heightScale, beach in meters
 	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4 }, // shadow is sun left under a tree, shadowRes is texels per cell
-	player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, look: 0.0022, maxPitch: 1.5, landPitch: 0.05 },
+	player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, look: 0.0022, maxPitch: 1.5, spawnPitch: 0.05 },
 	orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
 	view: {
 		orbit: { fov: 40, near: 2, far: 20000, fog: 0.00002, sky: false, diorama: true },
@@ -511,23 +511,18 @@ function orbitEye() {
 	eye[0] = sin(cam.yaw) * ce; eye[1] = sin(cam.elev) * cam.dist; eye[2] = cos(cam.yaw) * ce;
 }
 
-// the orbit view ray is eye * s with s falling from 1, landing at the first terrain hit or at the tile edge on a miss
-function land() {
-	orbitEye();
-	const edge = WALK_LIMIT / max(abs(eye[0]), abs(eye[2])), step = CFG.cell / 2 / cam.dist;
-	let s = min(1, edge, H / eye[1]);
-	while (s > -edge && eye[1] * s > heightAt(eye[0] * s, eye[2] * s)) s -= step;
-	s = max(s, -edge);
-	player.x = eye[0] * s; player.z = eye[2] * s; player.y = heightAt(player.x, player.z); player.vy = 0;
+// walk mode starts on the terrain at the center of the map
+function spawn() {
+	player.x = 0; player.z = 0; player.y = heightAt(player.x, player.z); player.vy = 0;
 	// face the highest peak
-	player.yaw = atan2(meters(world.peak % N) - player.x, player.z - meters(floor(world.peak / N))); player.pitch = CFG.player.landPitch;
+	player.yaw = atan2(meters(world.peak % N) - player.x, player.z - meters(floor(world.peak / N))); player.pitch = CFG.player.spawnPitch;
 }
 
 function toggleMode() {
 	const walking = cam.mode === 'orbit';
 	cam.mode = walking ? 'walk' : 'orbit';
 	pointers.clear(); releaseStick();
-	if (walking) land(); else document.exitPointerLock?.();
+	if (walking) spawn(); else document.exitPointerLock?.();
 	walkSwitch.setAttribute('aria-pressed', walking);
 }
 
@@ -731,7 +726,7 @@ function newWorld() {
 		const made = generate((random() * 1e9) | 0);
 		upload(made);
 		world = { Y: made.Y, peak: made.peak }; // the rest is on the GPU now
-		if (cam.mode === 'walk') land();
+		if (cam.mode === 'walk') spawn();
 		load.style.display = 'none';
 	}, 30);
 }
