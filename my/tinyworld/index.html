@@ -30,7 +30,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 <div id="load">Generating world...</div>
 <script type="module">
 
-const { PI, abs, atan, atan2, ceil, cos, exp, floor, imul, max, min, random, round, sin, sqrt, tan } = Math;
+const { PI, abs, atan2, ceil, cos, exp, floor, imul, max, min, random, round, sin, sqrt, tan } = Math;
 const byId = id => document.getElementById(id);
 const hypot = (x, y, z = 0) => sqrt(x * x + y * y + z * z); // far cheaper than Math.hypot
 // every tunable number lives here
@@ -42,14 +42,15 @@ const CFG = {
 	oceanFloor: -0.25, // normalized height of open ocean floor
 	erosion: { dropsPerCell: 0.8, radius: 2, inertia: 0.05, capacity: 4, minCapacity: 0.01,
 		erode: 0.3, deposit: 0.3, evaporate: 0.01, gravity: 4, lifetime: 30 },
-	smoothPasses: 1, // 3x3 blur passes after erosion, more gives rounder hills
+	smoothPasses: 1, // 3x3 blur passes after erosion, more is rounder
 	sun: [0.55, 0.42, 0.3], // direction toward the sun
 	shadowSoftness: 8, // higher = sharper shadow edges
 	shadowBias: 1,
 	ao: { radius: 6, strength: 0.012, min: 0.45 },
 	biome: { treeline: 0.42, snowline: 0.55, beach: 4, forestFlatness: [0.8, 0.9] }, // fractions of heightScale, beach in meters
-	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4 }, // shadow is sun left under a tree, shadowRes is texels per cell
-	player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, look: 0.0022, maxPitch: 1.5, spawnPitch: 0.05 },
+	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4, // shadow is sun left under a tree, shadowRes is texels per cell
+		sides: [7, 4], farPixels: 24 }, // cone sides near and far, far pines are under farPixels tall
+	player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, look: 0.0022, maxPitch: 1.5, landPitch: 0.05 },
 	orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
 	view: {
 		orbit: { fov: 40, near: 2, far: 20000, fog: 0.00002, sky: false, diorama: true },
@@ -58,7 +59,7 @@ const CFG = {
 	underwaterMurk: 0.028, // fade into water color per meter
 	background: [0.2, 0.2, 0.2],
 	touch: { stickRadius: 60, look: 0.005, runAt: 0.85, // radius in CSS px, push beyond runAt to run
-		doubleTapMs: 300, doubleTapPx: 60 }, // second tap within this time and distance jumps
+		doubleTapMs: 300, doubleTapPx: 60 }, // a second tap this soon and close jumps
 	maxPixelRatio: { mouse: 2, touch: 1.5 }, // lower on phones for frame rate
 };
 
@@ -68,7 +69,7 @@ const CHUNK = CFG.chunk, CHUNKS = ceil((N - 1) / CHUNK);
 const meters = cells => (cells - HALF) * CFG.cell; // grid units to world position
 const BIOME = CFG.biome, TREELINE = BIOME.treeline * H;
 const PINE_CONES = [[0.07, 0, 0.3, 0], [0.36, 0.15, 0.72, 1], [0.25, 0.45, 1, 1]]; // [radius, bottom, top, part] at unit height, trunk then foliage
-const PINE_RADIUS = max(...PINE_CONES.map(c => c[0]));
+const SIDE_VERTS = PINE_CONES.length * 3, PINE_RADIUS = max(...PINE_CONES.map(c => c[0]));
 
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -229,7 +230,7 @@ function generate(seed) {
 			smooth(0.02, 0.2, fbm(nz.forest, i / HALF * 6, j / HALF * 6, 4)) * treeHabitat(Y[k], nrm[k * 3 + 1])], k * 3);
 	}
 
-	// trees follow the same forest mask as the ground shader
+	// trees follow the ground shader's forest mask
 	const T = CFG.trees, chunks = Array.from({ length: CHUNKS * CHUNKS }, () => []);
 	for (let n = 0, count = 0; n < N * N * T.candidatesPerCell && count < T.max; n++) {
 		const gx = rnd() * (N - 1), gz = rnd() * (N - 1), k = round(gz) * N + round(gx);
@@ -251,12 +252,12 @@ function generate(seed) {
 		for (let tj = max(0, (cz - reach) / tc | 0); tj <= min(SR - 1, (cz + reach) / tc); tj++)
 			for (let ti = max(0, (cx - reach) / tc | 0); ti <= min(SR - 1, (cx + reach) / tc); ti++) {
 				const px = (ti + 0.5) * tc - gx, pz = (tj + 0.5) * tc - gz;
-				const f = clamp((px * ex + pz * ez) / (len * len), 0, 1), w = r * (1 - f); // nearest point along the shadow, cone width there
+				const f = clamp((px * ex + pz * ez) / (len * len), 0, 1), w = r * (1 - f); // nearest shadow point, cone width there
 				const d = hypot(px - ex * f, pz - ez * f), m = tj * SR + ti;
 				if (d < w + tc) shade[m] = min(shade[m], 255 * (T.shadow + (1 - T.shadow) * smooth(w - tc, w + tc, d)));
 			}
 	}
-	// read light after baking so trees shade each other, just sunward of their own shadow
+	// light is read last, just sunward of each tree's own shadow
 	const trees = new Float32Array(placed.flatMap(([gx, gz, k, size, tint]) => {
 		const o = crown(size) + tc, light = lit[k * 3] * shadeAt(gx + sdx * o, gz + sdz * o) / 255;
 		return [meters(gx), sample(Y, gx, gz) - size * T.sink, meters(gz), size, light, tint];
@@ -267,7 +268,7 @@ function generate(seed) {
 
 const canvas = byId('c');
 const gl = canvas.getContext('webgl', { antialias: true });
-// asking for an extension also switches it on
+// asking for an extension enables it
 const extensions = ['ANGLE_instanced_arrays', 'OES_vertex_array_object', 'OES_texture_half_float',
 	'OES_texture_half_float_linear', 'OES_element_index_uint'].map(name => gl?.getExtension(name));
 const [instancing, vertexArrays, halfFloat] = extensions, canRender = extensions.every(Boolean);
@@ -286,7 +287,7 @@ const vec3 HORIZON = vec3(0.72, 0.80, 0.88);
 vec3 glow(vec3 d) { return vec3(1.0, 0.85, 0.6) * pow(max(dot(d, uSun), 0.0), 24.0) * 0.35; }
 vec3 sky(vec3 d) { return mix(HORIZON, vec3(0.28, 0.48, 0.78), pow(max(d.y, 0.0), 0.45)) + glow(d); }
 vec3 waterColor(float depth) { return mix(WATER_SHALLOW, WATER_DEEP, 1.0 - exp(-depth * 0.05)); }
-// open water along unit direction d, lighter toward the surface
+// open water along direction d, lighter toward the surface
 vec3 murk(vec3 d) { return waterColor(max(0.0, 12.0 - uEye.y - d.y * 24.0)); }
 vec3 submerged(vec3 c, vec3 w) {
 	vec3 d = w - uEye;
@@ -398,14 +399,14 @@ function program(sources) {
 	return { p, used };
 }
 
-// GL objects of the current world, released on regenerate
+// GL objects of this world, released on regenerate
 let owned = [];
 const own = kind => { const o = gl[`create${kind}`](); owned.push(() => gl[`delete${kind}`](o)); return o; };
 function buffer(data, target = gl.ARRAY_BUFFER) {
 	const b = own('Buffer'); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW);
 	return b;
 }
-// buffers lists [data, [[attribute, size], ...], divisor], attributes interleaved in that order
+// buffers lists [data, [[attribute, size], ...], divisor], interleaved in that order
 function drawItem(prog, buffers, index) {
 	const v = vertexArrays.createVertexArrayOES(); vertexArrays.bindVertexArrayOES(v); owned.push(() => vertexArrays.deleteVertexArrayOES(v));
 	let startAt; // offsets the last buffer, WebGL 1 has no base instance
@@ -426,20 +427,20 @@ function drawItem(prog, buffers, index) {
 }
 const floatsPerVertex = attrs => attrs.reduce((sum, [, size]) => sum + size, 0);
 
-// unit-height pine, a trunk plus two stacked cones
-function treeMesh(seg = 7) {
+// unit-height pine, a trunk and two cones
+function treeMesh(sides) {
 	const out = [];
 	for (const [r, y0, y1, part] of PINE_CONES) {
 		const h = y1 - y0, nrm = a => norm3([cos(a) * h, r, sin(a) * h]);
-		for (let s = 0; s < seg; s++) {
-			const turn = 2 * PI / seg, a = s * turn, rim = a => [cos(a) * r, y0, sin(a) * r, ...nrm(a), part];
+		for (let s = 0; s < sides; s++) {
+			const turn = 2 * PI / sides, a = s * turn, rim = a => [cos(a) * r, y0, sin(a) * r, ...nrm(a), part];
 			out.push(...rim(a + turn), ...rim(a), 0, y1, 0, ...nrm(a + turn / 2), part);
 		}
 	}
-	return new Float32Array(out);
+	return out;
 }
 
-// diorama walls, earth below terrain and water from seabed to sea level
+// diorama walls, earth below terrain and water down to the seabed
 function sidesMesh(Y) {
 	const out = [], base = -OCEAN_DEPTH;
 	const edges = [[k => [k, 0], [0, 0, -1]], [k => [k, N - 1], [0, 0, 1]], [k => [0, k], [-1, 0, 0]], [k => [N - 1, k], [1, 0, 0]]];
@@ -454,7 +455,7 @@ function sidesMesh(Y) {
 	return new Float32Array(out);
 }
 
-// WebGL 1 takes half floats as raw 16-bit patterns, heights under 0.06 mm become zero
+// WebGL 1 takes half floats as raw bits, heights under 0.06 mm become zero
 function toHalfFloats(floats) {
 	return Uint16Array.from(new Int32Array(floats.buffer), bits => {
 		const sign = bits >> 16 & 0x8000, magnitude = bits & 0x7FFFFFFF;
@@ -462,8 +463,7 @@ function toHalfFloats(floats) {
 	});
 }
 
-let world = null, G = null;
-const treeVerts = treeMesh();
+let world, G;
 const POS = ['aPos', 3], NRM = ['aNrm', 3];
 
 function upload(w) {
@@ -491,7 +491,7 @@ function upload(w) {
 
 	G = {
 		terrain: { ...drawItem(P.terrain, [[pos, [POS]], [w.nrm, [NRM]], [w.lit, [['aLit', 3]]]], idx), start: indexStart },
-		trees: { ...drawItem(P.trees, [[treeVerts, [POS, NRM, ['aPart', 1]]], [w.trees, [['aInst', 4], ['aInst2', 2]], 1]]), start: w.treeStart },
+		trees: { ...drawItem(P.trees, [[new Float32Array(CFG.trees.sides.flatMap(treeMesh)), [POS, NRM, ['aPart', 1]]], [w.trees, [['aInst', 4], ['aInst2', 2]], 1]]), start: w.treeStart },
 		sides: drawItem(P.sides, [[sidesMesh(w.Y), [POS, NRM, ['aKind', 1]]]]),
 		water: drawItem(P.water, [[new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, -1, 1, 0, 1, -1, 0, 1]), [POS]]]),
 		sky: drawItem(P.sky, [[new Float32Array([-1, -1, 0.9999, 3, -1, 0.9999, -1, 3, 0.9999]), [POS]]]),
@@ -511,18 +511,18 @@ function orbitEye() {
 	eye[0] = sin(cam.yaw) * ce; eye[1] = sin(cam.elev) * cam.dist; eye[2] = cos(cam.yaw) * ce;
 }
 
-// walk mode starts on the terrain at the center of the map
-function spawn() {
-	player.x = 0; player.z = 0; player.y = heightAt(player.x, player.z); player.vy = 0;
+// walking starts at the map center, the point the orbit camera looks at
+function land() {
+	player.x = player.z = player.vy = 0; player.y = heightAt(0, 0);
 	// face the highest peak
-	player.yaw = atan2(meters(world.peak % N) - player.x, player.z - meters(floor(world.peak / N))); player.pitch = CFG.player.spawnPitch;
+	player.yaw = atan2(meters(world.peak % N) - player.x, player.z - meters(floor(world.peak / N))); player.pitch = CFG.player.landPitch;
 }
 
 function toggleMode() {
 	const walking = cam.mode === 'orbit';
 	cam.mode = walking ? 'walk' : 'orbit';
 	pointers.clear(); releaseStick();
-	if (walking) spawn(); else document.exitPointerLock?.();
+	if (walking) land(); else document.exitPointerLock?.();
 	walkSwitch.setAttribute('aria-pressed', walking);
 }
 
@@ -555,10 +555,10 @@ onPress(fullscreenButton, async () => {
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange'])
 	document.addEventListener(ev, () => { if (!fullscreenActive()) screen.orientation?.unlock?.(); });
 
-// canvas pointers by id, role is 'orbit', 'stick' or 'look'
+// pointers by id, role is 'orbit', 'stick' or 'look'
 const pointers = new Map();
 const stick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0 }; // dx, dy in [-1, 1], screen down = +dy
-const lastTap = { t: -Infinity, x: 0, y: 0 }; // last touch down in walk mode
+let lastTap = { t: -Infinity }; // last touch down in walk mode
 
 const fingerSpan = () => { const [a, b] = pointers.values(); return max(hypot(a.x - b.x, a.y - b.y), 1); };
 const zoomTo = dist => { cam.dist = clamp(dist, CFG.orbit.minDist, CFG.orbit.maxDist); };
@@ -574,7 +574,7 @@ canvas.addEventListener('pointerdown', ({ pointerId: id, pointerType, clientX: x
 		if (pointerType === 'mouse') { canvas.requestPointerLock(); return; }
 		const isDoubleTap = t - lastTap.t < CFG.touch.doubleTapMs && hypot(x - lastTap.x, y - lastTap.y) < CFG.touch.doubleTapPx;
 		if (isDoubleTap) { player.jumpQueued = true; lastTap.t = -Infinity; } // a third tap starts a new pair
-		else Object.assign(lastTap, { t, x, y });
+		else lastTap = { t, x, y };
 		role = x < innerWidth / 2 && stick.id === null ? 'stick' : 'look';
 	}
 	canvas.setPointerCapture(id);
@@ -607,7 +607,7 @@ canvas.addEventListener('wheel', e => {
 
 function updatePlayer(dt) {
 	const C = CFG.player, fwdX = sin(player.yaw), fwdZ = -cos(player.yaw);
-	// keys and stick add into one move vector capped at length 1
+	// keys and stick share a move vector capped at length 1
 	const fw = held('KeyW') - held('KeyS') - stick.dy, st = held('KeyD') - held('KeyA') + stick.dx;
 	const running = keys.ShiftLeft || keys.ShiftRight || hypot(stick.dx, stick.dy) > CFG.touch.runAt;
 	const speed = (running ? C.run : C.walk) * dt / max(hypot(fw, st), 1);
@@ -627,34 +627,31 @@ function resize() {
 let last = performance.now();
 const eye = [0, 0, 0], right = [0, 0, 0], up = [0, 0, 0], fwd = [0, 0, 0], viewProj = new Float32Array(16);
 
-// yaw 0 faces -z and positive pitch looks up.
-// each clip space row is a scaled camera axis, so view and projection are one matrix
-function aimCamera(yaw, pitch, fov, aspect, near, far) {
-	const sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch), t = 1 / tan(fov * PI / 360), depth = far - near;
+// yaw 0 faces -z, positive pitch looks up. rows are scaled camera axes, so one matrix does view and projection
+function aimCamera(yaw, pitch, tanHalf, aspect, near, far) {
+	const sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch), depth = far - near;
 	fwd[0] = sy * cp; fwd[1] = sp; fwd[2] = -cy * cp;
 	right[0] = cy; right[2] = sy;
 	up[0] = -sy * sp; up[1] = cp; up[2] = cy * sp;
-	clipRow(0, right, t / aspect, 0); clipRow(1, up, t, 0); clipRow(2, fwd, (far + near) / depth, -2 * far * near / depth); clipRow(3, fwd, 1, 0);
+	clipRow(0, right, 1 / tanHalf / aspect, 0); clipRow(1, up, 1 / tanHalf, 0); clipRow(2, fwd, (far + near) / depth, -2 * far * near / depth); clipRow(3, fwd, 1, 0);
 }
 function clipRow(row, axis, scale, offset) {
-	for (let k = 0; k < 3; k++) { viewProj[k * 4 + row] = axis[k] * scale; offset -= axis[k] * scale * eye[k]; }
+	for (let k = 0; k < 3; k++) { const v = viewProj[k * 4 + row] = axis[k] * scale; offset -= v * eye[k]; }
 	viewProj[12 + row] = offset;
 }
-const visible = [], PAD = ceil(PINE_RADIUS * CFG.trees.maxSize / CFG.cell); // [first, end) chunk pairs, crown overhang in cells
+const visible = [], PAD = ceil(PINE_RADIUS * CFG.trees.maxSize / CFG.cell); // [first chunk, end chunk, far] runs, crown overhang in cells
 const clip = (p, k) => viewProj[k * 4 + 3] + (p & 1 ? -1 : 1) * viewProj[k * 4 + (p >> 1)]; // p is left, right, bottom, top, near
 const reach = (p, k, a, b) => max(clip(p, k) * a, clip(p, k) * b);
-// chunks count as columns from seabed to treetops, so anything on screen is always kept
-function cull() {
+// chunks count as columns from seabed to treetops, so nothing on screen is dropped
+function cull(farRange) {
 	visible.length = 0;
-	for (let row = 0; row < CHUNKS; row++) {
-		const at = row * CHUNKS; let first = 0, end = CHUNKS;
-		for (let p = 0; p < 5; p++) { // each plane cuts a row to one range
-			const step = clip(p, 0) * CHUNK * CFG.cell || 1e-9, cut = -(clip(p, 3) + reach(p, 0, meters(-PAD), meters(CHUNK + PAD))
-				+ reach(p, 1, -OCEAN_DEPTH, H + CFG.trees.maxSize) + reach(p, 2, meters(row * CHUNK - PAD), meters((row + 1) * CHUNK + PAD))) / step;
-			if (step > 0) first = max(first, floor(cut)); else end = min(end, ceil(cut));
-		}
-		if (first < end && visible.at(-1) === at + first) visible[visible.length - 1] = at + end;
-		else if (first < end) visible.push(at + first, at + end);
+	const size = (CHUNK + 2 * PAD) * CFG.cell;
+	for (let c = 0; c < CHUNKS * CHUNKS; c++) {
+		const x0 = meters(c % CHUNKS * CHUNK - PAD), z0 = meters((c / CHUNKS | 0) * CHUNK - PAD), x1 = x0 + size, z1 = z0 + size; let p = 0;
+		while (p < 5 && clip(p, 3) + reach(p, 0, x0, x1) + reach(p, 1, -OCEAN_DEPTH, H + CFG.trees.maxSize) + reach(p, 2, z0, z1) > 0) p++;
+		if (p < 5) continue;
+		const far = +(hypot(max(0, x0 - eye[0], eye[0] - x1), max(0, eye[1] - H), max(0, z0 - eye[2], eye[2] - z1)) > farRange), last = visible.length - 2;
+		if (visible[last] === c && visible[last + 1] === far) visible[last]++; else visible.push(c, c + 1, far); // neighbors share a draw
 	}
 }
 const uniforms = {
@@ -673,10 +670,10 @@ function draw(name) {
 	}
 	vertexArrays.bindVertexArrayOES(item.vao);
 	if (!item.start) return gl.drawArrays(gl.TRIANGLES, 0, item.count);
-	for (let v = 0; v < visible.length; v += 2) {
-		const first = item.start[visible[v]], count = item.start[visible[v + 1]] - first;
+	for (let v = 0; v < visible.length; v += 3) {
+		const first = item.start[visible[v]], count = item.start[visible[v + 1]] - first, far = visible[v + 2], { sides } = CFG.trees;
 		if (item.indexed) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4);
-		else { item.startAt(first); instancing.drawArraysInstancedANGLE(gl.TRIANGLES, 0, item.count, count); }
+		else { item.startAt(first); instancing.drawArraysInstancedANGLE(gl.TRIANGLES, far * sides[0] * SIDE_VERTS, sides[far] * SIDE_VERTS, count); }
 	}
 }
 function frame(now) {
@@ -685,16 +682,16 @@ function frame(now) {
 	const dt = min((now - last) / 1000, 0.05); last = now;
 	resize();
 	const V = CFG.view[cam.mode], aspect = canvas.width / canvas.height;
-	let fov = V.fov, { yaw, pitch } = player;
+	let tanHalf = tan(V.fov * PI / 360), { yaw, pitch } = player; // of the vertical view angle
 	if (cam.mode === 'walk') {
 		updatePlayer(dt);
 		eye[0] = player.x; eye[1] = player.y + CFG.player.eye; eye[2] = player.z;
 	} else {
 		orbitEye(); yaw = -cam.yaw; pitch = -cam.elev; // faces the origin
-		if (aspect < 1) fov = 360 / PI * atan(tan(V.fov * PI / 360) / aspect); // in portrait the whole tile still fits
+		if (aspect < 1) tanHalf /= aspect; // in portrait the whole tile still fits
 	}
-	aimCamera(yaw, pitch, fov, aspect, V.near, V.far);
-	cull();
+	aimCamera(yaw, pitch, tanHalf, aspect, V.near, V.far);
+	cull(CFG.trees.maxSize * canvas.height / 2 / tanHalf / CFG.trees.farPixels);
 	uniforms.uFog = V.fog; uniforms.uSky = +V.sky;
 	uniforms.uMurk = eye[1] < 0 ? CFG.underwaterMurk : 0; // sea level is y = 0
 
@@ -703,16 +700,16 @@ function frame(now) {
 	gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 	gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
 	if (V.sky) {
-		uniforms.uTan = [aspect, 1].map(k => k * tan(fov * PI / 360));
+		uniforms.uTan = [tanHalf * aspect, tanHalf];
 		gl.depthMask(false); draw('sky'); gl.depthMask(true);
 	}
-	gl.bindTexture(gl.TEXTURE_2D, G.shade); // terrain and water samplers both read unit 0
+	gl.bindTexture(gl.TEXTURE_2D, G.shade); // terrain and water both sample unit 0
 	draw('terrain');
 	draw('trees');
 	if (V.diorama) draw('sides');
 
 	gl.enable(gl.BLEND);
-	// underwater the canvas stays opaque or the page shows through the ripples
+	// underwater stays opaque or the page shows through
 	const keepAlpha = uniforms.uMurk > 0;
 	gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, keepAlpha ? gl.ZERO : gl.SRC_ALPHA, keepAlpha ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
 	uniforms.uExtent = V.diorama ? MAP_HALF : V.far; uniforms.uTime = now / 1000;
@@ -723,10 +720,10 @@ function frame(now) {
 function newWorld() {
 	load.style.display = 'flex';
 	setTimeout(() => { // lets the overlay paint first
-		const made = generate((random() * 1e9) | 0);
-		upload(made);
-		world = { Y: made.Y, peak: made.peak }; // the rest is on the GPU now
-		if (cam.mode === 'walk') spawn();
+		world = generate((random() * 1e9) | 0);
+		upload(world);
+		world = { Y: world.Y, peak: world.peak }; // the rest is on the GPU
+		if (cam.mode === 'walk') land();
 		load.style.display = 'none';
 	}, 30);
 }
