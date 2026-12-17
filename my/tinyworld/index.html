@@ -328,24 +328,28 @@ function generate(seed) {
 // WebGL
 const GL_TRIANGLES = 0x0004, GL_DEPTH_BUFFER_BIT = 0x0100, GL_SRC_ALPHA = 0x0302, GL_ONE_MINUS_SRC_ALPHA = 0x0303;
 const GL_DEPTH_TEST = 0x0B71, GL_BLEND = 0x0BE2, GL_TEXTURE_2D = 0x0DE1, GL_UNSIGNED_INT = 0x1405, GL_FLOAT = 0x1406;
-const GL_RED = 0x1903, GL_LINEAR = 0x2601, GL_TEXTURE_MAG_FILTER = 0x2800, GL_TEXTURE_MIN_FILTER = 0x2801;
+const GL_LUMINANCE = 0x1909, GL_LINEAR = 0x2601, GL_TEXTURE_MAG_FILTER = 0x2800, GL_TEXTURE_MIN_FILTER = 0x2801;
 const GL_TEXTURE_WRAP_S = 0x2802, GL_TEXTURE_WRAP_T = 0x2803, GL_COLOR_BUFFER_BIT = 0x4000, GL_CLAMP_TO_EDGE = 0x812F;
-const GL_R8 = 0x8229, GL_UNSIGNED_BYTE = 0x1401, GL_R16F = 0x822D, GL_ARRAY_BUFFER = 0x8892, GL_ELEMENT_ARRAY_BUFFER = 0x8893, GL_STATIC_DRAW = 0x88E4;
+const GL_UNSIGNED_BYTE = 0x1401, GL_HALF_FLOAT_OES = 0x8D61, GL_ARRAY_BUFFER = 0x8892, GL_ELEMENT_ARRAY_BUFFER = 0x8893, GL_STATIC_DRAW = 0x88E4;
 const GL_FRAGMENT_SHADER = 0x8B30, GL_VERTEX_SHADER = 0x8B31, GL_COMPILE_STATUS = 0x8B81, GL_LINK_STATUS = 0x8B82;
 
 const canvas = document.getElementById('c');
-const gl = canvas.getContext('webgl2', { antialias: true });
-if (!gl) document.getElementById('load').textContent = 'WebGL2 is not available in this browser.';
+const gl = canvas.getContext('webgl', { antialias: true });
+// WebGL 1 features the renderer depends on, asking for an extension also switches it on
+const EXT = Object.fromEntries(Object.entries({
+  instancing: 'ANGLE_instanced_arrays', vertexArrays: 'OES_vertex_array_object', uintIndices: 'OES_element_index_uint',
+  halfFloat: 'OES_texture_half_float', halfFloatLinear: 'OES_texture_half_float_linear',
+}).map(([key, name]) => [key, gl && gl.getExtension(name)]));
+const canRender = Object.values(EXT).every(Boolean);
+if (!canRender) document.getElementById('load').textContent = 'WebGL or a required extension is not available in this browser.';
 
-const GLSL_HEAD = `#version 300 es
-precision highp float;
+const GLSL_HEAD = `precision highp float;
 `;
 const VERT = `${GLSL_HEAD}uniform mat4 uVP;
 vec4 project(vec3 w) { return uVP * vec4(w, 1); }
 `;
 const FRAG = `${GLSL_HEAD}uniform vec3 uSun, uEye, uBg; uniform float uFog, uSky, uDepth;
 const vec3 SUNC = vec3(1.25, 1.15, 0.98), AMB = vec3(0.35, 0.42, 0.55);
-out vec4 outColor;
 vec3 sky(vec3 d) {
   vec3 c = mix(vec3(0.72, 0.80, 0.88), vec3(0.28, 0.48, 0.78), pow(max(d.y, 0.0), 0.45));
   return c + vec3(1.0, 0.85, 0.6) * pow(max(dot(d, uSun), 0.0), 24.0) * 0.35;
@@ -362,10 +366,10 @@ float vnoise(vec2 p) {
 `;
 
 const SHADERS = {
-  terrain: [`${VERT}in vec3 aPos, aNrm, aLit; out vec3 vW, vN, vL;
+  terrain: [`${VERT}attribute vec3 aPos, aNrm, aLit; varying vec3 vW, vN, vL;
 void main() { vW = aPos; vN = aNrm; vL = aLit; gl_Position = project(aPos); }`,
   `${FRAG}uniform sampler2D uShade; uniform float uMapHalf, uH, uTreeline, uSnowline, uBeach;
-in vec3 vW, vN, vL;
+varying vec3 vW, vN, vL;
 void main() {
   vec3 n = normalize(vN);
   float y = vW.y, slope = 1.0 - n.y;
@@ -379,44 +383,44 @@ void main() {
   float alpine = smoothstep(uH * uTreeline * 0.85, uH * uTreeline * 1.2, y + d * 40.0);
   c = mix(c, rock * (0.75 + 0.5 * d), max(smoothstep(0.28, 0.45, slope + d * 0.1), alpine * 0.7));
   c = mix(c, snow, smoothstep(uH * uSnowline, uH * uSnowline * 1.12, y + d * 60.0) * (1.0 - smoothstep(0.45, 0.65, slope)));
-  vec3 light = SUNC * max(dot(n, uSun), 0.0) * vL.x * texture(uShade, vW.xz / (2.0 * uMapHalf) + 0.5).r + AMB * (0.5 + 0.5 * n.y) * vL.y;
-  outColor = vec4(fogged(c * light, vW), 1);
+  vec3 light = SUNC * max(dot(n, uSun), 0.0) * vL.x * texture2D(uShade, vW.xz / (2.0 * uMapHalf) + 0.5).r + AMB * (0.5 + 0.5 * n.y) * vL.y;
+  gl_FragColor = vec4(fogged(c * light, vW), 1);
 }`],
 
-  trees: [`${VERT}in vec3 aPos, aNrm; in float aPart; in vec4 aInst; in vec2 aInst2;
-out vec3 vW, vN; out float vPart, vSh, vTint, vY;
+  trees: [`${VERT}attribute vec3 aPos, aNrm; attribute float aPart; attribute vec4 aInst; attribute vec2 aInst2;
+varying vec3 vW, vN; varying float vPart, vSh, vTint, vY;
 void main() {
   float a = aInst2.y * 6.3; mat2 r = mat2(cos(a), sin(a), -sin(a), cos(a));  // tint doubles as yaw so facets never line up across trees
   vW = aInst.xyz + vec3(r * aPos.xz, aPos.y).xzy * aInst.w; vN = vec3(r * aNrm.xz, aNrm.y).xzy; vPart = aPart; vSh = aInst2.x; vTint = aInst2.y; vY = aPos.y;
   gl_Position = project(vW);
 }`,
-  `${FRAG}in vec3 vW, vN; in float vPart, vSh, vTint, vY;
+  `${FRAG}varying vec3 vW, vN; varying float vPart, vSh, vTint, vY;
 void main() {
   vec3 n = normalize(vN);
   vec3 c = mix(vec3(0.25, 0.17, 0.10), mix(vec3(0.09, 0.20, 0.08), vec3(0.19, 0.31, 0.11), vTint), vPart) * (0.75 + 0.5 * vnoise(vW.xz * 2.0 + vW.y));  // same mottling as terrain rock
   vec3 light = SUNC * max(dot(n, uSun), 0.0) * vSh + AMB * (0.6 + 0.4 * n.y) * (0.45 + 0.55 * vY);  // darker toward the base, like terrain AO
-  outColor = vec4(fogged(c * light, vW), 1);
+  gl_FragColor = vec4(fogged(c * light, vW), 1);
 }`],
 
-  sides: [`${VERT}in vec3 aPos, aNrm; in float aKind; out vec3 vW, vN; out float vKind;
+  sides: [`${VERT}attribute vec3 aPos, aNrm; attribute float aKind; varying vec3 vW, vN; varying float vKind;
 void main() { vW = aPos; vN = aNrm; vKind = aKind; gl_Position = project(aPos); }`,
-  `${FRAG}in vec3 vW, vN; in float vKind;
+  `${FRAG}varying vec3 vW, vN; varying float vKind;
 void main() {
   float t = clamp(-vW.y / uDepth, 0.0, 1.0);
   vec3 earth = mix(vec3(0.36, 0.27, 0.18), vec3(0.14, 0.11, 0.09), t);
   vec3 water = mix(vec3(0.16, 0.52, 0.62), vec3(0.04, 0.16, 0.32), t);
   vec3 c = mix(earth, water, vKind) * (0.7 + 0.45 * max(dot(normalize(vN), uSun), 0.0));
-  outColor = vec4(fogged(c, vW), 1);
+  gl_FragColor = vec4(fogged(c, vW), 1);
 }`],
 
-  water: [`${VERT}uniform float uExtent; in vec3 aPos; out vec3 vW;
+  water: [`${VERT}uniform float uExtent; attribute vec3 aPos; varying vec3 vW;
 void main() { vW = aPos * uExtent; gl_Position = project(vW); }`,
-  `${FRAG}uniform sampler2D uHeight; uniform float uMapHalf, uTime; in vec3 vW;
+  `${FRAG}uniform sampler2D uHeight; uniform float uMapHalf, uTime; varying vec3 vW;
 vec2 wave(vec2 p, vec2 dir, float freq, float speed, float amp) { return dir * cos(dot(p, dir) * freq + uTime * speed) * amp; }
 void main() {
   vec2 uv = vW.xz / (2.0 * uMapHalf) + 0.5;
   bool inside = all(greaterThan(uv, vec2(0))) && all(lessThan(uv, vec2(1)));
-  float depth = max(0.0, -(inside ? texture(uHeight, uv).r : -uDepth));
+  float depth = max(0.0, -(inside ? texture2D(uHeight, uv).r : -uDepth));
   vec2 g = wave(vW.xz, vec2(0.8, 0.6), 0.12, 1.1, 0.5) + wave(vW.xz, vec2(-0.5, 0.85), 0.21, 1.5, 0.35)
          + wave(vW.xz, vec2(0.3, -0.95), 0.43, 2.1, 0.2) + wave(vW.xz, vec2(-0.9, -0.4), 0.9, 2.8, 0.1);
   vec3 n = normalize(vec3(-g.x * 0.25, 1.0, -g.y * 0.25));
@@ -426,12 +430,12 @@ void main() {
   c = mix(c, mix(uBg + 0.15, sky(reflect(-v, n)), uSky), fres * 0.8);
   c += SUNC * pow(max(dot(reflect(-v, n), uSun), 0.0), 180.0) * 1.5;
   c = mix(c, vec3(0.92), (1.0 - smoothstep(0.0, 1.2, depth)) * (0.55 + 0.45 * sin(depth * 8.0 - uTime * 2.0)) * 0.5);
-  outColor = vec4(fogged(c, vW), mix(0.35, 0.94, 1.0 - exp(-depth * 0.15)));
+  gl_FragColor = vec4(fogged(c, vW), mix(0.35, 0.94, 1.0 - exp(-depth * 0.15)));
 }`],
 
-  sky: [`${GLSL_HEAD}in vec2 aPos; out vec2 vP; void main() { vP = aPos; gl_Position = vec4(aPos, 0.9999, 1); }`,
-  `${FRAG}uniform vec3 uRight, uUp, uFwd; uniform vec2 uTan; in vec2 vP;
-void main() { outColor = vec4(sky(normalize(uFwd + uRight * vP.x * uTan.x + uUp * vP.y * uTan.y)), 1); }`],
+  sky: [`${GLSL_HEAD}attribute vec2 aPos; varying vec2 vP; void main() { vP = aPos; gl_Position = vec4(aPos, 0.9999, 1); }`,
+  `${FRAG}uniform vec3 uRight, uUp, uFwd; uniform vec2 uTan; varying vec2 vP;
+void main() { gl_FragColor = vec4(sky(normalize(uFwd + uRight * vP.x * uTan.x + uUp * vP.y * uTan.y)), 1); }`],
 };
 
 function compile(type, src) {
@@ -463,24 +467,24 @@ function buffer(data, target = GL_ARRAY_BUFFER) {
   owned.push(() => gl.deleteBuffer(b)); return b;
 }
 function vao(prog, data, lay, inst = null, index = null) {
-  const v = gl.createVertexArray(); gl.bindVertexArray(v); owned.push(() => gl.deleteVertexArray(v));
+  const v = EXT.vertexArrays.createVertexArrayOES(); EXT.vertexArrays.bindVertexArrayOES(v); owned.push(() => EXT.vertexArrays.deleteVertexArrayOES(v));
   const bytes = Float32Array.BYTES_PER_ELEMENT;
   const bind = (buf, { attrs, at, stride }, divisor) => {
     gl.bindBuffer(GL_ARRAY_BUFFER, buf);
     for (const [name, size] of attrs) {
       const loc = gl.getAttribLocation(prog.p, name);
-      if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, GL_FLOAT, false, stride * bytes, at[name] * bytes); gl.vertexAttribDivisor(loc, divisor); }
+      if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, GL_FLOAT, false, stride * bytes, at[name] * bytes); EXT.instancing.vertexAttribDivisorANGLE(loc, divisor); }
     }
   };
   bind(buffer(data), lay, 0);
   if (inst) bind(buffer(inst.data), inst.layout, 1);
   if (index) buffer(index, GL_ELEMENT_ARRAY_BUFFER);
-  gl.bindVertexArray(null);
+  EXT.vertexArrays.bindVertexArrayOES(null);
   return v;
 }
 
 let P = null;
-if (gl) P = Object.fromEntries(Object.entries(SHADERS).map(([k, s]) => [k, program(s)]));
+if (canRender) P = Object.fromEntries(Object.entries(SHADERS).map(([k, s]) => [k, program(s)]));
 
 // unit-height pine, a trunk plus two stacked cones, in LAYOUT.treeMesh order
 function treeMesh(seg = 7) {
@@ -514,6 +518,15 @@ function sidesMesh(Y) {
   return new Float32Array(out);
 }
 
+// WebGL 1 only takes half floats as raw 16-bit patterns, so shift exponent and mantissa into place with rounding.
+// values below the smallest normal half (about 0.06 mm of height) become zero
+function toHalfFloats(floats) {
+  return Uint16Array.from(new Int32Array(floats.buffer), bits => {
+    const sign = bits >> 16 & 0x8000, magnitude = bits & 0x7FFFFFFF;
+    return magnitude < 0x38800000 ? sign : sign | (magnitude - 0x38000000 + 0x1000) >> 13;
+  });
+}
+
 let world = null, G = null;
 const treeVerts = treeMesh();
 const waterQuad = new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, -1, 1, 0, 1, -1, 0, 1]);
@@ -537,10 +550,10 @@ function upload(w) {
   const sides = sidesMesh(w.Y);
 
   // single-channel linear-filtered texture covering the tile, released with the world
-  const texture = (size, internal, type, data) => {
+  const texture = (size, type, data) => {
     const t = gl.createTexture(); owned.push(() => gl.deleteTexture(t));
     gl.bindTexture(GL_TEXTURE_2D, t);
-    gl.texImage2D(GL_TEXTURE_2D, 0, internal, size, size, 0, GL_RED, type, data);
+    gl.texImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, size, size, 0, GL_LUMINANCE, type, data);
     for (const [k, v] of [[GL_TEXTURE_MIN_FILTER, GL_LINEAR], [GL_TEXTURE_MAG_FILTER, GL_LINEAR], [GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE], [GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE]])
       gl.texParameteri(GL_TEXTURE_2D, k, v);
     return t;
@@ -553,8 +566,8 @@ function upload(w) {
     sides: drawable(P.sides, sides, LAYOUT.sides),
     water: drawable(P.water, waterQuad, LAYOUT.water),
     sky: drawable(P.sky, skyTriangle, LAYOUT.sky),
-    height: texture(N, GL_R16F, GL_FLOAT, w.Y),
-    shade: texture(N * CFG.trees.shadowRes, GL_R8, GL_UNSIGNED_BYTE, w.shade),
+    height: texture(N, GL_HALF_FLOAT_OES, toHalfFloats(w.Y)),
+    shade: texture(N * CFG.trees.shadowRes, GL_UNSIGNED_BYTE, w.shade),
   };
 }
 
@@ -726,8 +739,8 @@ const frame = (() => {
   };
   const draw = name => {
     const prog = P[name], item = G[name]; gl.useProgram(prog.p); apply(prog, shared); apply(prog, perProgram[name]);
-    gl.bindVertexArray(item.vao);
-    if (item.indexed) gl.drawElements(GL_TRIANGLES, item.count, GL_UNSIGNED_INT, 0); else gl.drawArraysInstanced(GL_TRIANGLES, 0, item.count, item.instances || 1);
+    EXT.vertexArrays.bindVertexArrayOES(item.vao);
+    if (item.indexed) gl.drawElements(GL_TRIANGLES, item.count, GL_UNSIGNED_INT, 0); else EXT.instancing.drawArraysInstancedANGLE(GL_TRIANGLES, 0, item.count, item.instances || 1);
   };
 
   return function frame(now) {
@@ -791,7 +804,7 @@ function build(seed) {
   }, 30);
 }
 
-if (gl) { newWorld(); requestAnimationFrame(frame); }
+if (canRender) { newWorld(); requestAnimationFrame(frame); }
 </script>
 </body>
 </html>
