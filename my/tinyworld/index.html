@@ -45,13 +45,14 @@ const CFG = {
   ao: { radius: 6, strength: 0.012, min: 0.45 },
   biome: { treeline: 0.42, snowline: 0.55, beach: 4, forestFlatness: [0.8, 0.9] }, // fractions of heightScale, beach in meters
   trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4 }, // sun factor left under a tree's baked shadow, and shadow texels per terrain cell
-  player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, swimDepth: 1.3, look: 0.0022, maxPitch: 1.5, spawnPitch: 0.05 },
+  player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, look: 0.0022, maxPitch: 1.5, spawnPitch: 0.05 },
   spawn: { tries: 5000, maxHeight: 0.15, flatness: 0.95 },
   orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
   view: {
     orbit: { fov: 40, near: 2, far: 20000, fog: 0.00002, sky: false, diorama: true },
     walk: { fov: 70, near: 0.2, far: 12000, fog: 0.00035, sky: true, diorama: false },
   },
+  underwaterMurk: 0.028,     // how fast the view fades into water color per meter, higher = murkier
   background: [0.2, 0.2, 0.2],
   touch: { stickRadius: 60, look: 0.005, runAt: 0.85,    // stick radius in CSS px; push beyond runAt to run
            doubleTapMs: 300, doubleTapPx: 60 },          // second tap within this time and distance jumps
@@ -326,7 +327,7 @@ function generate(seed) {
 }
 
 // WebGL
-const GL_TRIANGLES = 0x0004, GL_DEPTH_BUFFER_BIT = 0x0100, GL_SRC_ALPHA = 0x0302, GL_ONE_MINUS_SRC_ALPHA = 0x0303;
+const GL_TRIANGLES = 0x0004, GL_DEPTH_BUFFER_BIT = 0x0100, GL_ZERO = 0, GL_ONE = 1, GL_SRC_ALPHA = 0x0302, GL_ONE_MINUS_SRC_ALPHA = 0x0303;
 const GL_DEPTH_TEST = 0x0B71, GL_BLEND = 0x0BE2, GL_TEXTURE_2D = 0x0DE1, GL_UNSIGNED_INT = 0x1405, GL_FLOAT = 0x1406;
 const GL_LUMINANCE = 0x1909, GL_LINEAR = 0x2601, GL_TEXTURE_MAG_FILTER = 0x2800, GL_TEXTURE_MIN_FILTER = 0x2801;
 const GL_TEXTURE_WRAP_S = 0x2802, GL_TEXTURE_WRAP_T = 0x2803, GL_COLOR_BUFFER_BIT = 0x4000, GL_CLAMP_TO_EDGE = 0x812F;
@@ -348,13 +349,25 @@ const GLSL_HEAD = `precision highp float;
 const VERT = `${GLSL_HEAD}uniform mat4 uVP;
 vec4 project(vec3 w) { return uVP * vec4(w, 1); }
 `;
-const FRAG = `${GLSL_HEAD}uniform vec3 uSun, uEye, uBg; uniform float uFog, uSky, uDepth;
+const FRAG = `${GLSL_HEAD}uniform vec3 uSun, uEye, uBg; uniform float uFog, uSky, uDepth, uMurk;  // uMurk is 0 while the eye is above water
 const vec3 SUNC = vec3(1.25, 1.15, 0.98), AMB = vec3(0.35, 0.42, 0.55);
+const vec3 WATER_SHALLOW = vec3(0.22, 0.72, 0.70), WATER_DEEP = vec3(0.03, 0.17, 0.34);
 vec3 sky(vec3 d) {
   vec3 c = mix(vec3(0.72, 0.80, 0.88), vec3(0.28, 0.48, 0.78), pow(max(d.y, 0.0), 0.45));
   return c + vec3(1.0, 0.85, 0.6) * pow(max(dot(d, uSun), 0.0), 24.0) * 0.35;
 }
+vec3 waterColor(float depth) { return mix(WATER_SHALLOW, WATER_DEEP, 1.0 - exp(-depth * 0.05)); }
+// open water seen from the eye along unit direction d, lighter toward the surface and darker toward the seabed
+vec3 murk(vec3 d) { return waterColor(max(0.0, 12.0 - uEye.y - d.y * 24.0)); }
+vec3 submerged(vec3 c, vec3 w) {
+  vec3 d = w - uEye;
+  float wet = length(d) * (w.y > 0.0 ? uEye.y / (uEye.y - w.y) : 1.0);  // only the part of the ray below the surface is murky
+  float tint = 1.0 - exp(uEye.y * 0.5);  // eases in over the first meters of depth
+  vec3 filtered = mix(c * mix(vec3(1), WATER_SHALLOW * 1.25, tint), waterColor(-uEye.y * 0.5), tint * 0.35);  // scattered light keeps nearby shadows blue instead of black
+  return mix(filtered, murk(normalize(d)), 1.0 - exp(-wet * uMurk));
+}
 vec3 fogged(vec3 c, vec3 w) {
+  if (uMurk > 0.0) return submerged(c, w);
   vec3 d = w - uEye;
   return mix(c, mix(uBg, sky(normalize(d)), uSky), 1.0 - exp(-length(d) * uFog));
 }
@@ -424,18 +437,24 @@ void main() {
   vec2 g = wave(vW.xz, vec2(0.8, 0.6), 0.12, 1.1, 0.5) + wave(vW.xz, vec2(-0.5, 0.85), 0.21, 1.5, 0.35)
          + wave(vW.xz, vec2(0.3, -0.95), 0.43, 2.1, 0.2) + wave(vW.xz, vec2(-0.9, -0.4), 0.9, 2.8, 0.1);
   vec3 n = normalize(vec3(-g.x * 0.25, 1.0, -g.y * 0.25));
+  bool under = uMurk > 0.0;
+  if (under) n = -n;  // the surface faces down when seen from below
   vec3 v = normalize(uEye - vW);
-  vec3 c = mix(vec3(0.22, 0.72, 0.70), vec3(0.03, 0.17, 0.34), 1.0 - exp(-depth * 0.05));
+  vec3 c = under ? WATER_SHALLOW : waterColor(depth);
   float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-  c = mix(c, mix(uBg + 0.15, sky(reflect(-v, n)), uSky), fres * 0.8);
-  c += SUNC * pow(max(dot(reflect(-v, n), uSun), 0.0), 180.0) * 1.5;
+  vec3 mirrored = reflect(-v, n);
+  c = mix(c, under ? murk(mirrored) : mix(uBg + 0.15, sky(mirrored), uSky), fres * 0.8);
+  c += SUNC * pow(max(dot(mirrored, uSun), 0.0), 180.0) * 1.5;
   c = mix(c, vec3(0.92), (1.0 - smoothstep(0.0, 1.2, depth)) * (0.55 + 0.45 * sin(depth * 8.0 - uTime * 2.0)) * 0.5);
-  gl_FragColor = vec4(fogged(c, vW), mix(0.35, 0.94, 1.0 - exp(-depth * 0.15)));
+  gl_FragColor = vec4(fogged(c, vW), mix(0.35, 0.94, under ? fres : 1.0 - exp(-depth * 0.15)));  // from below, clear overhead and mirror-like at grazing angles
 }`],
 
   sky: [`${GLSL_HEAD}attribute vec2 aPos; varying vec2 vP; void main() { vP = aPos; gl_Position = vec4(aPos, 0.9999, 1); }`,
   `${FRAG}uniform vec3 uRight, uUp, uFwd; uniform vec2 uTan; varying vec2 vP;
-void main() { gl_FragColor = vec4(sky(normalize(uFwd + uRight * vP.x * uTan.x + uUp * vP.y * uTan.y)), 1); }`],
+void main() {
+  vec3 d = normalize(uFwd + uRight * vP.x * uTan.x + uUp * vP.y * uTan.y), c = sky(d);
+  gl_FragColor = vec4(uMurk > 0.0 ? submerged(c, uEye + d * 1e4) : c, 1);
+}`],
 };
 
 function compile(type, src) {
@@ -707,7 +726,7 @@ function updatePlayer(dt) {
   const limit = MAP_HALF - CFG.cell;
   player.x = clamp(player.x + (fwdX * fw - fwdZ * st) * speed, -limit, limit);
   player.z = clamp(player.z + (fwdZ * fw + fwdX * st) * speed, -limit, limit);
-  const ground = Math.max(heightAt(player.x, player.z), -C.swimDepth);   // float in water instead of walking the seabed
+  const ground = heightAt(player.x, player.z);
   player.vy -= C.gravity * dt; player.y += player.vy * dt;
   player.grounded = player.y <= ground;
   if (player.grounded) { player.y = ground; player.vy = keys.Space || player.jumpQueued ? C.jump : 0; }
@@ -726,7 +745,7 @@ const frame = (() => {
   const camera = { view: new Float32Array(16), right: new Float32Array(3), up: new Float32Array(3), fwd: new Float32Array(3) };
   const proj = new Float32Array(16), viewProj = new Float32Array(16), bg = new Float32Array(CFG.background);
   const uniformBlock = values => ({ values, names: Object.keys(values) });
-  const shared = uniformBlock({ uVP: viewProj, uSun: new Float32Array(SUN), uEye: eye, uBg: bg, uFog: 0, uSky: 0, uDepth: OCEAN_DEPTH });
+  const shared = uniformBlock({ uVP: viewProj, uSun: new Float32Array(SUN), uEye: eye, uBg: bg, uFog: 0, uSky: 0, uDepth: OCEAN_DEPTH, uMurk: 0 });
   const perProgram = {
     sky: uniformBlock({ uRight: camera.right, uUp: camera.up, uFwd: camera.fwd, uTan }),
     terrain: uniformBlock({ uMapHalf: MAP_HALF, uH: H, uTreeline: BIOME.treeline, uSnowline: BIOME.snowline, uBeach: BIOME.beach }),
@@ -764,6 +783,7 @@ const frame = (() => {
     Mat.look(camera, eye, target);
     Mat.mul(viewProj, Mat.persp(proj, fov, aspect, V.near, V.far), camera.view);
     shared.values.uFog = V.fog; shared.values.uSky = V.sky ? 1 : 0;
+    shared.values.uMurk = eye[1] < 0 ? CFG.underwaterMurk : 0;  // sea level is y = 0
 
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(bg[0], bg[1], bg[2], 1);
@@ -785,7 +805,10 @@ const frame = (() => {
       draw('sides');
     }
 
-    gl.enable(GL_BLEND); gl.blendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    gl.enable(GL_BLEND);
+    // underwater the canvas stays opaque, otherwise the page background shows through the ripples
+    if (shared.values.uMurk > 0) gl.blendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+    else gl.blendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     perProgram.water.values.uExtent = V.diorama ? MAP_HALF : V.far; perProgram.water.values.uTime = now / 1000;
     gl.bindTexture(GL_TEXTURE_2D, G.height);
     draw('water');
