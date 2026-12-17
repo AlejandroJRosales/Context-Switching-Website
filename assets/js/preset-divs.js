@@ -7,7 +7,7 @@ var titleSection =
 				<h4 class="developed-by-text">Created and Edited by</h4>
 				<p class="page-developer" id="developer-title"><a href="/my/aboutme">Alejandro Rosales</a></p>
 		 	</div>
-		<div style="padding-top:2%;text-align:center;"><button id="dark-mode-toggle-btn" onclick="toggleDarkMode()"><i
+		<div style="padding-top:5%;padding-bottom:5%;text-align:center;"><button id="dark-mode-toggle-btn" onclick="toggleDarkMode()"><i
 			 class="fas fa-moon fa-xl reveal-moon fade-up"></i></button></div>
 		</div>
 	</div>
@@ -33,7 +33,7 @@ var topicPageTitleSection =
       style="color: #777;background-color:white;text-align:center;padding:50px 80px;text-align: center;">
       <p class="topic-title">Neuroscience</p>
       <div class="other-contents-page-title"> 
-        <div style="padding-top:2%;text-align:center;"><button id="dark-mode-toggle-btn" onclick="toggleDarkMode()"><i
+        <div style="padding-top:5%;padding-bottom:5%;text-align:center;"><button id="dark-mode-toggle-btn" onclick="toggleDarkMode()"><i
            class="fas fa-moon fa-xl reveal-moon fade-up"></i></button>
         </div>
       </div>
