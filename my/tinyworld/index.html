@@ -41,33 +41,33 @@ const CFG = {
 	heightScale: 520, // meters at the highest peak
 	oceanFloor: -0.25, // normalized height of open ocean floor
 	erosion: { dropsPerCell: 0.8, radius: 2, inertia: 0.05, capacity: 4, minCapacity: 0.01,
-							erode: 0.3, deposit: 0.3, evaporate: 0.01, gravity: 4, lifetime: 30 },
-	smoothPasses: 1, // 3x3 blur passes after erosion, 0 keeps raw creases, more gives rounder hills
+		erode: 0.3, deposit: 0.3, evaporate: 0.01, gravity: 4, lifetime: 30 },
+	smoothPasses: 1, // 3x3 blur passes after erosion, more gives rounder hills
 	sun: [0.55, 0.42, 0.3], // direction toward the sun
 	shadowSoftness: 8, // higher = sharper shadow edges
 	shadowBias: 1,
 	ao: { radius: 6, strength: 0.012, min: 0.45 },
 	biome: { treeline: 0.42, snowline: 0.55, beach: 4, forestFlatness: [0.8, 0.9] }, // fractions of heightScale, beach in meters
-	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4 }, // shadow is the sun left under a tree, shadowRes is texels per terrain cell
+	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4 }, // shadow is sun left under a tree, shadowRes is texels per cell
 	player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, look: 0.0022, maxPitch: 1.5, landPitch: 0.05 },
 	orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
 	view: {
 		orbit: { fov: 40, near: 2, far: 20000, fog: 0.00002, sky: false, diorama: true },
 		walk: { fov: 70, near: 0.2, far: 12000, fog: 0.00035, sky: true, diorama: false },
 	},
-	underwaterMurk: 0.028, // how fast the view fades into water color per meter, higher = murkier
+	underwaterMurk: 0.028, // fade into water color per meter
 	background: [0.2, 0.2, 0.2],
-	touch: { stickRadius: 60, look: 0.005, runAt: 0.85, // stick radius in CSS px; push beyond runAt to run
-						doubleTapMs: 300, doubleTapPx: 60 }, // second tap within this time and distance jumps
-	maxPixelRatio: { mouse: 2, touch: 1.5 }, // lower on phones to keep the frame rate up
+	touch: { stickRadius: 60, look: 0.005, runAt: 0.85, // radius in CSS px, push beyond runAt to run
+		doubleTapMs: 300, doubleTapPx: 60 }, // second tap within this time and distance jumps
+	maxPixelRatio: { mouse: 2, touch: 1.5 }, // lower on phones for frame rate
 };
 
 const N = CFG.grid, HALF = (N - 1) / 2, H = CFG.heightScale, MAP_HALF = HALF * CFG.cell, WALK_LIMIT = MAP_HALF - CFG.cell;
 const OCEAN_DEPTH = -CFG.oceanFloor * H * 1.3; // diorama base below sea level
 const CHUNK = CFG.chunk, CHUNKS = ceil((N - 1) / CHUNK);
 const meters = cells => (cells - HALF) * CFG.cell; // grid units to world position
-const BIOME = CFG.biome, SAND_TOP = BIOME.beach * 2, TREELINE = BIOME.treeline * H;
-const PINE_CONES = [[0.07, 0.0, 0.3, 0], [0.36, 0.15, 0.72, 1], [0.25, 0.45, 1.0, 1]]; // unit-height pine as [radius, bottom, top, part], trunk then foliage
+const BIOME = CFG.biome, TREELINE = BIOME.treeline * H;
+const PINE_CONES = [[0.07, 0, 0.3, 0], [0.36, 0.15, 0.72, 1], [0.25, 0.45, 1, 1]]; // [radius, bottom, top, part] at unit height, trunk then foliage
 const PINE_RADIUS = max(...PINE_CONES.map(c => c[0]));
 
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
@@ -83,7 +83,7 @@ function mulberry32(a) {
 function makeNoise(rnd) {
 	const perm = [...Array(256).keys()];
 	for (let i = 255; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; [perm[i], perm[j]] = [perm[j], perm[i]]; }
-	const p = new Uint8Array(512); for (let i = 0; i < 512; i++) p[i] = perm[i & 255];
+	const p = new Uint8Array([...perm, ...perm]);
 	const GX = [1, -1, 1, -1, 1, -1, 0, 0], GY = [1, 1, -1, -1, 0, 0, 1, -1];
 	const grad = (h, x, y) => GX[h & 7] * x + GY[h & 7] * y;
 	const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
@@ -100,7 +100,7 @@ function fbm(n, x, y, oct) {
 	for (let o = 0; o < oct; o++) { s += amp * n(x * f, y * f); total += amp; f *= 2; amp *= 0.5; }
 	return s / total;
 }
-// ridges where noise crosses zero, each octave weighted by the last so peaks get detail and valleys stay smooth
+// ridges where noise crosses zero, octaves weighted by the last so valleys stay smooth
 function ridged(n, x, y, oct) {
 	let s = 0, amp = 0.5, f = 1, w = 1;
 	for (let o = 0; o < oct; o++) {
@@ -108,11 +108,6 @@ function ridged(n, x, y, oct) {
 		w = clamp(r * 2, 0, 1); s += r * amp; f *= 2; amp *= 0.5;
 	}
 	return s;
-}
-
-function makeNoises(seed) {
-	const rnd = mulberry32(seed);
-	return { rnd, warp: makeNoise(rnd), coast: makeNoise(rnd), range: makeNoise(rnd), forest: makeNoise(rnd) };
 }
 
 // normalized height at u,v in [-1,1], an island with one dominant mountain range
@@ -127,10 +122,10 @@ function shape(nz, u, v) {
 	return land * h + (1 - land) * CFG.oceanFloor;
 }
 
-// rescale land to peak at 1 so snowline and treeline stay meaningful
+// rescale land to peak at 1 so snow and tree lines stay meaningful
 function normalizePeak(map) {
-	let max = 0; for (const h of map) if (h > max) max = h;
-	for (let i = 0; i < map.length; i++) if (map[i] > 0) map[i] /= max;
+	const peak = map.reduce((a, b) => max(a, b));
+	for (let i = 0; i < N * N; i++) if (map[i] > 0) map[i] /= peak;
 }
 
 function sample(A, x, z, gradOut = null) {
@@ -141,10 +136,10 @@ function sample(A, x, z, gradOut = null) {
 	return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz;
 }
 
-const treeHabitat = (y, up) => smooth(BIOME.beach, SAND_TOP, y) * (1 - smooth(TREELINE * 0.8, TREELINE, y))
+const treeHabitat = (y, up) => smooth(BIOME.beach, BIOME.beach * 2, y) * (1 - smooth(TREELINE * 0.8, TREELINE, y))
 	* smooth(BIOME.forestFlatness[0], BIOME.forestFlatness[1], up);
 
-// droplet hydraulic erosion (after Sebastian Lague / Hans Beyer)
+// droplet erosion (after Sebastian Lague / Hans Beyer)
 function erode(map, rnd) {
 	const E = CFG.erosion, R = E.radius, offsets = [], weights = [];
 	for (let oy = -R; oy <= R; oy++) for (let ox = -R; ox <= R; ox++) {
@@ -178,7 +173,7 @@ function erode(map, rnd) {
 				for (let b = 0; b < brushWeight.length; b++) {
 					const bi = i + brushOffset[2 * b], bj = j + brushOffset[2 * b + 1];
 					if (bi < 0 || bj < 0 || bi >= N || bj >= N) continue;
-					const take = amt * brushWeight[b]; // no clamp to the cell's height because ocean floor heights are negative
+					const take = amt * brushWeight[b]; // no clamp to zero, ocean floor is negative
 					map[bj * N + bi] -= take; sed += take;
 				}
 			}
@@ -189,7 +184,7 @@ function erode(map, rnd) {
 }
 
 function boxBlur(src, r) {
-	const tmp = new Float32Array(src.length), out = new Float32Array(src.length);
+	const tmp = new Float32Array(N * N), out = new Float32Array(N * N);
 	const pass = (a, b, step, stride) => {
 		for (let line = 0; line < N; line++) for (let p = 0; p < N; p++) {
 			let s = 0, c = 0;
@@ -202,25 +197,18 @@ function boxBlur(src, r) {
 }
 
 function generate(seed) {
-	const nz = makeNoises(seed);
+	const rnd = mulberry32(seed), nz = { warp: makeNoise(rnd), coast: makeNoise(rnd), range: makeNoise(rnd), forest: makeNoise(rnd) };
 	const map = new Float32Array(N * N);
 	for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) map[j * N + i] = shape(nz, i / HALF - 1, j / HALF - 1);
 	normalizePeak(map);
-	erode(map, nz.rnd);
+	erode(map, rnd);
 	for (let pass = 0; pass < CFG.smoothPasses; pass++) map.set(boxBlur(map, 1));
 	normalizePeak(map);
 
 	const Y = map.map(h => h * H); // heights in meters
-	let maxY = 0, peak = 0;
-	for (let k = 0; k < Y.length; k++) if (Y[k] > maxY) { maxY = Y[k]; peak = k; }
-
 	const nrm = new Float32Array(N * N * 3), c2 = 2 * CFG.cell;
 	for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-		const k = j * N + i;
-		const normX = -(Y[j * N + min(i + 1, N - 1)] - Y[j * N + max(i - 1, 0)]) / c2;
-		const normZ = -(Y[min(j + 1, N - 1) * N + i] - Y[max(j - 1, 0) * N + i]) / c2;
-		const l = hypot(normX, 1, normZ);
-		nrm[k * 3] = normX / l; nrm[k * 3 + 1] = 1 / l; nrm[k * 3 + 2] = normZ / l;
+		nrm.set(norm3([(Y[j * N + max(i - 1, 0)] - Y[j * N + min(i + 1, N - 1)]) / c2, 1, (Y[max(j - 1, 0) * N + i] - Y[min(j + 1, N - 1) * N + i]) / c2]), (j * N + i) * 3);
 	}
 
 	// per-vertex triples of soft sun shadow, cavity occlusion and forest density
@@ -233,7 +221,7 @@ function generate(seed) {
 		for (let t = 1; ; t++) {
 			x += sdx; z += sdz;
 			if (x < 0 || z < 0 || x > N - 1 || z > N - 1) break;
-			const ry = h0 + rise * t; if (ry > maxY) break;
+			const ry = h0 + rise * t; if (ry > H) break;
 			res = min(res, CFG.shadowSoftness * (ry - sample(Y, x, z)) / (t * CFG.cell));
 			if (res <= 0) { res = 0; break; }
 		}
@@ -241,77 +229,79 @@ function generate(seed) {
 			smooth(0.02, 0.2, fbm(nz.forest, i / HALF * 6, j / HALF * 6, 4)) * treeHabitat(Y[k], nrm[k * 3 + 1])], k * 3);
 	}
 
-	// tree instances follow the same forest mask the ground shader uses
-	const T = CFG.trees, candidates = N * N * T.candidatesPerCell, placed = []; // [gx, gz, k, size, tint] per tree, in grid units
-	for (let n = 0; n < candidates && placed.length < T.max; n++) {
-		const gx = nz.rnd() * (N - 1), gz = nz.rnd() * (N - 1), k = round(gz) * N + round(gx);
-		if (nz.rnd() > lit[k * 3 + 2] * 0.9 + T.scattered * treeHabitat(Y[k], nrm[k * 3 + 1])) continue;
-		placed.push([gx, gz, k, T.minSize + nz.rnd() * (T.maxSize - T.minSize), nz.rnd()]);
+	// trees follow the same forest mask as the ground shader
+	const T = CFG.trees, chunks = Array.from({ length: CHUNKS * CHUNKS }, () => []);
+	for (let n = 0, count = 0; n < N * N * T.candidatesPerCell && count < T.max; n++) {
+		const gx = rnd() * (N - 1), gz = rnd() * (N - 1), k = round(gz) * N + round(gx);
+		if (rnd() > lit[k * 3 + 2] * 0.9 + T.scattered * treeHabitat(Y[k], nrm[k * 3 + 1])) continue;
+		count++; // each tree is [gx, gz, k, size, tint] in grid units
+		chunks[(gz / CHUNK | 0) * CHUNKS + (gx / CHUNK | 0)].push([gx, gz, k, T.minSize + rnd() * (T.maxSize - T.minSize), rnd()]);
 	}
 
-	const chunks = Array.from({ length: CHUNKS * CHUNKS }, () => []), treeStart = [0];
-	for (const tree of placed) chunks[(tree[1] / CHUNK | 0) * CHUNKS + (tree[0] / CHUNK | 0)].push(tree);
+	const placed = chunks.flat(), treeStart = [0];
 	for (const chunk of chunks) treeStart.push(treeStart.at(-1) + chunk.length);
 
-	// tree shadows, baked finer than the terrain grid
+	// tree shadows, finer than the terrain grid
 	const SR = N * T.shadowRes, tc = (N - 1) / SR, shade = new Uint8Array(SR * SR).fill(255); // tc is cells per texel
 	const shadeAt = (x, z) => shade[(z / tc | 0) * SR + (x / tc | 0)];
-	const crown = size => PINE_RADIUS * size / CFG.cell; // widest canopy radius in cells
+	const crown = size => PINE_RADIUS * size / CFG.cell; // canopy radius in cells
 	for (const [gx, gz, , size] of placed) {
 		const len = size / rise, ex = -sdx * len, ez = -sdz * len, r = crown(size), reach = len / 2 + r; // tip offset in cells, away from the sun
 		const cx = gx + ex / 2, cz = gz + ez / 2;
 		for (let tj = max(0, (cz - reach) / tc | 0); tj <= min(SR - 1, (cz + reach) / tc); tj++)
 			for (let ti = max(0, (cx - reach) / tc | 0); ti <= min(SR - 1, (cx + reach) / tc); ti++) {
 				const px = (ti + 0.5) * tc - gx, pz = (tj + 0.5) * tc - gz;
-				const f = clamp((px * ex + pz * ez) / (len * len), 0, 1), w = r * (1 - f); // closest point along the shadow, and the cone's width there
+				const f = clamp((px * ex + pz * ez) / (len * len), 0, 1), w = r * (1 - f); // nearest point along the shadow, cone width there
 				const d = hypot(px - ex * f, pz - ez * f), m = tj * SR + ti;
 				if (d < w + tc) shade[m] = min(shade[m], 255 * (T.shadow + (1 - T.shadow) * smooth(w - tc, w + tc, d)));
 			}
 	}
-	// light is read after baking so trees shade each other, sunward just past the tree's own shadow
-	const trees = new Float32Array(chunks.flat().flatMap(([gx, gz, k, size, tint]) => {
+	// read light after baking so trees shade each other, just sunward of their own shadow
+	const trees = new Float32Array(placed.flatMap(([gx, gz, k, size, tint]) => {
 		const o = crown(size) + tc, light = lit[k * 3] * shadeAt(gx + sdx * o, gz + sdz * o) / 255;
 		return [meters(gx), sample(Y, gx, gz) - size * T.sink, meters(gz), size, light, tint];
 	}));
 
-	return { Y, nrm, lit, shade, maxY, peak, trees, treeStart };
+	return { Y, nrm, lit, shade, peak: map.indexOf(1), trees, treeStart }; // peak is a vertex index
 }
 
 const canvas = byId('c');
 const gl = canvas.getContext('webgl', { antialias: true });
 // asking for an extension also switches it on
 const extensions = ['ANGLE_instanced_arrays', 'OES_vertex_array_object', 'OES_texture_half_float',
-	'OES_texture_half_float_linear', 'OES_element_index_uint'].map(name => gl && gl.getExtension(name));
+	'OES_texture_half_float_linear', 'OES_element_index_uint'].map(name => gl?.getExtension(name));
 const [instancing, vertexArrays, halfFloat] = extensions, canRender = extensions.every(Boolean);
-if (!canRender) byId('load').textContent = 'WebGL or a required extension is not available in this browser.';
+const load = byId('load');
+if (!canRender) load.textContent = 'WebGL or a required extension is not available in this browser.';
 
-const GLSL_HEAD = `precision highp float;
+const GLSL_HEAD = `precision highp float; varying vec3 vW, vN; // world position and normal
 `;
-const VERT = `${GLSL_HEAD}uniform mat4 uVP;
-vec4 project(vec3 w) { return uVP * vec4(w, 1); }
+const VERT = `${GLSL_HEAD}uniform mat4 uVP; attribute vec3 aPos, aNrm;
+void place(vec3 w) { vW = w; gl_Position = uVP * vec4(w, 1); }
 `;
-const FRAG = `${GLSL_HEAD}uniform vec3 uSun, uEye, uBg; uniform float uFog, uSky, uDepth, uMurk; // uMurk is 0 while the eye is above water
+const FRAG = `${GLSL_HEAD}uniform vec3 uSun, uEye, uBg; uniform float uFog, uSky, uDepth, uMurk, uMapHalf; // uMurk is 0 while the eye is above water
 const vec3 SUNC = vec3(1.25, 1.15, 0.98), AMB = vec3(0.35, 0.42, 0.55);
 const vec3 WATER_SHALLOW = vec3(0.22, 0.72, 0.70), WATER_DEEP = vec3(0.03, 0.17, 0.34);
 const vec3 HORIZON = vec3(0.72, 0.80, 0.88);
 vec3 glow(vec3 d) { return vec3(1.0, 0.85, 0.6) * pow(max(dot(d, uSun), 0.0), 24.0) * 0.35; }
 vec3 sky(vec3 d) { return mix(HORIZON, vec3(0.28, 0.48, 0.78), pow(max(d.y, 0.0), 0.45)) + glow(d); }
 vec3 waterColor(float depth) { return mix(WATER_SHALLOW, WATER_DEEP, 1.0 - exp(-depth * 0.05)); }
-// open water seen along unit direction d, lighter toward the surface
+// open water along unit direction d, lighter toward the surface
 vec3 murk(vec3 d) { return waterColor(max(0.0, 12.0 - uEye.y - d.y * 24.0)); }
 vec3 submerged(vec3 c, vec3 w) {
 	vec3 d = w - uEye;
-	float wet = length(d) * (w.y > 0.0 ? uEye.y / (uEye.y - w.y) : 1.0); // only the part of the ray below the surface is murky
-	float tint = 1.0 - exp(uEye.y * 0.5); // eases in over the first meters of depth
-	vec3 filtered = mix(c * mix(vec3(1), WATER_SHALLOW * 1.25, tint), waterColor(-uEye.y * 0.5), tint * 0.35); // keeps nearby shadows blue instead of black
+	float wet = length(d) * (w.y > 0.0 ? uEye.y / (uEye.y - w.y) : 1.0); // ray length below the surface
+	float tint = 1.0 - exp(uEye.y * 0.5); // eases in with depth
+	vec3 filtered = mix(c * mix(vec3(1), WATER_SHALLOW * 1.25, tint), waterColor(-uEye.y * 0.5), tint * 0.35); // keeps near shadows blue, not black
 	return mix(filtered, murk(normalize(d)), 1.0 - exp(-wet * uMurk));
 }
-vec3 fogged(vec3 c, vec3 w) {
-	if (uMurk > 0.0) return submerged(c, w);
-	vec3 d = w - uEye;
+vec4 fogged(vec3 c, float alpha) {
+	if (uMurk > 0.0) return vec4(submerged(c, vW), alpha);
+	vec3 d = vW - uEye;
 	// the sky gradient would make mountains look see-through
-	return mix(c, uSky > 0.0 ? HORIZON + glow(normalize(vec3(d.x, min(d.y, 0.0), d.z))) : uBg, 1.0 - exp(-length(d) * uFog));
+	return vec4(mix(c, uSky > 0.0 ? HORIZON + glow(normalize(vec3(d.x, min(d.y, 0.0), d.z))) : uBg, 1.0 - exp(-length(d) * uFog)), alpha);
 }
+vec2 tileUV() { return vW.xz / (2.0 * uMapHalf) + 0.5; }
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vnoise(vec2 p) {
 	vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -320,10 +310,9 @@ float vnoise(vec2 p) {
 `;
 
 const SHADERS = {
-	terrain: [`${VERT}attribute vec3 aPos, aNrm, aLit; varying vec3 vW, vN, vL;
-void main() { vW = aPos; vN = aNrm; vL = aLit; gl_Position = project(aPos); }`,
-	`${FRAG}uniform sampler2D uShade; uniform float uMapHalf, uH, uTreeline, uSnowline, uBeach;
-varying vec3 vW, vN, vL;
+	terrain: [`${VERT}attribute vec3 aLit; varying vec3 vL;
+void main() { place(aPos); vN = aNrm; vL = aLit; }`,
+	`${FRAG}uniform sampler2D uShade; uniform float uTreeline, uSnowline, uBeach; varying vec3 vL;
 void main() {
 	vec3 n = normalize(vN);
 	float y = vW.y, slope = 1.0 - n.y;
@@ -334,49 +323,48 @@ void main() {
 	c = mix(c, forest, vL.z);
 	c = mix(c, sand, 1.0 - smoothstep(uBeach * 0.5, uBeach + d * 3.0, y));
 	c = mix(c, seabed, 1.0 - smoothstep(-4.0, 0.0, y));
-	float alpine = smoothstep(uH * uTreeline * 0.85, uH * uTreeline * 1.2, y + d * 40.0);
+	float alpine = smoothstep(uTreeline * 0.85, uTreeline * 1.2, y + d * 40.0);
 	c = mix(c, rock * (0.75 + 0.5 * d), max(smoothstep(0.28, 0.45, slope + d * 0.1), alpine * 0.7));
-	c = mix(c, snow, smoothstep(uH * uSnowline, uH * uSnowline * 1.12, y + d * 60.0) * (1.0 - smoothstep(0.45, 0.65, slope)));
-	vec3 light = SUNC * max(dot(n, uSun), 0.0) * vL.x * texture2D(uShade, vW.xz / (2.0 * uMapHalf) + 0.5).r + AMB * (0.5 + 0.5 * n.y) * vL.y;
-	gl_FragColor = vec4(fogged(c * light, vW), 1);
+	c = mix(c, snow, smoothstep(uSnowline, uSnowline * 1.12, y + d * 60.0) * (1.0 - smoothstep(0.45, 0.65, slope)));
+	vec3 light = SUNC * max(dot(n, uSun), 0.0) * vL.x * texture2D(uShade, tileUV()).r + AMB * (0.5 + 0.5 * n.y) * vL.y;
+	gl_FragColor = fogged(c * light, 1.0);
 }`],
 
-	trees: [`${VERT}attribute vec3 aPos, aNrm; attribute float aPart; attribute vec4 aInst; attribute vec2 aInst2;
-varying vec3 vW, vN; varying float vPart, vSh, vTint, vY;
+	trees: [`${VERT}attribute float aPart; attribute vec4 aInst; attribute vec2 aInst2;
+varying float vPart, vSh, vTint, vY;
 void main() {
-	float a = aInst2.y * 6.3; mat2 r = mat2(cos(a), sin(a), -sin(a), cos(a)); // tint doubles as yaw so facets never line up across trees
-	vW = aInst.xyz + vec3(r * aPos.xz, aPos.y).xzy * aInst.w; vN = vec3(r * aNrm.xz, aNrm.y).xzy; vPart = aPart; vSh = aInst2.x; vTint = aInst2.y; vY = aPos.y;
-	gl_Position = project(vW);
+	float a = aInst2.y * 6.3; mat2 r = mat2(cos(a), sin(a), -sin(a), cos(a)); // tint doubles as yaw so facets never line up
+	place(aInst.xyz + vec3(r * aPos.xz, aPos.y).xzy * aInst.w); vN = vec3(r * aNrm.xz, aNrm.y).xzy; vPart = aPart; vSh = aInst2.x; vTint = aInst2.y; vY = aPos.y;
 }`,
-	`${FRAG}varying vec3 vW, vN; varying float vPart, vSh, vTint, vY;
+	`${FRAG}varying float vPart, vSh, vTint, vY;
 void main() {
 	vec3 n = normalize(vN);
 	vec3 c = mix(vec3(0.25, 0.17, 0.10), mix(vec3(0.09, 0.20, 0.08), vec3(0.19, 0.31, 0.11), vTint), vPart) * (0.75 + 0.5 * vnoise(vW.xz * 2.0 + vW.y)); // same mottling as terrain rock
 	vec3 light = SUNC * max(dot(n, uSun), 0.0) * vSh + AMB * (0.6 + 0.4 * n.y) * (0.45 + 0.55 * vY); // darker toward the base, like terrain AO
-	gl_FragColor = vec4(fogged(c * light, vW), 1);
+	gl_FragColor = fogged(c * light, 1.0);
 }`],
 
-	sides: [`${VERT}attribute vec3 aPos, aNrm; attribute float aKind; varying vec3 vW, vN; varying float vKind;
-void main() { vW = aPos; vN = aNrm; vKind = aKind; gl_Position = project(aPos); }`,
-	`${FRAG}varying vec3 vW, vN; varying float vKind;
+	sides: [`${VERT}attribute float aKind; varying float vKind;
+void main() { place(aPos); vN = aNrm; vKind = aKind; }`,
+	`${FRAG}varying float vKind;
 void main() {
 	float t = clamp(-vW.y / uDepth, 0.0, 1.0);
 	vec3 earth = mix(vec3(0.36, 0.27, 0.18), vec3(0.14, 0.11, 0.09), t);
 	vec3 water = mix(vec3(0.16, 0.52, 0.62), vec3(0.04, 0.16, 0.32), t);
 	vec3 c = mix(earth, water, vKind) * (0.7 + 0.45 * max(dot(normalize(vN), uSun), 0.0));
-	gl_FragColor = vec4(fogged(c, vW), 1);
+	gl_FragColor = fogged(c, 1.0);
 }`],
 
-	water: [`${VERT}uniform float uExtent; attribute vec3 aPos; varying vec3 vW;
-void main() { vW = aPos * uExtent; gl_Position = project(vW); }`,
-	`${FRAG}uniform sampler2D uHeight; uniform float uMapHalf, uTime; varying vec3 vW;
-vec2 wave(vec2 p, vec2 dir, float freq, float speed, float amp) { return dir * cos(dot(p, dir) * freq + uTime * speed) * amp; }
+	water: [`${VERT}uniform float uExtent;
+void main() { place(aPos * uExtent); }`,
+	`${FRAG}uniform sampler2D uHeight; uniform float uTime;
+vec2 wave(vec2 dir, float freq, float speed, float amp) { return dir * cos(dot(vW.xz, dir) * freq + uTime * speed) * amp; }
 void main() {
-	vec2 uv = vW.xz / (2.0 * uMapHalf) + 0.5;
+	vec2 uv = tileUV();
 	bool inside = all(greaterThan(uv, vec2(0))) && all(lessThan(uv, vec2(1)));
 	float depth = max(0.0, -(inside ? texture2D(uHeight, uv).r : -uDepth));
-	vec2 g = wave(vW.xz, vec2(0.8, 0.6), 0.12, 1.1, 0.5) + wave(vW.xz, vec2(-0.5, 0.85), 0.21, 1.5, 0.35)
-					+ wave(vW.xz, vec2(0.3, -0.95), 0.43, 2.1, 0.2) + wave(vW.xz, vec2(-0.9, -0.4), 0.9, 2.8, 0.1);
+	vec2 g = wave(vec2(0.8, 0.6), 0.12, 1.1, 0.5) + wave(vec2(-0.5, 0.85), 0.21, 1.5, 0.35)
+		+ wave(vec2(0.3, -0.95), 0.43, 2.1, 0.2) + wave(vec2(-0.9, -0.4), 0.9, 2.8, 0.1);
 	vec3 n = normalize(vec3(-g.x * 0.25, 1.0, -g.y * 0.25));
 	bool under = uMurk > 0.0;
 	if (under) n = -n; // the surface faces down when seen from below
@@ -387,13 +375,13 @@ void main() {
 	c = mix(c, under ? murk(mirrored) : (uSky > 0.0 ? sky(mirrored) : uBg + 0.15), fres * 0.8);
 	c += SUNC * pow(max(dot(mirrored, uSun), 0.0), 180.0) * 1.5;
 	c = mix(c, vec3(0.92), (1.0 - smoothstep(0.0, 1.2, depth)) * (0.55 + 0.45 * sin(depth * 8.0 - uTime * 2.0)) * 0.5);
-	gl_FragColor = vec4(fogged(c, vW), mix(0.35, 0.94, under ? fres : 1.0 - exp(-depth * 0.15))); // from below, clear overhead and mirror-like at grazing angles
+	gl_FragColor = fogged(c, mix(0.35, 0.94, under ? fres : 1.0 - exp(-depth * 0.15))); // from below, clear overhead and mirror-like at grazing angles
 }`],
 
-	sky: [`${GLSL_HEAD}attribute vec2 aPos; varying vec2 vP; void main() { vP = aPos; gl_Position = vec4(aPos, 0.9999, 1); }`,
-	`${FRAG}uniform vec3 uRight, uUp, uFwd; uniform vec2 uTan; varying vec2 vP;
+	sky: [`${VERT}void main() { vW = aPos; gl_Position = vec4(aPos, 1); }`,
+	`${FRAG}uniform vec3 uRight, uUp, uFwd; uniform vec2 uTan; // vW is in clip space here
 void main() {
-	vec3 d = normalize(uFwd + uRight * vP.x * uTan.x + uUp * vP.y * uTan.y), c = sky(d);
+	vec3 d = normalize(uFwd + uRight * vW.x * uTan.x + uUp * vW.y * uTan.y), c = sky(d);
 	gl_FragColor = vec4(uMurk > 0.0 ? submerged(c, uEye + d * 1e4) : c, 1);
 }`],
 };
@@ -406,24 +394,19 @@ function program(sources) {
 	});
 	gl.linkProgram(p);
 	if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-	return { p, u: {} };
-}
-function setUniform(prog, name, v) {
-	if (!(name in prog.u)) prog.u[name] = gl.getUniformLocation(prog.p, name);
-	const l = prog.u[name];
-	if (typeof v === 'number') gl.uniform1f(l, v);
-	else if (v.length === 16) gl.uniformMatrix4fv(l, false, v);
-	else gl[`uniform${v.length}fv`](l, v);
+	const used = Object.keys(uniforms).map(name => [name, gl.getUniformLocation(p, name)]).filter(([, location]) => location);
+	return { p, used };
 }
 
-// GL objects owned by the current world, released on regenerate
+// GL objects of the current world, released on regenerate
 let owned = [];
+const own = kind => { const o = gl[`create${kind}`](); owned.push(() => gl[`delete${kind}`](o)); return o; };
 function buffer(data, target = gl.ARRAY_BUFFER) {
-	const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW);
-	owned.push(() => gl.deleteBuffer(b)); return b;
+	const b = own('Buffer'); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW);
+	return b;
 }
-// buffers lists [data, [[attribute, size], ...], divisor] with attributes interleaved in that order
-function vao(prog, buffers, index) {
+// buffers lists [data, [[attribute, size], ...], divisor], attributes interleaved in that order
+function drawItem(prog, buffers, index) {
 	const v = vertexArrays.createVertexArrayOES(); vertexArrays.bindVertexArrayOES(v); owned.push(() => vertexArrays.deleteVertexArrayOES(v));
 	let startAt; // offsets the last buffer, WebGL 1 has no base instance
 	for (const [data, attrs, divisor = 0] of buffers) {
@@ -439,12 +422,9 @@ function vao(prog, buffers, index) {
 	}
 	if (index) buffer(index, gl.ELEMENT_ARRAY_BUFFER);
 	vertexArrays.bindVertexArrayOES(null);
-	return { vao: v, startAt };
+	return { vao: v, startAt, indexed: !!index, count: buffers[0][0].length / floatsPerVertex(buffers[0][1]) };
 }
 const floatsPerVertex = attrs => attrs.reduce((sum, [, size]) => sum + size, 0);
-
-let P = null;
-if (canRender) P = Object.fromEntries(Object.entries(SHADERS).map(([k, s]) => [k, program(s)]));
 
 // unit-height pine, a trunk plus two stacked cones
 function treeMesh(seg = 7) {
@@ -452,33 +432,29 @@ function treeMesh(seg = 7) {
 	for (const [r, y0, y1, part] of PINE_CONES) {
 		const h = y1 - y0, nrm = a => norm3([cos(a) * h, r, sin(a) * h]);
 		for (let s = 0; s < seg; s++) {
-			const turn = 2 * PI / seg, a0 = s * turn, a1 = a0 + turn, am = a0 + turn / 2;
-			out.push(cos(a1) * r, y0, sin(a1) * r, ...nrm(a1), part,
-								cos(a0) * r, y0, sin(a0) * r, ...nrm(a0), part,
-								0, y1, 0, ...nrm(am), part);
+			const turn = 2 * PI / seg, a = s * turn, rim = a => [cos(a) * r, y0, sin(a) * r, ...nrm(a), part];
+			out.push(...rim(a + turn), ...rim(a), 0, y1, 0, ...nrm(a + turn / 2), part);
 		}
 	}
 	return new Float32Array(out);
 }
 
-// diorama walls around the tile, earth below terrain and water from seabed to sea level
+// diorama walls, earth below terrain and water from seabed to sea level
 function sidesMesh(Y) {
 	const out = [], base = -OCEAN_DEPTH;
 	const edges = [[k => [k, 0], [0, 0, -1]], [k => [k, N - 1], [0, 0, 1]], [k => [0, k], [-1, 0, 0]], [k => [N - 1, k], [1, 0, 0]]];
-	const pos = (i, j, y) => [meters(i), y, meters(j)];
-	const quad = (a, b, topA, topB, botA, botB, n, kind) => {
-		const v = [pos(...a, botA), pos(...b, botB), pos(...b, topB), pos(...a, topA)];
-		for (const q of [0, 1, 2, 0, 2, 3]) out.push(...v[q], ...n, kind);
-	};
 	for (const [at, n] of edges) for (let k = 0; k < N - 1; k++) {
 		const a = at(k), b = at(k + 1), ya = Y[a[1] * N + a[0]], yb = Y[b[1] * N + b[0]];
-		quad(a, b, ya, yb, base, base, n, 0);
-		if (ya < 0 || yb < 0) quad(a, b, 0, 0, min(ya, 0), min(yb, 0), n, 1);
+		const quad = (topA, topB, botA, botB, kind) => {
+			for (const [[i, j], y] of [[a, botA], [b, botB], [b, topB], [a, botA], [b, topB], [a, topA]]) out.push(meters(i), y, meters(j), ...n, kind);
+		};
+		quad(ya, yb, base, base, 0);
+		if (ya < 0 || yb < 0) quad(0, 0, min(ya, 0), min(yb, 0), 1);
 	}
 	return new Float32Array(out);
 }
 
-// WebGL 1 only takes half floats as raw 16-bit patterns, heights under 0.06 mm become zero
+// WebGL 1 takes half floats as raw 16-bit patterns, heights under 0.06 mm become zero
 function toHalfFloats(floats) {
 	return Uint16Array.from(new Int32Array(floats.buffer), bits => {
 		const sign = bits >> 16 & 0x8000, magnitude = bits & 0x7FFFFFFF;
@@ -488,17 +464,13 @@ function toHalfFloats(floats) {
 
 let world = null, G = null;
 const treeVerts = treeMesh();
-const waterQuad = new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, -1, 1, 0, 1, -1, 0, 1]);
-const skyTriangle = new Float32Array([-1, -1, 3, -1, -1, 3]);
-
 const POS = ['aPos', 3], NRM = ['aNrm', 3];
-const drawable = (prog, data, attrs) => ({ ...vao(prog, [[data, attrs]]), count: data.length / floatsPerVertex(attrs) });
 
 function upload(w) {
 	owned.forEach(f => f()); owned = [];
 	const pos = new Float32Array(N * N * 3);
 	for (let k = 0; k < N * N; k++) pos.set([meters(k % N), w.Y[k], meters((k / N | 0))], k * 3);
-	const idx = new Uint32Array((N - 1) * (N - 1) * 6), indexStart = [0]; let p = 0;
+	const idx = new Uint32Array((N - 1) ** 2 * 6), indexStart = [0]; let p = 0;
 	for (let c = 0; c < CHUNKS * CHUNKS; c++) {
 		for (let q = 0; q < CHUNK * CHUNK; q++) {
 			const i = c % CHUNKS * CHUNK + q % CHUNK, j = (c / CHUNKS | 0) * CHUNK + (q / CHUNK | 0);
@@ -509,7 +481,7 @@ function upload(w) {
 
 	// single-channel texture covering the tile
 	const texture = (size, type, data) => {
-		const t = gl.createTexture(); owned.push(() => gl.deleteTexture(t));
+		const t = own('Texture');
 		gl.bindTexture(gl.TEXTURE_2D, t);
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, size, size, 0, gl.LUMINANCE, type, data);
 		for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]])
@@ -518,90 +490,80 @@ function upload(w) {
 	};
 
 	G = {
-		terrain: { ...vao(P.terrain, [[pos, [POS]], [w.nrm, [NRM]], [w.lit, [['aLit', 3]]]], idx), start: indexStart, indexed: true },
-		trees: { ...vao(P.trees, [[treeVerts, [POS, NRM, ['aPart', 1]]], [w.trees, [['aInst', 4], ['aInst2', 2]], 1]]), start: w.treeStart },
-		sides: drawable(P.sides, sidesMesh(w.Y), [POS, NRM, ['aKind', 1]]),
-		water: drawable(P.water, waterQuad, [POS]),
-		sky: drawable(P.sky, skyTriangle, [['aPos', 2]]),
+		terrain: { ...drawItem(P.terrain, [[pos, [POS]], [w.nrm, [NRM]], [w.lit, [['aLit', 3]]]], idx), start: indexStart },
+		trees: { ...drawItem(P.trees, [[treeVerts, [POS, NRM, ['aPart', 1]]], [w.trees, [['aInst', 4], ['aInst2', 2]], 1]]), start: w.treeStart },
+		sides: drawItem(P.sides, [[sidesMesh(w.Y), [POS, NRM, ['aKind', 1]]]]),
+		water: drawItem(P.water, [[new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, -1, 1, 0, 1, -1, 0, 1]), [POS]]]),
+		sky: drawItem(P.sky, [[new Float32Array([-1, -1, 0.9999, 3, -1, 0.9999, -1, 3, 0.9999]), [POS]]]),
 		height: texture(N, halfFloat.HALF_FLOAT_OES, toHalfFloats(w.Y)),
 		shade: texture(N * CFG.trees.shadowRes, gl.UNSIGNED_BYTE, w.shade),
 	};
 }
 
 const cam = { ...CFG.orbit, mode: 'orbit' };
-const player = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, pitch: 0, jumpQueued: false }; // jumpQueued is a one-shot jump from a double tap
+const player = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, pitch: 0, jumpQueued: false }; // jumpQueued is set by a double tap
 const keys = {}, held = code => keys[code] ? 1 : 0;
 
 const heightAt = (x, z) => sample(world.Y, x / CFG.cell + HALF, z / CFG.cell + HALF);
 
-function orbitEye(out) {
-	const ce = cos(cam.elev);
-	out[0] = sin(cam.yaw) * ce * cam.dist; out[1] = sin(cam.elev) * cam.dist; out[2] = cos(cam.yaw) * ce * cam.dist;
-	return out;
+function orbitEye() {
+	const ce = cos(cam.elev) * cam.dist;
+	eye[0] = sin(cam.yaw) * ce; eye[1] = sin(cam.elev) * cam.dist; eye[2] = cos(cam.yaw) * ce;
 }
 
-// the orbit camera looks at the origin, so its view ray is eye * s with s falling from 1.
-// returns s at the first terrain hit, or at the tile edge on a miss
-function traceLanding(eye) {
-	const edge = WALK_LIMIT / max(abs(eye[0]), abs(eye[2])), step = CFG.cell / 2 / cam.dist;
-	let s = min(1, edge, world.maxY / eye[1]);
-	while (s > -edge && eye[1] * s > heightAt(eye[0] * s, eye[2] * s)) s -= step;
-	return max(s, -edge);
-}
-
+// the orbit view ray is eye * s with s falling from 1, landing at the first terrain hit or at the tile edge on a miss
 function land() {
-	const eye = orbitEye([]), s = traceLanding(eye);
+	orbitEye();
+	const edge = WALK_LIMIT / max(abs(eye[0]), abs(eye[2])), step = CFG.cell / 2 / cam.dist;
+	let s = min(1, edge, H / eye[1]);
+	while (s > -edge && eye[1] * s > heightAt(eye[0] * s, eye[2] * s)) s -= step;
+	s = max(s, -edge);
 	player.x = eye[0] * s; player.z = eye[2] * s; player.y = heightAt(player.x, player.z); player.vy = 0;
 	// face the highest peak
 	player.yaw = atan2(meters(world.peak % N) - player.x, player.z - meters(floor(world.peak / N))); player.pitch = CFG.player.landPitch;
 }
 
-function setMode(mode) {
-	cam.mode = mode;
+function toggleMode() {
+	const walking = cam.mode === 'orbit';
+	cam.mode = walking ? 'walk' : 'orbit';
 	pointers.clear(); releaseStick();
-	if (mode === 'walk') land(); else document.exitPointerLock?.();
-	walkSwitch.setAttribute('aria-pressed', mode === 'walk');
+	if (walking) land(); else document.exitPointerLock?.();
+	walkSwitch.setAttribute('aria-pressed', walking);
 }
 
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 const walkSwitch = byId('chipWalk');
-const toggleMode = () => setMode(cam.mode === 'orbit' ? 'walk' : 'orbit');
-const newWorld = () => build((random() * 1e9) | 0);
 
 addEventListener('keydown', e => {
 	keys[e.code] = true;
-	if (e.code === 'KeyV') toggleMode();
-	if (e.code === 'KeyR') newWorld();
-	if (e.code === 'Space') e.preventDefault();
+	({ KeyV: toggleMode, KeyR: newWorld, Space: () => e.preventDefault() })[e.code]?.();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 
-const onPress = (button, action) => { button.onclick = () => { action(); button.blur(); }; }; // blur so Space jumps instead of re-pressing the button
+const onPress = (button, action) => { button.onclick = () => { action(); button.blur(); }; }; // blur so Space jumps, not presses again
 onPress(walkSwitch, toggleMode);
 onPress(byId('refresh'), newWorld);
 
 // browsers only allow the landscape lock while fullscreen
 const fullscreenButton = byId('fullscreen'), root = document.documentElement;
-const requestFullscreen = root.requestFullscreen || root.webkitRequestFullscreen; // webkit prefix for older Safari on iPad
+const requestFullscreen = root.requestFullscreen || root.webkitRequestFullscreen; // prefixed on older iPad Safari
 const exitFullscreen = document.exitFullscreen || document.webkitExitFullscreen;
-const fullscreenActive = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
-if (!requestFullscreen) fullscreenButton.style.display = 'none'; // e.g. iPhone Safari has no page fullscreen
-fullscreenButton.onclick = async () => {
-	fullscreenButton.blur();
+const fullscreenActive = () => document.fullscreenElement || document.webkitFullscreenElement;
+if (!requestFullscreen) fullscreenButton.style.display = 'none'; // iPhone Safari has none
+onPress(fullscreenButton, async () => {
 	try {
 		if (fullscreenActive()) return await exitFullscreen.call(document);
 		await requestFullscreen.call(root);
 		if (TOUCH) await screen.orientation?.lock?.('landscape');
-	} catch {} // a refused or unsupported lock leaves things as they are
-};
+	} catch {} // a refused lock leaves things as they are
+});
 for (const ev of ['fullscreenchange', 'webkitfullscreenchange'])
 	document.addEventListener(ev, () => { if (!fullscreenActive()) screen.orientation?.unlock?.(); });
 
 // canvas pointers by id, role is 'orbit', 'stick' or 'look'
 const pointers = new Map();
 const stick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0 }; // dx, dy in [-1, 1], screen down = +dy
-const NO_TAP = -Infinity;
-const lastTap = { t: NO_TAP, x: 0, y: 0 }; // previous touch down in walk mode, for double-tap jump
+const lastTap = { t: -Infinity, x: 0, y: 0 }; // last touch down in walk mode
 
 const fingerSpan = () => { const [a, b] = pointers.values(); return max(hypot(a.x - b.x, a.y - b.y), 1); };
 const zoomTo = dist => { cam.dist = clamp(dist, CFG.orbit.minDist, CFG.orbit.maxDist); };
@@ -611,44 +573,38 @@ const look = (dx, dy, k) => {
 };
 const releaseStick = () => Object.assign(stick, { id: null, dx: 0, dy: 0 });
 
-canvas.addEventListener('pointerdown', e => {
+canvas.addEventListener('pointerdown', ({ pointerId: id, pointerType, clientX: x, clientY: y, timeStamp: t }) => {
 	let role = 'orbit';
 	if (cam.mode === 'walk') {
-		if (e.pointerType === 'mouse') { canvas.requestPointerLock(); return; }
-		const isDoubleTap = e.timeStamp - lastTap.t < CFG.touch.doubleTapMs
-			&& hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < CFG.touch.doubleTapPx;
-		if (isDoubleTap) { player.jumpQueued = true; lastTap.t = NO_TAP; } // a third tap starts a new pair
-		else { lastTap.t = e.timeStamp; lastTap.x = e.clientX; lastTap.y = e.clientY; }
-		role = e.clientX < innerWidth / 2 && stick.id === null ? 'stick' : 'look';
+		if (pointerType === 'mouse') { canvas.requestPointerLock(); return; }
+		const isDoubleTap = t - lastTap.t < CFG.touch.doubleTapMs && hypot(x - lastTap.x, y - lastTap.y) < CFG.touch.doubleTapPx;
+		if (isDoubleTap) { player.jumpQueued = true; lastTap.t = -Infinity; } // a third tap starts a new pair
+		else Object.assign(lastTap, { t, x, y });
+		role = x < innerWidth / 2 && stick.id === null ? 'stick' : 'look';
 	}
-	canvas.setPointerCapture(e.pointerId);
-	pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, role });
-	if (role === 'stick') Object.assign(stick, { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 });
+	canvas.setPointerCapture(id);
+	pointers.set(id, { x, y, role });
+	if (role === 'stick') Object.assign(stick, { id, x0: x, y0: y, dx: 0, dy: 0 });
 });
-canvas.addEventListener('pointermove', e => {
-	if (cam.mode === 'walk' && document.pointerLockElement === canvas) { look(e.movementX, e.movementY, CFG.player.look); return; }
-	const p = pointers.get(e.pointerId); if (!p) return;
-	const dx = e.clientX - p.x, dy = e.clientY - p.y, pinching = p.role === 'orbit' && pointers.size === 2, oldSpan = pinching && fingerSpan();
-	p.x = e.clientX; p.y = e.clientY;
-	if (p.role === 'orbit') {
-		if (pinching) zoomTo(cam.dist * oldSpan / fingerSpan());
-		else if (pointers.size === 1) {
-			cam.yaw -= dx * CFG.orbit.drag;
-			cam.elev = clamp(cam.elev + dy * CFG.orbit.drag, CFG.orbit.minElev, CFG.orbit.maxElev);
-		}
-	} else if (p.role === 'look') look(dx, dy, CFG.touch.look);
-	else {
-		const R = CFG.touch.stickRadius;
-		const dx = e.clientX - stick.x0, dy = e.clientY - stick.y0, reach = max(hypot(dx, dy), R);
+canvas.addEventListener('pointermove', ({ pointerId, clientX: x, clientY: y, movementX, movementY }) => {
+	if (cam.mode === 'walk' && document.pointerLockElement === canvas) { look(movementX, movementY, CFG.player.look); return; }
+	const p = pointers.get(pointerId); if (!p) return;
+	const dx = x - p.x, dy = y - p.y, pinching = p.role === 'orbit' && pointers.size === 2, oldSpan = pinching && fingerSpan();
+	p.x = x; p.y = y;
+	if (pinching) zoomTo(cam.dist * oldSpan / fingerSpan());
+	else if (p.role === 'look') look(dx, dy, CFG.touch.look);
+	else if (p.role === 'stick') {
+		const dx = x - stick.x0, dy = y - stick.y0, reach = max(hypot(dx, dy), CFG.touch.stickRadius);
 		stick.dx = dx / reach; stick.dy = dy / reach;
+	} else if (pointers.size === 1) {
+		cam.yaw -= dx * CFG.orbit.drag;
+		cam.elev = clamp(cam.elev + dy * CFG.orbit.drag, CFG.orbit.minElev, CFG.orbit.maxElev);
 	}
 });
-const endPointer = e => {
-	const p = pointers.get(e.pointerId); pointers.delete(e.pointerId);
-	if (p && p.role === 'stick') releaseStick();
-};
-canvas.addEventListener('pointerup', endPointer);
-canvas.addEventListener('pointercancel', endPointer);
+for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, ({ pointerId }) => {
+	if (pointerId === stick.id) releaseStick();
+	pointers.delete(pointerId);
+});
 canvas.addEventListener('wheel', e => {
 	e.preventDefault();
 	zoomTo(cam.dist * exp(e.deltaY * CFG.orbit.zoom));
@@ -677,7 +633,7 @@ let last = performance.now();
 const eye = [0, 0, 0], right = [0, 0, 0], up = [0, 0, 0], fwd = [0, 0, 0], viewProj = new Float32Array(16);
 
 // yaw 0 faces -z and positive pitch looks up.
-// each clip space row is a camera axis times a scale, so view and projection are built as one matrix
+// each clip space row is a scaled camera axis, so view and projection are one matrix
 function aimCamera(yaw, pitch, fov, aspect, near, far) {
 	const sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch), t = 1 / tan(fov * PI / 360), depth = far - near;
 	fwd[0] = sy * cp; fwd[1] = sp; fwd[2] = -cy * cp;
@@ -706,21 +662,26 @@ function cull() {
 		else if (first < end) visible.push(at + first, at + end);
 	}
 }
-const shared = { uVP: viewProj, uSun: SUN, uEye: eye, uBg: CFG.background, uFog: 0, uSky: 0, uDepth: OCEAN_DEPTH, uMurk: 0 };
-const perProgram = {
-	sky: { uRight: right, uUp: up, uFwd: fwd, uTan: [0, 0] },
-	terrain: { uMapHalf: MAP_HALF, uH: H, uTreeline: BIOME.treeline, uSnowline: BIOME.snowline, uBeach: BIOME.beach },
-	water: { uExtent: 0, uMapHalf: MAP_HALF, uTime: 0 },
+const uniforms = {
+	uVP: viewProj, uSun: SUN, uEye: eye, uBg: CFG.background, uFog: 0, uSky: 0, uDepth: OCEAN_DEPTH, uMurk: 0, uMapHalf: MAP_HALF,
+	uRight: right, uUp: up, uFwd: fwd, uTan: [0, 0], uExtent: 0, uTime: 0,
+	uTreeline: TREELINE, uSnowline: BIOME.snowline * H, uBeach: BIOME.beach,
 };
+const P = {};
+if (canRender) for (const name in SHADERS) P[name] = program(SHADERS[name]);
 function draw(name) {
 	const prog = P[name], item = G[name]; gl.useProgram(prog.p);
-	for (const uniforms of [shared, perProgram[name]]) for (const key in uniforms) setUniform(prog, key, uniforms[key]);
+	for (const [key, location] of prog.used) {
+		const v = uniforms[key];
+		if (v.length === 16) gl.uniformMatrix4fv(location, false, v);
+		else if (v.length) gl[`uniform${v.length}fv`](location, v); else gl.uniform1f(location, v);
+	}
 	vertexArrays.bindVertexArrayOES(item.vao);
 	if (!item.start) return gl.drawArrays(gl.TRIANGLES, 0, item.count);
 	for (let v = 0; v < visible.length; v += 2) {
 		const first = item.start[visible[v]], count = item.start[visible[v + 1]] - first;
 		if (item.indexed) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4);
-		else { item.startAt(first); instancing.drawArraysInstancedANGLE(gl.TRIANGLES, 0, treeVerts.length / 7, count); }
+		else { item.startAt(first); instancing.drawArraysInstancedANGLE(gl.TRIANGLES, 0, item.count, count); }
 	}
 }
 function frame(now) {
@@ -734,21 +695,20 @@ function frame(now) {
 		updatePlayer(dt);
 		eye[0] = player.x; eye[1] = player.y + CFG.player.eye; eye[2] = player.z;
 	} else {
-		orbitEye(eye); yaw = -cam.yaw; pitch = -cam.elev; // look back at the origin
+		orbitEye(); yaw = -cam.yaw; pitch = -cam.elev; // faces the origin
 		if (aspect < 1) fov = 360 / PI * atan(tan(V.fov * PI / 360) / aspect); // in portrait the whole tile still fits
 	}
 	aimCamera(yaw, pitch, fov, aspect, V.near, V.far);
 	cull();
-	shared.uFog = V.fog; shared.uSky = V.sky ? 1 : 0;
-	shared.uMurk = eye[1] < 0 ? CFG.underwaterMurk : 0; // sea level is y = 0
+	uniforms.uFog = V.fog; uniforms.uSky = +V.sky;
+	uniforms.uMurk = eye[1] < 0 ? CFG.underwaterMurk : 0; // sea level is y = 0
 
 	gl.viewport(0, 0, canvas.width, canvas.height);
 	gl.clearColor(...CFG.background, 1);
 	gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 	gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
 	if (V.sky) {
-		const ty = tan(fov * PI / 360);
-		perProgram.sky.uTan = [ty * aspect, ty];
+		uniforms.uTan = [aspect, 1].map(k => k * tan(fov * PI / 360));
 		gl.depthMask(false); draw('sky'); gl.depthMask(true);
 	}
 	gl.bindTexture(gl.TEXTURE_2D, G.shade); // terrain and water samplers both read unit 0
@@ -757,21 +717,20 @@ function frame(now) {
 	if (V.diorama) draw('sides');
 
 	gl.enable(gl.BLEND);
-	// keep the canvas opaque underwater or the page background shows through the ripples
-	if (shared.uMurk > 0) gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-	else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-	perProgram.water.uExtent = V.diorama ? MAP_HALF : V.far; perProgram.water.uTime = now / 1000;
+	// underwater the canvas stays opaque or the page shows through the ripples
+	const keepAlpha = uniforms.uMurk > 0;
+	gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, keepAlpha ? gl.ZERO : gl.SRC_ALPHA, keepAlpha ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+	uniforms.uExtent = V.diorama ? MAP_HALF : V.far; uniforms.uTime = now / 1000;
 	gl.bindTexture(gl.TEXTURE_2D, G.height);
 	draw('water');
 }
 
-function build(seed) {
-	const load = byId('load');
+function newWorld() {
 	load.style.display = 'flex';
-	setTimeout(() => { // let the overlay paint before the blocking generation
-		world = generate(seed);
-		upload(world);
-		world.nrm = world.lit = world.shade = world.trees = null; // on the GPU now
+	setTimeout(() => { // lets the overlay paint first
+		const made = generate((random() * 1e9) | 0);
+		upload(made);
+		world = { Y: made.Y, peak: made.peak }; // the rest is on the GPU now
 		if (cam.mode === 'walk') land();
 		load.style.display = 'none';
 	}, 30);
