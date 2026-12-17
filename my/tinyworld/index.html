@@ -47,8 +47,7 @@ const CFG = {
 	ao: { radius: 6, strength: 0.012, min: 0.45 },
 	biome: { treeline: 0.42, snowline: 0.55, beach: 4, forestFlatness: [0.8, 0.9] }, // fractions of heightScale, beach in meters
 	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4 }, // shadow is the sun left under a tree, shadowRes is texels per terrain cell
-	player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, look: 0.0022, maxPitch: 1.5, spawnPitch: 0.05 },
-	spawn: { tries: 5000, maxHeight: 0.15, flatness: 0.95 },
+	player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, look: 0.0022, maxPitch: 1.5, landPitch: 0.05 },
 	orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
 	view: {
 		orbit: { fov: 40, near: 2, far: 20000, fog: 0.00002, sky: false, diorama: true },
@@ -247,7 +246,7 @@ function generate(seed) {
 		placed.push([gx, gz, k, T.minSize + nz.rnd() * (T.maxSize - T.minSize), nz.rnd()]);
 	}
 
-	// tree shadows baked into a texture finer than the terrain grid
+	// tree shadows, baked finer than the terrain grid
 	const SR = N * T.shadowRes, tc = (N - 1) / SR, shade = new Uint8Array(SR * SR).fill(255); // tc is cells per texel
 	const shadeAt = (x, z) => shade[(z / tc | 0) * SR + (x / tc | 0)];
 	const crown = size => PINE_RADIUS * size / CFG.cell; // widest canopy radius in cells
@@ -262,18 +261,18 @@ function generate(seed) {
 				shade[m] = min(shade[m], 255 * (T.shadow + (1 - T.shadow) * smooth(w - tc, w + tc, hypot(px - ex * f, pz - ez * f))));
 			}
 	}
-	// read light once all shadows are baked so trees shade each other in any order, sunward just past the tree's own shadow
+	// light is read after baking so trees shade each other, sunward just past the tree's own shadow
 	const trees = new Float32Array(placed.flatMap(([gx, gz, k, size, tint]) => {
 		const o = crown(size) + tc, light = lit[k * 3] * shadeAt(gx + sdx * o, gz + sdz * o) / 255;
 		return [meters(gx), sample(Y, gx, gz) - size * T.sink, meters(gz), size, light, tint];
 	}));
 
-	return { Y, nrm, lit, shade, maxY, peak, trees, rnd: nz.rnd };
+	return { Y, nrm, lit, shade, maxY, peak, trees };
 }
 
 const canvas = byId('c');
 const gl = canvas.getContext('webgl', { antialias: true });
-// WebGL 1 features the renderer depends on, asking for an extension also switches it on
+// asking for an extension also switches it on
 const extensions = ['ANGLE_instanced_arrays', 'OES_vertex_array_object', 'OES_texture_half_float',
 	'OES_texture_half_float_linear', 'OES_element_index_uint'].map(name => gl && gl.getExtension(name));
 const [instancing, vertexArrays, halfFloat] = extensions, canRender = extensions.every(Boolean);
@@ -298,13 +297,13 @@ vec3 submerged(vec3 c, vec3 w) {
 	vec3 d = w - uEye;
 	float wet = length(d) * (w.y > 0.0 ? uEye.y / (uEye.y - w.y) : 1.0); // only the part of the ray below the surface is murky
 	float tint = 1.0 - exp(uEye.y * 0.5); // eases in over the first meters of depth
-	vec3 filtered = mix(c * mix(vec3(1), WATER_SHALLOW * 1.25, tint), waterColor(-uEye.y * 0.5), tint * 0.35); // scattered light keeps nearby shadows blue instead of black
+	vec3 filtered = mix(c * mix(vec3(1), WATER_SHALLOW * 1.25, tint), waterColor(-uEye.y * 0.5), tint * 0.35); // keeps nearby shadows blue instead of black
 	return mix(filtered, murk(normalize(d)), 1.0 - exp(-wet * uMurk));
 }
 vec3 fogged(vec3 c, vec3 w) {
 	if (uMurk > 0.0) return submerged(c, w);
 	vec3 d = w - uEye;
-	vec3 level = normalize(vec3(d.x, min(d.y, 0.0), d.z)); // haze above eye level keeps the horizon color, or mountains would show the sky gradient behind them and look see-through
+	vec3 level = normalize(vec3(d.x, min(d.y, 0.0), d.z)); // without this the sky gradient shows on mountains and they look see-through
 	return mix(c, mix(uBg, sky(level), uSky), 1.0 - exp(-length(d) * uFog));
 }
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -470,7 +469,7 @@ function sidesMesh(Y) {
 	return new Float32Array(out);
 }
 
-// WebGL 1 only takes half floats as raw 16-bit patterns, values too small for one (under 0.06 mm of height) become zero
+// WebGL 1 only takes half floats as raw 16-bit patterns, heights under 0.06 mm become zero
 function toHalfFloats(floats) {
 	return Uint16Array.from(new Int32Array(floats.buffer), bits => {
 		const sign = bits >> 16 & 0x8000, magnitude = bits & 0x7FFFFFFF;
@@ -523,21 +522,32 @@ const keys = {}, held = code => keys[code] ? 1 : 0;
 
 const heightAt = (x, z) => sample(world.Y, x / CFG.cell + HALF, z / CFG.cell + HALF);
 
-function spawn() {
-	const S = CFG.spawn; let best = { i: HALF, j: HALF, d: Infinity };
-	for (let n = 0; n < S.tries; n++) {
-		const i = (world.rnd() * N) | 0, j = (world.rnd() * N) | 0, k = j * N + i, y = world.Y[k], d = hypot(i - HALF, j - HALF);
-		if (d < best.d && y >= SAND_TOP && y <= H * S.maxHeight && world.nrm[k * 3 + 1] >= S.flatness) best = { i, j, d };
-	}
-	player.x = meters(best.i); player.z = meters(best.j); player.y = heightAt(player.x, player.z); player.vy = 0;
+function orbitEye(out) {
+	const ce = cos(cam.elev);
+	out[0] = sin(cam.yaw) * ce * cam.dist; out[1] = sin(cam.elev) * cam.dist; out[2] = cos(cam.yaw) * ce * cam.dist;
+	return out;
+}
+
+// the orbit camera looks at the origin, so its view ray is eye * s with s falling from 1.
+// returns s at the first terrain hit, or at the tile edge on a miss
+function traceLanding(eye) {
+	const edge = WALK_LIMIT / max(abs(eye[0]), abs(eye[2])), step = CFG.cell / 2 / cam.dist;
+	let s = min(1, edge, world.maxY / eye[1]);
+	while (s > -edge && eye[1] * s > heightAt(eye[0] * s, eye[2] * s)) s -= step;
+	return max(s, -edge);
+}
+
+function land() {
+	const eye = orbitEye([]), s = traceLanding(eye);
+	player.x = eye[0] * s; player.z = eye[2] * s; player.y = heightAt(player.x, player.z); player.vy = 0;
 	// face the highest peak
-	player.yaw = atan2(meters(world.peak % N) - player.x, player.z - meters(floor(world.peak / N))); player.pitch = CFG.player.spawnPitch;
+	player.yaw = atan2(meters(world.peak % N) - player.x, player.z - meters(floor(world.peak / N))); player.pitch = CFG.player.landPitch;
 }
 
 function setMode(mode) {
 	cam.mode = mode;
 	pointers.clear(); releaseStick();
-	if (mode === 'walk') spawn(); else if (document.pointerLockElement) document.exitPointerLock();
+	if (mode === 'walk') land(); else document.exitPointerLock?.();
 	walkSwitch.setAttribute('aria-pressed', mode === 'walk');
 }
 
@@ -634,7 +644,7 @@ canvas.addEventListener('wheel', e => {
 
 function updatePlayer(dt) {
 	const C = CFG.player, fwdX = sin(player.yaw), fwdZ = -cos(player.yaw);
-	// keys and analog stick add into one move vector capped at length 1
+	// keys and stick add into one move vector capped at length 1
 	const fw = held('KeyW') - held('KeyS') - stick.dy, st = held('KeyD') - held('KeyA') + stick.dx;
 	const running = keys.ShiftLeft || keys.ShiftRight || hypot(stick.dx, stick.dy) > CFG.touch.runAt;
 	const speed = (running ? C.run : C.walk) * dt / max(hypot(fw, st), 1);
@@ -654,8 +664,8 @@ function resize() {
 let last = performance.now();
 const eye = [0, 0, 0], right = [0, 0, 0], up = [0, 0, 0], fwd = [0, 0, 0], viewProj = new Float32Array(16);
 
-// aims the camera from eye, yaw 0 faces -z and positive pitch looks up.
-// each clip space row is a camera axis times a scale, so the view and projection matrices are never built separately
+// yaw 0 faces -z and positive pitch looks up.
+// each clip space row is a camera axis times a scale, so view and projection are built as one matrix
 function aimCamera(yaw, pitch, fov, aspect, near, far) {
 	const sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch), t = 1 / tan(fov * PI / 360), depth = far - near;
 	fwd[0] = sy * cp; fwd[1] = sp; fwd[2] = -cy * cp;
@@ -689,10 +699,8 @@ function frame(now) {
 		updatePlayer(dt);
 		eye[0] = player.x; eye[1] = player.y + CFG.player.eye; eye[2] = player.z;
 	} else {
-		const flat = cos(cam.elev) * cam.dist;
-		eye[0] = sin(cam.yaw) * flat; eye[1] = sin(cam.elev) * cam.dist; eye[2] = cos(cam.yaw) * flat;
-		yaw = -cam.yaw; pitch = -cam.elev; // look back at the origin
-		if (aspect < 1) fov = 360 / PI * atan(tan(V.fov * PI / 360) / aspect); // in portrait keep the horizontal fov so the whole tile fits
+		orbitEye(eye); yaw = -cam.yaw; pitch = -cam.elev; // look back at the origin
+		if (aspect < 1) fov = 360 / PI * atan(tan(V.fov * PI / 360) / aspect); // in portrait the whole tile still fits
 	}
 	aimCamera(yaw, pitch, fov, aspect, V.near, V.far);
 	shared.uFog = V.fog; shared.uSky = V.sky ? 1 : 0;
@@ -713,7 +721,7 @@ function frame(now) {
 	if (V.diorama) draw('sides');
 
 	gl.enable(gl.BLEND);
-	// underwater the canvas stays opaque, otherwise the page background shows through the ripples
+	// keep the canvas opaque underwater or the page background shows through the ripples
 	if (shared.uMurk > 0) gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
 	else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 	perProgram.water.uExtent = V.diorama ? MAP_HALF : V.far; perProgram.water.uTime = now / 1000;
@@ -727,7 +735,7 @@ function build(seed) {
 	setTimeout(() => { // let the overlay paint before the blocking generation
 		world = generate(seed);
 		upload(world);
-		if (cam.mode === 'walk') spawn();
+		if (cam.mode === 'walk') land();
 		load.style.display = 'none';
 	}, 30);
 }
