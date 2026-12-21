@@ -14,13 +14,15 @@ node tools/bundle.mjs [--out dist/game.html]
 
 It bundles `src/9-main.js` and everything it imports into one ES module (three stays external, resolved by the importmap) and inlines it into `index.html`'s module tag. It also copies `maps/` beside the output, because the page fetches the city files relative to itself (`CITY_FILE_DIR` in `1-config.js`). It fails if the bundle contains `</script`.
 
-## pack-maps.mjs: compact hosted city files
+## pack-maps.mjs: small hosted city files
 
 ```
 node tools/pack-maps.mjs <downloadedDir> maps
 ```
 
-It rewrites each saved Overpass JSON answer without whitespace and without each element's `nodes` (OSM node ids; the game reads `geometry`, never ids), and checks the result parses back to the input minus those fields. Run it on a fresh download before hosting it. Re-download if a later feature needs node ids (a road graph, say).
+It rewrites each raw Overpass JSON answer as a gzipped `<name>.json.gz` holding only what the game reads: tags the code uses, coordinates, and bounds for outlined places. It finds the tags by scanning `src/` for `tags.name` and `tags['roof:shape']` style reads, plus the config lists the game loops over. The OpenStreetMap attribution stays in every file.
+
+The game unzips the files itself, so the host needs no compression setting. If the code starts reading a new tag, download the raw files again and repack, because the hosted files no longer contain unread tags. To look inside one, run `gunzip -k maps/athens.json.gz`.
 
 ## checks/check-layers.mjs: the module rules
 

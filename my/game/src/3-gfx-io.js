@@ -17,7 +17,7 @@ import {
   AREA_COLOR, WATERWAY_WIDTH, BARRIER, TREE_ROW_SPACING, LANDUSE_RE, LEISURE_RE, BARRIER_RE, PLACE_KEYS, PLACE_OF,
   PLACE_RE, LOW_PIXEL_RATIO, POWER_PREFERENCE, FOG_DENSITY, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, CAMERA_FOV, CAMERA_NEAR, LOW_NPC_LOD_DIST,
   LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, TINYWORLD_LIGHT, SHADOW_EDGE_FADE,
-  SHADOW_DEPTH, SHADOW_BIAS_M, GROUND_CELL_M, CITY_FILE_DIR, CITY_FILES, HIGH_NPC_LOD_DIST,
+  SHADOW_DEPTH, SHADOW_BIAS_M, GROUND_CELL_M, CITY_FILE_DIR, CITY_FILES, AREA_KEYS, HIGH_NPC_LOD_DIST,
   HIGH_FAR_STAT_DIST, DETAIL, WILD_LOOK, STATIC_SHADOW_LAYER, GRAPHICS_LEVELS
 } from './1-config.js';
 import {
@@ -1072,12 +1072,20 @@ export function cityFileFor(query) {
   return null;
 }
 
+// A gzipped file's contents as a Response. A host that labels .gz files `Content-Encoding: gzip` has the browser unzip
+// them already, so the bytes decide (gzip starts 1f 8b), not the file name.
+function gunzipped(buffer) {
+  const [first, second] = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
+  const isGzip = first === 0x1f && second === 0x8b;   // true: still zipped, false: already unzipped by the browser
+  return new Response(isGzip ? new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip')) : buffer);
+}
+
 // The file's Overpass JSON, or null when it is missing, unreachable or not map data (a host's "not found" page).
 export async function fetchCityFile(file) {
   try {
     const res = await fetch(CITY_FILE_DIR + file);
     if (!res.ok) return null;
-    const json = await res.json();
+    const json = await gunzipped(await res.arrayBuffer()).json();
     return json && Array.isArray(json.elements) ? json : null;
   } catch (err) {
     return null;
@@ -1183,7 +1191,7 @@ function cleanPts(geom, project, closed) {
 }
 
 function areaKindOf(tags) {
-  for (const key of ['leisure', 'landuse', 'natural', 'amenity']) {
+  for (const key of AREA_KEYS) {
     const v = tags[key];
     if (v && AREA_COLOR[v] != null) return v;
   }

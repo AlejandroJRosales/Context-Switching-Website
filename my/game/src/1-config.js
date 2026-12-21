@@ -261,6 +261,7 @@ export const PLACE_KINDS = {
   police: { amenity: ['police'] },
   fire_station: { amenity: ['fire_station'] }
 };
+export const AREA_KEYS = ['leisure', 'landuse', 'natural', 'amenity'];   // the tags that colour a ground area, first match wins
 export const PLACE_KEYS = ['healthcare', 'amenity', 'shop'];
 export const PLACE_OF = {};
 export const PLACE_RE = { healthcare: [], amenity: [], shop: [] };
@@ -345,22 +346,23 @@ export const MOON_BLEND_DEG = 5;
 
 export const CITY_FILE_DIR = 'maps/';
 export const CITY_FILE_RADIUS = 500;
+// hosted city files, written by tools/pack-maps.mjs
 export const CITY_FILES = {
   'New York, NY': {
-    file: 'new-york.json', lat: 40.7127281, lon: -74.0060152,
+    file: 'new-york.json.gz', lat: 40.7127281, lon: -74.0060152,
     label: 'New York, United States'
   },
   'Union Square, San Francisco, CA': {
-    file: 'san-francisco.json', lat: 37.7879363, lon: -122.4075174,
+    file: 'san-francisco.json.gz', lat: 37.7879363, lon: -122.4075174,
     label: 'Union Square, Tenderloin, San Francisco, California, United States'
   },
   'Millennium Park, Chicago, IL': {
-    file: 'chicago.json', lat: 41.8825754, lon: -87.6225361,
+    file: 'chicago.json.gz', lat: 41.8825754, lon: -87.6225361,
     aliases: ['The Loop, Chicago, IL', 'The Loop, IL', 'The Loop'],
     label: 'Millennium Park, 201, Loop, Chicago, South Chicago Township, Cook County, Illinois, 60601, United States'
   },
   '1 Park Place, Athens, OH': {
-    file: 'athens.json', lat: 39.325158, lon: -82.101506,
+    file: 'athens.json.gz', lat: 39.325158, lon: -82.101506,
     label: '1, Park Place, Athens, Athens Township, Athens County, Ohio, 45701, United States'
   }
 };
