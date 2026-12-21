@@ -964,7 +964,7 @@
       gap: 6px;
     }
 
-    /* stacked chip rows (a row, then its Freeze row) keep the same gap as wrapped chips */
+    /* stacked chip rows (a row, then its Pause row) keep the same gap as wrapped chips */
     .chips+.chips {
       margin-top: 6px;
     }
@@ -1160,7 +1160,7 @@
       outline-offset: 2px;
     }
 
-    /* after loading: only the start settings and Go */
+    /* after loading: only the title and Go */
     #card.choosing>*:not(h1):not(#choose) {
       display: none !important;
     }
@@ -1188,39 +1188,21 @@
       cursor: pointer;
     }
 
-    /* optional settings: a row of switches above Go, applied on Go */
-    #choose .switches {
-      flex-basis: 100%;
+    /* a row of switches above Quality, applied on Go */
+    #launchswitches {
       display: flex;
       flex-wrap: wrap;
       gap: 12px 24px;
-      margin-top: 6px;
+      margin: 0 0 var(--menu-gap);
     }
 
-    #choose .switch {
-      flex: none;
-      padding: 0;
-      background: none;
-      border-radius: 0;
-      color: rgba(232, 228, 220, 0.75);
-      font: 400 12px/1 var(--font-ui);
-    }
-
-    #choose .switch+.switch {
+    #launchswitches .switch+.switch {
       margin-top: 0;
-    }
-
-    #choose .switch.on {
-      color: #e8e4dc;
-    }
-
-    #choose #chooseGo {
-      flex-basis: 100%;
-      margin-top: 40px;
     }
 
     #card.loading #moderow,
     #card.loading .mode-note,
+    #card.loading #launchswitches,
     #card.loading .for-wilderness,
     #card.loading .for-place {
       display: none !important;
@@ -1369,14 +1351,6 @@
     <div id="card" data-mode="city">
       <h1>Nova Orbis</h1>
       <div id="choose">
-        <div class="switches">
-          <button id="chooseFsSwitch" class="switch" role="switch" aria-checked="false"><span class="track"><span
-              class="thumb"></span></span>Fullscreen</button>
-          <button id="choosePovSwitch" class="switch" role="switch" aria-checked="false"><span class="track"><span
-              class="thumb"></span></span>Third person</button>
-          <button id="chooseSoundSwitch" class="switch" role="switch" aria-checked="false"><span class="track"><span
-              class="thumb"></span></span>Sound</button>
-        </div>
         <button id="chooseGo">Go</button>
       </div>
       <!-- the mode the next world starts in (PLAY_MODES, 9-main): its people, armed share and zombies -->
@@ -1406,6 +1380,15 @@
         <button class="sizebtn" data-player="custom" role="radio" aria-checked="false">Custom</button>
         <button class="sizebtn edit" data-page="playercustom" aria-label="Edit custom player">Edit</button>
       </div>
+      <!-- applied when Go is pressed after the load (waitForGo, 9-main) -->
+      <div id="launchswitches">
+        <button id="launchFsSwitch" class="switch" role="switch" aria-checked="false"><span class="track"><span
+            class="thumb"></span></span>Fullscreen</button>
+        <button id="launchPovSwitch" class="switch" role="switch" aria-checked="false"><span class="track"><span
+            class="thumb"></span></span>Third person</button>
+        <button id="launchSoundSwitch" class="switch" role="switch" aria-checked="false"><span class="track"><span
+            class="thumb"></span></span>Sound</button>
+      </div>
       <!-- the Graphics quality (GRAPHICS_LEVELS), applied and saved at Launch (startWorld, 9-main) -->
       <div id="qualityrow" class="sizerow" role="radiogroup" aria-label="Quality">
         <span>Quality</span>
@@ -1417,7 +1400,7 @@
       <button id="go">Launch</button>
       <p id="status"></p>
       <ol id="steps" hidden></ol>
-      <p class="credit">1.0.1.4-opt by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
+      <p class="credit">1.0.1.3 by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
       <!-- the Custom city page -->
       <div id="placecustom" class="cardpage">
         <button class="sizebtn back">Back</button>
@@ -1544,10 +1527,10 @@
     <div id="skyset">
       <h2>Time of day</h2>
       <div class="chips" id="times"></div>
-      <div class="chips"><button id="freezeTime" aria-pressed="false">Freeze</button></div>
+      <div class="chips"><button id="pauseTime" aria-pressed="false">Pause</button></div>
       <h2 class="second">Weather</h2>
       <div class="chips" id="skies"></div>
-      <div class="chips"><button id="freezeSky" aria-pressed="false">Freeze</button></div>
+      <div class="chips"><button id="pauseSky" aria-pressed="false">Pause</button></div>
     </div>
     <h2 class="second">View</h2>
     <div class="chips">

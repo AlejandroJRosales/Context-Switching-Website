@@ -225,6 +225,7 @@ function returnToIntro() {
   dotEl.classList.remove('on');
   panel.classList.remove('hidden');
   showControls(false);
+  syncLaunchSwitches();   // the settings chips may have changed them during play
 }
 
 // Escape toggles the settings sheet (while the pointer is locked, Esc only releases it, which opens the sheet)
@@ -285,30 +286,30 @@ function chips(host, names, live, pick) {
   showChosen(live());
 }
 
-// a time chip moves the game clock to its hour and stays selected; the clock runs on from there (or holds, frozen).
+// a time chip moves the game clock to its hour and stays selected; the clock runs on from there (or holds, paused).
 // Game leaves the clock where it is.
 let timeChoice = 'Game';   // the chosen time chip
 chips(timesEl, TIMES, () => timeChoice, n => { timeChoice = n; if (n !== 'Game') simSky.setHour(presetHour(n)); });
 chips(skiesEl, Object.keys(SKIES), () => skyChoice.sky, n => { skyChoice.sky = n; });
 
-// FREEZE (Observer): the time row's chip holds the clock and the sun, the weather row's holds the game's weather;
+// PAUSE (Observer): the time row's chip holds the clock and the sun, the weather row's holds the game's weather;
 // people, animals and plants go on. Survivor's clock and weather always run, so the choices apply only while in
-// Observer (applyFreeze, also on a mode change).
-const freezeTimeEl = document.getElementById('freezeTime');
-const freezeSkyEl = document.getElementById('freezeSky');
-const freezeChosen = { clock: false, weather: false };
-function applyFreeze() {
-  simSky.clockFrozen = freezeChosen.clock && !game.on;
-  simSky.weatherFrozen = freezeChosen.weather && !game.on;
+// Observer (applyPause, also on a mode change).
+const pauseTimeEl = document.getElementById('pauseTime');
+const pauseSkyEl = document.getElementById('pauseSky');
+const pauseChosen = { clock: false, weather: false };
+function applyPause() {
+  simSky.clockPaused = pauseChosen.clock && !game.on;
+  simSky.weatherPaused = pauseChosen.weather && !game.on;
 }
-function freezeChip(el, key) {
-  bindToggle(el, draftSetting(() => freezeChosen[key], on => showPressed(el, on), on => {
-    freezeChosen[key] = on;
-    applyFreeze();
+function pauseChip(el, key) {
+  bindToggle(el, draftSetting(() => pauseChosen[key], on => showPressed(el, on), on => {
+    pauseChosen[key] = on;
+    applyPause();
   }));
 }
-freezeChip(freezeTimeEl, 'clock');
-freezeChip(freezeSkyEl, 'weather');
+pauseChip(pauseTimeEl, 'clock');
+pauseChip(pauseSkyEl, 'weather');
 
 // BACK TO INTRO: the run ends; the world is torn down and the intro scene returns behind the start card, for a new game.
 function backToIntro() {
@@ -845,7 +846,7 @@ async function finishLoad(provider, autoGraphics = false) {
   refreshMoreInfo();
   steps.done('scene');
   steps.finish(true);
-  await chooseSettings();
+  await waitForGo();
   const survivor = nextPlayMode().survivor;   // true: the Mode row's choice plays as Survivor
   if (survivor !== game.on) setPlayMode(survivor);   // the world starts in the Mode row's choice
   simSky.start();
@@ -1233,7 +1234,7 @@ function setPlayMode(survivor) {
   setVitals(vitalsCycle().start);
   // no Vision rays, HUD, Collision, Animal damage, Weapon or More chips in Survivor mode
   syncSkyset();
-  applyFreeze();   // Survivor's clock runs; Observer's follows the Freeze chip
+  applyPause();   // Survivor's clock runs; Observer's follows the Pause chip
   raysEl.hidden = hudBtnEl.hidden = collisionEl.hidden = animalDmgEl.hidden = weaponEl.hidden = moreBtnEl.hidden = game.on;
   if (game.on) showMoreInfo(false);
   // fps goes in More's text in Observer mode, the settings sheet's average in Survivor mode
@@ -1251,33 +1252,38 @@ function setPlayMode(survivor) {
 // collision follows the mode from the start (Observer at load), as setPlayMode sets it after
 applyCollision();
 
-// START SETTINGS: shown once the world is ready; the switches only flip, Go launches (in the Mode row's choice).
-const chooseGoEl = document.getElementById('chooseGo');
-// Fullscreen, Third person and Sound switches (Graphics quality is the intro card's Quality row): only flipped here, applied when Go is pressed
-const chooseFsSwitchEl = document.getElementById('chooseFsSwitch');
-const choosePovSwitchEl = document.getElementById('choosePovSwitch');
-const chooseSoundSwitchEl = document.getElementById('chooseSoundSwitch');
+// LAUNCH SWITCHES. The intro card's Fullscreen, Third person and Sound; a click only flips one, and Go applies them.
+const launchFsSwitchEl = document.getElementById('launchFsSwitch');
+const launchPovSwitchEl = document.getElementById('launchPovSwitch');
+const launchSoundSwitchEl = document.getElementById('launchSoundSwitch');
 function setSwitch(el, on) {
   el.classList.toggle('on', on);
   el.setAttribute('aria-checked', String(on));
 }
-for (const el of [chooseFsSwitchEl, choosePovSwitchEl, chooseSoundSwitchEl]) {
+for (const el of [launchFsSwitchEl, launchPovSwitchEl, launchSoundSwitchEl]) {
   el.addEventListener('click', () => { setSwitch(el, !el.classList.contains('on')); el.blur(); });
 }
-function chooseSettings() {
+// The switches show what is in use, at load and on every return to the intro.
+function syncLaunchSwitches() {
+  setSwitch(launchFsSwitchEl, !!fullscreenElement());
+  setSwitch(launchPovSwitchEl, pov.mode === '3rd');
+  setSwitch(launchSoundSwitchEl, audio.enabled);
+}
+syncLaunchSwitches();
+
+// GO, shown alone under the title once the world is ready. It applies the launch switches and starts play.
+const chooseGoEl = document.getElementById('chooseGo');
+function waitForGo() {
   cardEl.classList.add('choosing');
   return new Promise(resolve => {
-    setSwitch(chooseFsSwitchEl, !!fullscreenElement());
-    setSwitch(choosePovSwitchEl, pov.mode === '3rd');
-    setSwitch(chooseSoundSwitchEl, audio.enabled);
     chooseGoEl.onclick = () => {
       cardEl.classList.remove('choosing');
       chooseGoEl.onclick = null;
       // Go is the user gesture fullscreen needs; fsEl's handler toggles it (and locks landscape)
-      if (chooseFsSwitchEl.classList.contains('on') !== !!fullscreenElement()) fsEl.click();
-      const thirdPerson = choosePovSwitchEl.classList.contains('on');
+      if (launchFsSwitchEl.classList.contains('on') !== !!fullscreenElement()) fsEl.click();
+      const thirdPerson = launchPovSwitchEl.classList.contains('on');
       if (thirdPerson !== (pov.mode === '3rd')) pov.setMode(thirdPerson ? '3rd' : '1st');   // off keeps a Global view
-      if (chooseSoundSwitchEl.classList.contains('on') !== audio.enabled) setSound(!audio.enabled);   // Go is the tap audio needs
+      if (launchSoundSwitchEl.classList.contains('on') !== audio.enabled) setSound(!audio.enabled);   // Go is the tap audio needs
       resolve();
     };
   });
