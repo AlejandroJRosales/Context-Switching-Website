@@ -1,76 +1,147 @@
-# Modular-Network of Adaptive Topologies
+# MAT handoff
 
-Website for Modular-network of Adapting Topologies simulation: [MAT](https://www.contextswitching.org/my/mat)
+MAT is a single-file browser simulation of a spiking brain. The long-term aim is intelligence that emerges from adaptive pressure on a biologically organized network, not from scripted rewards.
 
-Modular-Network of Adaptive Topologies MAT is a biologically grounded spiking neural network simulator that simulates the brain as nine anatomically and molecularly motivated regions. Each modulated network is populated by neurons determined by their neurotransmitter identity. Six neurotransmitters are represented: glutamate, GABA, acetylcholine, dopamine, serotonin, and norepinephrine.
+Part 1 made the code match its write-up and is done. Part 2 moves MAT toward paper 1 (structure). Part 3 moves it toward paper 2 (learning). Neither has been started.
 
-## 1 Introduction
+## What to read
 
-The brain is a collection of functionally specialized regions of dense, chemically heterogeneous connectivity, where different regions use different neurotransmitters, fire at different rates, and maintain excitatory-to-inhibitory balances tuned for their computational roles. Simulating these micro/macro architectures and dynamics, that are qualitatively recognizable to neuroscientists, is the motivation for the MAT neural simulation.
+| File | Purpose |
+|---|---|
+| `index.html` | The simulation (Three.js r128, 9 lobes, 500 neurons at default Scale) |
+| `mat-check.js` | Headless seeded checks for Part 1 |
+| `README.md` | The write-up, matching the current code |
+| Paper 1 | Sizemore et al. 2016, Cliques and Cavities in the Human Connectome |
+| Paper 2 | Volzhenin et al. 2022, Multilevel development of cognitive abilities in an artificial neural network |
 
-Many large-scale neural network simulators either abstract away chemical identity entirely, treating all synapses as generic signed weights or model individual ion channels with an implementation that makes scaled simulations computationally prohibitive. This causes a gap between biologically tractable between capturing kinetics, molecular and chemical biology and neuroanatomy, histology, and abstract topology of the brain.
+Run the checks before changing anything, and again after each goal.
 
-MAT is designed to occupy the middle ground between these extremes. It models the brain as nine anatomically motivated regions. These regions are the prefrontal cortex, motor cortex, parietal lobe, occipital lobe, right temporal lobe, left temporal lobe, thalamus, brainstem, and cerebellum. Here, each region is populated by neurons or nodes whose intrinsic properties and spontaneous drive are determined by their neurotransmitter identity. The excitatory-to-inhibitory portion follows widely cited estimates that approximately 20% of cortical neurons are GABAergic interneurons, with a reduced proportion in subcortical structures. Stochastic processes, such as membrane voltage fluctuations, probabilistic synaptic vesicle release failure, and neurotransmitter-specific spontaneous firing, are incorporated at the level of individual neurons, reproducing the fundamental unreliability that characterizes real neural transmission.
+```
+npm install three@0.128.0
+node mat-check.js index.html
+```
 
-Beyond its role as a network dynamics simulation, MAT is the first component of a longer-term effort to construct embodied, goal-driven artificial intelligence in which adaptive behavior arises from pressure on a biologically organized substrate rather explicit reward engineering. This requires MAT's neurotransmitter model, i.e. the tonic drives of dopaminergic, noradrenergic, and serotonergic systems, to later serve as the mico-macro structure of neuroevolutionary iterations of the architecture.
+## Working rules
 
-## 2 Methodology
+- Work on one goal at a time, and get approval before starting the next.
+- Implement only what the goal asks for. Offer extras instead of adding them.
+- Keep one source of truth per value. Rename identifiers when their meaning changes.
+- New code uses ASCII only, with no colons and no divider lines in comments.
+- For a bug fix, write down what result would show failure before running the test.
+- Report what was measured separately from what is a guess.
+- When the write-up and the code disagree, update the write-up, unless the task is to change the code.
+- Do not publish, upload or push anything without permission.
 
-### 2.1 Anatomical Organization
+## Current state (Part 1)
 
-MAT partitions its neural population into nine modules intended to one day represent broad functional anatomy similar to that of the mammalian brain. Where the thalamus receives visual input and relays it to the occipital lobe, the temporal lobes receive auditory input, the parietal lobe integrates sensory information, the prefrontal cortex imposes top-down regulatory control and governs planning, the motor cortex drives output, the thalamus also relays signals between cortical regions, the brainstem provides the tonic neuromodulatory drive, and the cerebellum supports coordination and timing.
+Each `simTick()` represents 5 ms and does the following.
 
-Within each region, neurons are topologically distributed and form local synapses or edges at a region-specific connection probability. The architecture reflects that connectivity is denser within cortical regions than between them. The number of synapses from one region to another equals the number of source neurons multiplied by a region-specific projection strength and a shared fan-out constant of 12. Note, currently, every directed pair of regions is guaranteed at least one synapse, consistent with the observation that virtually all cortical regions maintain at least weak reciprocal connectivity
+1. Deliver `nextTickInput` from the previous tick into `tickInput`.
+2. Add camera, microphone, membrane noise and spontaneous input.
+3. Leak, integrate into `membranePotential`, and fire at threshold.
+4. Queue output spikes into `nextTickInput` of their targets.
 
-The thalamus is assigned both a high local connection probability and the broadest cross-regional projection profile of any module. It also has a dedicated relay to the occipital lobe with 20 synapses per thalamic neuron, thus reflecting its role as the primary relay hub of the brain. This causes nearly all ascending sensory signals and a large fraction of corticocortical communication pass through or are modulated by thalamic circuits. The brainstem projects broadly across all regions, consistent with the diffuse, volumetric character of monoaminergic neuromodulation from the locus coeruleus, raphe nuclei, and ventral tegmental area.
+| Setting | Value | Where |
+|---|---|---|
+| Tick length | 5 ms | `MS_PER_TICK` |
+| Leak time constant | 20 ms | `MEMBRANE_TAU_MS` |
+| Refractory period | 10 ms plus transmitter offset | `REFRACTORY_MS`, `NT_PROFILES` |
+| Cross-lobe synapses per source neuron | `crossP` x 12 | `CROSS_FAN_OUT` |
+| Thalamus to occipital synapses per source neuron | 20 | `RELAY_FAN_OUT`, `relayTo` |
+| Excitatory and inhibitory gain | 0.4 and 2.4 | `NEURON_TYPES.synapticGain` |
 
-### 2.2 Excitatory and Inhibitory Balance
+Measured at default Scale 5 and Resolution 20, over seeds 11 to 13.
 
-Consistent with established cortical neuroanatomy, approximately 20% of neurons in each cortical region are modeled as inhibitory interneurons, while 80% are excitatory projection neurons. This ratio is reduced to 10% in the thalamus and brainstem, reflecting the comparatively smaller GABAergic interneuron populations in these subcortical structures. The cerebellum is modeled with 30% inhibitory neurons, reflecting its GABAergic Purkinje output.
+| Measure | Result |
+|---|---|
+| Resting rate | 0.39 to 0.40 Hz |
+| Occipital rate during a stimulus | 12 to 18 Hz |
+| Prefrontal rate during a stimulus | 1.9 to 5.1 Hz |
+| Left or right stimulus decoded from prefrontal spikes | 90 to 100% (chance is 50%) |
+| Same decoding 200 ms after the stimulus | 40 to 57%, about chance |
 
-Meanwhile, all inhibitory neurons release GABA exclusively, with synaptic projections that hyperpolarize their targets. This provides the feedforward and feedback inhibition essential for preventing runaway excitation and shaping temporal dynamics such as oscillatory rhythms and winner-take-all competition between neural populations. Because the cell ratio alone does not keep recurrent activity bounded, inhibitory synapses are scaled by a gain of 2.4 and excitatory synapses by a gain of 0.4.
+### Known limits
 
-### 2.3 Neuron Model
+- The balance is sensitive. Excitatory gain at 1 caused runaway firing. An inhibitory gain of 1.2 let some seeds keep firing after the stimulus. Recheck the balance after any wiring change.
+- Firing was stable at every Scale and Resolution tried, but left/right decoding often dropped away from the defaults. A likely cause is `buildReceptiveFields()`, which assigns pixels to neurons in order and mixes image columns.
+- At the defaults, each thalamus neuron sees pixels from one image column only.
+- Weights are random and fixed. There is no plasticity.
+- Dopamine is a weak excitatory transmitter. It does not gate learning.
 
-Individual neurons are modeled as leaky integrate-and-fire (LIF) units to mimic integrate-to-threshold behavior of cortical neurons without the computational overhead of full compartmental models. Each simulation step represents 5 ms. At each step, a neuron accumulates weighted synaptic input from all incoming neurons that fired in the preceding step. Note, each neuron accumlation is subject to stochastic release failure at each synapse. The membrane potential decays toward rest with a time constant of 20 ms, so input that arrives close together in time adds up while older input fades. When the accumulated potential reaches the threshold of the neuron, it causes an action potential and the potential resets to zero. This is followed by an absolute refractory period of 10 ms plus a neurotransmitter-specific offset, during which arriving input is lost. Such that, fast glutamatergic neurons recover quickly, whereas monoaminergic neurons have prolonged refractory periods.
+## Part 2, toward paper 1
 
-### 2.4 Stochastic Noise
+### Goal A. Strong and weak pathways
 
-Three independent stochastic mechanisms introduce biological variability into the network.
+- Replace the per-lobe `crossP` and the special `relayTo` case with one lobe-to-lobe connection table. Each entry is the synapses per source neuron from one lobe to another.
+- Allow strong, weak and absent links. The current code forces at least 1 synapse per pair, so that minimum has to go.
+- Start by reproducing the current wiring in the table and confirm the checks still pass. Then change entries.
+- Decision for Alejandro: which links are strong, weak or absent, and what evidence supports them. Paper 1 does not give a table that maps onto MAT's 9 lobes.
+- Update README section 2.1, which says every pair of regions is connected.
+- **Done when** the table is the only source of cross-lobe wiring, contains all three kinds of link, and the Part 1 checks pass.
 
-#### 2.4.1 Membrane Voltage Fluctuations
+### Goal B. Measure cliques and cavities
 
-Studies have shown that cortical neurons operate in a high-conductance state where synaptic input from thousands of background inputs causes continuous, approximately Gaussian fluctuations in membrane potential. MAT approximates this regime by adding independent Gaussian noise to each neuron's input at every simulation step. At biologically plausible amplitudes, this allows neurons near threshold to fire stochastically, contributing to the trial-to-trial variability of cortical spiking statistics.
+- Export neurons (lobe, position) and synapses from a seeded brain. `runInBrain()` in `mat-check.js` can do this.
+- Paper 1 uses an undirected graph, so combine both directions of each neuron pair into one edge. Suggested weight is the sum of absolute effective weights.
+- Add edges from strongest to weakest and compute persistent homology for 2D and 3D cavities. Record birth, death and lifetime. Paper 1 counts maximal cliques at edge density 0.25, but MAT's neuron graph only reaches about 0.10 (measured on seed 11), so count them at MAT's full density.
+- Compare against a 1/distance network built from the same positions and cut to the same edge density.
+- Add a second null that shuffles MAT's weights over the same edges. MAT's weights are random, so this shows whether edge order carries any structure.
+- Analyze neurons, not lobes. Nine nodes are too few.
+- 3D cavities on 500 neurons may be slow. Try Scale 2 (200 neurons) or a lower density limit first.
+- **Done when** the counts are repeatable per seed and reported as a spread over several seeds beside both nulls.
 
-#### 2.4.2 Synaptic Vesicle Release Failure
+### Goal C. Test the hub idea
 
-A single presynaptic action potential does not guarantee neurotransmitter release. At many central synapses, vesicle fusion probability is well below unity, and release failure rates of 50-90% have been reported at individual cortical boutons. In MAT, each synaptic transmission event fails independently with a default probability of 7%, which is below this reported range and can be adjusted from 0 to 90%, introducing signal degradation that scales with network sparsity.
+- Repeat Goal B without the thalamus and brainstem.
+- Control: remove the same number of randomly chosen neurons from other lobes.
+- **Supports the idea if** removing the hubs reveals more or longer-lived cavities than the random removal does.
+- **Counts against it if** the two removals look alike.
 
-#### 2.4.3 Neurotransmitter-Specific Spontaneous Activity
+### Reading paper 1 carefully
 
-Many neuron types exhibit spontaneous subthreshold depolarization where locus coeruleus noradrenergic neurons discharge tonically at 1-5 Hz, raphe serotonergic neurons maintain slow rhythmic baseline activity, and VTA dopaminergic neurons display both tonic and phasic firing modes. MAT mimics this behaviour by assigning each neuron a spontaneous firing rate composed of a global background term of about 0.39 Hz and a neurotransmitter-specific additive component. The latter is largest for noradrenergic neurons and negligible for glutamatergic and GABAergic neurons, so that they fire at roughly 1 Hz at rest, ensuring that the brainstem module has persistent background activity.
+- It measures structure only. Statements about information flow are interpretation.
+- The discussion says the cavities are not expected in the null model, but the results say versions of two of the four appear there frequently.
+- The full brain has fewer persistent cavities than the null model. More cavities is not automatically more brain-like.
 
-### 2.5 Neurotransmitter Model
+## Part 3, toward paper 2
 
-A central feature of MAT is its per-neuron neurotransmitter identity, which jointly determines three aspects of a neuron's physiological behavior. 1. the gain with which its output is weighted at postsynaptic targets, reflecting differences in receptor conductance and coupling efficiency. 2. the duration of its post-spike refractory period, reflecting transmitter-specific kinetics. 3. its intrinsic spontaneous firing drive. These parameters are summarized in the table below.
+### Goal D. Learn to see
 
-| Neurotransmitter | Gain | Refractory Offset (ms) | Spontaneous Boost (Hz) | Inhibitory |
-|---|---|---|---|---|
-| Glutamate | 1.00 | +0 | 0.0 | No |
-| GABA | 1.10 | +5 | 0.0 | Yes |
-| Acetylcholine | 0.75 | +5 | 0.4 | No |
-| Dopamine | 0.55 | +10 | 0.8 | No |
-| Serotonin | 0.45 | +15 | 0.6 | No |
-| Norepinephrine | 0.65 | +10 | 1.0 | No |
+- Give each thalamus neuron a small image patch, then add oriented edge filters.
+- Apply local STDP to the thalamus to occipital synapses, then freeze them.
+- **Done when** occipital neurons prefer different shapes, and decoding holds at other Scales and Resolutions.
 
-### 2.6 Synaptic Architecture
+### Goal E. Learn from reward
 
-Synaptic weights are initialized randomly, with the sign determined by the neurotransmitter identity of the presynaptic neuron. No plasticity rule is applied in the current version. Meaning, currently, the network operates in a fixed-weight regime to allow characterization of spontaneous and evoked dynamics before learning mechanisms are introduced.
+- Add an eligibility trace per learning synapse and one shared dopamine level. The weight change follows trace times dopamine relative to its baseline.
+- Synapses are stored by source neuron, so learning also needs a list of incoming synapses per neuron.
+- Keep each weight's sign fixed and its size bounded.
+- Task is delay conditioning. Show the stimulus for 150 ms with the trigger in the last 50 ms.
+- Decision for Alejandro: what drives dopamine. Paper 2 uses right or wrong answers. Changes in an agent's health would fit MAT's aim better, but MAT has no health signal yet.
+- **Done when** the task is learned, and is not learned with dopamine held constant.
 
-### 2.7 Sensory Input and Output
+### Goal F. Hold a memory
 
-For now, the model is instantiated as a closed loop. However, upon access, MAT couples its thalamic module to a live camera feed. This is motivated by the anatomy of the primary visual pathway, in which retinal output is relayed through the lateral geniculate nucleus of the thalamus to primary visual cortex.
+- Add competing prefrontal groups with learned excitation and inhibition.
+- Task is trace conditioning. Show the stimulus for 150 ms, wait 200 ms, then trigger for 50 ms.
+- **Done when** decoding 200 ms after the stimulus is clearly above chance across seeds, a new stimulus replaces the old one, and removing prefrontal inhibition breaks it. Sustained firing alone does not count, since runaway activity also persists.
 
-For each frame, the camera image is converted to a grayscale, luminance map normalized to a range of 0 to 1. This luminance signal is delivered to thalamic neurons as a sustained excitatory current, with each neuron receiving input scaled by an individually assigned sensitivity coefficient. The thalamus then drives the occipital lobe through its relay projection. When no camera input is present, the occipital module operates on internally generated spontaneous and synaptically driven activity alone, mimicking spontaneous cortical dynamics during visual deprivation or resting state.
+### Goal G. Prune, then evolve
 
-Microphone input follows a similar path. The audio spectrum is divided into frequency bands and delivered to both temporal lobes as an excitatory current. For output, the cerebellum selects which of 16 tones sound, while the fraction of active brainstem neurons determines whether MAT speaks and how loudly.
+- Remove synapses that stay weak. Then let evolution change the Goal A table.
+- **Done when** task performance holds with fewer synapses.
+
+### Reading paper 2 carefully
+
+- Check the equations on the PDF pages. Text extraction drops the minus signs in the decay terms.
+- "Conscious" there means passing a working memory task.
+- Its workspace has 100 neurons (80 excitatory, 20 inhibitory), hand-wired to tell digit 0 from digit 1.
+- Its best trace result used 12 Hz spontaneous activity. MAT rests near 0.4 Hz, so do not copy that number without testing.
+
+## Where the papers meet
+
+Repeat Goal B before and after learning. The question is whether learning and survival pressure create cliques and cavities that were not designed in. Use the same amount of random pruning as the control.
+
+## Order
+
+A, B, C, then D, E, F, G. B can run on the current wiring first as a baseline. G needs A and E.
