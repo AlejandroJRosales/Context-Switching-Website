@@ -1173,8 +1173,17 @@ function buildBarriers(list) {
   return boxes;
 }
 
-function buildProps(list) {
+// Turn, in radians, that faces something at (x, z) toward the nearest sidewalk or path, or a random turn when none is
+// within ROAD_FAR. `walkways` comes from roadIndex. The near search comes first since it is far cheaper.
+function facingWalkway(walkways, x, z) {
+  const walk = nearestRoad(walkways, x, z, ROAD_NEAR) ?? nearestRoad(walkways, x, z, ROAD_FAR);
+  return walk ? Math.atan2(walk.x - x, walk.z - z) : Math.random() * Math.PI * 2;
+}
+
+function buildProps(list, roads) {
   const geoms = [];
+  // Zero width measures to the middle of each path, so a bench standing on one still has a direction to face
+  const walkways = roadIndex(roads.filter(r => PATH_KINDS.has(r.kind)).map(r => ({ ...r, width: 0 })));
 
   const wood = rgb(0x9b7648), iron = rgb(0x4d5157), hydrant = rgb(0xc0392b);
 
@@ -1182,7 +1191,7 @@ function buildProps(list) {
   for (const p of list) {
     const gy = elevation.at(p.x, p.z);
     if (p.kind === 'bench') {
-      const yaw = Math.random() * Math.PI * 2;
+      const yaw = facingWalkway(walkways, p.x, p.z);
       const s = Math.sin(yaw), co = Math.cos(yaw);
       geoms.push(box(1.7, 0.09, 0.5, p.x, gy + 0.46, p.z, yaw, wood));
       geoms.push(box(1.7, 0.38, 0.07, p.x - s * 0.21, gy + 0.68, p.z - co * 0.21, yaw, wood));
@@ -3906,7 +3915,7 @@ export class CityWorld {
     this.buildSidewalks(f.roads);
     // markings, parked cars and lamps, then the benches and hydrants
     streets.build(f, h, f.props);
-    buildProps(f.props);
+    buildProps(f.props, f.roads);
     foodBoxes.build(this);
   }
 

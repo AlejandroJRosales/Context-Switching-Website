@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-21T01:26:35.599Z",
+ "generated": "2026-12-21T01:34:40.060Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -2182,7 +2182,8 @@
     "-buildGround(features): void",
     "-buildTrees(trees, at?: function, add?: function): array",
     "-buildBarriers(list): array",
-    "-buildProps(list): void",
+    "-facingWalkway(walkways, x, z): number",
+    "-buildProps(list, roads): void",
     "-drape(g): null|THREE.BufferGeometry",
     "-terrainGrid(westX, eastX, northZ, southZ, y): THREE.PlaneGeometry",
     "+buildTerrainBase(radius, paint?: null): void",
