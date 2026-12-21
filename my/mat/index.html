@@ -617,10 +617,6 @@ const WEIGHT_SPAN        = 0.5;
 const CROSS_FAN_OUT      = 12;   // synapses per source neuron to each other lobe, multiplied by the lobe's crossP
 const RELAY_FAN_OUT      = 20;   // synapses per source neuron to the lobe named by relayTo
 
-const MAX_INTRA_AXONS_DRAWN = 50; // per lobe
-const MAX_CROSS_AXONS_DRAWN = 50; // total, split evenly across lobes
-const MAX_CROSS_PER_LOBE    = Math.ceil(MAX_CROSS_AXONS_DRAWN / LOBE_DEFS.length);
-
 // Everything that differs between excitatory and inhibitory neurons: synapse strength, labels, axon color
 const NEURON_TYPES = {
   excitatory: {
@@ -648,8 +644,8 @@ const SOMA = {
   stretch: [0.1, 0.55],        // elongation along the soma's own axis
 };
 const DENDRITE = {
-  trunks: [4, 7],              // primary branches per neuron, fewer if it has too few inputs to aim them at
-  levels: 3,                   // each level can double the branch count, so this is the main cost control
+  trunks: [2, 3],              // primary branches per neuron, fewer if it has too few inputs to aim them at
+  levels: 2,                   // each level can double the branch and axon count, so this is the main cost control
   stepLength: 0.06 * NEURON_SIZE,
   stepsPerBranch: [2, 5],
   trunkRadiusFrac: 0.3,        // trunk radius relative to the soma, thin so the soma stands out
@@ -662,7 +658,7 @@ const DENDRITE = {
   turnTries: 2,                // headings tried before a branch ends at the edge of its region
   overshoot: [1, 1.16],        // how far past the region each branch may stray, so the outline frays
 };
-const TIPS_PER_TRUNK = 2 ** (DENDRITE.levels - 1); // each tip can aim at its own input neuron
+const TIPS_PER_TRUNK = 2 ** (DENDRITE.levels - 1); // each tip aims at one input neuron, whose axon is drawn to meet it
 const AXON = {
   radius: 0.0075 * NEURON_SIZE,
   stepLength: 0.06,
@@ -899,7 +895,7 @@ function buildBrain() {
   const lobeNeuronMap = {}; // lobeName -> array of neuron indices
   for (const lobe of LOBE_DEFS) lobeNeuronMap[lobe.name] = spawnLobe(lobe);
   wireLobes(lobeNeuronMap);
-  drawNeurons(lobeNeuronMap);
+  drawNeurons();
 
   statEls.lobes.textContent   = LOBE_DEFS.length;
   statEls.neurons.textContent = neurons.length;
@@ -982,6 +978,7 @@ function spawnLobe(lobe) {
 
     neurons.push({
       id: `${lobe.name}_${i}`,
+      idx: nid,             // position in the neurons array
       lobeDef: lobe,
       typeDef,
       membranePotential: 0, // leaky accumulated input, compared with threshold
@@ -1001,7 +998,6 @@ function spawnLobe(lobe) {
       pos,
       color: neuronColor(lobe),
       somaRadius: 0,     // set when the neuron is drawn
-      dendriteTips: [],  // branch ends that incoming axons attach to
       spikeSlot: 0,      // next spike time channel to overwrite
       fired: false,
     });
@@ -1069,7 +1065,7 @@ const NEURON_SHADING_GLSL = `
 const FIBER_VERTEX_GLSL = `
   attribute vec3 tangentDir, fiberColor;
   attribute vec2 ribbon;  // side (-1 or 1), radius
-  attribute vec2 origin;  // neuron index, distance along the fiber from the soma
+  attribute vec3 origin;  // neuron index, distance along the fiber from the soma, render rank of the fiber
   varying vec3 vColor, vSide, vFront;
   varying float vAcross, vDepth, vActivity, vGlow;
   ${NEURON_SHADING_GLSL}
@@ -1085,7 +1081,7 @@ const FIBER_VERTEX_GLSL = `
     vColor    = mix(uBackground, fiberColor, max(ribbon.y / radius, 0.35));
     vAcross   = ribbon.x;
     int neuron = int(origin.x + 0.5);
-    if (!isRendered(neuron)) { gl_Position = CULLED_POSITION; return; }
+    if (origin.z > uRenderFrac) { gl_Position = CULLED_POSITION; return; }
     vActivity = activityOf(neuron);
     vGlow     = spikeGlow(neuron, origin.y);
     mv.xyz   += vSide * ribbon.x * radius;
@@ -1158,15 +1154,15 @@ function neuronColor(lobe) {
     (Math.random() * 2 - 1) * HUE_SPREAD, 0, (Math.random() * 2 - 1) * LIGHTNESS_SPREAD);
 }
 
-function drawNeurons(lobeNeuronMap) {
+function drawNeurons() {
   const fibers = { position: [], tangentDir: [], fiberColor: [], ribbon: [], origin: [], index: [] };
   const inputStrengths = collectInputStrengths();
   neurons.forEach((n, i) => {
     const isAnchor = Math.random() < SOMA.anchorChance;
     n.somaRadius = randRange(isAnchor ? SOMA.anchorRadius : SOMA.radius);
-    growDendrites(fibers, n, i, inputStrengths[i], isAnchor ? DENDRITE.anchorReach : 1);
+    const synapses = growDendrites(fibers, n, inputStrengths[i], isAnchor ? DENDRITE.anchorReach : 1);
+    for (const { input, tip } of synapses) drawAxon(fibers, input, n, tip.pos);
   });
-  drawAxons(fibers, lobeNeuronMap);
 
   if (neuronState) neuronState.dispose();
   neuronState = createNeuronState(neurons.length);
@@ -1200,8 +1196,10 @@ function recordVisualSpikes() {
   });
 }
 
-// Adds one tapered ribbon through points of { pos, radius, dist }
-function addFiber(fibers, points, neuronIdx, color) {
+// Adds one tapered ribbon through points of { pos, radius, dist }, partners being the neurons at the far side of its synapses
+function addFiber(fibers, points, neuron, partners, color) {
+  // Drawn only while its own neuron and at least one partner are drawn, so the Neurons Rendered slider leaves no loose ends
+  const fiberRank = Math.max(neuron.renderRank, Math.min(...partners.map(n => n.renderRank)));
   const first = fibers.position.length / 3;
   const tangent = new THREE.Vector3();
   points.forEach(({ pos, radius, dist }, i) => {
@@ -1212,7 +1210,7 @@ function addFiber(fibers, points, neuronIdx, color) {
       fibers.tangentDir.push(tangent.x, tangent.y, tangent.z);
       fibers.fiberColor.push(color.r * 255, color.g * 255, color.b * 255);
       fibers.ribbon.push(side, radius);
-      fibers.origin.push(neuronIdx, dist);
+      fibers.origin.push(neuron.idx, dist, fiberRank);
     }
     if (i > 0) {
       const v = first + i * 2;
@@ -1257,7 +1255,9 @@ function bundleInputs(neuron, strengthByInput, trunkCount) {
 }
 
 // Grows branches toward the neurons with the strongest synapses onto this one, splitting the targets at every fork
-function growDendrites(fibers, neuron, neuronIdx, strengthByInput, reach) {
+// Returns [{ input, tip }], the branch end where each input's axon must land
+function growDendrites(fibers, neuron, strengthByInput, reach) {
+  const synapses = [];
   const region = neuron.lobeDef.region;
   const inRegion = (p, overshoot) =>
     regionOf(p.clone().divideScalar(brainScale)) === region ||
@@ -1286,12 +1286,12 @@ function growDendrites(fibers, neuron, neuronIdx, strengthByInput, reach) {
       points.push(tip);
     }
     const isEnd = blocked || reached || level === DENDRITE.levels;
-    if (isEnd) tip.radius = DENDRITE.minRadius; // a free end narrows to a point
+    if (isEnd) tip.radius = AXON.radius; // matches the axon that lands here, so the two read as one connection
     if (level === 1) flareIntoSoma(points, neuron.somaRadius);
-    if (points.length > 1) addFiber(fibers, points, neuronIdx, neuron.color);
+    if (points.length > 1) addFiber(fibers, points, neuron, targets, neuron.color);
 
     if (isEnd) {
-      neuron.dendriteTips.push(tip);
+      for (const input of targets) synapses.push({ input, tip });
       return;
     }
     // A branch with one target left carries on toward it without forking
@@ -1305,6 +1305,7 @@ function growDendrites(fibers, neuron, neuronIdx, strengthByInput, reach) {
     const root = { pos: neuron.pos, radius: neuron.somaRadius * DENDRITE.trunkRadiusFrac, dist: 0 };
     growBranch(root, aimAt(neuron.pos, bundle), bundle, 1);
   }
+  return synapses;
 }
 
 // Widens the first points of a trunk so the soma tapers into it
@@ -1315,29 +1316,12 @@ function flareIntoSoma(points, somaRadius) {
   });
 }
 
-// Draws a capped sample of each lobe's synapses as axons, the first intra-lobe ones and a random cross-lobe sample
-function drawAxons(fibers, lobeNeuronMap) {
-  for (const lobe of LOBE_DEFS) {
-    const intra = [], cross = [];
-    for (const src of lobeNeuronMap[lobe.name]) {
-      for (const tgt of neurons[src].connections) {
-        (neurons[tgt].lobeDef === lobe ? intra : cross).push([src, tgt]);
-      }
-    }
-    shuffle(cross);
-    const drawn = [...intra.slice(0, MAX_INTRA_AXONS_DRAWN), ...cross.slice(0, MAX_CROSS_PER_LOBE)];
-    drawn.forEach(([src, tgt]) => drawAxon(fibers, src, tgt));
-  }
-}
-
-// Fiber from the source soma to the nearest of the target's dendrite tips, direct within a lobe and through the white matter between lobes
-function drawAxon(fibers, src, tgt) {
-  const { pos: start, color, typeDef, lobeDef } = neurons[src];
-  const end    = neurons[tgt].dendriteTips
-    .reduce((a, b) => (b.pos.distanceToSquared(start) < a.pos.distanceToSquared(start) ? b : a)).pos;
+// Fiber from the source soma to a dendrite tip of the target, direct within a lobe and through the white matter between lobes
+function drawAxon(fibers, source, target, end) {
+  const { pos: start, color, typeDef, lobeDef } = source;
   const length = start.distanceTo(end);
   const center = BRAIN.cerebrum.center.clone().multiplyScalar(brainScale);
-  const inwardPull = neurons[tgt].lobeDef === lobeDef ? 0 : AXON.whiteMatterPull; // 0 keeps a same-lobe axon headed at its target
+  const inwardPull = target.lobeDef === lobeDef ? 0 : AXON.whiteMatterPull; // 0 keeps a same-lobe axon headed at its target
   const controlAt = t =>
     start.clone().lerp(end, t).lerp(center, inwardPull).add(randomTurn(length * AXON.bend));
   const curve  = new THREE.CubicBezierCurve3(start, controlAt(0.33), controlAt(0.67), end);
@@ -1354,7 +1338,7 @@ function drawAxon(fibers, src, tgt) {
     const swollen = s === steps || Math.random() < AXON.swellingChance; // every axon ends in a bouton
     points.push({ pos, dist, radius: AXON.radius * (swollen ? AXON.swellingSize : 1) });
   }
-  addFiber(fibers, points, src, typeDef.axonColor || color);
+  addFiber(fibers, points, source, [target], typeDef.axonColor || color);
 }
 
 function fiberGeometry(fibers) {
@@ -1363,7 +1347,7 @@ function fiberGeometry(fibers) {
   geo.setAttribute('tangentDir', new THREE.Float32BufferAttribute(fibers.tangentDir, 3));
   geo.setAttribute('fiberColor', new THREE.Uint8BufferAttribute(fibers.fiberColor, 3, true));
   geo.setAttribute('ribbon',     new THREE.Float32BufferAttribute(fibers.ribbon, 2));
-  geo.setAttribute('origin',     new THREE.Float32BufferAttribute(fibers.origin, 2));
+  geo.setAttribute('origin',     new THREE.Float32BufferAttribute(fibers.origin, 3));
   geo.setIndex(new THREE.Uint32BufferAttribute(fibers.index, 1));
   return geo;
 }
@@ -2096,14 +2080,6 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
   snapZoomToFit();
 });
-
-// UTILS
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-}
 
 // INIT
 bindSliders();
