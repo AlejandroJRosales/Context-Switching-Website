@@ -171,6 +171,7 @@ var navbar =
 					<a class="dropdown-item" href="https://github.com/AlejandroJRosales">GitHub</a>
 					<!-- <a class="dropdown-item" href="/my/world/">Ecosystem</a> -->
 					<a class="dropdown-item" href="/my/game/">Game</a>
+					<a class="dropdown-item" href="/my/mat/">3D Brain Simulation</a>
 				</div>
 			</li>
 
