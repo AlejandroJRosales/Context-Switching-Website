@@ -14,13 +14,15 @@ import {
   saveChoice, loadChoice, restoreChoice, radioRow
 } from './8l-saved-choices.js';
 
-// CARD PAGES: Custom city, Custom player and world Options each open in place of the card's main page; Back returns to it.
+// CARD PAGES. Play, Options and Credits open in place of the main menu, and Custom city, Custom player and world Options in
+// place of Play. Back returns to the page named in data-parent, or to the main menu without one.
 const cardPages = [...document.querySelectorAll('#card .cardpage')];
-// Shows `page` (a .cardpage element), or the main page for null.
+export const playPage = document.getElementById('playpage');
+// Shows `page` (a .cardpage element), or the main menu for null.
 export function showCardPage(page) {
   cardEl.classList.toggle('paged', page !== null);
   for (const p of cardPages) p.classList.toggle('open', p === page);
-  cardEl.parentElement.scrollTop = 0;   // the panel scrolls on a short screen; Back is at the top
+  cardEl.parentElement.scrollTop = 0;   // the panel scrolls on a short screen, so each page starts at its top
 }
 
 // FOLDED ROWS: each .fold row's name opens it, closing any other, or closes it. A pick closes its row.
@@ -163,11 +165,14 @@ export function bindStartScreen() {
     el.addEventListener('input', savePlayerBody);
   }
   restorePlayerBody();
-  // the Options and Edit buttons, each naming its page in data-page
+  // the main menu's entries and the Options and Edit buttons, each naming its page in data-page
   for (const opener of document.querySelectorAll('#card [data-page]')) {
     opener.addEventListener('click', () => { showCardPage(document.getElementById(opener.dataset.page)); opener.blur(); });
   }
-  for (const page of cardPages) page.querySelector('.back').addEventListener('click', () => showCardPage(null));
+  for (const page of cardPages) {
+    const parent = document.getElementById(page.dataset.parent);   // null for a page opened from the main menu
+    page.querySelector('.back').addEventListener('click', e => { showCardPage(parent); e.currentTarget.blur(); });
+  }
   document.getElementById('sizerow').addEventListener('click', e => { if (e.target.closest('.sizebtn')) saveWorldSize(); });
   restoreWorldSize();
 }

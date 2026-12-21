@@ -104,7 +104,7 @@ import {
   bindDebugReadout
 } from './8n-debug-readout.js';
 import {
-  playerBodyChoice, nextPlayMode, worldSizeChoice, loadOpts, seedValue, seedEl, bindStartScreen, showCardPage
+  playerBodyChoice, nextPlayMode, worldSizeChoice, loadOpts, seedValue, seedEl, bindStartScreen, showCardPage, playPage
 } from './8o-start-screen.js';
 
 // the core frame loop draws with this file's frame (wake() schedules loop.frame)
@@ -316,6 +316,7 @@ function backToIntro() {
   if (!play.active || busy) return;
   setSettingsOpen(false);
   returnToIntro();
+  showCardPage(null);
   loadIntroScene();   // tears the world down; populate resets the game (game.reset)
 }
 
@@ -1327,7 +1328,7 @@ function setMode(m) {
 // field (a preset's query or the Custom address).
 function startWorld() {
   graphics.choose(launchQuality);
-  showCardPage(null);   // Enter in the seed or address field loads from its page
+  showCardPage(playPage);   // Enter in the seed or address field loads from its page; a failed load shows Launch again
   audio.unlock();   // inside the Launch tap or a field's Enter, so iOS lets the audio context start
   if (startMode === 'wilderness') loadWilderness(seedValue());
   else loadPlace(addrEl.value);
