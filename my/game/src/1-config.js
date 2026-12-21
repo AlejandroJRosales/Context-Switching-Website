@@ -679,6 +679,7 @@ export const HUMAN_STRIDE_BASE = 0.95;
 export const HUMAN_STRIDE_PER_V = 0.48;
 export const HUMAN_STRIDE_MAX = 4.6;
 export const HUMAN_CADENCE_MAX = 2.6;
+export const HUMAN_RUN_FROM = 2.6;   // leg lengths per second at which the run pose starts; it is full at twice this
 export const HUMAN_SWING_MAX = 0.62;
 export const HUMAN_IDLE_SPEED = 0.45;
 export const HUMAN_GAIT_EASE = 0.15;
@@ -995,7 +996,7 @@ export const DETAIL = {
 };
 
 // ICONS: single-colour SVG on a 24-unit grid, all in currentColor (shading by opacity), so every icon takes its button's
-// text colour and a lit button inverts it. Sized where shown by ICON_STYLE (showIcon in 8b). Items name theirs in
+// text colour and a lit button inverts it. Sized where shown by ICON_STYLE (showIcon in 8g-buttons.js). Items name theirs in
 // SURVIVOR_CONFIG.inventory; an item or injury icon may also be plain emoji text.
 export const ICON_STYLE = {
   buttonPx: 24,
@@ -1039,6 +1040,16 @@ export const ICONS = {
     '<path d="M7.4 4.2 Q7.4 2.9 8.7 2.9 H15.3 Q16.6 2.9 16.6 4.2 V10.6 Q16.6 12 15.2 12 H8.8 Q7.4 12 7.4 10.6 Z"/>' +
     '<g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M8.6 10.8 L6.4 18.6"/>' +
     '<path d="M11.1 11.2 L10.5 21"/><path d="M13.6 11.2 L14.4 20.6"/><path d="M15.9 10.6 L18.2 17.4"/><path d="M7.9 6.4 L3.4 11.6"/></g>')
+};
+
+// MOVEMENT KEYS: KeyboardEvent.code values by action. In the car jump is the handbrake; flying, jump climbs and run descends.
+export const KEY_BINDINGS = {
+  forward: ['KeyW', 'ArrowUp'],
+  back: ['KeyS', 'ArrowDown'],
+  left: ['KeyA', 'ArrowLeft'],
+  right: ['KeyD', 'ArrowRight'],
+  jump: ['Space'],
+  run: ['ShiftLeft', 'ShiftRight']
 };
 
 // SURVIVOR MODE: rules in SURVIVOR_CONFIG, applied by `game`.
@@ -1425,7 +1436,7 @@ export const PICKS = [
   ['Ohio University', '1 Park Place, Athens, OH']
 ];
 
-// SOUND (8c-audio.js): playback only. Game code reports events through core's `sound` port; nothing here may change what
+// SOUND (8k-audio.js): playback only. Game code reports events through core's `sound` port; nothing here may change what
 // any creature does, its update rate or its precision. Fitted model data lives in 1b-sound-models.js (tools/sound).
 export const SOUND = {
   onAtLoad: false,

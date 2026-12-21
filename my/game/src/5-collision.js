@@ -12,7 +12,7 @@ import {
   COVER_CELL, OCC_TILE_BITS, OCC_TILE_MASK, OCC_TILE_WORDS, SPAWN_CLEAR, STREET_STEP
 } from './1-config.js';
 import {
-  gridOf, cellKey, pointInRing, closestOnRing
+  gridOf, cellKey, bounds, pointInRing, closestOnRing, rowCrossings
 } from './2-core.js';
 import {
   groundAt, isWaterAt, baseAt
@@ -265,22 +265,51 @@ function firstInside(ts, in0, ay, dy, lo, hi) {
   return Infinity;
 }
 
+// CELL WALK: the grid cells a segment crosses, in order (Amanatides-Woo). start, use cx and cz, then advance until false.
+const CELL_WALK_MAX = 1024;   // cells per walk, so a bad segment cannot loop forever
+class CellWalk {
+  constructor() {
+    this.cx = 0; this.cz = 0; this.endX = 0; this.endZ = 0; this.stepX = 0; this.stepZ = 0;
+    this.nextX = 0; this.nextZ = 0; this.deltaX = 0; this.deltaZ = 0; this.left = 0;
+  }
+
+  start(ax, az, bx, bz, cellSize) {
+    const dx = bx - ax, dz = bz - az;
+    const cx = this.cx = Math.floor(ax / cellSize), cz = this.cz = Math.floor(az / cellSize);
+    this.endX = Math.floor(bx / cellSize); this.endZ = Math.floor(bz / cellSize);
+    this.stepX = dx > 0 ? 1 : -1; this.stepZ = dz > 0 ? 1 : -1;
+    // the segment's t from one cell border to the next, and at its next border, on each axis
+    this.deltaX = dx !== 0 ? cellSize / Math.abs(dx) : Infinity;
+    this.deltaZ = dz !== 0 ? cellSize / Math.abs(dz) : Infinity;
+    this.nextX = dx !== 0 ? (dx > 0 ? (cx + 1) * cellSize - ax : ax - cx * cellSize) / Math.abs(dx) : Infinity;
+    this.nextZ = dz !== 0 ? (dz > 0 ? (cz + 1) * cellSize - az : az - cz * cellSize) / Math.abs(dz) : Infinity;
+    this.left = CELL_WALK_MAX;
+  }
+
+  // On to the next cell. False at the segment's end, or once foundT (a hit's t) lies in the cells walked.
+  advance(foundT = Infinity) {
+    if (this.cx === this.endX && this.cz === this.endZ) return false;
+    const exitT = Math.min(this.nextX, this.nextZ);   // where the segment leaves this cell
+    if (foundT <= exitT || exitT > 1 || --this.left === 0) return false;
+    if (this.nextX < this.nextZ) { this.nextX += this.deltaX; this.cx += this.stepX; }
+    else { this.nextZ += this.deltaZ; this.cz += this.stepZ; }
+    return true;
+  }
+}
+const _solidWalk = new CellWalk(), _coverWalk = new CellWalk();   // segmentHit's and cover.blocks'
+
 const _ts = [];   // segmentHit's crossings scratch
 let _shellStamp = new Uint32Array(0), _shellStampNo = 0;   // shells visited this query
 export function segmentHit(ax, ay, az, bx, by, bz) {
-  const C = GRID_CELL, dx = bx - ax, dy = by - ay, dz = bz - az;
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
   if (_shellStamp.length !== collision.shells.length) { _shellStamp = new Uint32Array(collision.shells.length); _shellStampNo = 0; }
   if (++collision.stampNo >= 0xffffffff) { collision.solidStamp.fill(0); collision.stampNo = 1; }
   if (++_shellStampNo >= 0xffffffff) { _shellStamp.fill(0); _shellStampNo = 1; }
-  let cx = Math.floor(ax / C), cz = Math.floor(az / C);
-  const ex = Math.floor(bx / C), ez = Math.floor(bz / C);
-  const sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
-  const tdx = dx !== 0 ? C / Math.abs(dx) : Infinity, tdz = dz !== 0 ? C / Math.abs(dz) : Infinity;
-  let tmx = dx !== 0 ? (dx > 0 ? (cx + 1) * C - ax : ax - cx * C) / Math.abs(dx) : Infinity;
-  let tmz = dz !== 0 ? (dz > 0 ? (cz + 1) * C - az : az - cz * C) / Math.abs(dz) : Infinity;
+  const walk = _solidWalk;
+  walk.start(ax, az, bx, bz, GRID_CELL);
   let best = Infinity;
-  for (let guard = 0; guard < 1024; guard++) {
-    const key = cellKey(cx, cz);
+  do {
+    const key = cellKey(walk.cx, walk.cz);
     const bucket = collision.wallGrid.get(key);
     if (bucket) {
       for (const idx of bucket) {
@@ -313,11 +342,7 @@ export function segmentHit(ax, ay, az, bx, by, bz) {
         if (t < best) best = t;
       }
     }
-    if (cx === ex && cz === ez) break;
-    const exitT = Math.min(tmx, tmz);   // where the segment leaves this cell
-    if (best <= exitT || exitT > 1) break;
-    if (tmx < tmz) { tmx += tdx; cx += sx; } else { tmz += tdz; cz += sz; }
-  }
+  } while (walk.advance(best));
   return best;
 }
 
@@ -387,20 +412,16 @@ export const cover = {
   },
 
   // Does the sight line from a to b pass through any cover piece within its height range? Walks the grid cells
-  // the line crosses (Amanatides-Woo) and clips the line against each piece filed there (Cyrus-Beck).
+  // the line crosses (CellWalk) and clips the line against each piece filed there (Cyrus-Beck).
   blocks(ax, ay, az, bx, by, bz) {
     if (this.items.length === 0) return false;
-    const C = COVER_CELL, dx = bx - ax, dz = bz - az, dy = by - ay;
-    let cx = Math.floor(ax / C), cz = Math.floor(az / C);
-    const ex = Math.floor(bx / C), ez = Math.floor(bz / C);
-    const sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
-    const tdx = dx !== 0 ? C / Math.abs(dx) : Infinity, tdz = dz !== 0 ? C / Math.abs(dz) : Infinity;
-    let tmx = dx !== 0 ? (dx > 0 ? (cx + 1) * C - ax : ax - cx * C) / Math.abs(dx) : Infinity;
-    let tmz = dz !== 0 ? (dz > 0 ? (cz + 1) * C - az : az - cz * C) / Math.abs(dz) : Infinity;
+    const dx = bx - ax, dz = bz - az, dy = by - ay;
     if (++this.no >= 0xffffffff) { this.stamp.fill(0); this.no = 1; }
     const flat = this.flat, fx0 = this.fx0, fz0 = this.fz0, fw = this.fw, fh = this.fh;
-    for (let guard = 0; guard < 1024; guard++) {
-      const fc = cx - fx0, fr = cz - fz0;
+    const walk = _coverWalk;
+    walk.start(ax, az, bx, bz, COVER_CELL);
+    do {
+      const fc = walk.cx - fx0, fr = walk.cz - fz0;
       const bucket = fc >= 0 && fr >= 0 && fc < fw && fr < fh ? flat[fr * fw + fc] : null;
       if (bucket) {
         for (const k of bucket) {
@@ -420,10 +441,7 @@ export const cover = {
           if (Math.min(y0, y1) < w.top && Math.max(y0, y1) > w.base) return true;
         }
       }
-      if (cx === ex && cz === ez) break;
-      if (Math.min(tmx, tmz) > 1) break;
-      if (tmx < tmz) { tmx += tdx; cx += sx; } else { tmz += tdz; cz += sz; }
-    }
+    } while (walk.advance());
     return false;
   }
 };
@@ -515,18 +533,11 @@ export const occ = {
   },
 
   fillRing(pts) {
-    let zMin = Infinity, zMax = -Infinity;
-    for (const p of pts) { if (p[1] < zMin) zMin = p[1]; if (p[1] > zMax) zMax = p[1]; }
-    const r0 = Math.floor(zMin * OCC_INV), r1 = Math.floor(zMax * OCC_INV);
+    const { minZ, maxZ } = bounds(pts);
+    const r0 = Math.floor(minZ * OCC_INV), r1 = Math.floor(maxZ * OCC_INV);
     const xs = [];
     for (let r = r0; r <= r1; r++) {
-      const zc = (r + 0.5) * OCC_CELL;
-      xs.length = 0;
-      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-        const [xi, zi] = pts[i], [xj, zj] = pts[j];
-        if ((zi > zc) !== (zj > zc)) xs.push(xi + (zc - zi) * (xj - xi) / (zj - zi));
-      }
-      xs.sort((a, b) => a - b);
+      rowCrossings(pts, (r + 0.5) * OCC_CELL, xs);
       for (let k = 0; k + 1 < xs.length; k += 2) {
         const c0 = Math.ceil(xs[k] * OCC_INV - 0.5);
         const c1 = Math.floor(xs[k + 1] * OCC_INV - 0.5);
@@ -768,4 +779,4 @@ export function isOpen(x, z) {
   if (occ.blockedAt(x, z)) return false;
   const g = groundAt(x, z);
   return !solidOverlap(x, z, NPC_RADIUS + 0.15, g, g + NPC_COLLIDE_H);
-}
+}

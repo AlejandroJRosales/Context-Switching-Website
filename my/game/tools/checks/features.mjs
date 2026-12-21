@@ -24,7 +24,7 @@ async function section(name, fn) {
 const g = await openGame({ rootDir, threeDir, mode: 'zombies' });
 await g.page.evaluate(async () => {
   const sim = await import('/src/7b-sim.js'), cfg = await import('/src/1-config.js'), col = await import('/src/5-collision.js');
-  const pg = await import('/src/8b-player-game.js');
+  const pg = { ...await import('/src/8b-player-state.js'), ...await import('/src/8e-survivor.js'), ...await import('/src/8h-survivor-hud.js') };
   const E = sim.ecosystem, shots = [];
   const strike = E.projectiles.strike.bind(E.projectiles);
   E.projectiles.strike = (b, body, zone) => { shots.push({ shooter: b.shooter, body }); strike(b, body, zone); };
@@ -110,7 +110,7 @@ await section('gun loot', async () => {
 
 await section('slot menu', async () => {
   const key = code => g.page.keyboard.press(code);
-  await g.page.evaluate(() => { const game = F.pg.game; game.inventory.fill(null); game.inventory[0] = game.makeItem('water'); game.inventory[1] = game.makeItem('glock'); game.draw(); });
+  await g.page.evaluate(() => { const game = F.pg.game; game.inventory.fill(null); game.inventory[0] = game.makeItem('water'); game.inventory[1] = game.makeItem('glock'); F.pg.survivorHud.draw(); });
   await key('Digit1');
   const opened = await g.page.evaluate(() => ({ slot: F.pg.game.menuSlot, shown: !document.getElementById('slotMenu').hidden, use: document.querySelector('#slotMenu button span').textContent }));
   check('a slot key opens its menu with the item\'s verb', opened.slot === 0 && opened.shown && opened.use === 'Drink', JSON.stringify(opened));
@@ -127,7 +127,7 @@ await section('slot menu', async () => {
   const gone = await g.page.evaluate(() => ({ slot: F.pg.game.inventory[1], weapon: F.pg.game.weapon }));
   check('key 1 uses (equips the gun); tapping the slot and Drop removes it from hand and inventory',
     equipped && holster === 'Holster' && gone.slot === null && gone.weapon === null, `equipped ${equipped}, menu verb "${holster}", after drop ${JSON.stringify(gone)}`);
-  await g.page.evaluate(() => { const game = F.pg.game; game.inventory[0] = game.makeItem('water'); game.draw(); });
+  await g.page.evaluate(() => { const game = F.pg.game; game.inventory[0] = game.makeItem('water'); F.pg.survivorHud.draw(); });
   await key('Digit1'); await key('Digit3');
   const closed = await g.page.evaluate(() => ({ open: F.pg.game.menuSlot, kept: F.pg.game.inventory[0] !== null, shown: !document.getElementById('slotMenu').hidden }));
   check('key 3 closes the menu and keeps the item', closed.open === -1 && closed.kept && !closed.shown, JSON.stringify(closed));
@@ -211,7 +211,7 @@ await section('aiming at people (Zombies)', async () => {
   check('aimed at, an armed rule person makes the player its foe; an unarmed one a threat', setup.armed?.foe && setup.unarmed?.avoid, JSON.stringify(setup));
   const r = await g.until(() => {
     const u = F.cur.unarmed, s = F.cur.armed, av = F.E.avatar;
-    if (u.priority === 'predator' && Math.hypot(u.memPredatorX - av.position.x, u.memPredatorZ - av.position.z) < 2) F.cur.fled = true;
+    if (u.priority === 'predator' && Math.hypot(u.targets.predator.x - av.position.x, u.targets.predator.z - av.position.z) < 2) F.cur.fled = true;
     if (F.shots.slice(F.cur.n0).some(h => h.shooter === s && h.body === av)) F.cur.shot = true;
     return F.cur.fled && (F.cur.shot || s.lastShotAt > 0) ? { fled: true, shotHit: !!F.cur.shot, fired: s.lastShotAt > 0 } : false;
   });

@@ -1,5 +1,5 @@
 // 8a-render.js: RENDER, what draws the world. Reads the player and game only through renderInputs, so it never imports
-// 8b. May import 1-config.js to 7b-sim.js and three.
+// 8b to 8o. May import 1-config.js to 7b-sim.js and three.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -9,7 +9,7 @@ import {
   NPC_RIG_TOP, NPC_UNIT, PLAYER_HS, NPC_TYPES, NPC_TYPE_IDS, NPC_TYPE_COUNT, HUMAN_TYPE_ID,
   HIGH_NPC_LOD_DIST, HIGH_FAR_STAT_DIST, NPC_BODY_R, NPC_STATS_R, NPC_STATS_UP, HUMAN_ATLAS, HUMAN_FACE_TILE,
   HUMAN_BODY_TILE, HUMAN_FACE_VARIANTS, HUMAN_OUTFITS, HUMAN_OUTFIT_TILES, HUMAN_STRIDE_BASE, HUMAN_STRIDE_PER_V,
-  HUMAN_STRIDE_MAX, HUMAN_CADENCE_MAX, HUMAN_SWING_MAX, HUMAN_IDLE_SPEED, HUMAN_GAIT_EASE, HUMAN_GAIT_JUMP, HUMAN_RIG,
+  HUMAN_STRIDE_MAX, HUMAN_CADENCE_MAX, HUMAN_RUN_FROM, HUMAN_SWING_MAX, HUMAN_IDLE_SPEED, HUMAN_GAIT_EASE, HUMAN_GAIT_JUMP, HUMAN_RIG,
   HUMAN_LEG, HUMAN_JOINT_BLEND, HUMAN_CROUCH, HUMAN_FIGHT, HUMAN_CROUCH_DROP, HUMAN_ARM_FLARE, HUMAN_PET, PET_BEND_LEVELS, HUMAN_HAIR,
   NPC_BUILD_BASE_MEAN, NPC_WIDTH_LIMITS, NPC_GIRTH_STEPS, NPC_TORSO_REGIONS,
   BB_CELL, BB_DIRS, BB_BAKED_DIRS, BB_PHASES, BB_POSES, BB_BLOCK, BB_FRAME, BB_FACE_VARIANT, BB_HUMAN_SWING,
@@ -25,7 +25,7 @@ import {
   RULE_PEOPLE, ZOMBIES
 } from './1-config.js';
 import {
-  fmt, cellKey, fightClamp01, fightEase, invalidate, solarVector, moonVector, sound, footfallBetween
+  fmt, cellKey, TWO_PI, fightClamp01, fightEase, invalidate, solarVector, moonVector, sound, footfallBetween
 } from './2-core.js';
 import {
   renderer, scene, camera, viewPos, viewQuat, hemi, sun, MOON_FALLBACK, moon, msaa, perf, radialAlphaCanvas,
@@ -38,15 +38,18 @@ import {
   pointInShell, collision
 } from './5-collision.js';
 import {
-  facadeLit, foodBoxes, streets, shelters, groundBake
+  foodBoxes
+} from './5b-food-boxes.js';
+import {
+  facadeLit, foodBoxMesh, streets, shelters, groundBake
 } from './6-worlds.js';
 import {
-  humanFightAct, sampleFightKeys, personInfoKey, personInfoFields, personBodyFields, Animal, averageHumanLook, plantView, ecosystem,
+  humanFightAct, sampleFightKeys, personInfoKey, personInfoFields, personBodyFields, averageHumanLook, plantView, ecosystem,
   simSky, downShare, HumanFall, fallRigs
 } from './7b-sim.js';
 
 
-// RENDER INPUTS: what this file reads from the player and game; 8b fills it at load, the defaults cover before then.
+// RENDER INPUTS: what this file reads from the player and game; 8j-player-step.js fills it at load, the defaults cover before then.
 export const renderInputs = {
   player: null,              // the player: pos and yaw place the shadow box and rain
   casters: () => [],         // non-animal meshes whose moves redraw shadows
@@ -425,212 +428,225 @@ function buildHumanGeometry(rings = 1) {
   return g;
 }
 
+// HUMAN ATLAS: noise and shapes for the painters below
+
+// A repeatable 0 to 1 value per whole (x, y).
+const texelHash = (x, y) => {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+// Smooth blotches a few texels across, 0 to 1.
+const blotch = (x, y) => {
+  const fx = x / 7, fy = y / 7, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+  const a = texelHash(ix, iy), b = texelHash(ix + 1, iy), c = texelHash(ix, iy + 1), d = texelHash(ix + 1, iy + 1);
+  return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
+};
+const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const tent = (x, w) => Math.max(0, 1 - Math.abs(x) / w);
+const fold = (u, v) => Math.max(0, Math.sin(u * 47 + v * 13 + Math.sin(u * 9 + v * 5) * 2) - 0.55) * 2.2;
+
+// The texel paintHumanAtlas is on, a colour and how much each per-person tint shows through it.
+const texel = {
+  r: 0, g: 0, b: 0,
+  s: 0, t: 0, p: 0,   // skin, shirt and pants shares
+  h: 0,               // hair coverage
+  col: 0              // column in its tile, in scale-1 texels
+};
+const tint = (g, ch) => { texel.r = texel.g = texel.b = g; texel.s = +(ch === 0); texel.t = +(ch === 1); texel.p = +(ch === 2); texel.h = 0; };
+const over = (hex, a = 1, k = 1) => {
+  texel.r += (((hex >> 16) & 255) / 255 * k - texel.r) * a; texel.g += (((hex >> 8) & 255) / 255 * k - texel.g) * a; texel.b += ((hex & 255) / 255 * k - texel.b) * a;
+  texel.s *= 1 - a; texel.t *= 1 - a; texel.p *= 1 - a; texel.h *= 1 - a;
+};
+// hair colour; coverage in mask alpha, read only by the billboard bake
+const overHair = (hex, a = 1, k = 1) => { over(hex, a, k); texel.h += a; };
+const shade = k => { texel.r *= k; texel.g *= k; texel.b *= k; };
+
+const IRIS = [0x2a1c12, 0x3b2a1b, 0x41606e, 0x4a3a20];
+// FACES: u around the head (0.5 face), hv crown to chin; hair, brows and eyes painted, skin tinted
+const paintHead = (u, hv, fem, v4, hair) => {
+  const th = (u - 0.5) * 2 * Math.PI, a = Math.abs(th);
+  tint(0.86 + 0.05 * ss(0.5, 0, a) - 0.12 * ss(1.0, 2.2, a)
+    - 0.12 * tent(hv - 0.5, 0.08) * tent(a - 0.42, 0.26)              // eye sockets
+    + 0.07 * tent(a, 0.09) * ss(0.45, 0.6, hv) * ss(0.75, 0.68, hv)    // nose ridge
+    - 0.18 * tent(hv - 0.735, 0.03) * tent(a, 0.16)                    // under the nose
+    - 0.08 * tent(hv - 0.85, 0.05) * tent(a, 0.25)                     // under the lip
+    + 0.05 * tent(a - 0.65, 0.25) * tent(hv - 0.64, 0.08)              // cheekbones
+    - 0.14 * ss(0.86, 1.0, hv), 0);                                     // jaw shadow
+  const ear = tent(a - 1.57, 0.17) * tent(hv - 0.58, 0.13);
+  if (ear > 0.1) shade(ear < 0.3 ? 0.8 : 0.95);
+  if (Math.abs(hv - 0.5) < 0.027 && a > 0.28 && a < 0.56) {
+    over(0xe2ddd4, 0.9);
+    if (Math.abs(a - 0.42) < 0.06) over(IRIS[v4]);
+    if (hv < 0.49) over(0x2a1f18, 0.7);
+  }
+  if (Math.abs(hv - 0.445 + 0.03 * (a - 0.42)) < 0.017 && a > 0.24 && a < 0.62) overHair(hair, 0.85, 0.8);
+  if (a < 0.26) {
+    if (Math.abs(hv - 0.8) < 0.011) shade(0.62);
+    else if (hv > 0.811 && hv < 0.835) shade(1.04);
+    if (fem && Math.abs(hv - 0.812) < 0.024) over(0xa04848, 0.35);
+  }
+  if (Math.abs(hv - 0.725) < 0.012 && Math.abs(a - 0.08) < 0.04) shade(0.7);
+  if (!fem && v4 === 2 && hv > 0.7 && a < 1.5 && !(a < 0.26 && hv > 0.78 && hv < 0.84)) shade(1 - 0.45 * ss(0.7, 0.78, hv));   // stubble
+  const hlAt = a => {
+    let l = fem ? 0.17 + 0.83 * ss(0.72, 1.0, a) : 0.2 + 0.28 * ss(0.45, 1.15, a) + 0.4 * ss(1.75, 2.5, a);
+    if (!fem && a > 1.12 && a < 1.38) l = Math.max(l, 0.62);       // sideburns
+    if (fem && v4 === 1) l = Math.max(l, 0.33 * ss(0.55, 0.25, a)); // fringe
+    return l;
+  };
+  const hl = hlAt(a);
+  // hair edge texels stay skin-tinted so filtering never greys
+  if (hv < hl) {
+    if (hv > hl - 0.03 || hv > Math.min(hlAt(a - 0.05), hlAt(a + 0.05))) tint(0.2, 0);
+    else overHair(hair, 1, 0.8 + 0.32 * texelHash(texel.col >> 1, v4) - 0.25 * ss(hl - 0.08, hl, hv) + 0.18 * tent(hv - 0.12, 0.08) * ss(1.6, 0, a));
+  }
+};
+// The neck under the head, u around it, v down.
+const paintNeck = (u, v, fem, hair) => {
+  const a = Math.abs((u - 0.5) * 2 * Math.PI);
+  tint(0.7 + 0.14 * ss(0, 0.6, v) - 0.08 * ss(1.0, 2.6, a) - 0.1 * ss(0.8, 1, v), 0);
+  if ((fem && a > 1.9) || (!fem && a > 2.3 && v < 0.3)) overHair(hair, 1, 0.72 + 0.25 * texelHash(texel.col >> 1, 9));
+};
+
+// OUTFITS: u around each part (0 back, 0.25 outer, 0.5 front, 0.75 inner), v down the part, k the outfit
+const SHOES = [[0xd8d5ce, 0xe9e7e1], [0x4a2f1d, 0x2a1d14], [0x2c2521, 0x1c1714], [0x484b53, 0xdcdad4], [0xd8d5ce, 0xe9e7e1], [0x1c1a19, 0x131211]];
+const sides = u => Math.min(Math.abs(u - 0.25), Math.abs(u - 0.75));
+const paintTorso = (u, v, k) => {
+  const f = Math.abs(u - 0.5), sd = sides(u), back = Math.min(u, 1 - u);
+  let g = 0.88 + 0.08 * ss(0.3, 0.05, v) - 0.08 * ss(0.1, 0, sd)
+    - 0.3 * ss(0.07, 0, sd) * tent(v - 0.56, 0.14)                     // armpits
+    - 0.07 * tent(v - 0.64, 0.05) * ss(0.2, 0.05, f)                    // under the chest
+    - 0.12 * ss(0.88, 1, v) - 0.1 * ss(0.72, 0.95, v) * fold(u, v);     // tucked in
+  if (k === 2) g *= 0.86;
+  tint(g, 1);
+  if (k === 0 && v < 0.05) shade(0.8);
+  if (k === 1) {
+    if (v < 0.13 && f < 0.09) shade(v > 0.11 || f > 0.08 ? 0.72 : 1.06);   // collar points
+    if (f < 0.01 && v > 0.12) shade(0.82);
+    if (f < 0.009 && v > 0.15 && (v * 9) % 1 < 0.12) over(0xdcd6c6);
+    if (Math.abs(u - 0.4) < 0.04 && Math.abs(v - 0.37) < 0.05 && (Math.abs(u - 0.4) > 0.032 || v > 0.41)) shade(0.8);
+  }
+  if (k === 2) {
+    if (f < 0.05 && v > 0.04) over(0xcdc8bd, 1, 0.9 - 0.2 * ss(0.85, 1, v));
+    if (Math.abs(f - 0.05) < 0.007) over(0x2a2724, 0.8);
+    if (v < 0.1) shade(0.82);
+    if (Math.abs(f - 0.15) < 0.05 && Math.abs(v - 0.82) < 0.008) shade(0.6);
+  }
+  if (k === 3) {
+    if (back < 0.14 && v < 0.35) shade(1 - 0.3 * fold(u * 3, v));
+    if (Math.abs(f - 0.03) < 0.006 && v > 0.04 && v < 0.3) over(0xe0ddd5);
+    if (f < 0.13 && v > 0.66 && v < 0.9) shade(f > 0.12 || v < 0.672 ? 0.72 : 0.94);
+    if (v > 0.92) shade(texel.col % 2 ? 0.88 : 1);
+  }
+  if (k === 4 && ((sd < 0.09 && v < 0.62) || (v < 0.27 && sd < 0.17) || (f < 0.12 && v < 0.2) || (back < 0.1 && v < 0.14))) {
+    tint(0.85 + 0.05 * ss(0.3, 0, v) - 0.25 * ss(0.07, 0, sd) * tent(v - 0.56, 0.14), 0);
+  }
+  if (k === 5) {
+    const edge = 0.1 * (1 - v / 0.58) + 0.012;
+    if (v < 0.58 && f < edge) { over(0xe6e4de, 1, g); if (f < 0.022 + 0.015 * ss(0.1, 0.03, v)) over(0x6b1f25, 1, g * 0.95); }
+    if (v < 0.58 && Math.abs(f - edge) < 0.008) shade(0.6);
+    if (f < 0.008 && (Math.abs(v - 0.66) < 0.012 || Math.abs(v - 0.78) < 0.012)) over(0x1a1918);
+    if (Math.abs(f - 0.16) < 0.04 && Math.abs(v - 0.83) < 0.006) shade(0.6);
+  }
+};
+const paintPelvis = (u, v, k) => {
+  const f = Math.abs(u - 0.5), back = Math.min(u, 1 - u);
+  tint(0.86 - 0.07 * ss(0.1, 0, sides(u)) - 0.28 * ss(0.6, 1, v) * Math.min(1, ss(0.15, 0, f) + ss(0.12, 0, back)) - 0.08 * ss(0.85, 1, v), 2);
+  if (k === 0 || k === 1 || k === 5) {
+    if (v < 0.16) { over(k === 5 ? 0x191716 : 0x33241a, 1, 0.9 + 0.15 * ss(0.16, 0, v)); if (f < 0.035) over(k === 0 ? 0xa59372 : 0x9a9a9a); }
+    if (k === 0 && f < 0.008 && v > 0.16 && v < 0.62) shade(0.75);
+    if (k === 0 && Math.abs(f - (0.13 + 0.06 * v)) < 0.006 && v > 0.16 && v < 0.5) shade(0.8);
+    if (k === 0 && Math.abs(back - 0.12) < 0.06 && Math.abs(v - 0.42) < 0.12 && (Math.abs(back - 0.12) > 0.052 || v > 0.52)) shade(0.8);
+  }
+  if (k === 2 && v < 0.3) tint(0.76 * (v > 0.27 ? 0.7 : 1), 1);
+  if (k === 3 && v < 0.32) tint(0.84 * (v > 0.18 && texel.col % 2 ? 0.88 : 1) * (v > 0.3 ? 0.75 : 1), 1);
+  if (k === 4 && v < 0.14) shade(texel.col % 2 ? 0.85 : 0.95);
+};
+const paintUpperArm = (u, v, k) => {
+  const inner = Math.abs(u - 0.75), bare = k === 4 || (k === 0 && v > 0.5);
+  const g = 0.86 + 0.06 * ss(0.2, 0, v) - 0.22 * ss(0.12, 0, inner) * ss(0.4, 0.05, v) - 0.08 * ss(0.15, 0, inner)
+    - (bare ? 0.04 : 0.14) * ss(0.85, 1, v) * ss(0.2, 0, inner);
+  tint(bare ? g : g * (k === 2 ? 0.86 : 1), bare ? 0 : 1);
+  if (k === 0 && v > 0.45 && v < 0.5) tint(g * 0.8, 1);
+};
+const paintLowerArm = (u, v, k) => {
+  const inner = Math.abs(u - 0.75), bare = k === 0 || k === 4;
+  const g = 0.86 - 0.18 * ss(0.15, 0, v) * ss(0.2, 0, inner) - 0.06 * ss(0.2, 0, inner);
+  tint(bare ? g : g * (k === 2 ? 0.86 : 1), bare ? 0 : 1);
+  if (!bare && v > 0.86) shade(k === 3 ? (texel.col % 2 ? 0.8 : 0.9) : 0.8);
+  if (k === 5 && v > 0.93) over(0xe6e4de, 1, 0.9);
+};
+const paintHand = (u, v) => {
+  const back = Math.abs(u - 0.25), palm = Math.abs(u - 0.75);
+  let g = 0.84 + 0.05 * ss(0.15, 0, palm);
+  if (v > 0.5 && Math.min(back, palm) < 0.15 && texel.col % 4 === 0) g -= 0.18;
+  if (Math.abs(v - 0.48) < 0.03 && back < 0.15) g -= 0.1;
+  if (Math.abs(u - 0.5) < 0.05 && v > 0.15 && v < 0.6) g -= 0.12;
+  tint(g - 0.1 * ss(0.9, 1, v), 0);
+};
+const paintUpperLeg = (u, v, k) => {
+  const inner = Math.abs(u - 0.75), back = Math.min(u, 1 - u), f = Math.abs(u - 0.5);
+  if (k === 4 && v > 0.6) { tint(0.85 - 0.06 * ss(0.15, 0, inner) - 0.15 * ss(0.9, 1, v) * ss(0.12, 0, back), 0); return; }
+  tint(0.86 + 0.04 * ss(0.2, 0, f) - 0.18 * ss(0.12, 0, inner) * ss(0.3, 0, v) - 0.07 * ss(0.2, 0, inner)
+    - 0.22 * ss(0.82, 1, v) * ss(0.15, 0, back) - 0.1 * ss(0.8, 1, v) * ss(0.2, 0, f) * fold(u * 2, v * 4), 2);
+  if (k === 0 && Math.abs(u - 0.25) < 0.006) shade(1.12);
+  if (k === 4 && v > 0.55) shade(0.75);
+  if ((k === 1 || k === 5) && f < 0.006) shade(0.88);
+};
+const paintLowerLeg = (u, v, k) => {
+  const f = Math.abs(u - 0.5), back = Math.min(u, 1 - u);
+  if (k === 4) {
+    tint(0.85 + 0.05 * ss(0.15, 0, f) * tent(v - 0.35, 0.3) - 0.12 * ss(0.15, 0, back) * ss(0.2, 0, v), 0);
+    if (v > 0.86) over(0xdedbd3, 1, 0.92 - 0.12 * (Math.floor(v * 44) % 2));
+    return;
+  }
+  tint(0.86 - 0.2 * ss(0.15, 0, v) * ss(0.15, 0, back) - 0.12 * ss(0.75, 1, v) * fold(u, v * 6) - 0.1 * ss(0.94, 1, v)
+    - 0.06 * ss(0.12, 0, Math.abs(u - 0.75)), 2);
+  if (k === 0 && Math.abs(u - 0.25) < 0.006) shade(1.12);
+  if ((k === 1 || k === 5) && f < 0.006) shade(0.88);
+};
+const paintShoe = (u, v, k) => {
+  const s = SHOES[k], f = Math.abs(u - 0.5), side = Math.min(u, 1 - u);
+  tint(0, 3);
+  over(side < 0.18 ? s[1] : s[0], 1, 0.92 + 0.16 * ss(0.3, 0, f) * ss(0.55, 0.9, v) - 0.12 * ss(0.3, 0, v) * ss(0.2, 0.4, f));
+  if (Math.abs(side - 0.18) < 0.012) shade(0.6);
+  if ((k === 0 || k === 3 || k === 4) && f < 0.06 && v > 0.12 && v < 0.55) shade(Math.floor(v * 40) % 2 ? 0.75 : 1.05);
+  if ((k === 0 || k === 4) && Math.abs(f - 0.22) < 0.02 && v > 0.25 && v < 0.6) over(0x7a7d85, 0.8);
+};
+
 // Paint and mask atlases drawn at startup: grey paint tinted per person by the mask (r skin, g shirt, b pants). `scale`
 // multiplies the texels a side (DETAIL.people.atlas with detail on); layout, uvs and patterns stay those of scale 1.
 function paintHumanAtlas(scale = 1) {
   const S = HUMAN_ATLAS * scale, paint = new Uint8ClampedArray(S * S * 4), mask = new Uint8ClampedArray(S * S * 4);
   let seed = 7;
-  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-  const hash = (x, y) => {
-    let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) | 0;
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-  };
-  const mott = (x, y) => {
-    const fx = x / 7, fy = y / 7, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
-    const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
-    return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
-  };
-  const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-  const tent = (x, w) => Math.max(0, 1 - Math.abs(x) / w);
-  const fold = (u, v) => Math.max(0, Math.sin(u * 47 + v * 13 + Math.sin(u * 9 + v * 5) * 2) - 0.55) * 2.2;
-  const o = { r: 0, g: 0, b: 0, s: 0, t: 0, p: 0, h: 0 };
-  const tint = (g, ch) => { o.r = o.g = o.b = g; o.s = +(ch === 0); o.t = +(ch === 1); o.p = +(ch === 2); o.h = 0; };
-  const over = (hex, a = 1, k = 1) => {
-    o.r += (((hex >> 16) & 255) / 255 * k - o.r) * a; o.g += (((hex >> 8) & 255) / 255 * k - o.g) * a; o.b += ((hex & 255) / 255 * k - o.b) * a;
-    o.s *= 1 - a; o.t *= 1 - a; o.p *= 1 - a; o.h *= 1 - a;
-  };
-  // hair colour; coverage in mask alpha, read only by the billboard bake
-  const overHair = (hex, a = 1, k = 1) => { over(hex, a, k); o.h += a; };
-  const shade = k => { o.r *= k; o.g *= k; o.b *= k; };
-  let col = 0;
-  // x0, y0, w, h in scale-1 texels; col and the mottle stay in scale-1 texels so stripes and stains keep their size
-  const region = (x0, y0, w, h, fn) => {
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;   // the grain; one sequence, so the regions' order matters
+  // x0, y0, w, h in scale-1 texels; the column and the blotches stay in scale-1 texels so stripes and stains keep their size
+  const region = (x0, y0, w, h, paintAt) => {
     const W = w * scale, H = h * scale;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      col = Math.floor(x / scale);
-      fn((x + 0.5) / W, (y + 0.5) / H);
+      texel.col = Math.floor(x / scale);
+      paintAt((x + 0.5) / W, (y + 0.5) / H);
       const X = x0 * scale + x, Y = y0 * scale + y, i = (Y * S + X) * 4;
-      const k = (1 + (rnd() - 0.5) * 0.07) * (0.96 + 0.08 * mott(X / scale, Y / scale)) * 255;
-      paint[i] = o.r * k; paint[i + 1] = o.g * k; paint[i + 2] = o.b * k; paint[i + 3] = 255;
-      mask[i] = o.s * 255; mask[i + 1] = o.t * 255; mask[i + 2] = o.p * 255; mask[i + 3] = o.h * 255;
-    }
-  };
-
-  // FACES: u around the head (0.5 face), hv crown to chin; hair, brows and eyes painted, skin tinted
-  const IRIS = [0x2a1c12, 0x3b2a1b, 0x41606e, 0x4a3a20];
-  const headTexel = (u, hv, fem, v4, hair) => {
-    const th = (u - 0.5) * 2 * Math.PI, a = Math.abs(th);
-    tint(0.86 + 0.05 * ss(0.5, 0, a) - 0.12 * ss(1.0, 2.2, a)
-      - 0.12 * tent(hv - 0.5, 0.08) * tent(a - 0.42, 0.26)              // eye sockets
-      + 0.07 * tent(a, 0.09) * ss(0.45, 0.6, hv) * ss(0.75, 0.68, hv)    // nose ridge
-      - 0.18 * tent(hv - 0.735, 0.03) * tent(a, 0.16)                    // under the nose
-      - 0.08 * tent(hv - 0.85, 0.05) * tent(a, 0.25)                     // under the lip
-      + 0.05 * tent(a - 0.65, 0.25) * tent(hv - 0.64, 0.08)              // cheekbones
-      - 0.14 * ss(0.86, 1.0, hv), 0);                                     // jaw shadow
-    const ear = tent(a - 1.57, 0.17) * tent(hv - 0.58, 0.13);
-    if (ear > 0.1) shade(ear < 0.3 ? 0.8 : 0.95);
-    if (Math.abs(hv - 0.5) < 0.027 && a > 0.28 && a < 0.56) {
-      over(0xe2ddd4, 0.9);
-      if (Math.abs(a - 0.42) < 0.06) over(IRIS[v4]);
-      if (hv < 0.49) over(0x2a1f18, 0.7);
-    }
-    if (Math.abs(hv - 0.445 + 0.03 * (a - 0.42)) < 0.017 && a > 0.24 && a < 0.62) overHair(hair, 0.85, 0.8);
-    if (a < 0.26) {
-      if (Math.abs(hv - 0.8) < 0.011) shade(0.62);
-      else if (hv > 0.811 && hv < 0.835) shade(1.04);
-      if (fem && Math.abs(hv - 0.812) < 0.024) over(0xa04848, 0.35);
-    }
-    if (Math.abs(hv - 0.725) < 0.012 && Math.abs(a - 0.08) < 0.04) shade(0.7);
-    if (!fem && v4 === 2 && hv > 0.7 && a < 1.5 && !(a < 0.26 && hv > 0.78 && hv < 0.84)) shade(1 - 0.45 * ss(0.7, 0.78, hv));   // stubble
-    const hlAt = a => {
-      let l = fem ? 0.17 + 0.83 * ss(0.72, 1.0, a) : 0.2 + 0.28 * ss(0.45, 1.15, a) + 0.4 * ss(1.75, 2.5, a);
-      if (!fem && a > 1.12 && a < 1.38) l = Math.max(l, 0.62);       // sideburns
-      if (fem && v4 === 1) l = Math.max(l, 0.33 * ss(0.55, 0.25, a)); // fringe
-      return l;
-    };
-    const hl = hlAt(a);
-    // hair edge texels stay skin-tinted so filtering never greys
-    if (hv < hl) {
-      if (hv > hl - 0.03 || hv > Math.min(hlAt(a - 0.05), hlAt(a + 0.05))) tint(0.2, 0);
-      else overHair(hair, 1, 0.8 + 0.32 * hash(col >> 1, v4) - 0.25 * ss(hl - 0.08, hl, hv) + 0.18 * tent(hv - 0.12, 0.08) * ss(1.6, 0, a));
+      const k = (1 + (rnd() - 0.5) * 0.07) * (0.96 + 0.08 * blotch(X / scale, Y / scale)) * 255;
+      paint[i] = texel.r * k; paint[i + 1] = texel.g * k; paint[i + 2] = texel.b * k; paint[i + 3] = 255;
+      mask[i] = texel.s * 255; mask[i + 1] = texel.t * 255; mask[i + 2] = texel.p * 255; mask[i + 3] = texel.h * 255;
     }
   };
   for (let f = 0; f < HUMAN_FACE_VARIANTS * 2; f++) {
     const fem = f >= HUMAN_FACE_VARIANTS, v4 = f % HUMAN_FACE_VARIANTS, hair = HUMAN_HAIR[+fem][v4], fx = (f % 2) * 128, fy = (f >> 1) * 64;
-    region(fx, fy, 128, 48, (u, v) => headTexel(u, v, fem, v4, hair));
-    region(fx, fy + 48, 128, 16, (u, v) => {
-      const a = Math.abs((u - 0.5) * 2 * Math.PI);
-      tint(0.7 + 0.14 * ss(0, 0.6, v) - 0.08 * ss(1.0, 2.6, a) - 0.1 * ss(0.8, 1, v), 0);
-      if ((fem && a > 1.9) || (!fem && a > 2.3 && v < 0.3)) overHair(hair, 1, 0.72 + 0.25 * hash(col >> 1, 9));
-    });
+    region(fx, fy, 128, 48, (u, v) => paintHead(u, v, fem, v4, hair));
+    region(fx, fy + 48, 128, 16, (u, v) => paintNeck(u, v, fem, hair));
   }
-
-  // OUTFITS: u around each part (0 back, 0.25 outer, 0.5 front, 0.75 inner), v down the part
-  const SHOES = [[0xd8d5ce, 0xe9e7e1], [0x4a2f1d, 0x2a1d14], [0x2c2521, 0x1c1714], [0x484b53, 0xdcdad4], [0xd8d5ce, 0xe9e7e1], [0x1c1a19, 0x131211]];
-  const sides = u => Math.min(Math.abs(u - 0.25), Math.abs(u - 0.75));
-  const torso = (u, v, k) => {
-    const f = Math.abs(u - 0.5), sd = sides(u), back = Math.min(u, 1 - u);
-    let g = 0.88 + 0.08 * ss(0.3, 0.05, v) - 0.08 * ss(0.1, 0, sd)
-      - 0.3 * ss(0.07, 0, sd) * tent(v - 0.56, 0.14)                     // armpits
-      - 0.07 * tent(v - 0.64, 0.05) * ss(0.2, 0.05, f)                    // under the chest
-      - 0.12 * ss(0.88, 1, v) - 0.1 * ss(0.72, 0.95, v) * fold(u, v);     // tucked in
-    if (k === 2) g *= 0.86;
-    tint(g, 1);
-    if (k === 0 && v < 0.05) shade(0.8);
-    if (k === 1) {
-      if (v < 0.13 && f < 0.09) shade(v > 0.11 || f > 0.08 ? 0.72 : 1.06);   // collar points
-      if (f < 0.01 && v > 0.12) shade(0.82);
-      if (f < 0.009 && v > 0.15 && (v * 9) % 1 < 0.12) over(0xdcd6c6);
-      if (Math.abs(u - 0.4) < 0.04 && Math.abs(v - 0.37) < 0.05 && (Math.abs(u - 0.4) > 0.032 || v > 0.41)) shade(0.8);
-    }
-    if (k === 2) {
-      if (f < 0.05 && v > 0.04) over(0xcdc8bd, 1, 0.9 - 0.2 * ss(0.85, 1, v));
-      if (Math.abs(f - 0.05) < 0.007) over(0x2a2724, 0.8);
-      if (v < 0.1) shade(0.82);
-      if (Math.abs(f - 0.15) < 0.05 && Math.abs(v - 0.82) < 0.008) shade(0.6);
-    }
-    if (k === 3) {
-      if (back < 0.14 && v < 0.35) shade(1 - 0.3 * fold(u * 3, v));
-      if (Math.abs(f - 0.03) < 0.006 && v > 0.04 && v < 0.3) over(0xe0ddd5);
-      if (f < 0.13 && v > 0.66 && v < 0.9) shade(f > 0.12 || v < 0.672 ? 0.72 : 0.94);
-      if (v > 0.92) shade(col % 2 ? 0.88 : 1);
-    }
-    if (k === 4 && ((sd < 0.09 && v < 0.62) || (v < 0.27 && sd < 0.17) || (f < 0.12 && v < 0.2) || (back < 0.1 && v < 0.14))) {
-      tint(0.85 + 0.05 * ss(0.3, 0, v) - 0.25 * ss(0.07, 0, sd) * tent(v - 0.56, 0.14), 0);
-    }
-    if (k === 5) {
-      const edge = 0.1 * (1 - v / 0.58) + 0.012;
-      if (v < 0.58 && f < edge) { over(0xe6e4de, 1, g); if (f < 0.022 + 0.015 * ss(0.1, 0.03, v)) over(0x6b1f25, 1, g * 0.95); }
-      if (v < 0.58 && Math.abs(f - edge) < 0.008) shade(0.6);
-      if (f < 0.008 && (Math.abs(v - 0.66) < 0.012 || Math.abs(v - 0.78) < 0.012)) over(0x1a1918);
-      if (Math.abs(f - 0.16) < 0.04 && Math.abs(v - 0.83) < 0.006) shade(0.6);
-    }
-  };
-  const pelvis = (u, v, k) => {
-    const f = Math.abs(u - 0.5), back = Math.min(u, 1 - u);
-    tint(0.86 - 0.07 * ss(0.1, 0, sides(u)) - 0.28 * ss(0.6, 1, v) * Math.min(1, ss(0.15, 0, f) + ss(0.12, 0, back)) - 0.08 * ss(0.85, 1, v), 2);
-    if (k === 0 || k === 1 || k === 5) {
-      if (v < 0.16) { over(k === 5 ? 0x191716 : 0x33241a, 1, 0.9 + 0.15 * ss(0.16, 0, v)); if (f < 0.035) over(k === 0 ? 0xa59372 : 0x9a9a9a); }
-      if (k === 0 && f < 0.008 && v > 0.16 && v < 0.62) shade(0.75);
-      if (k === 0 && Math.abs(f - (0.13 + 0.06 * v)) < 0.006 && v > 0.16 && v < 0.5) shade(0.8);
-      if (k === 0 && Math.abs(back - 0.12) < 0.06 && Math.abs(v - 0.42) < 0.12 && (Math.abs(back - 0.12) > 0.052 || v > 0.52)) shade(0.8);
-    }
-    if (k === 2 && v < 0.3) tint(0.76 * (v > 0.27 ? 0.7 : 1), 1);
-    if (k === 3 && v < 0.32) tint(0.84 * (v > 0.18 && col % 2 ? 0.88 : 1) * (v > 0.3 ? 0.75 : 1), 1);
-    if (k === 4 && v < 0.14) shade(col % 2 ? 0.85 : 0.95);
-  };
-  const upperArm = (u, v, k) => {
-    const inner = Math.abs(u - 0.75), bare = k === 4 || (k === 0 && v > 0.5);
-    const g = 0.86 + 0.06 * ss(0.2, 0, v) - 0.22 * ss(0.12, 0, inner) * ss(0.4, 0.05, v) - 0.08 * ss(0.15, 0, inner)
-      - (bare ? 0.04 : 0.14) * ss(0.85, 1, v) * ss(0.2, 0, inner);
-    tint(bare ? g : g * (k === 2 ? 0.86 : 1), bare ? 0 : 1);
-    if (k === 0 && v > 0.45 && v < 0.5) tint(g * 0.8, 1);
-  };
-  const lowerArm = (u, v, k) => {
-    const inner = Math.abs(u - 0.75), bare = k === 0 || k === 4;
-    const g = 0.86 - 0.18 * ss(0.15, 0, v) * ss(0.2, 0, inner) - 0.06 * ss(0.2, 0, inner);
-    tint(bare ? g : g * (k === 2 ? 0.86 : 1), bare ? 0 : 1);
-    if (!bare && v > 0.86) shade(k === 3 ? (col % 2 ? 0.8 : 0.9) : 0.8);
-    if (k === 5 && v > 0.93) over(0xe6e4de, 1, 0.9);
-  };
-  const hand = (u, v) => {
-    const back = Math.abs(u - 0.25), palm = Math.abs(u - 0.75);
-    let g = 0.84 + 0.05 * ss(0.15, 0, palm);
-    if (v > 0.5 && Math.min(back, palm) < 0.15 && col % 4 === 0) g -= 0.18;
-    if (Math.abs(v - 0.48) < 0.03 && back < 0.15) g -= 0.1;
-    if (Math.abs(u - 0.5) < 0.05 && v > 0.15 && v < 0.6) g -= 0.12;
-    tint(g - 0.1 * ss(0.9, 1, v), 0);
-  };
-  const upperLeg = (u, v, k) => {
-    const inner = Math.abs(u - 0.75), back = Math.min(u, 1 - u), f = Math.abs(u - 0.5);
-    if (k === 4 && v > 0.6) { tint(0.85 - 0.06 * ss(0.15, 0, inner) - 0.15 * ss(0.9, 1, v) * ss(0.12, 0, back), 0); return; }
-    tint(0.86 + 0.04 * ss(0.2, 0, f) - 0.18 * ss(0.12, 0, inner) * ss(0.3, 0, v) - 0.07 * ss(0.2, 0, inner)
-      - 0.22 * ss(0.82, 1, v) * ss(0.15, 0, back) - 0.1 * ss(0.8, 1, v) * ss(0.2, 0, f) * fold(u * 2, v * 4), 2);
-    if (k === 0 && Math.abs(u - 0.25) < 0.006) shade(1.12);
-    if (k === 4 && v > 0.55) shade(0.75);
-    if ((k === 1 || k === 5) && f < 0.006) shade(0.88);
-  };
-  const lowerLeg = (u, v, k) => {
-    const f = Math.abs(u - 0.5), back = Math.min(u, 1 - u);
-    if (k === 4) {
-      tint(0.85 + 0.05 * ss(0.15, 0, f) * tent(v - 0.35, 0.3) - 0.12 * ss(0.15, 0, back) * ss(0.2, 0, v), 0);
-      if (v > 0.86) over(0xdedbd3, 1, 0.92 - 0.12 * (Math.floor(v * 44) % 2));
-      return;
-    }
-    tint(0.86 - 0.2 * ss(0.15, 0, v) * ss(0.15, 0, back) - 0.12 * ss(0.75, 1, v) * fold(u, v * 6) - 0.1 * ss(0.94, 1, v)
-      - 0.06 * ss(0.12, 0, Math.abs(u - 0.75)), 2);
-    if (k === 0 && Math.abs(u - 0.25) < 0.006) shade(1.12);
-    if ((k === 1 || k === 5) && f < 0.006) shade(0.88);
-  };
-  const shoe = (u, v, k) => {
-    const s = SHOES[k], f = Math.abs(u - 0.5), side = Math.min(u, 1 - u);
-    tint(0, 3);
-    over(side < 0.18 ? s[1] : s[0], 1, 0.92 + 0.16 * ss(0.3, 0, f) * ss(0.55, 0.9, v) - 0.12 * ss(0.3, 0, v) * ss(0.2, 0.4, f));
-    if (Math.abs(side - 0.18) < 0.012) shade(0.6);
-    if ((k === 0 || k === 3 || k === 4) && f < 0.06 && v > 0.12 && v < 0.55) shade(Math.floor(v * 40) % 2 ? 0.75 : 1.05);
-    if ((k === 0 || k === 4) && Math.abs(f - 0.22) < 0.02 && v > 0.25 && v < 0.6) over(0x7a7d85, 0.8);
-  };
   HUMAN_OUTFIT_TILES.forEach(([ox, oy], k) => {
-    region(ox, oy, 128, 60, (u, v) => torso(u, v, k));
-    region(ox, oy + 60, 128, 28, (u, v) => pelvis(u, v, k));
+    region(ox, oy, 128, 60, (u, v) => paintTorso(u, v, k));
+    region(ox, oy + 60, 128, 28, (u, v) => paintPelvis(u, v, k));
     region(ox, oy + 88, 128, 40, () => tint(0.8, 1));
-    region(ox + 128, oy, 48, 36, (u, v) => upperArm(u, v, k));
-    region(ox + 128, oy + 36, 48, 32, (u, v) => lowerArm(u, v, k));
-    region(ox + 128, oy + 68, 48, 20, hand);
-    region(ox + 176, oy, 80, 40, (u, v) => upperLeg(u, v, k));
-    region(ox + 176, oy + 40, 80, 48, (u, v) => lowerLeg(u, v, k));
-    region(ox + 128, oy + 88, 128, 40, (u, v) => shoe(u, v, k));
+    region(ox + 128, oy, 48, 36, (u, v) => paintUpperArm(u, v, k));
+    region(ox + 128, oy + 36, 48, 32, (u, v) => paintLowerArm(u, v, k));
+    region(ox + 128, oy + 68, 48, 20, paintHand);
+    region(ox + 176, oy, 80, 40, (u, v) => paintUpperLeg(u, v, k));
+    region(ox + 176, oy + 40, 80, 48, (u, v) => paintLowerLeg(u, v, k));
+    region(ox + 128, oy + 88, 128, 40, (u, v) => paintShoe(u, v, k));
   });
   const texture = (data, srgb) => {
     const t = new THREE.DataTexture(new Uint8Array(data.buffer), S, S, THREE.RGBAFormat);
@@ -1098,6 +1114,26 @@ class HumanRagdollPose {
   }
 }
 
+// One step of a walking person's gait, { x, z, speed, phase, swing, run }, from the ground covered since the last one.
+// stepS is the step in seconds (0 only records the place), legM hip to sole in metres, ease the speed's share of the way
+// to its new value, and animShare the share of the ground covered that moves the legs.
+export function stepGait(gait, x, z, stepS, legM, ease, animShare = 1) {
+  const dx = x - gait.x, dz = z - gait.z;
+  gait.x = x; gait.z = z;
+  if (!stepS) return;
+  const moved = Math.sqrt(dx * dx + dz * dz);
+  if (!(moved < HUMAN_GAIT_JUMP)) return;   // first sight or teleport: hold the pose
+  const d = moved * animShare;
+  if (d === 0 && gait.speed < 1e-3) { gait.speed = gait.swing = gait.run = 0; return; }   // settled idle
+  gait.speed += (d / stepS - gait.speed) * ease;
+  const legsPerS = gait.speed / legM;
+  const stride = Math.min(HUMAN_STRIDE_MAX, HUMAN_STRIDE_BASE + HUMAN_STRIDE_PER_V * legsPerS);
+  const phase = gait.phase + TWO_PI * Math.min(d / (stride * legM), HUMAN_CADENCE_MAX * stepS);
+  gait.phase = phase >= TWO_PI ? phase - TWO_PI : phase;
+  gait.swing = Math.min(HUMAN_SWING_MAX, Math.asin(Math.min(1, stride / 4))) * Math.min(1, gait.speed / HUMAN_IDLE_SPEED);
+  gait.run = Math.max(0, Math.min(1, (legsPerS - HUMAN_RUN_FROM) / HUMAN_RUN_FROM));
+}
+
 class AnimalRenderer {
   constructor() {
     this.MAX_INSTANCES = 12000;
@@ -1258,6 +1294,14 @@ class AnimalRenderer {
     this._bodyTicks = 0;      // tick the player's ragdoll last stepped to
     this._pass = 0;
     this._lists = [null, null];   // update's two passes: the animals, then the corpses
+    // one update's state (beginPass), shared by the methods that write bodies
+    this._draw = {
+      deltaTime: 0, now: 0, inVr: false,
+      planes: new Float64Array(24),   // the view's six planes, x, y, z and constant each
+      people: 0, guns: 0, cards: 0,   // near people, their guns and billboards written so far
+      looksFrom: 0, cardsFrom: 0,     // the first slot whose looks or card colours changed
+      ragdollBones: false             // true once a person's ragdoll wrote bones
+    };
 
     // per species: fixed tables plus per-pass counters
     this.passById = NPC_TYPES.map(type => ({
@@ -1628,24 +1672,6 @@ class AnimalRenderer {
     return n + 1;
   }
 
-  // A person's gait from the ground covered: phase by distance over stride (render only).
-  stepGait(a, deltaTime, kp) {
-    const dx = a.position.x - a.gaitX, dz = a.position.z - a.gaitZ;
-    a.gaitX = a.position.x; a.gaitZ = a.position.z;
-    if (!deltaTime) return;
-    const d = Math.sqrt(dx * dx + dz * dz);
-    if (!(d < HUMAN_GAIT_JUMP)) return;   // first sight or teleport: hold the pose
-    if (d === 0 && a.gaitSpeed < 1e-3) { a.gaitSpeed = a.gaitSwing = a.gaitRun = 0; return; }   // settled idle
-    const leg = HUMAN_LEG * kp;           // hip to sole, metres
-    a.gaitSpeed += (d / NPC_TICK_S - a.gaitSpeed) * HUMAN_GAIT_EASE;
-    const vl = a.gaitSpeed / leg;          // leg lengths per second
-    const stride = Math.min(HUMAN_STRIDE_MAX, HUMAN_STRIDE_BASE + HUMAN_STRIDE_PER_V * vl);
-    const ph = a.gaitPhase + Animal.TWO_PI * Math.min(d / (stride * leg), HUMAN_CADENCE_MAX * NPC_TICK_S);
-    a.gaitPhase = ph >= Animal.TWO_PI ? ph - Animal.TWO_PI : ph;
-    a.gaitSwing = Math.min(HUMAN_SWING_MAX, Math.asin(Math.min(1, stride / 4))) * Math.min(1, a.gaitSpeed / HUMAN_IDLE_SPEED);
-    a.gaitRun = Math.max(0, Math.min(1, (vl - 2.6) / 2.6));
-  }
-
   init() {
     const H = this.human;
     if (!H.mesh.parent) scene.add(H.mesh);
@@ -1720,7 +1746,7 @@ class AnimalRenderer {
   }
 
   // THE PLAYER'S BODY: its knockdown by the crowd's rules, in the ragdoll texture's last row. The player's position is
-  // the player's own (8b), so this body is stepped here and pulled toward the player's lying pose instead of placing it.
+  // the player's own (8j-player-step.js), so this body is stepped here and pulled toward the player's lying pose instead of placing it.
   bodyDown(a, now, kp, x, y, z, facing, ground, out) {
     const f = this._bodyFall, allowed = ecosystem.ragdolls, row = HUMAN_RAG_ROWS - 1;
     if (f.owner && (now >= a.downUntil || !allowed)) f.owner = null;
@@ -1757,18 +1783,52 @@ class AnimalRenderer {
   // One pass over the animals, then the corpses (drawn near only, lying); each species keeps its own counters.
   update(animals, deltaTime, corpses = ecosystem.corpses) {
     updateNpcFrustum();
+    this.beginPass(deltaTime);
+    const d = this._draw, lod2 = perf.npcLodDist * perf.npcLodDist;
+    const lists = this._lists;
+    lists[0] = animals; lists[1] = corpses;
+    for (let li = 0; li < lists.length; li++) for (const a of lists[li]) {
+      const corpse = li === 1;   // true: a dead body from ecosystem.corpses; false: a live animal
+      if (!corpse && !a.alive) continue;
+      const human = a.typeId === HUMAN_TYPE_ID, p = this.passById[a.typeId];
+      if (!this.hasRoom(p, human)) continue;
+
+      // City: rigs scale by heightScale and growth (Animal.rigScale, the sim's falls use the same)
+      const kp = a.rigScale();
+      this.advanceGait(a, p, human, corpse, kp);   // before the cull, so off-screen bodies walk and are heard too
+      if (!d.inVr && this.isCulled(a)) continue;
+
+      const originY = a.originY();
+      const ex = a.position.x - viewPos.x, ey = a.position.y - viewPos.y, ez = a.position.z - viewPos.z;
+      const far = ex * ex + ey * ey + ez * ez > lod2;
+      if (!far) {
+        if (human) this.writePerson(a, corpse, kp, originY);
+        else this.writeBoxRig(a, p, kp, originY);
+      } else if (!corpse) this.writeBillboard(a, p, human, kp, originY);   // billboards have no lying frame
+    }
+    this.finishPeople();
+    this.finishBillboards();
+    this.freeRagdollRows();
+    this.finishBoxRigs();
+  }
+
+  // A pass's counters, clock and frustum planes, back to their start.
+  beginPass(deltaTime) {
     this._pass++;
-    const cx = viewPos.x, cy = viewPos.y, cz = viewPos.z;
-    const lod2 = perf.npcLodDist * perf.npcLodDist;
-    const passes = this.passById;
-    // npcOnScreen inlined; in VR every body counts as on screen
-    const inVr = renderer.xr.isPresenting, fp = npcFrustum.planes;
-    const p0 = fp[0].normal, p1 = fp[1].normal, p2 = fp[2].normal, p3 = fp[3].normal, p4 = fp[4].normal, p5 = fp[5].normal;
-    const ax0 = p0.x, ay0 = p0.y, az0 = p0.z, d0 = fp[0].constant, ax1 = p1.x, ay1 = p1.y, az1 = p1.z, d1 = fp[1].constant;
-    const ax2 = p2.x, ay2 = p2.y, az2 = p2.z, d2 = fp[2].constant, ax3 = p3.x, ay3 = p3.y, az3 = p3.z, d3 = fp[3].constant;
-    const ax4 = p4.x, ay4 = p4.y, az4 = p4.z, d4 = fp[4].constant, ax5 = p5.x, ay5 = p5.y, az5 = p5.z, d5 = fp[5].constant;
-    for (let ti = 0; ti < passes.length; ti++) {
-      const p = passes[ti], im = this.meshes[p.type];
+    const d = this._draw, planes = npcFrustum.planes;
+    d.deltaTime = deltaTime;
+    d.now = ecosystem.time;
+    d.inVr = renderer.xr.isPresenting;   // true: every body counts as on screen
+    d.people = d.guns = d.cards = 0;
+    d.looksFrom = this.MAX_INSTANCES;
+    d.cardsFrom = this.billboards.max;
+    d.ragdollBones = false;
+    for (let i = 0; i < 6; i++) {
+      const plane = planes[i], o = i * 4;
+      d.planes[o] = plane.normal.x; d.planes[o + 1] = plane.normal.y; d.planes[o + 2] = plane.normal.z; d.planes[o + 3] = plane.constant;
+    }
+    for (const p of this.passById) {
+      const im = this.meshes[p.type];
       p.im = im || null;
       p.idx = 0; p.billboarded = 0; p.aidx = 0;
       p.colorsDirty = false; p.full = false;
@@ -1776,182 +1836,162 @@ class AnimalRenderer {
       p.cache = this.cacheFor(p.type, im);
       p.antlers = this.antlers[p.type];
     }
+  }
 
-    const H = this.human, hPose = H.pose.array, hGait = H.gait.array, hLook = H.look.array, hAct = H.act.array, hShape = H.shape.array, hDown = H.down.array, owners = H.lookOwner, ownerZombie = H.lookZombie;
-    const now = ecosystem.time;
-    let hn = 0, lookFrom = this.MAX_INSTANCES;
-    let gn = 0;   // armed people's guns placed this pass (npcGuns)
-    let ragBones = false;   // a people ragdoll wrote bones this pass
-    const B = this.billboards, bPose = B.pose.array, bFrame = B.frame.array, bTint = B.tint.array, bWidth = B.width.array, cardOwners = B.cardOwner, cardZombie = B.cardZombie;
-    let bn = 0, cardFrom = B.max;
+  // Is there an instance left for one more body of this species?
+  hasRoom(p, human) {
+    if (human) return this._draw.people + p.billboarded < this.MAX_INSTANCES;
+    if (p.im === null || p.full) return false;
+    p.full = p.idx + p.billboarded >= this.MAX_INSTANCES;
+    return !p.full;
+  }
 
-    const lists = this._lists;
-    lists[0] = animals; lists[1] = corpses;
-    for (let li = 0; li < lists.length; li++) for (const a of lists[li]) {
-      const corpse = li === 1;   // true: a dead body from ecosystem.corpses; false: a live animal
-      if (!corpse && !a.alive) continue;
-      const human = a.typeId === HUMAN_TYPE_ID;
-      const p = passes[a.typeId];
-      if (human) {
-        if (hn + p.billboarded >= this.MAX_INSTANCES) continue;
-      } else {
-        if (p.im === null || p.full) continue;
-        if (p.idx + p.billboarded >= this.MAX_INSTANCES) { p.full = true; continue; }
-      }
-      const im = p.im;
+  // The leg swing's width, radians; a run gallops.
+  swingOf(a, p) { return a.runs() ? GAIT_GALLOP_SWING : p.walkSwing; }
 
-      const hs = a.heightScale;
-      // City: rigs scale by heightScale and growth (Animal.rigScale, the sim's falls use the same)
-      const kp = a.rigScale();
-
-      const swing = a.runs() ? GAIT_GALLOP_SWING : p.walkSwing;
-      const walkPhase = human ? 'gaitPhase' : 'animTime';   // the field this rig's leg swing follows (footfalls below)
-      const phaseBefore = a[walkPhase];
-      if (human) this.stepGait(a, deltaTime, kp);
-      else if (deltaTime && a.moving) {
-        const v = a.stepLength() / NPC_TICK_S;
-        const perCycle = 4 * p.legLen * kp * Math.sin(swing);
-        const hz = Math.min(GAIT_MAX_HZ, v / perCycle) * GAIT_CADENCE_SCALE;
-        a.animTime += deltaTime * hz * 2 * Math.PI;
-      }
-      // FOOTSTEP SOUND: a live, upright body whose legs passed a footfall this tick (render-side, playback only)
-      if (!corpse && footfallBetween(phaseBefore, a[walkPhase]) && !a.isDown(now)) {
-        sound.emit('footstep', a.position.x, a.position.y, a.position.z, a);
-      }
-
-      if (!inVr) {
-        // cull sphere: a falling body's own bounds, else the sim position's
-        const lb = a.fall ? a.fall.body : null;
-        const sx = lb ? lb.boundX : a.position.x, sy = lb ? lb.boundY : a.position.y, sz = lb ? lb.boundZ : a.position.z;
-        const nr = -(lb ? lb.boundR : NPC_BODY_R * hs);
-        if (ax0 * sx + ay0 * sy + az0 * sz + d0 < nr || ax1 * sx + ay1 * sy + az1 * sz + d1 < nr ||
-          ax2 * sx + ay2 * sy + az2 * sz + d2 < nr || ax3 * sx + ay3 * sy + az3 * sz + d3 < nr ||
-          ax4 * sx + ay4 * sy + az4 * sz + d4 < nr || ax5 * sx + ay5 * sy + az5 * sz + d5 < nr) continue;
-      }
-      const originY = a.originY();
-      const ex = a.position.x - cx, ey = a.position.y - cy, ez = a.position.z - cz;
-      if (ex * ex + ey * ey + ez * ez > lod2) {
-        if (corpse) continue;   // billboards have no lying frame
-        // FAR: one billboard; frame picked here and in the shader
-        const o = bn * 4, fr = p.cardFrame;
-        bPose[o] = a.position.x; bPose[o + 1] = originY; bPose[o + 2] = a.position.z; bPose[o + 3] = a.facingAngle;
-        bFrame[o] = fr[0] * kp; bFrame[o + 1] = fr[1] * kp;
-        if (human) {
-          const L = a.look;
-          bFrame[o + 2] = L.outfit * 2 + (L.female ? 1 : 0);
-          bFrame[o + 3] = a.gaitSwing < BB_STAND_SWING ? 0 : 1 + Math.round(a.gaitPhase * BB_PHASE_K) % BB_PHASES;
-        } else {
-          bFrame[o + 2] = p.cardLooks[a.sex];
-          bFrame[o + 3] = a.moving ? 1 + ((Math.round(a.animTime * BB_PHASE_K) % BB_PHASES) + BB_PHASES) % BB_PHASES : 0;
-        }
-        if (cardOwners[bn] !== a || cardZombie[bn] !== +a.zombie) {
-          cardOwners[bn] = a; cardZombie[bn] = +a.zombie;
-          if (human) {
-            const L = a.look;
-            bTint[o] = skinOf(a); bTint[o + 1] = L.shirt; bTint[o + 2] = L.pants; bTint[o + 3] = HUMAN_HAIR[+L.female][L.variant];
-            bWidth[bn] = humanCardWidth(L);
-          } else {
-            bTint[o] = p.cardTints[a.sex]; bTint[o + 1] = bTint[o + 2] = bTint[o + 3] = 0;
-            bWidth[bn] = 1;
-          }
-          if (bn < cardFrom) cardFrom = bn;
-        }
-        bn++;
-        p.billboarded++;
-        continue;
-      }
-      if (human) {
-        const o = hn * 4;
-        hPose[o] = a.position.x; hPose[o + 1] = originY; hPose[o + 2] = a.position.z; hPose[o + 3] = a.facingAngle;
-        hGait[o] = kp; hGait[o + 1] = a.gaitPhase; hGait[o + 2] = a.gaitSwing; hGait[o + 3] = a.gaitRun;
-        humanFightAct(a, now, hAct, o);
-        // ARMED (RULE_PEOPLE): the gun arm's pose, raised to aim for aimHoldS after a shot, else low ready; the gun in the
-        // hand while standing (a knocked-down body's arms leave the pose, so its gun is not drawn)
-        if (a.gun !== null && !corpse) {
-          const aim = now - a.lastShotAt < RULE_PEOPLE.aimHoldS ? 1 : 0;
-          hAct[o + 3] = humanGunPack(aim, 0, 0, 1, -1);
-          if (a.fall === null && downShare(a, now) === 0) gn = this.placeNpcGun(a, gn, aim, kp, originY, hGait, hAct, o);
-        }
-        // knockdown: its sim fall in a ragdoll row and rise, else the lying pose
-        const row = a.fall ? this.rowFor(a) : -1;   // -1: no fall, or every row taken
-        if (row >= 0) {
-          hDown[o] = 0; hDown[o + 1] = 0; hDown[o + 2] = ragdollRise(a, now); hDown[o + 3] = row + 1;
-          this._humanPose.pose(a.fall, row, H.ragdoll.image.data, a.position.x, originY, a.position.z, a.facingAngle);
-          ragBones = true;
-        } else writeHumanDown(a, now, H.lieHalf, hDown, o);
-        if (owners[hn] !== a || ownerZombie[hn] !== +a.zombie) {
-          owners[hn] = a; ownerZombie[hn] = +a.zombie;
-          const L = a.look;
-          writeHumanLook(L, hLook, hShape, o, skinOf(a));
-          if (hn < lookFrom) lookFrom = hn;
-        }
-        hn++;
-        continue;
-      }
-
-      const idx = p.idx, col = p.colors[a.sex];
-      if (p.cache.colKeys[idx] !== col) {
-        p.cache.colKeys[idx] = col;
-        for (let pi = 0; pi < this.PART_NAMES.length; pi++) {
-          im[this.PART_NAMES[pi]].setColorAt(idx, col);
-        }
-        p.colorsDirty = true;
-      }
-      this._quat.setFromAxisAngle(this._yAxis, a.facingAngle);
-      this._world.set(a.position.x, originY, a.position.z);
-      const antlers = p.antlers && a.sex === 'male' ? p.antlers : null;
-      // knockdown: its sim fall, else rolled onto the pushed side and dropped by lieDrop
-      const rag = a.fall;
-      const down = rag ? 0 : downShare(a, now);
-      if (down > 0) {
-        const side = Math.sin(a.downYaw - a.facingAngle) < 0 ? 1 : -1;   // roll up toward the push
-        this._quat.multiply(this._quatRoll.setFromAxisAngle(this._zAxis, side * down * Math.PI / 2));
-        this._world.y -= down * p.lieDrop * kp;
-      }
-      // a playing move takes over the legs; a downed body plays neither
-      const played = a.playing ?? p.fight, u = (now - a.moveAt) / played.moveS;
-      const knocked = rag !== null || down > 0;   // lying or ragdoll: no move or walk
-      const move = !knocked && u >= 0 && u < 1 ? sampleFightKeys(played.keys, u, this._fightPose) : null;
-      this.poseBoxRig(p, im, idx, antlers, p.aidx, kp, !move && !knocked && a.moving ? Math.sin(a.animTime) * swing * 0.5 : 0, move);
-      // a ragdoll overwrites the standing pose, blending back over the rise
-      if (rag) this._boxPose.pose(rag, p.ragRig, im, idx, antlers, p.aidx, this.LIMB_NAMES, ragdollRise(a, now));
-      if (antlers) p.aidx++;
-      p.idx = idx + 1;
+  // One step of a body's walk (render only), with its footstep sound (playback only).
+  advanceGait(a, p, human, corpse, kp) {
+    const { deltaTime, now } = this._draw;
+    const phaseBefore = human ? a.gait.phase : a.animTime;
+    if (human) stepGait(a.gait, a.position.x, a.position.z, deltaTime ? NPC_TICK_S : 0, HUMAN_LEG * kp, HUMAN_GAIT_EASE);
+    else if (deltaTime && a.moving) {
+      const v = a.stepLength() / NPC_TICK_S;
+      const perCycle = 4 * p.legLen * kp * Math.sin(this.swingOf(a, p));
+      const hz = Math.min(GAIT_MAX_HZ, v / perCycle) * GAIT_CADENCE_SCALE;
+      a.animTime += deltaTime * hz * 2 * Math.PI;
     }
+    const phase = human ? a.gait.phase : a.animTime;
+    // a live, upright body whose legs passed a footfall this tick
+    if (!corpse && footfallBetween(phaseBefore, phase) && !a.isDown(now)) {
+      sound.emit('footstep', a.position.x, a.position.y, a.position.z, a);
+    }
+  }
 
-    H.geometry.instanceCount = hn;
-    H.mesh.visible = hn > 0;
-    this.npcGuns.count = gn;
-    if (gn > 0) AnimalRenderer.queueUpload(this.npcGuns.instanceMatrix, 0, gn);
-    if (hn > 0) {
-      AnimalRenderer.queueUpload(H.pose, 0, hn);
-      AnimalRenderer.queueUpload(H.gait, 0, hn);
-      AnimalRenderer.queueUpload(H.act, 0, hn);
-      AnimalRenderer.queueUpload(H.down, 0, hn);
-      if (ragBones) H.ragdoll.needsUpdate = true;
-      if (lookFrom < hn) {
-        AnimalRenderer.queueUpload(H.look, lookFrom, hn);
-        AnimalRenderer.queueUpload(H.shape, lookFrom, hn);
-      }
+  // Is a body wholly outside the view? npcOnScreen inlined, on a falling body's own bounds, else the sim position's.
+  isCulled(a) {
+    const planes = this._draw.planes, body = a.fall ? a.fall.body : null;
+    const x = body ? body.boundX : a.position.x, y = body ? body.boundY : a.position.y, z = body ? body.boundZ : a.position.z;
+    const outside = -(body ? body.boundR : NPC_BODY_R * a.heightScale);
+    for (let o = 0; o < 24; o += 4) if (planes[o] * x + planes[o + 1] * y + planes[o + 2] * z + planes[o + 3] < outside) return true;
+    return false;
+  }
+
+  // FAR: one billboard; frame picked here and in the shader
+  writeBillboard(a, p, human, kp, originY) {
+    const B = this.billboards, d = this._draw, n = d.cards++, o = n * 4;
+    const pose = B.pose.array, frame = B.frame.array, tint = B.tint.array, width = B.width.array;
+    pose[o] = a.position.x; pose[o + 1] = originY; pose[o + 2] = a.position.z; pose[o + 3] = a.facingAngle;
+    frame[o] = p.cardFrame[0] * kp; frame[o + 1] = p.cardFrame[1] * kp;
+    const L = a.look;   // null for species without looks
+    if (human) {
+      frame[o + 2] = L.outfit * 2 + (L.female ? 1 : 0);
+      frame[o + 3] = a.gait.swing < BB_STAND_SWING ? 0 : 1 + Math.round(a.gait.phase * BB_PHASE_K) % BB_PHASES;
+    } else {
+      frame[o + 2] = p.cardLooks[a.sex];
+      frame[o + 3] = a.moving ? 1 + ((Math.round(a.animTime * BB_PHASE_K) % BB_PHASES) + BB_PHASES) % BB_PHASES : 0;
     }
-    B.geometry.instanceCount = bn;
-    B.mesh.visible = bn > 0;
-    if (bn > 0) {
-      AnimalRenderer.queueUpload(B.pose, 0, bn);
-      AnimalRenderer.queueUpload(B.frame, 0, bn);
-      if (cardFrom < bn) {
-        AnimalRenderer.queueUpload(B.tint, cardFrom, bn);
-        AnimalRenderer.queueUpload(B.width, cardFrom, bn);
-      }
+    p.billboarded++;
+    if (B.cardOwner[n] === a && B.cardZombie[n] === +a.zombie) return;   // its colours are already in this slot
+    B.cardOwner[n] = a; B.cardZombie[n] = +a.zombie;
+    if (human) {
+      tint[o] = skinOf(a); tint[o + 1] = L.shirt; tint[o + 2] = L.pants; tint[o + 3] = HUMAN_HAIR[+L.female][L.variant];
+      width[n] = humanCardWidth(L);
+    } else {
+      tint[o] = p.cardTints[a.sex]; tint[o + 1] = tint[o + 2] = tint[o + 3] = 0;
+      width[n] = 1;
     }
-    // ragdolls whose animal was not drawn this pass end
-    // ragdoll rows of people not drawn this pass, or whose fall ended, free up
+    d.cardsFrom = Math.min(d.cardsFrom, n);
+  }
+
+  // NEAR, a person: one instance of the people mesh.
+  writePerson(a, corpse, kp, originY) {
+    const H = this.human, d = this._draw, now = d.now, n = d.people++, o = n * 4;
+    const pose = H.pose.array, gait = H.gait.array, act = H.act.array, down = H.down.array;
+    pose[o] = a.position.x; pose[o + 1] = originY; pose[o + 2] = a.position.z; pose[o + 3] = a.facingAngle;
+    gait[o] = kp; gait[o + 1] = a.gait.phase; gait[o + 2] = a.gait.swing; gait[o + 3] = a.gait.run;
+    humanFightAct(a, now, act, o);
+    // ARMED (RULE_PEOPLE): the gun arm's pose, raised to aim for aimHoldS after a shot, else low ready; the gun in the
+    // hand while standing (a knocked-down body's arms leave the pose, so its gun is not drawn)
+    if (a.gun !== null && !corpse) {
+      const aim = now - a.lastShotAt < RULE_PEOPLE.aimHoldS ? 1 : 0;
+      act[o + 3] = humanGunPack(aim, 0, 0, 1, -1);
+      if (a.fall === null && downShare(a, now) === 0) d.guns = this.placeNpcGun(a, d.guns, aim, kp, originY, gait, act, o);
+    }
+    // knockdown: its sim fall in a ragdoll row and rise, else the lying pose
+    const row = a.fall ? this.rowFor(a) : -1;   // -1: no fall, or every row taken
+    if (row >= 0) {
+      down[o] = 0; down[o + 1] = 0; down[o + 2] = ragdollRise(a, now); down[o + 3] = row + 1;
+      this._humanPose.pose(a.fall, row, H.ragdoll.image.data, a.position.x, originY, a.position.z, a.facingAngle);
+      d.ragdollBones = true;
+    } else writeHumanDown(a, now, H.lieHalf, down, o);
+    if (H.lookOwner[n] === a && H.lookZombie[n] === +a.zombie) return;   // its look is already in this slot
+    H.lookOwner[n] = a; H.lookZombie[n] = +a.zombie;
+    writeHumanLook(a.look, H.look.array, H.shape.array, o, skinOf(a));
+    d.looksFrom = Math.min(d.looksFrom, n);
+  }
+
+  // NEAR, a box rig (deer, coyote): one instance of each of its parts.
+  writeBoxRig(a, p, kp, originY) {
+    const now = this._draw.now, im = p.im, idx = p.idx++, color = p.colors[a.sex];
+    if (p.cache.colKeys[idx] !== color) {
+      p.cache.colKeys[idx] = color;
+      for (const part of this.PART_NAMES) im[part].setColorAt(idx, color);
+      p.colorsDirty = true;
+    }
+    this._quat.setFromAxisAngle(this._yAxis, a.facingAngle);
+    this._world.set(a.position.x, originY, a.position.z);
+    const antlers = p.antlers && a.sex === 'male' ? p.antlers : null;
+    // knockdown: its sim fall, else rolled onto the pushed side and dropped by lieDrop
+    const rag = a.fall;
+    const down = rag ? 0 : downShare(a, now);
+    if (down > 0) {
+      const side = Math.sin(a.downYaw - a.facingAngle) < 0 ? 1 : -1;   // roll up toward the push
+      this._quat.multiply(this._quatRoll.setFromAxisAngle(this._zAxis, side * down * Math.PI / 2));
+      this._world.y -= down * p.lieDrop * kp;
+    }
+    // a playing move takes over the legs; a downed body plays neither
+    const played = a.playing ?? p.fight, u = (now - a.moveAt) / played.moveS;
+    const knocked = rag !== null || down > 0;   // lying or ragdoll: no move or walk
+    const move = !knocked && u >= 0 && u < 1 ? sampleFightKeys(played.keys, u, this._fightPose) : null;
+    const legSwing = !move && !knocked && a.moving ? Math.sin(a.animTime) * this.swingOf(a, p) * 0.5 : 0;
+    this.poseBoxRig(p, im, idx, antlers, p.aidx, kp, legSwing, move);
+    // a ragdoll overwrites the standing pose, blending back over the rise
+    if (rag) this._boxPose.pose(rag, p.ragRig, im, idx, antlers, p.aidx, this.LIMB_NAMES, ragdollRise(a, now));
+    if (antlers) p.aidx++;
+  }
+
+  // The people mesh, their guns and ragdoll bones: instance counts and uploads.
+  finishPeople() {
+    const H = this.human, d = this._draw, n = d.people;
+    H.geometry.instanceCount = n;
+    H.mesh.visible = n > 0;
+    this.npcGuns.count = d.guns;
+    if (d.guns > 0) AnimalRenderer.queueUpload(this.npcGuns.instanceMatrix, 0, d.guns);
+    if (n === 0) return;
+    for (const attribute of [H.pose, H.gait, H.act, H.down]) AnimalRenderer.queueUpload(attribute, 0, n);
+    if (d.ragdollBones) H.ragdoll.needsUpdate = true;
+    if (d.looksFrom < n) for (const attribute of [H.look, H.shape]) AnimalRenderer.queueUpload(attribute, d.looksFrom, n);
+  }
+
+  finishBillboards() {
+    const B = this.billboards, d = this._draw, n = d.cards;
+    B.geometry.instanceCount = n;
+    B.mesh.visible = n > 0;
+    if (n === 0) return;
+    for (const attribute of [B.pose, B.frame]) AnimalRenderer.queueUpload(attribute, 0, n);
+    if (d.cardsFrom < n) for (const attribute of [B.tint, B.width]) AnimalRenderer.queueUpload(attribute, d.cardsFrom, n);
+  }
+
+  // Ragdoll rows of people not drawn this pass, or whose fall ended, free up.
+  freeRagdollRows() {
     for (const [a, e] of this._rowOf) if (e.pass !== this._pass || !a.fall) { this._rowOf.delete(a); this._ragdollRows.push(e.row); }
+  }
+
+  finishBoxRigs() {
     for (const type of this.BOX_RIG_TYPES) {
-      const p = passes[NPC_TYPE_IDS[type]];
+      const p = this.passById[NPC_TYPE_IDS[type]];
       if (p.im === null) continue;
-      for (let mi = 0; mi < p.cache.list.length; mi++) {
-        const mesh = p.cache.list[mi];
+      for (const mesh of p.cache.list) {
         perf.instances(mesh, p.idx);
         if (p.colorsDirty) perf.instanceColors(mesh, p.idx);
       }
@@ -2213,15 +2253,15 @@ class PlantRenderer {
   }
 }
 
-// FOOD BOX VIEW: per-crate cull and instance writes; foodBoxes keeps the data.
+// FOOD BOX VIEW: per-crate cull and instance writes; foodBoxes keeps the data, foodBoxMesh the mesh.
 export const foodBoxView = {
   _now: [], _m: new THREE.Matrix4(),   // on-screen crates; scratch matrix
 
   // VIEW CULL as AnimalRenderer; rewritten only when visible crates change.
   render() {
-    const mesh = foodBoxes.mesh;
+    const mesh = foodBoxMesh.mesh;
     if (!mesh) return;
-    const now = this._now, shown = foodBoxes._shown, r = FOOD_BOX_SIZE * 0.87;
+    const now = this._now, shown = foodBoxMesh.shown, r = FOOD_BOX_SIZE * 0.87;
     now.length = 0;
     for (const c of foodBoxes.list) if (npcOnScreen(c.position.x, c.position.y, c.position.z, r)) now.push(c.i);
     let same = !foodBoxes.dirty && now.length === shown.length;
@@ -3162,9 +3202,9 @@ class HealthBars {
   }
 
   // Memory arrow heading, snapped; -1 for none.
-  heading(a, has, sin, cos) {
-    if (!has) return -1;
-    const rel = Math.atan2(sin, cos) - a.facingAngle;
+  heading(a, target) {
+    if (!target.known) return -1;
+    const rel = Math.atan2(target.sin, target.cos) - a.facingAngle;
     const k = Math.round(-rel / (2 * Math.PI) * ARROW_STEPS);
     return ((k % ARROW_STEPS) + ARROW_STEPS) % ARROW_STEPS;
   }
@@ -3200,9 +3240,9 @@ class HealthBars {
     vals[1] = q(1 - Math.min(a.foodNeed, 100) / 100);
     vals[2] = q(1 - Math.min(a.waterNeed, 100) / 100);
     vals[3] = q(a.mateFill(alive ? now : a.diedAt));   // a corpse's stops at death
-    arrows[1] = alive ? this.heading(a, a.hasFood, a.rayFoodSin, a.rayFoodCos) : -1;
-    arrows[2] = alive ? this.heading(a, a.hasWater, a.rayWaterSin, a.rayWaterCos) : -1;
-    arrows[3] = alive ? this.heading(a, a.hasMate, a.rayMateSin, a.rayMateCos) : -1;
+    arrows[1] = alive ? this.heading(a, a.targets.food) : -1;
+    arrows[2] = alive ? this.heading(a, a.targets.water) : -1;
+    arrows[3] = alive ? this.heading(a, a.targets.mate) : -1;
   }
 
   // People only: age code, height in, weight lb.

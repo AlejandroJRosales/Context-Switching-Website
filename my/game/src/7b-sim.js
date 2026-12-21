@@ -1,5 +1,5 @@
 // 7b-sim.js: SIM, artificial life and the game clock (Animal, Plant, Ecosystem, simSky). May import 1-config.js to
-// 6-worlds.js, 7a-ml.js and three. Never calls render, player or main; they read its state and fill its hooks.
+// 5b-food-boxes.js (not 3-gfx-io.js), 7a-ml.js and three, so it loads without a page. Never calls render, player or main; they read its state and fill its hooks.
 import * as THREE from 'three';
 import {
   RUN_SPEED, STEP_UP, NPC_TICK_S, DIET_WATER_SHARE, PLANT_SIGHT_CELL, NPC_CONTACT_CELL, DEER_CRUISE, DEER_THINK_TICKS, NPC_REACT_S,
@@ -29,9 +29,6 @@ import {
   cellKey, fightEase, fightClamp01, TWO_PI, wrapAngle, turnToward, SpatialGrid, ContactGrid, tools, perfProbe, sound
 } from './2-core.js';
 import {
-  scene
-} from './3-gfx-io.js';
-import {
   providers, _surf, baseAt, surfaceY, surfaceFor
 } from './4-provider.js';
 import {
@@ -39,7 +36,7 @@ import {
 } from './5-collision.js';
 import {
   foodBoxes
-} from './6-worlds.js';
+} from './5b-food-boxes.js';
 import {
   brains, SpikingNetwork
 } from './7a-ml.js';
@@ -670,16 +667,13 @@ class Entity {
   constructor(position, type) {
     this.position = new THREE.Vector3(...position);
     this.type = type;
-    this.mesh = null;
     this.health = 300;
     this.alive = true;
   }
 
   update(deltaTime) { }
 
-  remove() {
-    if (this.mesh) scene.remove(this.mesh);
-  }
+  remove() { }   // taken out of the world; Plant tells its renderer
 }
 
 // PREY CHOICE scratch: candidates picked after the scan, once pack sums are known.
@@ -696,14 +690,51 @@ const REF_ADULT_KG = Object.fromEntries(Object.keys(SPECIES).map(t => {
   return [t, sexes.reduce((sum, sex) => sum + kg(sex), 0) / sexes.length];
 }));
 
+// SENSE TARGETS: what an animal remembers of one thing it senses, the spot and its direction and distance from the eye.
+class SenseTarget {
+  constructor() {
+    this.known = false;   // false once lost or not in sight; the last spot is kept
+    this.x = 0; this.y = 0; this.z = 0;
+    this.sin = 0; this.cos = 0; this.elev = 0;
+    this.dist = 1;        // share of the sight distance; no target reads as sight's edge, never 0 (touching)
+    this.nearestD2 = Infinity;   // locate's scratch, the squared distance of the nearest one sensed in this pass
+  }
+
+  // Sensed at `spot`, in direction (sin, cos, elev) at `dist`.
+  see(spot, sin, cos, elev, dist) {
+    this.known = true;
+    this.x = spot.x; this.y = spot.y; this.z = spot.z;
+    this.aim(sin, cos, elev, dist);
+  }
+
+  aim(sin, cos, elev, dist) { this.sin = sin; this.cos = cos; this.elev = elev; this.dist = dist; }
+
+  forget() { this.known = false; this.aim(0, 0, 0, 1); }
+}
+const SENSES = ['food', 'water', 'predator', 'mate'];   // the brain reads its targets in this order (Animal.think)
+
+// SCAN scratch (Animal.scanNeighbours): the nearest candidate of one role; of equals, the later grid key wins.
+class NearestSeen {
+  constructor() { this.clear(); }
+  clear() { this.animal = null; this.d2 = Infinity; this.key = -1; }
+  yieldsTo(d2, key) { return d2 < this.d2 || (d2 === this.d2 && key > this.key); }
+  take(animal, d2, key) { this.animal = animal; this.d2 = d2; this.key = key; }
+}
+// One animal's scan at a time: the nearest of each role and the pack's summed bodies.
+const _scan = {
+  predator: new NearestSeen(), mate: new NearestSeen(),
+  packHunter: new NearestSeen(),   // a packmate on a night hunt this animal can join
+  shootOnSight: new NearestSeen(),
+  packKg: 0, packM: 0
+};
+
 export class Animal extends Entity {
   static TWO_PI = TWO_PI;
   static DEATH_HEALTH = 1;   // health at or under which an animal dies (and leaves a corpse, Ecosystem.step)
   static FOV_H_MIN = 0.30; static FOV_H_MAX = Math.PI;
   static FOV_V_MIN = 0.08; static FOV_V_MAX = 0.60;
   static INPUT_DIMS = 19;
-  static _hit = { d3sq: 0, sin: 0, cos: 0, elev: 0, dist: 0 };
-  static _ray = { sin: 0, cos: 0, elev: 0, dist: 0 };
+  static _eye = { x: 0, y: 0, z: 0, sin: 0, cos: 0 };   // locate's scratch, the eye and the facing direction
 
   constructor(position, type) {
     super(position, type);
@@ -749,10 +780,7 @@ export class Animal extends Entity {
     this.childGracePeriod = (15 + Math.random() * 15) * spec.grace * MATE_TIME_MULT;   // sim seconds
     this.lookForMate = false;
 
-    this.memPredatorX = 0; this.memPredatorY = 0; this.memPredatorZ = 0; this.hasPredator = false;
-    this.memFoodX = 0; this.memFoodY = 0; this.memFoodZ = 0; this.hasFood = false;
-    this.memWaterX = 0; this.memWaterY = 0; this.memWaterZ = 0; this.hasWater = false;
-    this.memMateX = 0; this.memMateY = 0; this.memMateZ = 0; this.hasMate = false;
+    this.targets = { food: new SenseTarget(), water: new SenseTarget(), predator: new SenseTarget(), mate: new SenseTarget() };
     this.priority = null;          // deer focus: 'predator', 'fight', 'hunt', 'loot', 'food', 'water', 'mate', or null exploring
     this.speedScale = 1;
     this.sprinting = false;
@@ -775,12 +803,6 @@ export class Animal extends Entity {
     this.fleeFrom = null;    // who a fleeing species' move answered
     this.fleeUntil = 0;      // no new flee move until then
     this.bumpScale = 1;
-
-    // no target reads as distance 1 (sight's edge), never 0 (touching)
-    this.rayFoodSin = 0; this.rayFoodCos = 0; this.rayFoodElev = 0; this.rayFoodDist = 1;
-    this.rayWaterSin = 0; this.rayWaterCos = 0; this.rayWaterElev = 0; this.rayWaterDist = 1;
-    this.rayPredatorSin = 0; this.rayPredatorCos = 0; this.rayPredatorElev = 0; this.rayPredatorDist = 1;
-    this.rayMateSin = 0; this.rayMateCos = 0; this.rayMateElev = 0; this.rayMateDist = 1;
 
     // PEOPLE WITHOUT BRAINS (RULE_PEOPLE): one roll splits people into a zombie slice, an armed brainless slice, and the
     // rest: brained in Observer, unarmed brainless in Zombies (provider.opts.brainless)
@@ -832,9 +854,7 @@ export class Animal extends Entity {
 
     this.animTime = Math.random() * Math.PI * 2;
     // people's gait (render only)
-    this.gaitPhase = Math.random() * Animal.TWO_PI;
-    this.gaitSwing = 0; this.gaitRun = 0; this.gaitSpeed = 0;
-    this.gaitX = NaN; this.gaitZ = NaN;
+    this.gait = { x: NaN, z: NaN, speed: 0, phase: Math.random() * Animal.TWO_PI, swing: 0, run: 0 };
 
     this.focusX = this.position.x;
     this.focusZ = this.position.z;
@@ -846,12 +866,9 @@ export class Animal extends Entity {
     this.freeX = this.position.x; this.freeZ = this.position.z;
     this._fx = NaN; this._fz = NaN;
 
-    this.mesh = null;
     this.home = null;
     this._gk = -1;   // animalGrid bucket, -1 when not filed
   }
-
-  remove() { }
 
   setFov(h, v) {
     this.fovH = tools.clamp(h, Animal.FOV_H_MIN, Animal.FOV_H_MAX);
@@ -871,7 +888,7 @@ export class Animal extends Entity {
   }
 
   // Is a target (dx, dy, dz) from the eye, h across the ground, within the field of view along facing (ax, az)? cosH and
-  // tanV are the animal's cosFovH and tanFovV. The one cone test, for senseCloser and inFov.
+  // tanV are the animal's cosFovH and tanFovV. The one cone test, for senseIfCloser and inFov.
   static inCone(dx, dy, dz, h, ax, az, cosH, tanV) {
     return dx * ax + dz * az >= cosH * h && Math.abs(dy) <= tanV * h;
   }
@@ -883,206 +900,96 @@ export class Animal extends Entity {
     return Animal.inCone(dx, dy, dz, h, Math.sin(this.facingAngle), Math.cos(this.facingAngle), this.cosFovH, this.tanFovV);
   }
 
-  // Is (tx, ty, tz) in the vision cone, in sight and nearer than `beat` (squared 3D distance)? A target at or past
-  // `beat` cannot replace the current best under locate's strict `<`, so it is rejected before the cone and the
-  // line-of-sight test; the targets locate picks are the same as testing everything.
-  senseCloser(px, py, pz, ax, az, cosH, tanV, tx, ty, tz, beat) {
-    const dx = tx - px, dy = ty - py, dz = tz - pz;
+  // Senses `spot` as `target` when it is in the vision cone, in sight and nearer than the target's best this pass. A spot at
+  // or past the best is rejected before the cone and the line-of-sight test, so the pick is the same as testing everything.
+  senseIfCloser(target, spot) {
+    const eye = Animal._eye;
+    const dx = spot.x - eye.x, dy = spot.y - eye.y, dz = spot.z - eye.z;
     const h2 = dx * dx + dz * dz;
-    if (h2 === 0) return false;
-    const d3sq = h2 + dy * dy;
-    if (!(d3sq < beat)) return false;
-    if (d3sq > this.visionDistSq) return false;
+    if (h2 === 0) return;
+    const d2 = h2 + dy * dy;
+    if (!(d2 < target.nearestD2) || d2 > this.visionDistSq) return;
     const h = Math.sqrt(h2);
-    if (!Animal.inCone(dx, dy, dz, h, ax, az, cosH, tanV)) return false;
-    if (cover.blocks(px, py, pz, tx, ty, tz)) return false;
-    const d3 = Math.sqrt(d3sq);
-    const hit = Animal._hit;
-    hit.d3sq = d3sq;
-    hit.sin = dx / h;
-    hit.cos = dz / h;
-    hit.elev = dy / d3;
-    hit.dist = Math.min(1, d3 / this.visionDistance);
-    return true;
+    if (!Animal.inCone(dx, dy, dz, h, eye.sin, eye.cos, this.cosFovH, this.tanFovV)) return;
+    if (cover.blocks(eye.x, eye.y, eye.z, spot.x, spot.y, spot.z)) return;
+    const d = Math.sqrt(d2);
+    target.nearestD2 = d2;
+    target.see(spot, dx / h, dz / h, dy / d, Math.min(1, d / this.visionDistance));
   }
 
-  outOfRange(mx, my, mz) {
-    const dx = mx - this.position.x;
-    const dy = my - this.eyeY();
-    const dz = mz - this.position.z;
+  outOfRange(spot) {
+    const dx = spot.x - this.position.x;
+    const dy = spot.y - this.eyeY();
+    const dz = spot.z - this.position.z;
     return (dx * dx + dy * dy + dz * dz) > this.visionDistSq;
   }
 
   // Brained senses: food, predators, mates and water in the vision cone.
   locate(grid) {
-    const px = this.position.x, pz = this.position.z;
-    const py = this.eyeY();
-    const vd = this.visionDistSq;
-    const ax = Math.sin(this.facingAngle), az = Math.cos(this.facingAngle);
-    const cosH = this.cosFovH, tanV = this.tanFovV;
-    const hit = Animal._hit;
-    const type = this.type, tid = this.kindId;
-    const huntedBy = HUNTED_BY_MASK[tid], hunts = HUNTS_MASK[tid];
-    let bestPredDist = Infinity, bestFoodDist = Infinity, bestMateDist = Infinity, bestWaterDist = Infinity;
+    const eye = Animal._eye, T = this.targets;
+    eye.x = this.position.x; eye.y = this.eyeY(); eye.z = this.position.z;
+    eye.sin = Math.sin(this.facingAngle); eye.cos = Math.cos(this.facingAngle);
+    for (const sense of SENSES) T[sense].nearestD2 = Infinity;
 
-    // Animals in the grid cells covering the sight circle, in the grid's visit order; the distance reject matches
-    // senseCloser's.
-    const r = this.visionDistance;
-    const seen = ecosystem._qSeen;
-    const nSeen = grid.queryInto(seen, px, pz, r);
-    for (let _i = 0; _i < nSeen; _i++) {
-      const obj = seen[_i];
-      if (obj === this) continue;
-      const ox = obj.position.x, oy = obj.position.y, oz = obj.position.z;
-      const hx = ox - px, hz = oz - pz;
-      if (hx * hx + hz * hz > vd) continue;
-      const oid = obj.kindId, obit = 1 << oid;
-      const isPred = (huntedBy & obit) !== 0;
-      const isFood = (hunts & obit) !== 0;
-      const isMate = oid === tid && this.sex !== obj.sex;
-      if (!isPred && !isFood && !isMate) continue;
-      // the farthest best among the categories obj could fill: nearer than this, it can replace at least one of them;
-      // at or past it, it can replace none (each category below still checks its own best)
-      const beat = Math.max(isPred ? bestPredDist : 0, isFood ? bestFoodDist : 0, isMate ? bestMateDist : 0);
-      if (!this.senseCloser(px, py, pz, ax, az, cosH, tanV, ox, oy, oz, beat)) continue;
-
-      if (isPred) {
-        if (hit.d3sq < bestPredDist) {
-          bestPredDist = hit.d3sq;
-          this.memPredatorX = ox; this.memPredatorY = oy; this.memPredatorZ = oz;
-          this.hasPredator = true;
-          this.rayPredatorSin = hit.sin; this.rayPredatorCos = hit.cos;
-          this.rayPredatorElev = hit.elev; this.rayPredatorDist = hit.dist;
-        }
-      }
-      if (isFood) {
-        if (hit.d3sq < bestFoodDist) {
-          bestFoodDist = hit.d3sq;
-          this.memFoodX = ox; this.memFoodY = oy; this.memFoodZ = oz;
-          this.hasFood = true;
-          this.rayFoodSin = hit.sin; this.rayFoodCos = hit.cos;
-          this.rayFoodElev = hit.elev; this.rayFoodDist = hit.dist;
-        }
-      }
-      if (isMate) {
-        if (hit.d3sq < bestMateDist) {
-          bestMateDist = hit.d3sq;
-          this.memMateX = ox; this.memMateY = oy; this.memMateZ = oz;
-          this.hasMate = true;
-          this.rayMateSin = hit.sin; this.rayMateCos = hit.cos;
-          this.rayMateElev = hit.elev; this.rayMateDist = hit.dist;
-        }
-      }
-    }
-
+    this.senseAnimals(grid);
     // City: in Survivor the player is a predator to what people hunt
-    const gp = ecosystem.avatar;
-    if (gp.isThreatTo(tid) &&
-      this.senseCloser(px, py, pz, ax, az, cosH, tanV, gp.position.x, gp.position.y, gp.position.z, bestPredDist)) {
-      bestPredDist = hit.d3sq;
-      this.memPredatorX = gp.position.x; this.memPredatorY = gp.position.y; this.memPredatorZ = gp.position.z;
-      this.hasPredator = true;
-      this.rayPredatorSin = hit.sin; this.rayPredatorCos = hit.cos;
-      this.rayPredatorElev = hit.elev; this.rayPredatorDist = hit.dist;
-    }
+    if (ecosystem.avatar.isThreatTo(this.kindId)) this.senseIfCloser(T.predator, ecosystem.avatar.position);
+    this.sensePlants();
+    this.senseFoodBoxes();
+    this.senseWater();
 
-    // City: plants are food for people too, from the sight grid.
-    const seenPlants = ecosystem._qSeenPlants;
-    const nPlants = ecosystem.plantSight.queryInto(seenPlants, px, pz, r);
-    for (let _i = 0; _i < nPlants; _i++) {
-      const plant = seenPlants[_i];
-      if (!plant.alive) continue;
-      const qx = plant.position.x - px, qz = plant.position.z - pz;
-      if (qx * qx + qz * qz > vd) continue;
-      if (!this.senseCloser(px, py, pz, ax, az, cosH, tanV,
-        plant.position.x, plant.position.y, plant.position.z, bestFoodDist)) continue;
-      bestFoodDist = hit.d3sq;
-      this.memFoodX = plant.position.x; this.memFoodY = plant.position.y; this.memFoodZ = plant.position.z;
-      this.hasFood = true;
-      this.rayFoodSin = hit.sin; this.rayFoodCos = hit.cos;
-      this.rayFoodElev = hit.elev; this.rayFoodDist = hit.dist;
-    }
-
-    // food boxes are food for people: nearest of animal, plant and crate wins
-    if (type === 'human' && foodBoxes.list.length) {
-      const nBox = foodBoxes.sight.queryInto(ecosystem._qBox, px, pz, this.visionDistance);
-      for (let _i = 0; _i < nBox; _i++) {
-        const bp = ecosystem._qBox[_i].position;
-        if (!this.senseCloser(px, py, pz, ax, az, cosH, tanV, bp.x, bp.y, bp.z, bestFoodDist)) continue;
-        bestFoodDist = hit.d3sq;
-        this.memFoodX = bp.x; this.memFoodY = bp.y; this.memFoodZ = bp.z;
-        this.hasFood = true;
-        this.rayFoodSin = hit.sin; this.rayFoodCos = hit.cos;
-        this.rayFoodElev = hit.elev; this.rayFoodDist = hit.dist;
-      }
-    }
-
-    // water, from the sight grid
-    const nWater = ecosystem.waterSight.queryInto(ecosystem._qWater, px, pz, this.visionDistance);
-    for (let _i = 0; _i < nWater; _i++) {
-      const wp = ecosystem._qWater[_i].position;
-      const qx = wp.x - px, qz = wp.z - pz;
-      if (qx * qx + qz * qz > vd) continue;
-      if (!this.senseCloser(px, py, pz, ax, az, cosH, tanV, wp.x, wp.y, wp.z, bestWaterDist)) continue;
-      bestWaterDist = hit.d3sq;
-      this.memWaterX = wp.x; this.memWaterY = wp.y; this.memWaterZ = wp.z;
-      this.hasWater = true;
-      this.rayWaterSin = hit.sin; this.rayWaterCos = hit.cos;
-      this.rayWaterElev = hit.elev; this.rayWaterDist = hit.dist;
-    }
-
-    if (this.hasPredator && this.outOfRange(this.memPredatorX, this.memPredatorY, this.memPredatorZ)) {
-      this.hasPredator = false;
-      this.rayPredatorSin = 0; this.rayPredatorCos = 0;
-      this.rayPredatorElev = 0; this.rayPredatorDist = 1;
-    }
-    if (this.hasFood && this.outOfRange(this.memFoodX, this.memFoodY, this.memFoodZ)) {
-      this.hasFood = false;
-      this.rayFoodSin = 0; this.rayFoodCos = 0;
-      this.rayFoodElev = 0; this.rayFoodDist = 1;
-    }
-    if (this.hasWater && this.outOfRange(this.memWaterX, this.memWaterY, this.memWaterZ)) {
-      this.hasWater = false;
-      this.rayWaterSin = 0; this.rayWaterCos = 0;
-      this.rayWaterElev = 0; this.rayWaterDist = 1;
-    }
-    if (this.hasMate && this.outOfRange(this.memMateX, this.memMateY, this.memMateZ)) {
-      this.hasMate = false;
-      this.rayMateSin = 0; this.rayMateCos = 0;
-      this.rayMateElev = 0; this.rayMateDist = 1;
-    }
+    for (const sense of SENSES) if (T[sense].known && this.outOfRange(T[sense])) T[sense].forget();
     this.refreshRays();
+  }
+
+  // Predators, prey and mates among the animals in the grid cells covering the sight circle.
+  senseAnimals(grid) {
+    const { predator, food, mate } = this.targets;
+    const kind = this.kindId, huntedBy = HUNTED_BY_MASK[kind], hunts = HUNTS_MASK[kind];
+    const eye = Animal._eye, seen = ecosystem._qSeen;
+    const n = grid.queryInto(seen, eye.x, eye.z, this.visionDistance);
+    for (let i = 0; i < n; i++) {
+      const other = seen[i];
+      if (other === this) continue;
+      const spot = other.position, dx = spot.x - eye.x, dz = spot.z - eye.z;
+      if (dx * dx + dz * dz > this.visionDistSq) continue;
+      const kindBit = 1 << other.kindId;
+      if ((huntedBy & kindBit) !== 0) this.senseIfCloser(predator, spot);
+      if ((hunts & kindBit) !== 0) this.senseIfCloser(food, spot);
+      if (other.kindId === kind && this.sex !== other.sex) this.senseIfCloser(mate, spot);
+    }
+  }
+
+  // City: plants are food for people too, from the sight grid.
+  sensePlants() {
+    const eye = Animal._eye, seen = ecosystem._qSeenPlants;
+    const n = ecosystem.plantSight.queryInto(seen, eye.x, eye.z, this.visionDistance);
+    for (let i = 0; i < n; i++) if (seen[i].alive) this.senseIfCloser(this.targets.food, seen[i].position);
+  }
+
+  // Food boxes are food for people; the nearest of animal, plant and crate wins.
+  senseFoodBoxes() {
+    if (this.type !== 'human' || !foodBoxes.list.length) return;
+    const eye = Animal._eye, seen = ecosystem._qBox;
+    const n = foodBoxes.sight.queryInto(seen, eye.x, eye.z, this.visionDistance);
+    for (let i = 0; i < n; i++) this.senseIfCloser(this.targets.food, seen[i].position);
+  }
+
+  senseWater() {
+    const eye = Animal._eye, seen = ecosystem._qWater;
+    const n = ecosystem.waterSight.queryInto(seen, eye.x, eye.z, this.visionDistance);
+    for (let i = 0; i < n; i++) this.senseIfCloser(this.targets.water, seen[i].position);
   }
 
   // Remembered targets point from the current eye to the remembered spot.
   refreshRays() {
-    const px = this.position.x, py = this.eyeY(), pz = this.position.z, vd = this.visionDistance;
-    const ray = (mx, my, mz) => {
-      const dx = mx - px, dy = my - py, dz = mz - pz;
-      const h = Math.hypot(dx, dz), d3 = Math.hypot(h, dy);
-      const r = Animal._ray;
-      if (h === 0) { r.sin = 0; r.cos = 0; } else { r.sin = dx / h; r.cos = dz / h; }
-      r.elev = d3 === 0 ? 0 : dy / d3;
-      r.dist = Math.min(1, d3 / vd);
-      return r;
-    };
-    let r;
-    if (this.hasFood) {
-      r = ray(this.memFoodX, this.memFoodY, this.memFoodZ);
-      this.rayFoodSin = r.sin; this.rayFoodCos = r.cos; this.rayFoodElev = r.elev; this.rayFoodDist = r.dist;
-    }
-    if (this.hasWater) {
-      r = ray(this.memWaterX, this.memWaterY, this.memWaterZ);
-      this.rayWaterSin = r.sin; this.rayWaterCos = r.cos; this.rayWaterElev = r.elev; this.rayWaterDist = r.dist;
-    }
-    if (this.hasPredator) {
-      r = ray(this.memPredatorX, this.memPredatorY, this.memPredatorZ);
-      this.rayPredatorSin = r.sin; this.rayPredatorCos = r.cos;
-      this.rayPredatorElev = r.elev; this.rayPredatorDist = r.dist;
-    }
-    if (this.hasMate) {
-      r = ray(this.memMateX, this.memMateY, this.memMateZ);
-      this.rayMateSin = r.sin; this.rayMateCos = r.cos; this.rayMateElev = r.elev; this.rayMateDist = r.dist;
+    const px = this.position.x, py = this.eyeY(), pz = this.position.z;
+    for (const sense of SENSES) {
+      const target = this.targets[sense];
+      if (!target.known) continue;
+      const dx = target.x - px, dy = target.y - py, dz = target.z - pz;
+      const h = Math.hypot(dx, dz), d = Math.hypot(h, dy);
+      target.aim(h === 0 ? 0 : dx / h, h === 0 ? 0 : dz / h, d === 0 ? 0 : dy / d, Math.min(1, d / this.visionDistance));
     }
   }
 
@@ -1105,23 +1012,14 @@ export class Animal extends Entity {
 
     // relative to facing, so directions mean the same whichever way the body points
     const fs = Math.sin(this.facingAngle), fc = Math.cos(this.facingAngle);
-    const es = Animal.egoSin, ec = Animal.egoCos;
-    inp[0] = es(this.rayFoodSin, this.rayFoodCos, fs, fc);
-    inp[1] = ec(this.rayFoodSin, this.rayFoodCos, fs, fc);
-    inp[2] = this.rayFoodElev;
-    inp[3] = this.rayFoodDist;
-    inp[4] = es(this.rayWaterSin, this.rayWaterCos, fs, fc);
-    inp[5] = ec(this.rayWaterSin, this.rayWaterCos, fs, fc);
-    inp[6] = this.rayWaterElev;
-    inp[7] = this.rayWaterDist;
-    inp[8] = es(this.rayPredatorSin, this.rayPredatorCos, fs, fc);
-    inp[9] = ec(this.rayPredatorSin, this.rayPredatorCos, fs, fc);
-    inp[10] = this.rayPredatorElev;
-    inp[11] = this.rayPredatorDist;
-    inp[12] = es(this.rayMateSin, this.rayMateCos, fs, fc);
-    inp[13] = ec(this.rayMateSin, this.rayMateCos, fs, fc);
-    inp[14] = this.rayMateElev;
-    inp[15] = this.rayMateDist;
+    let o = 0;
+    for (const sense of SENSES) {
+      const target = this.targets[sense];
+      inp[o++] = Animal.egoSin(target.sin, target.cos, fs, fc);
+      inp[o++] = Animal.egoCos(target.sin, target.cos, fs, fc);
+      inp[o++] = target.elev;
+      inp[o++] = target.dist;
+    }
     inp[16] = this.foodNeed < 100 ? this.foodNeed / 100 : 1;
     inp[17] = this.waterNeed < 100 ? this.waterNeed / 100 : 1;
     inp[18] = this.health / this.maxHealth;
@@ -1134,14 +1032,15 @@ export class Animal extends Entity {
   thinkDeer(grid) {
     if (Math.random() <= 1 - Math.pow(1 - DEER_EXPLORE_P, DEER_THINK_TICKS)) this.newExploreCoords();
     this.searchDeer(grid);
+    const { food, water, predator, mate } = this.targets;
 
     let best = null, bestV = -Infinity;
-    if (this.hasPredator && this.avoidNeed > bestV) { best = 'predator'; bestV = this.avoidNeed; }
+    if (predator.known && this.avoidNeed > bestV) { best = 'predator'; bestV = this.avoidNeed; }
     // a night hunt outranks all but fleeing
     if (this.quarry !== null && best === null) { best = 'hunt'; bestV = Infinity; }
-    if (this.hasFood && this.foodNeed > bestV) { best = 'food'; bestV = this.foodNeed; }
-    if (this.hasWater && this.waterNeed > bestV) { best = 'water'; bestV = this.waterNeed; }
-    if (this.hasMate && this.reproductionNeed > bestV) { best = 'mate'; bestV = this.reproductionNeed; }
+    if (food.known && this.foodNeed > bestV) { best = 'food'; bestV = this.foodNeed; }
+    if (water.known && this.waterNeed > bestV) { best = 'water'; bestV = this.waterNeed; }
+    if (mate.known && this.reproductionNeed > bestV) { best = 'mate'; bestV = this.reproductionNeed; }
     // LOOTER: once the player it shot lies dead, its body comes before everything but fleeing
     if (best !== 'predator' && this.looting()) best = 'loot';
     // FIGHT (armed): a foe, a looter's live player or a kind it shoots on sight comes before all but fleeing; it stands
@@ -1151,15 +1050,15 @@ export class Animal extends Entity {
 
     const x = this.position.x, z = this.position.z;
     if (best === 'predator') {
-      const ax = x - this.memPredatorX, az = z - this.memPredatorZ;
+      const ax = x - predator.x, az = z - predator.z;
       if (ax !== 0 || az !== 0) this.headTo(wrapAngle(Math.atan2(ax, az)));
     } else if (best === 'hunt') { this.focusX = this.quarry.position.x; this.focusZ = this.quarry.position.z; }
     else if (best === 'loot') { this.focusX = this.lootMark.position.x; this.focusZ = this.lootMark.position.z; }
-    else if (best === 'food') { this.focusX = this.memFoodX; this.focusZ = this.memFoodZ; }
-    else if (best === 'water') { this.focusX = this.memWaterX; this.focusZ = this.memWaterZ; }
-    else if (best === 'mate') { this.focusX = this.memMateX; this.focusZ = this.memMateZ; }
+    else if (best === 'food') { this.focusX = food.x; this.focusZ = food.z; }
+    else if (best === 'water') { this.focusX = water.x; this.focusZ = water.z; }
+    else if (best === 'mate') { this.focusX = mate.x; this.focusZ = mate.z; }
 
-    const fx = this.memPredatorX - x, fz = this.memPredatorZ - z;
+    const fx = predator.x - x, fz = predator.z - z;
     const fighting = best === 'fight';   // true: stands its ground, facing the target (steerFight)
     const chase = best === 'hunt' || best === 'loot' || (best === 'food' && this.food !== 'plant');
     this.sprinting = chase || (best === 'predator' && fx * fx + fz * fz <= DEER_SPRINT_DIST * DEER_SPRINT_DIST);
@@ -1272,144 +1171,146 @@ export class Animal extends Entity {
     return Math.max(0, Math.min(flight, along - Ecosystem.CONTACT_DIST * POUNCE_LAND_SHORT));
   }
 
+  // RULE AI SENSES: the predator, food, water and mate in sight, the night quarry, and a kind to shoot on sight.
   searchDeer(grid) {
-    const x = this.position.x, z = this.position.z;
-    const vd = this.visionDistSq, r = this.visionDistance;
-    this.hasPredator = this.hasFood = this.hasWater = this.hasMate = false;
+    const T = this.targets;
+    for (const sense of SENSES) T[sense].known = false;
     this.avoidNeed = 0;
     this.quarry = null;
     this.onSight = null;
-    const food = this.food, tid = this.kindId, sex = this.sex;
     // at night, night prey is quarry even if fled by day
-    const quarryMask = ecosystem.night ? NIGHT_PREY_MASK[tid] : 0;
+    const quarryMask = ecosystem.night ? NIGHT_PREY_MASK[this.kindId] : 0;
+
+    this.scanNeighbours(grid, quarryMask);
+    const { predator, mate, packHunter, shootOnSight } = _scan;
+    if (predator.animal) { this.seen(T.predator, predator.animal.position); this.avoidNeed = Infinity; }
+    if (mate.animal) this.seen(T.mate, mate.animal.position);
+    this.onSight = shootOnSight.animal;
+    this.assessPlayer(predator.d2);
+    // a pack hunter joins the nearest packmate's attack unless its own pick ranks ahead
+    if (packHunter.animal) {
+      const joined = packHunter.animal.quarry;
+      addPrey(joined, this.groundD2(joined.position), -1, 0);
+    }
+    this.packMassKg = _scan.packKg; this.packHeightM = _scan.packM;
+    this.choosePrey(quarryMask);
+    this.findPlantAndWater();
+    for (const best of [predator, mate, packHunter, shootOnSight]) best.clear();   // let go of the references
+  }
+
+  // Squared distance across the ground to `spot`.
+  groundD2(spot) {
+    const dx = spot.x - this.position.x, dz = spot.z - this.position.z;
+    return dx * dx + dz * dz;
+  }
+
+  // One pass over the neighbours in sight, nearest rings first, into _scan and the prey candidates (addPrey).
+  scanNeighbours(grid, quarryMask) {
+    const x = this.position.x, z = this.position.z, r = this.visionDistance, vd = this.visionDistSq;
+    const food = this.food, foodId = this.foodId, kind = this.kindId, sex = this.sex;
     // ARMED: kinds it shoots on sight, and kinds it stands against rather than flees
-    const armed = this.gun !== null, sightMask = armed ? SHOOTS_ON_SIGHT_MASK[tid] : 0, standMask = armed ? ARMED_STANDS_MASK[tid] : 0;
-    const huntedBy = HUNTED_BY_MASK[tid] & ~quarryMask & ~standMask, foodId = this.foodId;
-    const needP = huntedBy !== 0, needQ = quarryMask !== 0, needS = sightMask !== 0;
-    // food and night prey in one pick; no early stop, as smaller prey may lie farther
-    const needT = (food !== null && food !== 'plant') || needQ;
+    const armed = this.gun !== null, sightMask = armed ? SHOOTS_ON_SIGHT_MASK[kind] : 0, standMask = armed ? ARMED_STANDS_MASK[kind] : 0;
+    const huntedBy = HUNTED_BY_MASK[kind] & ~quarryMask & ~standMask;
     const pack = this.kindSpec.pack === true;   // packmates in sight are summed, so no early stop
-    const needJ = needQ && pack;   // packmates' hunts to join
+    const joins = quarryMask !== 0 && pack;     // true: looks for packmates' hunts to join
+    // food and night prey in one pick; no early stop, as smaller prey may lie farther
+    const wantsPrey = (food !== null && food !== 'plant') || quarryMask !== 0;
     // kinds any branch of the scan below acts on; a neighbour of another kind is skipped before its position is read.
     // Its own kind also counts when it is the other sex (a mate) or this is a pack animal (pack sums, hunts to join).
     const actsOnMask = quarryMask | (foodId >= 0 ? 1 << foodId : 0) | sightMask | huntedBy;
-    let bP = Infinity, bM = Infinity, bJ = Infinity, bS = Infinity, kP = -1, kM = -1, kJ = -1, kS = -1;
-    let oP = null, oM = null, oJ = null, oS = null;
-    // pack sums start with this animal's body
-    let packKg = this.bodyMassKg(), packM = this.bodyHeightM();
-    _nPrey = 0;   // candidates for the pick (addPrey)
+    const { predator, mate, packHunter, shootOnSight } = _scan;
+    _scan.packKg = this.bodyMassKg(); _scan.packM = this.bodyHeightM();   // the sums start with this animal's body
+    _nPrey = 0;
+    if (grid.cells === null) return;
 
-    const cells = grid.cells;
-    if (cells !== null) {
-      const cols = grid.cols, rows = grid.rows;
-      const { cx0, cx1, cy0, cy1, ccx, ccy, K, W } = grid.ringBox(x, z, r);
-      const drift = Math.sqrt(ecosystem.drift2);
-      const early = W <= cols && cy1 - cy0 < rows;
-      for (let k = 0; k <= K; k++) {
-        if (k > 0 && early) {
-          const L = grid.ringFloor(k) - drift;
-          if (L > r) break;
-          if (L > 0) {
-            const L2 = L * L;
-            if ((!needP || bP < L2) && !needT && !pack && (!needJ || bJ < L2) && (!needS || bS < L2) && bM < L2) break;
-          }
-        }
-        const j0 = Math.max(cy0, ccy - k), j1 = Math.min(cy1, ccy + k);
-        for (let j = j0; j <= j1; j++) {
-          const row = (((j % rows) + rows) % rows) * cols;
-          const full = j === ccy - k || j === ccy + k;
-          const step = full ? 1 : 2 * k;
-          const iEnd = Math.min(cx1, ccx + k);
-          for (let i = full ? Math.max(cx0, ccx - k) : ccx - k; i <= iEnd; i += step) {
-            if (i < cx0) continue;
-            const bucket = cells[row + ((i % cols) + cols) % cols];
-            if (bucket === null) continue;
-            const base = ((j - cy0) * W + (i - cx0)) * 1048576;
-            for (let b = 0; b < bucket.length; b++) {
-              const obj = bucket[b];
-              if (obj === this || !obj.alive) continue;
-              const oid = obj.kindId;
-              if ((actsOnMask & (1 << oid)) === 0 && (oid !== tid || (!pack && obj.sex === sex))) continue;
-              const ox = obj.position.x, oz = obj.position.z;
-              const d2 = (ox - x) * (ox - x) + (oz - z) * (oz - z);
-              if (d2 > vd) continue;
-              const key = base + b;
-              if ((quarryMask & (1 << oid)) !== 0 || oid === foodId) {
-                addPrey(obj, d2, key, 1);
-              } else if ((sightMask & (1 << oid)) !== 0) {
-                if ((d2 < bS || (d2 === bS && key > kS)) && this.inSight(ox, obj.position.y, oz)) { bS = d2; kS = key; oS = obj; }
-              } else if ((huntedBy & (1 << oid)) !== 0) {
-                if ((d2 < bP || (d2 === bP && key > kP)) && this.inSight(ox, obj.position.y, oz)) { bP = d2; kP = key; oP = obj; }
-              } else if (oid === tid) {
-                if (pack) { packKg += obj.bodyMassKg(); packM += obj.bodyHeightM(); }
-                if (needJ && obj.priority === 'hunt' && (d2 < bJ || (d2 === bJ && key > kJ)) && this.canHunt(obj.quarry) &&
-                  this.inSight(ox, obj.position.y, oz)) { bJ = d2; kJ = key; oJ = obj; }
-                if (obj.sex !== sex && (d2 < bM || (d2 === bM && key > kM)) && this.inSight(ox, obj.position.y, oz)) { bM = d2; kM = key; oM = obj; }
-              }
-            }
+    // true when no neighbour farther than sqrt(d2) could change a pick
+    const settled = d2 => (huntedBy === 0 || predator.d2 < d2) && !wantsPrey && !pack && (sightMask === 0 || shootOnSight.d2 < d2) &&
+      mate.d2 < d2;
+    const { K, nested } = grid.ringBox(x, z, r);
+    const drift = Math.sqrt(ecosystem.drift2);
+    for (let k = 0; k <= K; k++) {
+      if (k > 0 && nested) {
+        const floorM = grid.ringFloor(k) - drift;   // everything in this ring is at least this far
+        if (floorM > r || (floorM > 0 && settled(floorM * floorM))) break;
+      }
+      const nBuckets = grid.ringInto(k);
+      for (let q = 0; q < nBuckets; q++) {
+        const bucket = grid.ringBuckets[q], firstKey = grid.ringKeys[q];
+        for (let b = 0; b < bucket.length; b++) {
+          const other = bucket[b];
+          if (other === this || !other.alive) continue;
+          const oid = other.kindId, kindBit = 1 << oid;
+          if ((actsOnMask & kindBit) === 0 && (oid !== kind || (!pack && other.sex === sex))) continue;
+          const at = other.position, dx = at.x - x, dz = at.z - z, d2 = dx * dx + dz * dz;
+          if (d2 > vd) continue;
+          const key = firstKey + b;
+          if ((quarryMask & kindBit) !== 0 || oid === foodId) addPrey(other, d2, key, 1);
+          else if ((sightMask & kindBit) !== 0) this.takeIfSeen(shootOnSight, other, d2, key);
+          else if ((huntedBy & kindBit) !== 0) this.takeIfSeen(predator, other, d2, key);
+          else if (oid === kind) {
+            if (pack) { _scan.packKg += other.bodyMassKg(); _scan.packM += other.bodyHeightM(); }
+            if (joins && other.priority === 'hunt' && this.canHunt(other.quarry)) this.takeIfSeen(packHunter, other, d2, key);
+            if (other.sex !== sex) this.takeIfSeen(mate, other, d2, key);
           }
         }
       }
     }
-    if (oP) { this.seen(0, oP.position.x, oP.position.y, oP.position.z); this.avoidNeed = Infinity; }
-    if (oM) this.seen(3, oM.position.x, oM.position.y, oM.position.z);
-    this.onSight = oS;
+  }
 
-    // City: the avatar as predator and night quarry
-    const gp = ecosystem.avatar;
-    // night quarry (isPreyFor) or food by day and night (isFoodFor: zombies)
-    const avatarQuarry = gp.isPreyFor(tid), avatarPrey = avatarQuarry || gp.isFoodFor(foodId);
+  // `best` becomes `other` when it is nearer and in sight; the costly sight test runs last.
+  takeIfSeen(best, other, d2, key) {
+    if (best.yieldsTo(d2, key) && this.inSight(other.position.x, other.position.y, other.position.z)) best.take(other, d2, key);
+  }
+
+  // City: the avatar as predator (when nearer than predatorD2) or as prey, by night (isPreyFor) or always (isFoodFor, zombies).
+  assessPlayer(predatorD2) {
+    const player = ecosystem.avatar, now = ecosystem.time;
+    const isPrey = player.isPreyFor(this.kindId) || player.isFoodFor(this.foodId);
     // a threat by kind, or a player who aimed at it lately (aimedAtBy, which starts NPC_REACT_S after it saw the aim)
-    const now = ecosystem.time;
-    const aimThreat = gp.alive && now >= this.avoidPlayerFrom && now < this.avoidPlayerUntil;
-    const avatarThreat = gp.isThreatTo(tid) || aimThreat;
-    if (!avatarThreat) this.playerNoticedAt = NaN;
-    if (avatarThreat || avatarPrey) {
-      const ox = gp.position.x, oy = gp.position.y, oz = gp.position.z;
-      const d2 = (ox - x) * (ox - x) + (oz - z) * (oz - z);
-      if (avatarThreat) {
-        // a threat by kind is noticed once in view and fled NPC_REACT_S later, then for as long as it stays in sight
-        const visible = d2 <= vd && this.inSight(ox, oy, oz);
-        if (!visible) this.playerNoticedAt = NaN;
-        else if (Number.isNaN(this.playerNoticedAt) && this.inFov(ox, oy, oz)) this.playerNoticedAt = now;
-        const reacted = aimThreat || now >= this.playerNoticedAt + NPC_REACT_S;   // false while NaN
-        if (visible && reacted && d2 <= bP) { bP = d2; this.seen(0, ox, oy, oz); this.avoidNeed = Infinity; }
-      } else if (d2 <= vd) addPrey(gp, d2, -1, 1);   // the avatar never wins a tie
+    const aimThreat = player.alive && now >= this.avoidPlayerFrom && now < this.avoidPlayerUntil;
+    const isThreat = player.isThreatTo(this.kindId) || aimThreat;
+    if (!isThreat) this.playerNoticedAt = NaN;
+    if (!isThreat && !isPrey) return;
+    const at = player.position, d2 = this.groundD2(at), inRange = d2 <= this.visionDistSq;
+    if (!isThreat) {
+      if (inRange) addPrey(player, d2, -1, 1);   // the avatar never wins a tie
+      return;
     }
-    // a pack hunter joins the nearest packmate's attack unless its own pick ranks ahead
-    if (oJ) {
-      const q = oJ.quarry;
-      addPrey(q, (q.position.x - x) * (q.position.x - x) + (q.position.z - z) * (q.position.z - z), -1, 0);
-    }
+    // a threat by kind is noticed once in view and fled NPC_REACT_S later, then for as long as it stays in sight
+    const visible = inRange && this.inSight(at.x, at.y, at.z);
+    if (!visible) this.playerNoticedAt = NaN;
+    else if (Number.isNaN(this.playerNoticedAt) && this.inFov(at.x, at.y, at.z)) this.playerNoticedAt = now;
+    const reacted = aimThreat || now >= this.playerNoticedAt + NPC_REACT_S;   // false while NaN
+    if (visible && reacted && d2 <= predatorD2) { this.seen(this.targets.predator, at); this.avoidNeed = Infinity; }
+  }
 
-    // of the candidates this pack can take, the smallest, then nearest
-    this.packMassKg = packKg; this.packHeightM = packM;
-    // the pick: size step, squared distance, tie key, target
-    let sT = Infinity, bT = Infinity, kT = -1, oT = null;
+  // Of the candidates this pack can take, the smallest, then nearest; it shows as the food ray. Night prey is hunted, food
+  // chased when hunger leads.
+  choosePrey(quarryMask) {
+    let bestSize = Infinity, bestD2 = Infinity, bestKey = -1, best = null;
     const bySize = this.kindSpec.nearestPrey !== true;   // true: smallest then nearest (coyotes); false: nearest only (zombies)
     for (let i = 0; i < _nPrey; i++) {
-      const obj = _preyObj[i], d2 = _preyD2[i], key = _preyKey[i];
+      const prey = _preyObj[i], d2 = _preyD2[i], key = _preyKey[i];
       _preyObj[i] = null;   // let go of the reference
-      if (!this.mayAttack(obj)) continue;
-      const s = bySize ? Animal.preySize(obj) : 0;
-      if (!(Animal.preyAhead(s, d2, sT, bT) || (s === sT && d2 === bT && key > kT))) continue;
-      if (_preySight[i] === 1 && !this.inSight(obj.position.x, obj.position.y, obj.position.z)) continue;
-      sT = s; bT = d2; kT = key; oT = obj;
+      if (!this.mayAttack(prey)) continue;
+      const size = bySize ? Animal.preySize(prey) : 0;
+      if (!(Animal.preyAhead(size, d2, bestSize, bestD2) || (size === bestSize && d2 === bestD2 && key > bestKey))) continue;
+      if (_preySight[i] === 1 && !this.inSight(prey.position.x, prey.position.y, prey.position.z)) continue;
+      bestSize = size; bestD2 = d2; bestKey = key; best = prey;
     }
-    // the pick shows as the food ray; night prey is hunted, food chased when hunger leads
-    this.prey = oT;
-    if (oT) {
-      if (oT === gp ? avatarQuarry : (quarryMask & (1 << oT.kindId)) !== 0) this.quarry = oT;
-      this.seen(1, oT.position.x, oT.position.y, oT.position.z);
-    }
+    this.prey = best;
+    if (best === null) return;
+    const isQuarry = best === ecosystem.avatar ? best.isPreyFor(this.kindId) : (quarryMask & (1 << best.kindId)) !== 0;
+    if (isQuarry) this.quarry = best;
+    this.seen(this.targets.food, best.position);
+  }
 
-    if (food === 'plant') {
-      const plant = ecosystem.plantSight.nearest(x, z, r, vd, true);
-      if (plant) this.seen(1, plant.position.x, plant.position.y, plant.position.z);
-    }
-
-    const w = ecosystem.waterSight.nearest(x, z, r, vd, false);
-    if (w) this.seen(2, w.position.x, w.position.y, w.position.z);
+  findPlantAndWater() {
+    const x = this.position.x, z = this.position.z, r = this.visionDistance, vd = this.visionDistSq;
+    const plant = this.food === 'plant' ? ecosystem.plantSight.nearest(x, z, r, vd, true) : null;
+    if (plant) this.seen(this.targets.food, plant.position);
+    const water = ecosystem.waterSight.nearest(x, z, r, vd, false);
+    if (water) this.seen(this.targets.water, water.position);
   }
 
   // Is the eye's line to (tx, ty, tz) clear of cover?
@@ -1460,24 +1361,11 @@ export class Animal extends Entity {
     }
   }
 
-  // Record a sighting (0 predator, 1 food, 2 water, 3 mate) for the arrows.
-  seen(kind, ox, oy, oz) {
-    const dx = ox - this.position.x, dz = oz - this.position.z;
+  // Record a sighting of `target` at `spot` for the arrows; its distance is across the ground.
+  seen(target, spot) {
+    const dx = spot.x - this.position.x, dy = spot.y - this.eyeY(), dz = spot.z - this.position.z;
     const h = Math.hypot(dx, dz) || 1;
-    const s = dx / h, c = dz / h, dist = Math.min(1, h / this.visionDistance);
-    if (kind === 0) {
-      this.memPredatorX = ox; this.memPredatorY = oy; this.memPredatorZ = oz; this.hasPredator = true;
-      this.rayPredatorSin = s; this.rayPredatorCos = c; this.rayPredatorDist = dist;
-    } else if (kind === 1) {
-      this.memFoodX = ox; this.memFoodY = oy; this.memFoodZ = oz; this.hasFood = true;
-      this.rayFoodSin = s; this.rayFoodCos = c; this.rayFoodDist = dist;
-    } else if (kind === 2) {
-      this.memWaterX = ox; this.memWaterY = oy; this.memWaterZ = oz; this.hasWater = true;
-      this.rayWaterSin = s; this.rayWaterCos = c; this.rayWaterDist = dist;
-    } else {
-      this.memMateX = ox; this.memMateY = oy; this.memMateZ = oz; this.hasMate = true;
-      this.rayMateSin = s; this.rayMateCos = c; this.rayMateDist = dist;
-    }
+    target.see(spot, dx / h, dz / h, dy / Math.hypot(h, dy), Math.min(1, h / this.visionDistance));
   }
 
   // species.py new_explore_coords; City: up to 10 draws for an open outdoor spot.
@@ -1676,7 +1564,7 @@ export class Animal extends Entity {
   fleeAttacker() {
     const f = this.fleeFrom;
     this.fleeFrom = null;
-    this.seen(0, f.position.x, f.position.y, f.position.z);
+    this.seen(this.targets.predator, f.position);
     this.priority = 'predator';
     this.headToward(f.position.x, f.position.z, -1);
     this.sprinting = true;
@@ -2281,8 +2169,8 @@ export class Ecosystem {
     this.corpses = [];   // CORPSES: dead animals drawn lying, oldest first (addCorpse)
     this.falls = [];     // FALLS: bodies being simulated, living and dead (beginFall)
     this.ragdolls = false;      // FALLS: the collision mode has ragdolls (setRagdolls, from main's applyCollision)
-    this.fallBox = () => null;  // FALLS: the car's box this tick, or null (8b fills it)
-    this.onCorpse = () => {};   // CORPSES: called with each new body from addCorpse (8b fills it: an armed person's gun drops)
+    this.fallBox = () => null;  // FALLS: the car's box this tick, or null (8j-player-step.js fills it)
+    this.onCorpse = () => {};   // CORPSES: called with each new body from addCorpse (8e-survivor.js fills it: an armed person's gun drops)
     this._fallPools = {};       // FALLS: spare bodies by type
     this._fallWorld = new THREE.Vector3();
     this._fallQuat = new THREE.Quaternion();
@@ -3001,4 +2889,4 @@ export const simSky = {
   }
 };
 
-export function presetHour(name) { return FALLBACK_HOURS[name]; }
+export function presetHour(name) { return FALLBACK_HOURS[name]; }

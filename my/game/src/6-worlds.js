@@ -1,7 +1,7 @@
 // 6-worlds.js: WORLDS. What the providers build and the providers themselves.
 // Owns: city construction (elevation and terrain draping, buildings with shells, doors, roofs and the facade material,
 // ground layers, trees, barriers, props, signs, streets with curbs, markings, parking and lamps, cityWater, waterClip,
-// indoorClip, lampLight, places, foodBoxes with its sight grid), the wilderness in Tinyworld's look (WildTerrain,
+// indoorClip, lampLight, places, the food boxes' placing and mesh), the wilderness in Tinyworld's look (WildTerrain,
 // HeightGrid, groundBake, groundLook, WildWater, cabins and shelters, pebbles, pines), groundMatch, and the providers CityWorld, WildernessWorld, IntroWorld with
 // INTRO_SCENE.
 // May import: 1-config.js to 5-collision.js and three. No sim, render or main: what it once called upward (isOpen,
@@ -19,8 +19,8 @@ import {
   BARRIER, WALL_MATERIAL_COLOR, ROOF_MATERIAL_COLOR, ROOF_SHAPE, SIGN_COLS, SIGN_CELL_W, SIGN_CELL_H, SIGN_MAX,
   PLACE_KINDS, BUILDING_CHUNK_M, TERRAIN_CELL_M, TREE_TRUNK_TOP_R, TREE_TRUNK_BASE_R, TREE_TRUNK_SOLID_R, SIGN_FONT,
   NPC_CITY_PEOPLE_WEIGHT, NPC_WILD_PEOPLE_WEIGHT, NPC_DEER_POPULATION, NPC_PLANT_POPULATION, PLANT_REGROW_P,
-  PLANT_SPOT_TRIES, DEER_GREEN_SHARE, DEER_AREAS, NPC_UNIT, WATER_SIGHT_CELL, WATER_CELL, FOOD_BOX_KINDS,
-  FOOD_BOX_SIZE, FOOD_BOX_REACH, FOOD_BOX_HEIGHT, FOOD_BOX_SLOTS, FOOD_BOX_OUTDOOR_CHANCE, INDOOR_CELL, CURB_PIECE,
+  PLANT_SPOT_TRIES, DEER_GREEN_SHARE, DEER_AREAS, NPC_UNIT, WATER_CELL, FOOD_BOX_KINDS,
+  FOOD_BOX_SIZE, FOOD_BOX_SLOTS, INDOOR_CELL, CURB_PIECE,
   CURB_KINDS, MARK_KINDS, MARK_MAJOR, MARK_MIN_WIDTH, MARK_W, MARK_DASH, MARK_GAP, MARK_Y, MARK_JUNCTION_CLEAR,
   MARK_WHITE, MARK_YELLOW, LANE_W, PARKING_KINDS, PARK_MIN_HALF, PARK_GAP, PARK_CURB_GAP, PARK_P, PARK_CLEAR,
   PARKED_COLORS, LAMP_SPACING, LAMP_H, LAMP_ARM, LAMP_CURB_IN, LAMP_NEAR, LAMP_DOOR_CLEAR, LAMP_POLE_R,
@@ -30,7 +30,7 @@ import {
 } from './1-config.js';
 import {
   ringArea, bounds, dedupeRing, orientRing, offsetRing, gridOf, hash01, seededRandom, cellKey, pointInRing,
-  closestOnRing, wrapAngle, SpatialGrid, tools, invalidate, solarVector
+  closestOnRing, rowCrossings, wrapAngle, invalidate, solarVector
 } from './2-core.js';
 import {
   renderer, scene, camera, ground, cssColor, rgb, newBuf, pushTri, pushQuad, bufGeom, tint, nonIndexed, UP, ribbon,
@@ -44,6 +44,9 @@ import {
 import {
   pointInShell, collision, buildGrid, resetObstacles, addSolids, cover, shellAt, buildShellRaster, isOpen
 } from './5-collision.js';
+import {
+  foodBoxes
+} from './5b-food-boxes.js';
 
 // The measured square's half size the green land cover fades over (loadPlace sets it).
 export const groundMatch = {
@@ -97,16 +100,23 @@ function poleSolid(x, z, r, base, top) {
 
 // ROOFS
 
-// Oriented box around a footprint, long axis on the longest edge.
-function obbOf(pts) {
-  let bi = 0, bl = -1;
+// The first point's index of a ring's longest edge, or -1 when every edge has no length.
+function longestEdgeIndex(pts) {
+  let longest = -1, longestM = 0;
   for (let i = 0; i < pts.length; i++) {
     const j = (i + 1) % pts.length;
-    const d = Math.hypot(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]);
-    if (d > bl) { bl = d; bi = i; }
+    const lengthM = Math.hypot(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]);
+    if (lengthM > longestM) { longestM = lengthM; longest = i; }
   }
-  if (bl <= 0) return null;
+  return longest;
+}
+
+// Oriented box around a footprint, long axis on the longest edge.
+function obbOf(pts) {
+  const bi = longestEdgeIndex(pts);
+  if (bi < 0) return null;
   const j = (bi + 1) % pts.length;
+  const bl = Math.hypot(pts[j][0] - pts[bi][0], pts[j][1] - pts[bi][1]);
   let ux = (pts[j][0] - pts[bi][0]) / bl, uz = (pts[j][1] - pts[bi][1]) / bl;
   let vx = -uz, vz = ux;
 
@@ -836,82 +846,97 @@ const smallBuildings = {
   }
 };
 
-export function buildCity(features) {
-  clearLayers();
+// BUILDING CHUNKS: one facade mesh per BUILDING_CHUNK_M cell, so view and shadow culling skip whole cells. chunkOf gives a
+// building's two buffers, walls and roofs.
+class FacadeChunks {
+  constructor() { this.byCell = new Map(); }
 
-  // BUILDING CHUNKS: one facade mesh per BUILDING_CHUNK_M cell, so view and shadow culling skip whole cells.
-  const chunks = new Map();
-  const chunkOf = sh => {
-    const k = Math.floor((sh.minX + sh.maxX) / 2 / BUILDING_CHUNK_M) + ',' +
-      Math.floor((sh.minZ + sh.maxZ) / 2 / BUILDING_CHUNK_M);
-    let c = chunks.get(k);
-    if (!c) {
-      c = { buf: newBuf(), roofBuf: newBuf() };
-      c.buf.win = []; c.roofBuf.win = [];
+  chunkOf(shell) {
+    const key = Math.floor((shell.minX + shell.maxX) / 2 / BUILDING_CHUNK_M) + ',' +
+      Math.floor((shell.minZ + shell.maxZ) / 2 / BUILDING_CHUNK_M);
+    let chunk = this.byCell.get(key);
+    if (!chunk) {
+      chunk = { buf: newBuf(), roofBuf: newBuf() };
+      chunk.buf.win = []; chunk.roofBuf.win = [];
       // DETAIL prelit corners: both buffers carry the attribute, since a chunk merges them
-      c.buf.corner = []; c.roofBuf.corner = [];
-      chunks.set(k, c);
+      chunk.buf.corner = []; chunk.roofBuf.corner = [];
+      this.byCell.set(key, chunk);
     }
-    return c;
+    return chunk;
+  }
+
+  addMeshes() {
+    // one facade material shared by every chunk (one program, one set of uniforms)
+    const facade = facadeMaterial();
+    for (const c of this.byCell.values()) {
+      const mesh = addLayer([bufGeom(c.buf), bufGeom(c.roofBuf)].filter(Boolean), facade);
+      if (mesh) castStaticShadow(mesh).receiveShadow = true;
+    }
+  }
+}
+
+// A pitched roof starts at the eaves; the walls stop there. roofShape is null for a flat roof.
+function pitchedRoofOf(outer, foot, tags, base, top) {
+  let roofShape = ROOF_SHAPE[tags['roof:shape']] || null;
+  let obb = null, wallTop = top;
+  if (roofShape) {
+    obb = obbOf(outer);
+    // use the oriented box only when its area is close to the footprint's
+    if (!obb || foot / obb.area < 0.72) roofShape = null;
+  }
+  if (roofShape) {
+    let rh = parseLength(tags['roof:height'])
+      ?? (parseLength(tags['roof:levels']) ?? 0) * METERS_PER_LVL;
+    if (!rh) rh = Math.min(Math.max(obb.hv * 0.55, 1.2), 7);
+    rh = Math.min(rh, (top - base) - 1.0);
+    if (rh >= 0.6) wallTop = top - rh; else roofShape = null;
+  }
+  return { roofShape, obb, wallTop };
+}
+
+// A mapped building as a shell record, its heights, roof and cap (doors and walls come later), or null if it has no usable
+// outline or height.
+function shellRecord(outer, foot, ring, tags, index) {
+  const top = heightOf(tags, foot);
+  const base = Math.min(minHeightOf(tags), top - 0.5);
+  if (!(top - base > 0.5)) return null;
+
+  const { roofShape, obb, wallTop } = pitchedRoofOf(outer, foot, tags, base, top);
+  const holes = (ring.holes || [])
+    .map(h => orientRing(dedupeRing(h), false))
+    .filter(h => h.length >= 3 && Math.abs(ringArea(h)) >= 1);
+  const cap = capOf(outer, holes);
+  if (!cap) return null;   // self-intersecting ring; earcut gave up
+
+  // Floor at the highest ground under the footprint so terrain never shows through; plinth down to the lowest.
+  const [gLo, gHi] = elevation.span(outer);
+  const raised = base > 0.05;
+  const b0 = base + gHi;
+
+  return {
+    pts: outer, holes, ...bounds(outer), cap,
+    base: b0, top: wallTop + gHi, ceil: wallTop + gHi - CEIL_GAP, floor: b0,
+    ground: gHi, foot: raised ? b0 : gLo, raised,
+    roofTop: top + gHi, roofShape, obb, tags, doors: [], doorTop: 0, throat: null, throats: [],
+    R: null, signDoors: null, index
   };
-  const floorBuf = newBuf();
+}
+
+// Pass 1: every shell record, so door placement can check neighbours. Small buildings go to smallBuildings instead.
+function collectShells(buildings) {
   const list = [];
   smallBuildings.list = [];
   let skipped = 0;
-
-  // Pass 1: every shell record, so door placement can check neighbours.
-  for (const ring of features.buildings) {
+  for (const ring of buildings) {
     const outer = orientRing(dedupeRing(ring.pts), true);
-    if (outer.length < 3) { skipped++; continue; }
-    const foot = Math.abs(ringArea(outer));
+    const foot = outer.length < 3 ? 0 : Math.abs(ringArea(outer)), tags = ring.tags || {};
     if (foot < 4) { skipped++; continue; }
-
-    const tags = ring.tags || {};
     const small = smallBuildings.recordFor(outer, foot, tags, !!ring.holes);
     if (small) { smallBuildings.list.push(small); continue; }
-    const top = heightOf(tags, foot);
-    const base = Math.min(minHeightOf(tags), top - 0.5);
-    if (!(top - base > 0.5)) { skipped++; continue; }
-
-    // A pitched roof starts at the eaves; the walls stop there.
-    let roofShape = ROOF_SHAPE[tags['roof:shape']] || null;
-    let obb = null, wallTop = top;
-    if (roofShape) {
-      obb = obbOf(outer);
-      // use the oriented box only when its area is close to the footprint's
-      if (!obb || foot / obb.area < 0.72) roofShape = null;
-    }
-    if (roofShape) {
-      let rh = parseLength(tags['roof:height'])
-        ?? (parseLength(tags['roof:levels']) ?? 0) * METERS_PER_LVL;
-      if (!rh) rh = Math.min(Math.max(obb.hv * 0.55, 1.2), 7);
-      rh = Math.min(rh, (top - base) - 1.0);
-      if (rh >= 0.6) wallTop = top - rh; else roofShape = null;
-    }
-
-    const holes = (ring.holes || [])
-      .map(h => orientRing(dedupeRing(h), false))
-      .filter(h => h.length >= 3 && Math.abs(ringArea(h)) >= 1);
-    const cap = capOf(outer, holes);
-    if (!cap) { skipped++; continue; }   // self-intersecting ring; earcut gave up
-
-    // Floor at the highest ground under the footprint so terrain never shows through; plinth down to the lowest.
-    const [gLo, gHi] = elevation.span(outer);
-    const raised = base > 0.05;
-    const b0 = base + gHi;
-
-    list.push({
-      pts: outer, holes, ...bounds(outer), cap,
-      base: b0, top: wallTop + gHi, ceil: wallTop + gHi - CEIL_GAP, floor: b0,
-      ground: gHi, foot: raised ? b0 : gLo, raised,
-      roofTop: top + gHi, roofShape, obb, tags, doors: [], doorTop: 0, throat: null, throats: [],
-      R: null, signDoors: null, index: list.length
-    });
+    const shell = shellRecord(outer, foot, ring, tags, list.length);
+    if (shell) list.push(shell);
+    else skipped++;
   }
-  collision.shells = list;
-  collision.shellGrid = gridOf(list, GRID_CELL);
-  buildShellRaster(list);
-
   for (const s of list) {
     const wallH = s.top - s.base;
     let doorH = Math.min(DOOR_H, wallH - 0.3);
@@ -919,10 +944,13 @@ export function buildCity(features) {
     s.doorTop = s.base + doorH;
     s.R = wallRing(s.pts);
   }
+  return { list, skipped };
+}
 
-  // Signs first: each placed sign puts one doorway on the wall under it.
+// Signs first: each placed sign puts one doorway on the wall under it.
+function placeSigns(list, pois) {
   const signs = [];
-  for (const q of collectSigns(list, features.pois)) {
+  for (const q of collectSigns(list, pois)) {
     if (signs.length >= SIGN_MAX) break;
     const w = q.w, door = signDoor(w, q.edge.i);
     const sg = placeSign(q.edge, q.text, q.kind, w.top, door ? w.doorTop + 0.12 : 0, w.ground);
@@ -933,82 +961,93 @@ export function buildCity(features) {
       if (!w.signDoors.has(door.edge)) w.signDoors.set(door.edge, door);
     }
   }
+  return signs;
+}
 
-  // Pass 2: geometry and colliders.
-  const roads = roadIndex(features.roads);
-  const ents = pointIndex(features.entrances);
-  const iw = rgb(0xe4ded2), floorC = rgb(0x8f7358), ceilC = rgb(0xf1eee8), trim = rgb(0x4e3d30);
-  const solids = [];
+// A building's wall colour, its tagged one or a random plain one, slightly varied.
+function shellColor(tags) {
+  const named = wallColorOf(tags);
+  if (named != null) {
+    const c = rgb(named), k = 0.9 + Math.random() * 0.12;
+    return [c[0] * k, c[1] * k, c[2] * k];
+  }
+  const t = 0.72 + Math.random() * 0.24;
+  return [0.80 * t, 0.78 * t, 0.74 * t];
+}
+
+// Every doorway of shell `s`, its signs' and its main one, with their axes for the NPC occupancy grid (s.throats).
+function placeDoors(s, roads, entrances) {
+  const R = s.R;
+  const doors = s.signDoors ? [...s.signDoors.values()] : [];
+  const main = chooseDoor(s, R, roads, entrances);
+  // one door per wall: a sign's doorway already opens the main door's wall
+  if (main.run || !doors.some(d => d.edge === main.edge)) doors.unshift(main);
+  s.doors = doors;
+  // doorway axes, outer face to inner face, for the NPC occupancy grid
+  for (const d of doors) {
+    if (d.run) continue;
+    const m = (d.d0 + d.d1) / 2;
+    const o = alongEdge(R, d.edge, m), q = innerAt(R, d.edge, m);
+    s.throats.push([o[0], o[1], q[0], q[1]]);
+  }
+  s.throat = s.throats[0] || null;
+}
+
+const SHELL_COLORS = { innerWall: rgb(0xe4ded2), floor: rgb(0x8f7358), ceiling: rgb(0xf1eee8), trim: rgb(0x4e3d30) };
+
+// Pass 2, one building: walls, caps and roof into its chunk's buffers, floor into floorBuf, colliders into solids.
+function buildShell(s, { buf, roofBuf }, floorBuf, solids) {
+  const R = s.R, tags = s.tags, wc = shellColor(tags);
+  // FACADE: faces pushed with this exact colour array become window walls.
+  buf.winCol = wc;
+  buf.winData = [s.base, s.top, 0.05 + 0.95 * hash01(s.index)];
+
+  const ctx = { buf, solids, wc, iw: SHELL_COLORS.innerWall, trim: SHELL_COLORS.trim };
+  ringWalls(ctx, R, s.doors, s.base, s.top, s.doorTop);
+  const HR = s.holes.map(wallRing);
+  for (const h of HR) ringWalls(ctx, h, null, s.base, s.top, s.doorTop);
+  if (s.base - s.foot > 0.01) {
+    ringPlinth(ctx, R, s.foot, s.base);
+    for (const h of HR) ringPlinth(ctx, h, s.foot, s.base);
+  }
+  s.R = null; s.signDoors = null;
+
+  pushCap(buf, s.cap, s.top, wc, [0, 1, 0]);
+  pushCap(buf, s.cap, s.ceil, SHELL_COLORS.ceiling, [0, -1, 0]);
+  // floor inside the walls (inner outline), so its depth bias never reaches the outer face
+  const floorCap = capOf(R.inner, HR.map(h => h.inner)) || s.cap;
+  // ground layers are cut away inside the walls, so the floor needs no depth bias
+  indoorClip.fill([R.inner, ...HR.map(h => h.inner)]);
+  pushCap(floorBuf, floorCap, s.base + FLOOR_Y, SHELL_COLORS.floor, [0, 1, 0]);
+  if (s.raised) pushCap(buf, s.cap, s.base, wc, [0, -1, 0]);
+  // FACADE: parapet and rooftop plant on flat roofs only.
+  if (!s.roofShape) roofDetail(buf, s, R, wc);
+
+  if (s.roofShape) {
+    const rcHex = roofColorOf(tags);
+    const rc = rcHex != null ? rgb(rcHex) : [wc[0] * 0.72, wc[1] * 0.70, wc[2] * 0.68];
+    roofOf(roofBuf, s.obb, s.top, s.roofTop, s.roofShape, rc);
+  }
+}
+
+// Builds the city's drawn layers, colliders and sight cover from its map features; returns the building counts.
+export function buildCity(features) {
+  clearLayers();
+  const { list, skipped } = collectShells(features.buildings);
+  collision.shells = list;
+  collision.shellGrid = gridOf(list, GRID_CELL);
+  buildShellRaster(list);
+  const signs = placeSigns(list, features.pois);
+
+  const roads = roadIndex(features.roads), entrances = pointIndex(features.entrances);
+  const chunks = new FacadeChunks(), floorBuf = newBuf(), solids = [];
   indoorClip.begin(list);
-
   for (const s of list) {
-    const { buf, roofBuf } = chunkOf(s);
-    const tags = s.tags;
-    const named = wallColorOf(tags);
-    let wc;
-    if (named != null) {
-      const c = rgb(named), k = 0.9 + Math.random() * 0.12;
-      wc = [c[0] * k, c[1] * k, c[2] * k];
-    } else {
-      const t = 0.72 + Math.random() * 0.24;
-      wc = [0.80 * t, 0.78 * t, 0.74 * t];
-    }
-
-    // FACADE: faces pushed with this exact colour array become window walls.
-    buf.winCol = wc;
-    buf.winData = [s.base, s.top, 0.05 + 0.95 * hash01(s.index)];
-
-    const R = s.R;
-    const doors = s.signDoors ? [...s.signDoors.values()] : [];
-    const main = chooseDoor(s, R, roads, ents);
-    // one door per wall: a sign's doorway already opens the main door's wall
-    if (main.run || !doors.some(d => d.edge === main.edge)) doors.unshift(main);
-    s.doors = doors;
-    // doorway axes, outer face to inner face, for the NPC occupancy grid
-    for (const d of doors) {
-      if (d.run) continue;
-      const m = (d.d0 + d.d1) / 2;
-      const o = alongEdge(R, d.edge, m), q = innerAt(R, d.edge, m);
-      s.throats.push([o[0], o[1], q[0], q[1]]);
-    }
-    s.throat = s.throats[0] || null;
-
-    const ctx = { buf, solids, wc, iw, trim };
-    ringWalls(ctx, R, doors, s.base, s.top, s.doorTop);
-    const HR = s.holes.map(wallRing);
-    for (const h of HR) ringWalls(ctx, h, null, s.base, s.top, s.doorTop);
-    if (s.base - s.foot > 0.01) {
-      ringPlinth(ctx, R, s.foot, s.base);
-      for (const h of HR) ringPlinth(ctx, h, s.foot, s.base);
-    }
-    s.R = null; s.signDoors = null;
-
-    pushCap(buf, s.cap, s.top, wc, [0, 1, 0]);
-    pushCap(buf, s.cap, s.ceil, ceilC, [0, -1, 0]);
-    // floor inside the walls (inner outline), so its depth bias never reaches the outer face
-    const floorCap = capOf(R.inner, HR.map(h => h.inner)) || s.cap;
-    // ground layers are cut away inside the walls, so the floor needs no depth bias
-    indoorClip.fill([R.inner, ...HR.map(h => h.inner)]);
-    pushCap(floorBuf, floorCap, s.base + FLOOR_Y, floorC, [0, 1, 0]);
-    if (s.raised) pushCap(buf, s.cap, s.base, wc, [0, -1, 0]);
-    // FACADE: parapet and rooftop plant on flat roofs only.
-    if (!s.roofShape) roofDetail(buf, s, R, wc);
-
-    if (s.roofShape) {
-      const rcHex = roofColorOf(tags);
-      const rc = rcHex != null ? rgb(rcHex) : [wc[0] * 0.72, wc[1] * 0.70, wc[2] * 0.68];
-      roofOf(roofBuf, s.obb, s.top, s.roofTop, s.roofShape, rc);
-    }
+    placeDoors(s, roads, entrances);
+    buildShell(s, chunks.chunkOf(s), floorBuf, solids);
   }
-
   indoorClip.finish();
-  const count = list.length + smallBuildings.list.length;
-  // one facade material shared by every chunk (one program, one set of uniforms)
-  const facade = facadeMaterial();
-  for (const c of chunks.values()) {
-    const mesh = addLayer([bufGeom(c.buf), bufGeom(c.roofBuf)].filter(Boolean), facade);
-    if (mesh) castStaticShadow(mesh).receiveShadow = true;
-  }
+  chunks.addMeshes();
   const fg = bufGeom(floorBuf);
   const floorMesh = fg ? addLayer([fg], litMaterial()) : null;
   if (floorMesh) floorMesh.receiveShadow = true;
@@ -1021,7 +1060,7 @@ export function buildCity(features) {
   // building walls, tree trunks and the barriers and small buildings marked blocksSight (config) block NPC sight
   cover.add(solids.concat(barrierBoxes.concat(smallSolids).filter(b => b.blocksSight), trunkSolids));
   buildSigns(signs);
-  return { count, skipped };
+  return { count: list.length + smallBuildings.list.length, skipped };
 }
 
 // Roads, paths, water and land cover, one mesh per layer for its own depth bias.
@@ -1382,13 +1421,8 @@ function edgeOutward(pts, i) {
 }
 
 function longestEdge(pts) {
-  let bi = -1, bl = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const j = (i + 1) % pts.length;
-    const d = Math.hypot(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]);
-    if (d > bl) { bl = d; bi = i; }
-  }
-  return bi < 0 ? null : edgeOutward(pts, bi);
+  const i = longestEdgeIndex(pts);
+  return i < 0 ? null : edgeOutward(pts, i);
 }
 
 function edgeNearest(pts, x, z) {
@@ -1605,149 +1639,83 @@ const places = {
   }
 };
 
-export const foodBoxes = {
-  list: [],                      // crates: { position: { x, y, z }, kind, spot, slot, i, _k }; spot is null outdoors
-  spots: [],                     // one per place: { kind, slots: [[x, y, z]], used: [crate or null] }
-  mesh: null,
-  city: null,                    // the CityWorld, for outdoor points
-  dirty: false,                  // a crate moved since the last render
-  sight: null,                   // the crates for vision and contact queries (buildSight, per world)
-  _shown: [],          // crate indexes drawn last render (foodBoxView)
-
-  // After places.build and buildSidewalks: needs the shells, floors and sidewalks.
-  build(city) {
-    this.clear();
-    this.city = city;
-    const perShell = new Map();
-    for (const p of places.list) {
-      if (!FOOD_BOX_KINDS[p.kind]) continue;
-      const slots = [];
-      const add = (x, z) => {
-        const i = shellAt(x, z);
-        const floor = i >= 0 && !collision.shells[i].raised ? collision.shells[i].floor + FLOOR_Y : elevation.at(x, z);
-        slots.push([x, floor + FOOD_BOX_SIZE / 2, z]);
-      };
-      const s = p.building >= 0 ? collision.shells[p.building] : null;
-      const t = s ? s.throat : null;
-      if (t) {
-        // just inside the door, alternating sides, so the doorway stays clear
-        const n0 = perShell.get(p.building) || 0;
-        perShell.set(p.building, n0 + FOOD_BOX_SLOTS);
-        const dx = t[2] - t[0], dz = t[3] - t[1], L = Math.hypot(dx, dz) || 1;
-        const ux = dx / L, uz = dz / L;
-        for (let k = 0; k < FOOD_BOX_SLOTS; k++) {
-          const n = n0 + k;
-          const side = (n % 2 ? -1 : 1) * (1.2 + Math.floor(n / 2) * 0.9);
-          const bx = t[2] + ux * 1.4 - uz * side, bz = t[3] + uz * 1.4 + ux * side;
-          if (pointInShell(s, bx, bz)) add(bx, bz);
-        }
-        if (!slots.length && pointInShell(s, t[2] + ux * 0.9, t[3] + uz * 0.9)) add(t[2] + ux * 0.9, t[3] + uz * 0.9);
+// FOOD BOX PLACING: a crate for each place that stocks food, by its doorway, at its mapped point, or outdoors by chance.
+// After places.build and buildSidewalks: needs the shells, floors and sidewalks.
+function placeFoodBoxes(city) {
+  foodBoxes.clear();
+  foodBoxes.outdoorGround = () => {
+    const at = outdoorPoint(city);
+    return at && [at[0], elevation.at(at[0], at[1]), at[1]];
+  };
+  const perShell = new Map();
+  for (const p of places.list) {
+    if (!FOOD_BOX_KINDS[p.kind]) continue;
+    const slots = [];
+    const add = (x, z) => {
+      const i = shellAt(x, z);
+      const floor = i >= 0 && !collision.shells[i].raised ? collision.shells[i].floor + FLOOR_Y : elevation.at(x, z);
+      slots.push([x, floor + FOOD_BOX_SIZE / 2, z]);
+    };
+    const s = p.building >= 0 ? collision.shells[p.building] : null;
+    const t = s ? s.throat : null;
+    if (t) {
+      // just inside the door, alternating sides, so the doorway stays clear
+      const n0 = perShell.get(p.building) || 0;
+      perShell.set(p.building, n0 + FOOD_BOX_SLOTS);
+      const dx = t[2] - t[0], dz = t[3] - t[1], L = Math.hypot(dx, dz) || 1;
+      const ux = dx / L, uz = dz / L;
+      for (let k = 0; k < FOOD_BOX_SLOTS; k++) {
+        const n = n0 + k;
+        const side = (n % 2 ? -1 : 1) * (1.2 + Math.floor(n / 2) * 0.9);
+        const bx = t[2] + ux * 1.4 - uz * side, bz = t[3] + uz * 1.4 + ux * side;
+        if (pointInShell(s, bx, bz)) add(bx, bz);
       }
-      // no usable doorway: a short row at the mapped point
-      if (!slots.length) {
-        for (let k = 0; k < FOOD_BOX_SLOTS; k++) add(p.x + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * 0.9, p.z);
-      }
-      const spot = { kind: p.kind, slots, used: new Array(slots.length).fill(null) };
-      this.spots.push(spot);
-      const crate = { position: { x: 0, y: 0, z: 0 }, kind: p.kind, spot: null, slot: 0, i: this.list.length, _k: -1 };
-      if (!this.putOutdoors(crate)) this.put(crate, spot, 0);
-      this.list.push(crate);
+      if (!slots.length && pointInShell(s, t[2] + ux * 0.9, t[3] + uz * 0.9)) add(t[2] + ux * 0.9, t[3] + uz * 0.9);
     }
-    this.draw();
-  },
-
-  // A dry point in the city that is not inside a building, mostly along sidewalks; null if none turns up.
-  outdoorPoint() {
-    const c = this.city, b = c.bounds;
-    for (let k = 0; k < 20; k++) {
-      const q = c.segs.length && Math.random() < 0.8 ? c.sidewalkPoint() : c.anyPoint();
-      if (q[0] < b.minX || q[0] > b.maxX || q[1] < b.minZ || q[1] > b.maxZ) continue;
-      if (shellAt(q[0], q[1]) >= 0 || c.isWater(q[0], q[1])) continue;
-      return q;
+    // no usable doorway: a short row at the mapped point
+    if (!slots.length) {
+      for (let k = 0; k < FOOD_BOX_SLOTS; k++) add(p.x + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * 0.9, p.z);
     }
-    return null;
-  },
+    foodBoxes.addPlace(p.kind, slots);
+  }
+  addFoodBoxMesh();
+}
 
-  // Rolls the outdoor chance; true when the crate was set down outdoors.
-  putOutdoors(crate) {
-    if (Math.random() >= FOOD_BOX_OUTDOOR_CHANCE) return false;
-    const q = this.outdoorPoint();
-    if (!q) return false;
-    crate.position.x = q[0]; crate.position.y = elevation.at(q[0], q[1]) + FOOD_BOX_SIZE / 2; crate.position.z = q[1];
-    crate.spot = null; crate.slot = 0; crate.kind = 'outdoor';
-    return true;
-  },
+// A dry point in the city that is not inside a building, mostly along sidewalks; null if none turns up.
+function outdoorPoint(city) {
+  const b = city.bounds;
+  for (let k = 0; k < 20; k++) {
+    const q = city.segs.length && Math.random() < 0.8 ? city.sidewalkPoint() : city.anyPoint();
+    if (q[0] < b.minX || q[0] > b.maxX || q[1] < b.minZ || q[1] > b.maxZ) continue;
+    if (shellAt(q[0], q[1]) >= 0 || city.isWater(q[0], q[1])) continue;
+    return q;
+  }
+  return null;
+}
 
-  put(crate, spot, slot) {
-    const q = spot.slots[slot];
-    crate.position.x = q[0]; crate.position.y = q[1]; crate.position.z = q[2];
-    crate.spot = spot; crate.slot = slot; crate.kind = spot.kind;
-    spot.used[slot] = crate;
-  },
+// The crates' instanced mesh (null without crates) and the crate indexes last written to it (foodBoxView).
+export const foodBoxMesh = { mesh: null, shown: [] };
 
-  // One instanced mesh, kept in `layers` so clearLayers frees it with the city.
-  draw() {
-    if (!this.list.length) return;
-    const g = new THREE.BoxGeometry(FOOD_BOX_SIZE, FOOD_BOX_SIZE, FOOD_BOX_SIZE);
-    const m = new THREE.MeshLambertMaterial({ color: 0x7a5230 });
-    const mesh = new THREE.InstancedMesh(g, m, this.list.length);
-    // culled per crate in render(), like the animals, so three's whole-mesh test is off
-    mesh.frustumCulled = false;
-    mesh.count = 0;
-    scene.add(mesh);
-    layers.push(mesh);
-    this.mesh = mesh;
-    this._shown.length = 0;
-    this.dirty = true;
-  },
+// One instanced mesh, kept in `layers` so clearLayers frees it with the city.
+function addFoodBoxMesh() {
+  if (!foodBoxes.list.length) return;
+  const g = new THREE.BoxGeometry(FOOD_BOX_SIZE, FOOD_BOX_SIZE, FOOD_BOX_SIZE);
+  const m = new THREE.MeshLambertMaterial({ color: 0x7a5230 });
+  const mesh = new THREE.InstancedMesh(g, m, foodBoxes.list.length);
+  // culled per crate by foodBoxView, like the animals, so three's whole-mesh test is off
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  scene.add(mesh);
+  layers.push(mesh);
+  foodBoxMesh.mesh = mesh;
+  foodBoxMesh.shown.length = 0;
+  foodBoxes.dirty = true;
+}
 
-  // The crates' sight grid over the ecosystem's span (initialize builds it once the provider is known).
-  buildSight(spanX, spanZ) {
-    this.sight = new SpatialGrid(spanX, spanZ, WATER_SIGHT_CELL);
-    for (const b of this.list) b._k = this.sight.insert(b);
-  },
-
-  // The crate (x, z) at height y is touching, or null; `out` is a scratch array.
-  touching(out, x, y, z) {
-    const grid = this.sight;
-    if (!grid || !this.list.length) return null;
-    const n = grid.queryInto(out, x, z, FOOD_BOX_REACH);
-    for (let i = 0; i < n; i++) {
-      const q = out[i].position;
-      if (Math.abs(q.y - y) > FOOD_BOX_HEIGHT) continue;
-      if (tools.distSq(x, z, q.x, q.z) < FOOD_BOX_REACH * FOOD_BOX_REACH) return out[i];
-    }
-    return null;
-  },
-
-  // Eaten: move the crate outdoors (by chance) or to a free slot at a different place, picked at random.
-  eat(crate) {
-    const from = crate.spot, fromSlot = crate.slot;
-    const grid = this.sight;
-    if (grid && crate._k >= 0) grid.remove(crate, crate._k);
-    if (this.putOutdoors(crate)) {
-      if (from) from.used[fromSlot] = null;
-    } else {
-      const n = this.spots.length, start = Math.floor(Math.random() * n);
-      let to = null, slot = -1;
-      for (let j = 0; j < n && !to; j++) {
-        const sp = this.spots[(start + j) % n];
-        if (sp === from) continue;
-        const k = sp.used.indexOf(null);
-        if (k >= 0) { to = sp; slot = k; }
-      }
-      // nowhere else to go (a single place): the crate stays put
-      if (to) {
-        if (from) from.used[fromSlot] = null;
-        this.put(crate, to, slot);
-      }
-    }
-    if (grid) crate._k = grid.insert(crate);
-    this.dirty = true;
-  },
-
-  clear() { this.list.length = 0; this.spots.length = 0; this.mesh = null; this.city = null; }
-};
+function clearFoodBoxes() {
+  foodBoxes.clear();
+  foodBoxMesh.mesh = null;
+}
 
 // WATER CLIP: ground fragments over painted water are discarded (shore cells kept), so ground never pokes through it.
 export const waterClip = {
@@ -2142,19 +2110,12 @@ export const cityWater = {
   },
 
   fillRing(pts) {
-    let zMin = Infinity, zMax = -Infinity;
-    for (const p of pts) { if (p[1] < zMin) zMin = p[1]; if (p[1] > zMax) zMax = p[1]; }
-    const r0 = Math.max(0, Math.floor((zMin - this.z0) / WATER_CELL));
-    const r1 = Math.min(this.rows - 1, Math.floor((zMax - this.z0) / WATER_CELL));
+    const { minZ, maxZ } = bounds(pts);
+    const r0 = Math.max(0, Math.floor((minZ - this.z0) / WATER_CELL));
+    const r1 = Math.min(this.rows - 1, Math.floor((maxZ - this.z0) / WATER_CELL));
     const xs = [];
     for (let r = r0; r <= r1; r++) {
-      const zc = this.z0 + (r + 0.5) * WATER_CELL;
-      xs.length = 0;
-      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-        const [xi, zi] = pts[i], [xj, zj] = pts[j];
-        if ((zi > zc) !== (zj > zc)) xs.push(xi + (zc - zi) * (xj - xi) / (zj - zi));
-      }
-      xs.sort((a, b) => a - b);
+      rowCrossings(pts, this.z0 + (r + 0.5) * WATER_CELL, xs);
       const row = r * this.cols;
       for (let k = 0; k + 1 < xs.length; k += 2) {
         const c0 = Math.max(0, Math.ceil((xs[k] - this.x0) / WATER_CELL - 0.5));
@@ -3947,7 +3908,7 @@ export class CityWorld {
     // markings, parked cars and lamps, then the benches and hydrants
     streets.build(f, h, f.props);
     buildProps(f.props, f.roads);
-    foodBoxes.build(this);
+    placeFoodBoxes(this);
   }
 
   teardown() {
@@ -3956,7 +3917,7 @@ export class CityWorld {
     cityWater.clear();
     places.list.length = 0;
     places.byKind = {};
-    foodBoxes.clear();
+    clearFoodBoxes();
   }
 
   // The drawn bed under the painted water (a layer, so clearLayers frees it); the far ground plane drops under it.
@@ -4546,4 +4507,4 @@ export class IntroWorld {
     w.ticks++;
     return true;
   }
-}
+}

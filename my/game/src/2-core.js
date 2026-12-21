@@ -1,6 +1,6 @@
 // 2-core.js: CORE. Math and spatial helpers every layer shares, plus the frame loop's state.
 // Owns: fmt, hash01, seededRandom, cellKey, gridOf, ring geometry (ringArea, bounds, dedupeRing, orientRing,
-// offsetRing, pointInRing, closestOnRing), fightEase/fightClamp01, TWO_PI/wrapAngle/turnToward, MathTools (random, gauss, and its
+// offsetRing, pointInRing, closestOnRing, rowCrossings), fightEase/fightClamp01, TWO_PI/wrapAngle/turnToward, MathTools (random, gauss, and its
 // instance tools), SpatialGrid, ContactGrid, solarVector, moonVector, `loop` with wake() and invalidate(), and the sound
 // port (`sound`, footfallBetween).
 // May import: 1-config.js. No three, no DOM building; wake() runs loop.frame, which 9-main registers.
@@ -126,6 +126,16 @@ export function pointInRing(pts, x, z) {
   return inside;
 }
 
+// The x of each crossing of ring `pts` with the row at z, sorted, into `out`.
+export function rowCrossings(pts, z, out) {
+  out.length = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, zi] = pts[i], [xj, zj] = pts[j];
+    if ((zi > z) !== (zj > z)) out.push(xi + (z - zi) * (xj - xi) / (zj - zi));
+  }
+  return out.sort((a, b) => a - b);
+}
+
 const near = { x: 0, z: 0, d: 0 };
 export function closestOnRing(pts, x, z) {
   let best = Infinity, bx = x, bz = z;
@@ -189,6 +199,9 @@ class MathTools {
   }
 }
 
+// Tie keys order entries by cell, then by place in the bucket, so this must exceed the fullest bucket's length.
+const BUCKET_KEY_SPAN = 1048576;
+
 export class SpatialGrid {
   constructor(worldW, worldH, cellSize) {
     this.cellSize = cellSize;
@@ -198,7 +211,10 @@ export class SpatialGrid {
     this.cells = null;
     // One bit per cell, set while its bucket holds anything, so queryInto skips empty cells without reading `cells`.
     this.filled = null;
-    this.rb = { cx0: 0, cx1: 0, cy0: 0, cy1: 0, ccx: 0, ccy: 0, K: 0, edge: 0, W: 0 };
+    this.rb = { cx0: 0, cx1: 0, cy0: 0, cy1: 0, ccx: 0, ccy: 0, K: 0, edge: 0, W: 0, nested: false };
+    // ringInto's output, reused by every call
+    this.ringBuckets = [];
+    this.ringKeys = [];
     this.nearD2 = Infinity;
   }
 
@@ -251,42 +267,54 @@ export class SpatialGrid {
     b.K = Math.max(b.ccx - b.cx0, b.cx1 - b.ccx, b.ccy - b.cy0, b.cy1 - b.ccy);
     b.edge = Math.min(x - b.ccx * cs, (b.ccx + 1) * cs - x, z - b.ccy * cs, (b.ccy + 1) * cs - z);
     b.W = b.cx1 - b.cx0 + 1;
+    b.nested = b.W <= this.cols && b.cy1 - b.cy0 < this.rows;   // true if no cell repeats by wrapping, so a search may stop at a ring
     return b;
   }
 
   ringFloor(k) { return (k - 1) * this.cellSize + this.rb.edge - 1e-6; }
 
+  // Lists the buckets of ring k of the last ringBox in ringBuckets, each with its first tie key in ringKeys; returns how many.
+  ringInto(k) {
+    const cells = this.cells, cols = this.cols, rows = this.rows;
+    const { cx0, cx1, cy0, cy1, ccx, ccy, W } = this.rb;
+    const buckets = this.ringBuckets, keys = this.ringKeys;
+    let n = 0;
+    const j0 = Math.max(cy0, ccy - k), j1 = Math.min(cy1, ccy + k);
+    for (let j = j0; j <= j1; j++) {
+      const row = (((j % rows) + rows) % rows) * cols;
+      const full = j === ccy - k || j === ccy + k;   // true on the ring's top and bottom rows, false on its two side cells
+      const step = full ? 1 : 2 * k;
+      const iEnd = Math.min(cx1, ccx + k);
+      for (let i = full ? Math.max(cx0, ccx - k) : ccx - k; i <= iEnd; i += step) {
+        if (i < cx0) continue;
+        const bucket = cells[row + ((i % cols) + cols) % cols];
+        if (bucket === null) continue;
+        buckets[n] = bucket;
+        keys[n++] = ((j - cy0) * W + (i - cx0)) * BUCKET_KEY_SPAN;
+      }
+    }
+    return n;
+  }
+
   nearest(x, z, r, maxD2, live, beat = Infinity) {
     this.nearD2 = beat;
-    const cells = this.cells;
-    if (cells === null) return null;
-    const cols = this.cols, rows = this.rows;
-    const { cx0, cx1, cy0, cy1, ccx, ccy, K, W } = this.ringBox(x, z, r);
+    if (this.cells === null) return null;
+    const { K, nested } = this.ringBox(x, z, r);
     let best = null, bestD2 = beat, bestKey = -1;
-    const early = W <= cols && cy1 - cy0 < rows;
     for (let k = 0; k <= K; k++) {
-      if (k > 0 && early) {
+      if (k > 0 && nested) {
         const L = this.ringFloor(k);
         if (L > 0 && (L * L > maxD2 || bestD2 < L * L)) break;
       }
-      const j0 = Math.max(cy0, ccy - k), j1 = Math.min(cy1, ccy + k);
-      for (let j = j0; j <= j1; j++) {
-        const row = (((j % rows) + rows) % rows) * cols;
-        const full = j === ccy - k || j === ccy + k;
-        const step = full ? 1 : 2 * k;
-        const iEnd = Math.min(cx1, ccx + k);
-        for (let i = full ? Math.max(cx0, ccx - k) : ccx - k; i <= iEnd; i += step) {
-          if (i < cx0) continue;
-          const bucket = cells[row + ((i % cols) + cols) % cols];
-          if (bucket === null) continue;
-          const base = ((j - cy0) * W + (i - cx0)) * 1048576;
-          for (let b = 0; b < bucket.length; b++) {
-            const it = bucket[b];
-            if (live && !it.alive) continue;
-            const p = it.position, dx = p.x - x, dz = p.z - z, d2 = dx * dx + dz * dz;
-            if (d2 > maxD2 || d2 > bestD2) continue;
-            if (d2 < bestD2 || base + b > bestKey) { best = it; bestD2 = d2; bestKey = base + b; }
-          }
+      const n = this.ringInto(k);
+      for (let q = 0; q < n; q++) {
+        const bucket = this.ringBuckets[q], base = this.ringKeys[q];
+        for (let b = 0; b < bucket.length; b++) {
+          const it = bucket[b];
+          if (live && !it.alive) continue;
+          const p = it.position, dx = p.x - x, dz = p.z - z, d2 = dx * dx + dz * dz;
+          if (d2 > maxD2 || d2 > bestD2) continue;
+          if (d2 < bestD2 || base + b > bestKey) { best = it; bestD2 = d2; bestKey = base + b; }
         }
       }
     }
@@ -386,7 +414,7 @@ export const tools = new MathTools();
 // The loop runs only while the image can change (input, airborne, pose or scene change), else sleeps.
 // The frame loop's state: last frame time (-1 asleep), the pending rAF id (0 none), whether the scene changed since
 // the last draw, and the frame function main registers (wake schedules it).
-// SOUND PORT: game code reports sound events here and nowhere else; main points emit at the audio backend (8c-audio.js)
+// SOUND PORT: game code reports sound events here and nowhere else; main points emit at the audio backend (8k-audio.js)
 // after the start tap, so until then, and with any backend, an event costs one empty call. Playback only: nothing that
 // reads or answers an event may change what any creature does, its update rate or its precision.
 //   emit(type, x, y, z, body): a sound at world (x, y, z); body is the emitting body, read only if the sound is heard.
@@ -536,4 +564,4 @@ export function moonVector(lat, lon, date) {
   east = east / h * ch; north = north / h * ch; up = Math.sin(alt);
 
   return { east, north, up, altDeg: alt / R };
-}
+}

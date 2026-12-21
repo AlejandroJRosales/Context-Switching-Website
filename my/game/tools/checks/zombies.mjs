@@ -17,7 +17,7 @@ function check(name, ok, detail) {
 async function instrument(page) {
   await page.evaluate(async () => {
     const sim = await import('/src/7b-sim.js'), cfg = await import('/src/1-config.js');
-    const col = await import('/src/5-collision.js'), pg = await import('/src/8b-player-game.js');
+    const col = await import('/src/5-collision.js'), pg = { ...await import('/src/8b-player-state.js'), ...await import('/src/8e-survivor.js') };
     const E = sim.ecosystem, A = sim.Animal, game = pg.game;
     const L = { hits: [], turns: [], mates: [], meals: [], shots: [], violations: new Set(), tickFood: [], death: null };
     const Z = window.Z = { sim, cfg, col, pg, E, A, game, L, cur: {}, watch: null };
@@ -222,7 +222,7 @@ async function observer(g) {
     const fled = await g.until(() => {
       const p = Z.cur.p, z = Z.zombie();
       if (!p.alive) return 'died';
-      if (p.priority === 'predator' && Math.hypot(p.memPredatorX - z.position.x, p.memPredatorZ - z.position.z) < 3) return 'fled';
+      if (p.priority === 'predator' && Math.hypot(p.targets.predator.x - z.position.x, p.targets.predator.z - z.position.z) < 3) return 'fled';
       if (Math.hypot(p.position.x - z.position.x, p.position.z - z.position.z) > 8) Z.inView(z, p, 6, false);
       return false;
     });
