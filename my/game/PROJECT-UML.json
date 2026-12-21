@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-21T01:44:27.313Z",
+ "generated": "2026-12-21T01:51:47.660Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -207,6 +207,7 @@
     "+FIGHT_KEY_FIELDS: string[]",
     "+NPC_AGE_DEPLETION_RATE: number",
     "+DEER_REPRO_SHARE: number",
+    "-WILDLIFE_GRACE: number",
     "+MATE_TIME_MULT: number",
     "+REPRO_NEED_MAX: number",
     "-NPC_DAY_TICKS: number",
@@ -1255,6 +1256,7 @@
     "ao: object",
     "biome: object",
     "trees: object",
+    "treeShade: object",
     "sunMatchDeg: number[]",
     "colors: object",
     "water: object"
@@ -2238,6 +2240,7 @@
     "6-worlds.js#shelters",
     "6-worlds.js#PebbleRenderer",
     "6-worlds.js#CityWorld",
+    "6-worlds.js#treeLook",
     "6-worlds.js#WildernessWorld",
     "6-worlds.js#INTRO_SCENE",
     "6-worlds.js#IntroWorld"
@@ -2649,6 +2652,15 @@
     "buildGreens(areas): void",
     "greenPoint(): number[]|null",
     "plantSpot(): undefined[]|null"
+   ]
+  },
+  "6-worlds.js#treeLook": {
+   "kind": "object",
+   "visibility": "-",
+   "attributes": [],
+   "methods": [
+    "setAttributes(geometry, part, tints, rise): void",
+    "material(): unknown"
    ]
   },
   "6-worlds.js#WildernessWorld": {
@@ -7031,6 +7043,16 @@
   {
    "from": "6-worlds.js#CityWorld",
    "to": "1-config.js#ROAD_WIDTH",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#treeLook",
+   "to": "1-config.js#WILD_LOOK",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#treeLook",
+   "to": "6-worlds.js#groundLook",
    "type": "uses"
   },
   {

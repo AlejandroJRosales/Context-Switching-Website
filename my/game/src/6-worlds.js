@@ -1085,41 +1085,50 @@ function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { sce
   const trunkG = new THREE.CylinderGeometry(TREE_TRUNK_TOP_R, TREE_TRUNK_BASE_R, 1, 6);
   trunkG.translate(0, 0.5, 0);
   const crownG = new THREE.IcosahedronGeometry(1, 0);
-  const trunk = new THREE.InstancedMesh(trunkG, new THREE.MeshLambertMaterial({ color: 0x6b5136 }), trees.length);
-  const crown = new THREE.InstancedMesh(crownG, new THREE.MeshLambertMaterial({ color: 0xffffff }), trees.length);
+  // rounded normals (on a unit ball they are the positions), since Tinyworld's needles are shaded smooth
+  crownG.setAttribute('normal', crownG.attributes.position.clone());
+  const trunkRise = new Float32Array(trees.length * 2), crownRise = new Float32Array(trees.length * 2);
+  const tints = new THREE.InstancedBufferAttribute(new Float32Array(trees.length), 1);
+  treeLook.setAttributes(trunkG, 0, tints, trunkRise);
+  treeLook.setAttributes(crownG, 1, tints, crownRise);
+  const material = treeLook.material();
+  const trunk = new THREE.InstancedMesh(trunkG, material, trees.length);
+  const crown = new THREE.InstancedMesh(crownG, material, trees.length);
 
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const e = new THREE.Euler();
   const pos = new THREE.Vector3();
   const scl = new THREE.Vector3();
-  const c = new THREE.Color();
 
   for (let i = 0; i < trees.length; i++) {
     const t = trees[i];
     const tags = t.tags || null;
     const h = Math.min(Math.max(parseLength(tags && tags.height) ?? (4.5 + Math.random() * 4), 2), 30);
     const crownR = Math.min(Math.max((parseLength(tags && tags.diameter_crown) ?? h * 0.55) / 2, 0.6), h * 0.45);
-    const trunkH = h - crownR * 1.5;
+    const trunkH = Math.max(h - crownR * 1.5, 0.5);
+    const crownY = trunkH + crownR * 0.55, crownHalfH = crownR * 1.15, treeTop = crownY + crownHalfH;
 
     e.set(0, Math.random() * Math.PI * 2, 0);
     q.setFromEuler(e);
 
     const gy = at(t.x, t.z);
     pos.set(t.x, gy, t.z);
-    scl.set(1, Math.max(trunkH, 0.5), 1);
+    scl.set(1, trunkH, 1);
     trunk.setMatrixAt(i, m.compose(pos, q, scl));
 
-    pos.set(t.x, gy + Math.max(trunkH, 0.5) + crownR * 0.55, t.z);
-    scl.set(crownR, crownR * 1.15, crownR);
+    pos.set(t.x, gy + crownY, t.z);
+    scl.set(crownR, crownHalfH, crownR);
     crown.setMatrixAt(i, m.compose(pos, q, scl));
-    crown.setColorAt(i, c.setHSL(0.24 + Math.random() * 0.07, 0.42, 0.20 + Math.random() * 0.09));
-    solids.push(poleSolid(t.x, t.z, TREE_TRUNK_SOLID_R, gy, gy + Math.max(trunkH, 0.5) + crownR * 1.7));
+    // where each piece sits within the whole tree, 0 at the foot to 1 at the top
+    trunkRise.set([0, trunkH / treeTop], i * 2);
+    crownRise.set([crownY / treeTop, crownHalfH / treeTop], i * 2);
+    tints.array[i] = Math.random();
+    solids.push(poleSolid(t.x, t.z, TREE_TRUNK_SOLID_R, gy, gy + treeTop));
   }
 
   trunk.instanceMatrix.needsUpdate = true;
   crown.instanceMatrix.needsUpdate = true;
-  if (crown.instanceColor) crown.instanceColor.needsUpdate = true;
   trunk.frustumCulled = false;
   crown.frustumCulled = false;
   castStaticShadow(trunk).receiveShadow = true;
@@ -4103,25 +4112,51 @@ function pineGeometry(seg = 7) {
   return g;
 }
 
-// One instanced draw of `list` ({ x, y, z, size, tint }); coloured as Tinyworld colours them: a brown trunk, needles
-// between its dark and light green by each tree's tint, under the baked terrain shadow.
+// TREE LOOK. Tinyworld's tree shading, shared by the wild pines and the city's trees. A brown trunk, leaves between its
+// dark and light green by each tree's tint, both mottled, with the sky's light fading toward the foot of the tree.
+const treeLook = {
+  // What the shader reads. `part` is 0 for bark and 1 for leaves (one number, or one per vertex), `tints` is one number
+  // per tree, and `rise` is a start and a span per tree, which place this piece's local y within the whole tree.
+  setAttributes(geometry, part, tints, rise) {
+    const parts = typeof part === 'number' ? new Float32Array(geometry.attributes.position.count).fill(part) : part;
+    geometry.setAttribute('aPart', new THREE.Float32BufferAttribute(parts, 1));
+    geometry.setAttribute('aTint', tints);
+    geometry.setAttribute('aRise', new THREE.InstancedBufferAttribute(rise, 2));
+  },
+
+  material() {
+    const C = WILD_LOOK.colors, S = WILD_LOOK.treeShade, color = c => groundLook.glsl(c), num = x => x.toFixed(3);
+    const mat = groundLook.apply(new THREE.MeshLambertMaterial(), groundLook.TREE);
+    const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
+    mat.onBeforeCompile = (sh, r) => {
+      prev.call(mat, sh, r);
+      const varyings = 'varying float vTreePart, vTreeTint, vTreeRise;\n';
+      sh.vertexShader = 'attribute float aPart, aTint;\nattribute vec2 aRise;\n' + varyings + sh.vertexShader.replace(
+        '#include <begin_vertex>', `#include <begin_vertex>
+  vTreePart = aPart; vTreeTint = aTint; vTreeRise = aRise.x + aRise.y * position.y;`);
+      sh.fragmentShader = varyings + sh.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+  diffuseColor.rgb = mix(${color(C.trunk)}, mix(${color(C.needlesDark)}, ${color(C.needlesLight)}, vTreeTint), vTreePart)
+    * (${num(S.mottle[0])} + ${num(S.mottle[1])} * lookNoise(vLookW.xz * 2.0 + vLookW.y));`)
+        .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+  reflectedLight.indirectDiffuse *= mix(${num(S.foot)}, 1.0, vTreeRise);`);
+    };
+    mat.customProgramCacheKey = () => prevKey.call(mat) + '|tree';
+    return mat;
+  }
+};
+
+// One instanced draw of `list` ({ x, y, z, size, tint }).
 function buildPines(list) {
-  const g = pineGeometry(), C = WILD_LOOK.colors, f = c => groundLook.glsl(c);
-  g.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(list.map(t => t.tint)), 1));
-  const mat = groundLook.apply(new THREE.MeshLambertMaterial(), groundLook.TREE);
-  const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
-  mat.onBeforeCompile = (sh, r) => {
-    prev.call(mat, sh, r);
-    sh.vertexShader = 'attribute float aPart, aTint;\nvarying float vPinePart, vPineTint;\n' + sh.vertexShader.replace(
-      '#include <begin_vertex>', '#include <begin_vertex>\n  vPinePart = aPart; vPineTint = aTint;');
-    sh.fragmentShader = 'varying float vPinePart, vPineTint;\n' + sh.fragmentShader.replace('#include <color_fragment>',
-      `#include <color_fragment>
-  diffuseColor.rgb = mix(${f(C.trunk)}, mix(${f(C.needlesDark)}, ${f(C.needlesLight)}, vPineTint), vPinePart);`);
-  };
-  mat.customProgramCacheKey = () => prevKey.call(mat) + '|pine';
-  const mesh = new THREE.InstancedMesh(g, mat, list.length);
+  const g = pineGeometry();
+  // a pine is one piece as tall as its local y, so its rise is the whole of 0 to 1
+  treeLook.setAttributes(g, g.attributes.aPart.array, new THREE.InstancedBufferAttribute(new Float32Array(list.map(t => t.tint)), 1),
+    new Float32Array(list.flatMap(() => [0, 1])));
+  const mesh = new THREE.InstancedMesh(g, treeLook.material(), list.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
-  list.forEach((t, i) => mesh.setMatrixAt(i, m.compose(p.set(t.x, t.y, t.z), q, sc.setScalar(t.size))));
+  // the tint doubles as the turn, so the pines' flat sides never line up
+  list.forEach((t, i) => mesh.setMatrixAt(i, m.compose(p.set(t.x, t.y, t.z), q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, t.tint * 2 * Math.PI),
+    sc.setScalar(t.size))));
   mesh.instanceMatrix.needsUpdate = true;
   mesh.computeBoundingSphere();
   castStaticShadow(mesh).receiveShadow = true;
