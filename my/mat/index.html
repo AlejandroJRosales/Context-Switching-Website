@@ -1160,11 +1160,11 @@ function neuronColor(lobe) {
 
 function drawNeurons(lobeNeuronMap) {
   const fibers = { position: [], tangentDir: [], fiberColor: [], ribbon: [], origin: [], index: [] };
-  const inputsByNeuron = collectInputs();
+  const inputStrengths = collectInputStrengths();
   neurons.forEach((n, i) => {
     const isAnchor = Math.random() < SOMA.anchorChance;
     n.somaRadius = randRange(isAnchor ? SOMA.anchorRadius : SOMA.radius);
-    growDendrites(fibers, n, i, inputsByNeuron[i], isAnchor ? DENDRITE.anchorReach : 1);
+    growDendrites(fibers, n, i, inputStrengths[i], isAnchor ? DENDRITE.anchorReach : 1);
   });
   drawAxons(fibers, lobeNeuronMap);
 
@@ -1221,11 +1221,15 @@ function addFiber(fibers, points, neuronIdx, color) {
   });
 }
 
-// For each neuron, the distinct neurons that synapse onto it
-function collectInputs() {
-  const inputs = neurons.map(() => new Set());
-  for (const n of neurons) for (const tgt of n.connections) inputs[tgt].add(n);
-  return inputs.map(set => [...set]);
+// For each neuron, a Map from every neuron that synapses onto it to their total |weight|
+function collectInputStrengths() {
+  const strengths = neurons.map(() => new Map());
+  for (const n of neurons) {
+    n.connections.forEach((tgt, ci) => {
+      strengths[tgt].set(n, (strengths[tgt].get(n) || 0) + Math.abs(n.weights[ci]));
+    });
+  }
+  return strengths;
 }
 
 const directionTo = (from, to) => to.clone().sub(from).normalize();
@@ -1234,12 +1238,13 @@ const directionTo = (from, to) => to.clone().sub(from).normalize();
 const aimAt = (from, targets) =>
   targets.reduce((total, n) => total.add(directionTo(from, n.pos)), new THREE.Vector3()).normalize();
 
-// Groups the nearest inputs into one bundle per trunk, each bundle holding inputs that lie in a similar direction
-function bundleInputs(neuron, inputs, trunkCount) {
+// Groups the strongest inputs into one bundle per trunk, each bundle holding inputs that lie in a similar direction
+function bundleInputs(neuron, strengthByInput, trunkCount) {
   const { pos } = neuron;
-  let remaining = [...inputs]
-    .sort((a, b) => a.pos.distanceToSquared(pos) - b.pos.distanceToSquared(pos))
-    .slice(0, trunkCount * TIPS_PER_TRUNK);
+  let remaining = [...strengthByInput]
+    .sort(([, strengthA], [, strengthB]) => strengthB - strengthA)
+    .slice(0, trunkCount * TIPS_PER_TRUNK)
+    .map(([input]) => input);
   const bundles = [];
   while (remaining.length > 0) {
     const lead = directionTo(pos, remaining[0].pos);
@@ -1251,8 +1256,8 @@ function bundleInputs(neuron, inputs, trunkCount) {
   return bundles;
 }
 
-// Grows branches toward the neurons that synapse onto this one, splitting the targets at every fork
-function growDendrites(fibers, neuron, neuronIdx, inputs, reach) {
+// Grows branches toward the neurons with the strongest synapses onto this one, splitting the targets at every fork
+function growDendrites(fibers, neuron, neuronIdx, strengthByInput, reach) {
   const region = neuron.lobeDef.region;
   const inRegion = (p, overshoot) =>
     regionOf(p.clone().divideScalar(brainScale)) === region ||
@@ -1296,7 +1301,7 @@ function growDendrites(fibers, neuron, neuronIdx, inputs, reach) {
     }
   };
 
-  for (const bundle of bundleInputs(neuron, inputs, randInt(DENDRITE.trunks))) {
+  for (const bundle of bundleInputs(neuron, strengthByInput, randInt(DENDRITE.trunks))) {
     const root = { pos: neuron.pos, radius: neuron.somaRadius * DENDRITE.trunkRadiusFrac, dist: 0 };
     growBranch(root, aimAt(neuron.pos, bundle), bundle, 1);
   }
