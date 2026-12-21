@@ -8,7 +8,7 @@
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
   :root {
-    --bg:         #04060f;   /* also read by JS for the scene background and depth fade */
+    --bg:         #030713;   /* also read by JS for the scene background and depth fade */
     --panel:      rgba(6, 10, 22, 0.93);
     --border:     rgba(80, 200, 160, 0.15);
     --accent:     #2fffa0;
@@ -675,6 +675,7 @@ const LIGHTNESS_SPREAD = 0.16;
 // SPIKE VISUALS (drawn slower than the simulated delivery, which takes one tick, so the eye can follow it)
 const SPIKE_SPEED       = 4;    // world units per second along a fiber
 const SPIKE_TAIL        = 0.3;  // length of the fading glow behind the front
+const RESTING_ALPHA     = 0.2;  // opacity of a neuron that is not firing, rising to 1 where a spike passes
 const SPIKES_PER_NEURON = 4;    // most recent spikes shown at once, one per RGBA channel
 const CLICK_RADIUS      = 0.12; // how close to a soma a click must land
 
@@ -1048,6 +1049,7 @@ const NEURON_SHADING_GLSL = `
     return max(max(glow.x, glow.y), max(glow.z, glow.w));
   }
   float activityOf(int neuron) { return texelFetch(uNeuronState, ivec2(neuron, 1), 0).r; }
+  float opacityOf(float glow) { return mix(${RESTING_ALPHA.toFixed(2)}, 1.0, glow); }
   bool isRendered(int neuron) { return texelFetch(uNeuronState, ivec2(neuron, 1), 0).g <= uRenderFrac; }
   const vec4 CULLED_POSITION = vec4(2.0, 2.0, 2.0, 1.0); // outside the clip volume, so the vertex draws nothing
 
@@ -1097,7 +1099,7 @@ const FIBER_FRAGMENT_GLSL = `
     vec3 shaded = shadeNeuron(vColor, normal, vDepth, vActivity, vGlow);
     // Dark edges keep crossing fibers of the same color apart
     float interior = 1.0 - smoothstep(${FIBER_EDGE_START.toFixed(2)}, 1.0, abs(vAcross));
-    gl_FragColor = vec4(mix(uBackground, shaded, interior), 1.0);
+    gl_FragColor = vec4(mix(uBackground, shaded, interior), opacityOf(vGlow));
   }
 `;
 
@@ -1128,7 +1130,7 @@ const SOMA_FRAGMENT_GLSL = `
   varying float vDepth, vActivity, vGlow;
   ${NEURON_SHADING_GLSL}
   void main() {
-    gl_FragColor = vec4(shadeNeuron(vColor, normalize(vNormal), vDepth, vActivity, vGlow), 1.0);
+    gl_FragColor = vec4(shadeNeuron(vColor, normalize(vNormal), vDepth, vActivity, vGlow), opacityOf(vGlow));
   }
 `;
 
@@ -1169,12 +1171,16 @@ function drawNeurons() {
   neuronUniforms.uNeuronState.value = neuronState;
   neuronUniforms.uBrainRadius.value = BRAIN.cerebrum.radii.z * brainScale;
 
-  addNeuronMesh(fiberGeometry(fibers), FIBER_VERTEX_GLSL, FIBER_FRAGMENT_GLSL);
-  addNeuronMesh(somaGeometry(), SOMA_VERTEX_GLSL, SOMA_FRAGMENT_GLSL);
+  addNeuronMesh(fiberGeometry(fibers), FIBER_VERTEX_GLSL, FIBER_FRAGMENT_GLSL, THREE.DoubleSide);
+  addNeuronMesh(somaGeometry(), SOMA_VERTEX_GLSL, SOMA_FRAGMENT_GLSL, THREE.FrontSide); // back faces would show through the glass
 }
 
-function addNeuronMesh(geometry, vertexShader, fragmentShader) {
-  const material = new THREE.ShaderMaterial({ uniforms: neuronUniforms, vertexShader, fragmentShader, side: THREE.DoubleSide });
+function addNeuronMesh(geometry, vertexShader, fragmentShader, side) {
+  const material = new THREE.ShaderMaterial({
+    uniforms: neuronUniforms, vertexShader, fragmentShader, side,
+    transparent: true,
+    depthWrite: false, // resting neurons must not hide the firing ones behind them
+  });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false; // the shaders move vertices, so three.js cannot know the true bounds
   networkGroup.add(mesh);
@@ -1581,7 +1587,7 @@ const AUTO_ROTATE_SPEED = 0.06;  // radians per second
 const CAMERA_EASE       = 0.1;   // per-frame lerp toward target orbit/zoom
 const ZOOM_MIN          = 5;
 const ZOOM_MAX          = 110;
-const FIT_ZOOM_MIN      = 8;
+const START_ZOOM        = 16;    // same on every device, and far enough back that a tall phone fits the brain at the default Scale
 const WHEEL_ZOOM_RATE   = 0.04;
 
 let isDragging = false, autoRotate = true;
@@ -1592,20 +1598,8 @@ let zoomDist, targetZoom;
 
 const clampZoom = z => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
 
-// Zoom distance that fits the brain, scaled by screen pixel count
-function computeFitZoom() {
-  const sceneHalfW = 4.8;
-  const sceneHalfH = 3.2;
-  const tanHalfFov = Math.tan(camera.fov * Math.PI / 360);
-  const aspect     = window.innerWidth / window.innerHeight;
-  const baseDist   = Math.max(sceneHalfH / tanHalfFov, sceneHalfW / (tanHalfFov * aspect)) * 1.15;
-  // Larger screens get proportionally more zoom-out so relative scene size stays consistent (ref 1920x1080)
-  const densityScale = Math.sqrt((window.innerWidth * window.innerHeight) / (1920 * 1080));
-  return Math.max(FIT_ZOOM_MIN, Math.min(ZOOM_MAX, baseDist * densityScale * 2 * 1.20));
-}
-
-function snapZoomToFit() {
-  zoomDist = targetZoom = computeFitZoom();
+function resetZoom() {
+  zoomDist = targetZoom = START_ZOOM;
 }
 
 function orbitBy(dx, dy) {
@@ -2056,7 +2050,7 @@ function rebuildBrain() {
   resetInputBuffers();
   buildBrain();
   applyRenderFrac();
-  snapZoomToFit();
+  resetZoom();
   animate(0);
 }
 
@@ -2078,7 +2072,6 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-  snapZoomToFit();
 });
 
 // INIT
