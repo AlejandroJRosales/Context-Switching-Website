@@ -9,7 +9,7 @@
     /* START SCREEN THEME: one source for the menu's fonts and spacing */
     :root {
       --font-ui: ui-monospace, "SF Mono", Menlo, monospace;
-      --menu-gap: 18px;    /* between option rows */
+      --menu-gap: 10px;    /* between option rows */
       --row-gap: 4px;      /* between a row's label and buttons, and between buttons */
       --label-w: 84px;     /* the option labels' column: every row's button text starts at this edge */
       --btn-pad: 10px;     /* a text button's side padding, its tap area past the word */
@@ -22,6 +22,7 @@
       --menu-shade: rgba(8, 12, 16, 0.86);   /* over the scene, behind the menu */
       --menu-accent: #8fd06a;     /* the picked choice's line, the main button, actions */
       --menu-accent-ink: #0b140a;
+      --card-top: 11vh;    /* the menu's top edge, fixed so opening a row or loading never moves the title */
       --panel-gap: 16px;   /* least space between the card and the screen's edges, every side */
     }
 
@@ -1008,7 +1009,7 @@
     }
 
     #card {
-      margin: auto;
+      margin: var(--card-top) auto auto;
     }
 
     /* wide screens: the menu on the left, its shade fading out past it, the live city in view on the right */
@@ -1018,7 +1019,7 @@
       }
 
       #card {
-        margin: auto auto auto var(--card-left);
+        margin-left: var(--card-left);
       }
     }
 
@@ -1084,12 +1085,80 @@
     }
 
     .sizerow>span,
-    .sizerow>label {
+    .sizerow>label,
+    .rowname {
       flex: none;
       width: calc(var(--label-w) - var(--btn-pad) - var(--row-gap));
       margin-left: calc(var(--btn-pad) - var(--label-w));
       font-size: 13px;
       color: var(--menu-ink-dim);
+    }
+
+    /* FOLDED ROWS: a .fold row shows only what is picked until its name opens it (bindFoldRows, 8o-start-screen). The
+       name's ::after covers the closed row, so a press anywhere on it opens; Edit stays above that and works closed. */
+    .sizerow.fold {
+      position: relative;
+    }
+
+    .rowname {
+      padding: 10px 0;
+      background: none;
+      border: 0;
+      font: inherit;
+      font-size: 13px;
+      text-align: left;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .rowname::before {
+      content: '';
+      float: right;
+      width: 5px;
+      height: 5px;
+      margin: 3px 12px 0 0;
+      border: solid currentColor;
+      border-width: 0 1.5px 1.5px 0;
+      transform: rotate(-45deg);
+      transition: transform 0.15s;
+    }
+
+    .fold.open .rowname::before {
+      transform: rotate(45deg);
+    }
+
+    .fold:not(.open) .rowname::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+    }
+
+    .fold:not(.open) .sizebtn:not(.on):not(.edit) {
+      display: none;
+    }
+
+    .fold:not(.open) .sizebtn.on {
+      border-color: transparent;
+    }
+
+    .fold:not(.open) .edit {
+      position: relative;
+      z-index: 1;
+    }
+
+    .fold:not(.open) .rowline {
+      flex-basis: auto;
+    }
+
+    .rowname:focus-visible {
+      outline: 2px solid var(--menu-ink);
+      outline-offset: 2px;
+    }
+
+    @media (hover: hover) {
+      .rowname:hover {
+        color: #fff;
+      }
     }
 
     .customrow {
@@ -1365,34 +1434,34 @@
       <!-- the chosen Mode button's data-note (setNextMode, 9-main) -->
       <p id="modenote" class="mode-note"></p>
       <!-- the presets are built from PICKS (9-main) ahead of Custom; Custom's Edit button opens the address page -->
-      <div id="picks" class="sizerow for-place" role="radiogroup" aria-label="City">
-        <span>City</span>
+      <div id="picks" class="sizerow fold for-place" role="radiogroup" aria-label="City">
+        <button class="rowname" aria-expanded="false">City</button>
         <button class="sizebtn" data-place="custom" role="radio" aria-checked="false">Custom</button>
         <button class="sizebtn edit" data-page="placecustom" aria-label="Edit custom city">Edit</button>
       </div>
-      <div id="sizerow" class="sizerow" role="radiogroup" aria-label="World size">
-        <span>World</span>
+      <div id="sizerow" class="sizerow fold" role="radiogroup" aria-label="World size">
+        <button class="rowname" aria-expanded="false">World</button>
         <button class="sizebtn" data-size="small" role="radio" aria-checked="false">Small</button>
         <button class="sizebtn on" data-size="medium" role="radio" aria-checked="true">Medium</button>
         <button class="sizebtn" data-size="large" role="radio" aria-checked="false">Large</button>
         <button class="sizebtn" data-page="more">Options</button>
       </div>
-      <div id="playerrow" class="sizerow" role="radiogroup" aria-label="Player body">
-        <span>Player</span>
+      <div id="playerrow" class="sizerow fold" role="radiogroup" aria-label="Player body">
+        <button class="rowname" aria-expanded="false">Player</button>
         <button class="sizebtn on" data-player="random" role="radio" aria-checked="true">Random</button>
         <button class="sizebtn" data-player="custom" role="radio" aria-checked="false">Custom</button>
         <button class="sizebtn edit" data-page="playercustom" aria-label="Edit custom player">Edit</button>
       </div>
       <!-- the view play starts in, applied at Go (waitForGo, 9-main); Global shows only while the Mode row allows it -->
-      <div id="viewrow" class="sizerow" role="radiogroup" aria-label="View">
-        <span>View</span>
+      <div id="viewrow" class="sizerow fold" role="radiogroup" aria-label="View">
+        <button class="rowname" aria-expanded="false">View</button>
         <button class="sizebtn" data-view="1st" role="radio" aria-checked="false">First</button>
         <button class="sizebtn on" data-view="3rd" role="radio" aria-checked="true">Third</button>
         <button class="sizebtn" data-view="global" role="radio" aria-checked="false">Global</button>
       </div>
       <!-- the Graphics quality (GRAPHICS_LEVELS), applied and saved at Launch (startWorld, 9-main) -->
-      <div id="gamerow" class="sizerow" role="radiogroup" aria-label="Game">
-        <span>Game</span>
+      <div id="gamerow" class="sizerow fold" role="radiogroup" aria-label="Game">
+        <button class="rowname" aria-expanded="false">Game</button>
         <button class="sizebtn" data-quality="low" role="radio" aria-checked="false">Low</button>
         <button class="sizebtn" data-quality="high" role="radio" aria-checked="false">High</button>
         <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
