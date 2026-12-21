@@ -253,6 +253,7 @@ export const game = {
     this.inventory.fill(null);
     groundItems.clear();
     if (this.on) this.applyWeaponChoice();   // a new run starts with the chosen gun
+    else this.slotObserverGun();
     this.injuries.clear();
     this.fieldHeld = null;
     this.menuSlot = -1;
@@ -340,16 +341,27 @@ export const game = {
     if (!this.on) {
       if (!this.weaponChoice) this.observerGun = null;
       const gun = this.carriedGun();
+      this.slotObserverGun();
       if (player.inCar) { gamePorts.gun.carGun = gun; return; }
       if (!animate) this.equip(gun);
       else if (gun) gamePorts.gun.draw(gun);
       else gamePorts.gun.holster();
       return;
     }
-    if (this.weapon !== null && !this.inventory.includes(this.weapon)) this.equip(null);   // Observer's gun stays behind
+    this.inventory.forEach((item, i) => { if (item === this.observerGun) this.inventory[i] = null; });   // Observer's gun stays behind
+    if (this.weapon !== null && !this.inventory.includes(this.weapon)) this.equip(null);
     if (!this.carriedGun()) this.giveStartGun();   // Survivor always starts armed (reset, and setPlayMode after the world loads)
     const gun = this.carriedGun();
     if (this.weaponChoice && gun) this.equip(gun);
+  },
+
+  // OBSERVER'S SLOTS hold only its chosen gun, so the item panel (gamePorts.hud) shows it and its slot menu draws or holsters it.
+  slotObserverGun() {
+    this.inventory.fill(null);
+    this.inventory[0] = this.carriedGun();
+    this.menuSlot = -1;
+    gamePorts.hud.showPanel();
+    gamePorts.hud.draw();
   },
 
   // START GUN (SURVIVOR_CONFIG.startGun): a full magazine loaded and spareMags magazines of reserve, in the first free slot
@@ -770,10 +782,10 @@ export const game = {
   // An item's use verb: its action's, or Holster for the gun in hand.
   verbOf(it) { return it === this.weapon ? 'Holster' : SURVIVOR_ACTIONS[SURVIVOR_CONFIG.inventory.items[it.kind].action].verb; },
 
-  // Use slot i's item: a box opens, food is eaten, water drunk.
+  // Use slot i's item: a box opens, food is eaten, water drunk, a gun is drawn or holstered.
   useSlot(i) {
     const item = this.inventory[i];
-    if (!item || !this.on || this.dead) return;
+    if (!item || this.dead) return;
     const act = SURVIVOR_ACTIONS[SURVIVOR_CONFIG.inventory.items[item.kind].action];
     if (act.consumed) { this.inventory[i] = null; this.tally(item.kind); }
     act.run(this, i, item);
@@ -782,7 +794,7 @@ export const game = {
 
   // SLOT MENU: a slot's key or tap opens its menu, or closes it when it is already open; empty slots have none.
   openMenu(i) {
-    if (!this.on || this.dead || !this.inventory[i]) return;
+    if (this.dead || !this.inventory[i]) return;
     this.menuSlot = this.menuSlot === i ? -1 : i;
     gamePorts.hud.draw();
   },
@@ -796,9 +808,10 @@ export const game = {
     gamePorts.hud.draw();
   },
   // Slot i's item out of the inventory; a gun in hand leaves the hand first. A `ground` kind stays at the player's feet.
+  // Survivor only, since Observer cannot pick items up; there the Weapon chip puts the gun away.
   dropSlot(i) {
     const item = this.inventory[i];
-    if (!item) return;
+    if (!item || !this.on) return;
     if (this.weapon === item) this.equip(null);
     this.inventory[i] = null;
     if (SURVIVOR_CONFIG.inventory.items[item.kind].ground) groundItems.put(item, player.pos.x, player.pos.y - EYE_HEIGHT, player.pos.z);

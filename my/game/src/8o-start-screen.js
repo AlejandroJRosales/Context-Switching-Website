@@ -5,32 +5,34 @@ import {
   DEFAULT_SEED, WORLD_SIZES, MAP_SIZE_SCALES, CITY_LADDER, M_PER_IN, LB_PER_KG, PLAYER_CUSTOM
 } from './1-config.js';
 import {
-  fmt
-} from './2-core.js';
-import {
   feetInches
 } from './7b-sim.js';
+import {
+  cardEl
+} from './8m-load-steps.js';
 import {
   saveChoice, loadChoice, restoreChoice, radioRow
 } from './8l-saved-choices.js';
 
-let worldSize = 'medium';   // a WORLD_SIZES key or 'custom'
+// CARD PAGES: Custom city, Custom player and world Options each open in place of the card's main page; Back returns to it.
+const cardPages = [...document.querySelectorAll('#card .cardpage')];
+// Shows `page` (a .cardpage element), or the main page for null.
+export function showCardPage(page) {
+  cardEl.classList.toggle('paged', page !== null);
+  for (const p of cardPages) p.classList.toggle('open', p === page);
+  cardEl.parentElement.scrollTop = 0;   // the panel scrolls on a short screen; Back is at the top
+}
+
+let worldSize = 'medium';   // a WORLD_SIZES key
 export const seedEl = document.getElementById('seed');
-const sizeEl = document.getElementById('size');
-const sizeOutEl = document.getElementById('sizeOut');
-const peopleEl = document.getElementById('people');
-const peopleOutEl = document.getElementById('peopleOut');
-const customRowEl = document.getElementById('customrow');
 
 export function seedValue() {
   return seedEl.value || DEFAULT_SEED;
 }
 
-// The chosen size as { scale, people, ladder }. Custom takes the map size level and people count from its sliders.
+// The chosen size as { scale, people, ladder }.
 export function worldSizeChoice() {
-  const custom = worldSize === 'custom';
-  const mapSize = custom ? parseInt(sizeEl.value, 10) : WORLD_SIZES[worldSize].mapSize;
-  const people = custom ? parseInt(peopleEl.value, 10) : WORLD_SIZES[worldSize].people;
+  const { mapSize, people } = WORLD_SIZES[worldSize];
   return { scale: MAP_SIZE_SCALES[mapSize - 1], people, ladder: CITY_LADDER };
 }
 
@@ -94,15 +96,14 @@ export function playerBodyChoice() {
     age: +pAgeEl.value
   };
 }
-// WORLD SIZE, saved like the player body: the preset and Custom's two sliders, written on every change in its rows.
+// WORLD SIZE, saved like the player body: the preset, written on every click in its row.
 const WORLD_SIZE_KEY = 'worldSize';
-const worldSizeSliders = { map: sizeEl, people: peopleEl };   // saved field -> its slider
 function saveWorldSize() {
-  saveChoice(WORLD_SIZE_KEY, { size: worldSize, map: +sizeEl.value, people: +peopleEl.value });
+  saveChoice(WORLD_SIZE_KEY, { size: worldSize });
 }
 function restoreWorldSize() {
   const saved = loadChoice(WORLD_SIZE_KEY);
-  if (saved) restoreChoice([['size', saved.size]], worldSizeSliders, saved);
+  if (saved) restoreChoice([['size', saved.size]], {}, saved);
 }
 
 // BIND START SCREEN: the options, modes, seed, world size and player body, then their saved choices put back.
@@ -125,9 +126,8 @@ export function bindStartScreen() {
     if (cleaned !== seedEl.value) seedEl.value = cleaned;
   });
   seedEl.addEventListener('blur', () => { if (!seedEl.value) seedEl.value = DEFAULT_SEED; });
-  radioRow('size', v => { worldSize = v; customRowEl.hidden = worldSize !== 'custom'; });
-  sizeEl.addEventListener('input', () => { sizeOutEl.textContent = sizeEl.value; });
-  radioRow('player', v => { playerBody = v; playerCustomEl.hidden = playerBody !== 'custom'; });
+  radioRow('size', v => { worldSize = v; });
+  radioRow('player', v => { playerBody = v; });
   radioRow('sex', v => { playerSex = v; });
   radioRow('type', v => { playerType = v; });
   for (const [el, out, [min, max, start], show] of [
@@ -147,8 +147,11 @@ export function bindStartScreen() {
     el.addEventListener('input', savePlayerBody);
   }
   restorePlayerBody();
-  peopleEl.addEventListener('input', () => { peopleOutEl.textContent = fmt(parseInt(peopleEl.value, 10)); });
+  // the Options and Edit buttons, each naming its page in data-page
+  for (const opener of document.querySelectorAll('#card [data-page]')) {
+    opener.addEventListener('click', () => { showCardPage(document.getElementById(opener.dataset.page)); opener.blur(); });
+  }
+  for (const page of cardPages) page.querySelector('.back').addEventListener('click', () => showCardPage(null));
   document.getElementById('sizerow').addEventListener('click', e => { if (e.target.closest('.sizebtn')) saveWorldSize(); });
-  customRowEl.addEventListener('input', saveWorldSize);
   restoreWorldSize();
 }

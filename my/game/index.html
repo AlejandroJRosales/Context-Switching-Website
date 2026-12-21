@@ -53,7 +53,9 @@
     #card {
       box-sizing: border-box;
       width: min(480px, calc(100vw - 2 * var(--panel-gap)));
-      padding: 28px 26px;
+      --card-pad: 28px 26px;   /* the intro's and its pages' */
+      padding: var(--card-pad);
+      position: relative;
       border: 1px solid rgba(232, 228, 220, 0.08);
       border-radius: 10px;
       background: rgba(16, 19, 26, 0.62);
@@ -75,19 +77,18 @@
       font-size: 13px;
     }
 
-    /* the tagline under the title; the full description waits behind About */
-    #card p.tagline {
-      margin-bottom: 10px;
+    #moderow {
+      margin-top: 18px;
     }
 
-    #row {
-      display: flex;
-      gap: 8px;
+    /* the chosen mode's description, close under its row */
+    #card #modenote {
+      margin-top: calc(var(--row-gap) - var(--menu-gap));
     }
 
     #addr {
-      flex: 1;
-      min-width: 0;
+      box-sizing: border-box;
+      width: 100%;
       padding: 11px 13px;
       background: #191d26;
       color: #e8e4dc;
@@ -95,6 +96,10 @@
       border-radius: 3px;
       font: inherit;
       font-size: 15px;
+    }
+
+    #randomcity {
+      margin-top: 14px;
     }
 
     #addr:focus {
@@ -197,35 +202,36 @@
       color: #e8e4dc;
     }
 
-    #more {
-      margin-top: 14px;
+    /* CARD PAGES: a page (.cardpage) replaces the intro in its panel (showCardPage, 8o-start-screen). The intro turns
+       invisible but keeps its layout, so the panel holds its place and size at any screen size. */
+    .cardpage {
+      position: absolute;
+      inset: 0;
+      padding: var(--card-pad);
     }
 
-    #more summary {
-      width: fit-content;
-      cursor: pointer;
-      touch-action: manipulation;
-      color: rgba(232, 228, 220, 0.75);
-      font: 400 12px/1 var(--font-ui);
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
+    .cardpage:not(.open) {
+      display: none;
     }
 
-    #more summary:focus-visible {
-      outline: 2px solid #6f7f9c;
-      outline-offset: 3px;
+    #card.paged>*:not(.open) {
+      visibility: hidden;
     }
 
-    #more[open] summary {
-      margin-bottom: 12px;
+    /* a row's Edit button shows only while the Custom button before it is chosen */
+    .sizebtn:not(.on)+.edit {
+      display: none;
+    }
+
+    .cardpage .back {
+      display: block;
+      margin-bottom: 20px;
     }
 
     /* loading page: the intro steps aside for the step list */
     #card.loading>p:not(#status),
     #card.loading #go,
-    #card.loading #picks,
-    #card.loading #row,
-    #card.loading #more {
+    #card.loading #picks {
       display: none;
     }
 
@@ -435,6 +441,26 @@
 
     #slots button:disabled {
       cursor: default;
+    }
+
+    /* Observer with a gun: only the item slots and their menu, with nothing to craft or drop */
+    #needs.items-only > :not(#slots, #slotMenu),
+    #needs.items-only .craft,
+    #needs.items-only .drop {
+      display: none;
+    }
+
+    #needs.items-only #slots {
+      margin-top: 0;
+    }
+
+    /* the HUD text shares the panel's corner, so it moves below the slots, and below their menu while it is open */
+    #hud:has(+ #needs.on.items-only) {
+      top: 66px;
+    }
+
+    #hud:has(+ #needs.on.items-only #slotMenu:not([hidden])) {
+      top: 101px;
     }
 
     /* the craft slot: a placeholder for what the inventory slots combine into */
@@ -1009,8 +1035,7 @@
     }
 
     #card .for-wilderness,
-    #card .for-place,
-    #card .for-city {
+    #card .for-place {
       display: none;
     }
 
@@ -1018,22 +1043,12 @@
       display: block;
     }
 
-    #card[data-mode="city"] .for-city {
-      display: block;
-    }
-
     #card[data-mode="city"] .for-place {
       display: block;
     }
 
-    #card[data-mode="city"] #row.for-place:not([hidden]),
     #card[data-mode="city"] #picks.for-place {
       display: flex;
-    }
-
-    /* the address row shows only for the Custom city (9-main sets hidden) */
-    #card #row[hidden] {
-      display: none;
     }
 
     /* City off: no Buildings switch */
@@ -1091,13 +1106,6 @@
       color: rgba(232, 228, 220, 0.55);
     }
 
-    /* a row's extra controls (the address, Custom's sliders) line up under its buttons */
-    #row,
-    #customrow,
-    #playercustom {
-      margin: calc(var(--row-gap) - var(--menu-gap)) 0 var(--menu-gap) var(--label-w);
-    }
-
     .customrow {
       display: flex;
       align-items: center;
@@ -1105,11 +1113,6 @@
       margin: -4px 0 14px;
       font: 400 12px/1 var(--font-ui);
       color: rgba(232, 228, 220, 0.75);
-    }
-
-    #customrow[hidden],
-    #playercustom[hidden] {
-      display: none;
     }
 
     /* Custom player: Sex and Body type are chip rows like the size rows, without the sliders' flex */
@@ -1127,9 +1130,7 @@
       accent-color: #e8e4dc;
     }
 
-    #card.loading .sizerow,
-    #card.loading #customrow,
-    #card.loading #playercustom {
+    #card.loading .sizerow {
       display: none;
     }
 
@@ -1239,7 +1240,6 @@
       margin-top: 40px;
     }
 
-    #card.loading #more,
     #card.loading #moderow,
     #card.loading .mode-note,
     #card.loading .for-wilderness,
@@ -1395,51 +1395,56 @@
         <button id="chooseGo">Go</button>
       </div>
       <!-- the mode the next world starts in (PLAY_MODES, 9-main): its people, armed share and zombies -->
-      <!-- the chosen Mode button's data-note (setNextMode, 9-main) -->
-      <p id="modenote" class="mode-note tagline"></p>
       <div id="moderow" class="sizerow" role="radiogroup" aria-label="Mode">
         <span>Mode</span>
-        <button class="sizebtn on" data-play="observer" data-note="People populate the ecosystem with two-lobed, spiking brains with dopamine-modulated neural plasticity. They share it with deer and coyotes, and everyone hunts, eats, drinks, and passes traits to their young." role="radio" aria-checked="true">Observer</button>
-        <button class="sizebtn" data-play="zombies" data-note="People have basic AI, and zombies are added to the mix with basic AI too. Deer and coyotes hunt, eat, and drink while you try to stay alive." role="radio" aria-checked="false">Zombies</button>
+        <button class="sizebtn on" data-play="observer" data-note="People populate the ecosystem with two-lobed, spiking brains with neural plasticity. Local wildlife hunts, eats, drinks, and passes traits to its young." role="radio" aria-checked="true">Observer</button>
+        <button class="sizebtn" data-play="zombies" data-note="People and zombies have basic AI. Local wildlife, people, and zombies hunt, eat, drink, and pass traits to their young while you try to stay alive." role="radio" aria-checked="false">Zombies</button>
       </div>
-      <!-- the Graphics quality (GRAPHICS_LEVELS), applied and saved on click (graphics.choose, 8a-render); 9-main marks the current one -->
-      <div id="qualityrow" class="sizerow" role="radiogroup" aria-label="Quality">
-        <span>Quality</span>
-        <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
-        <button class="sizebtn" data-quality="high" role="radio" aria-checked="false">High</button>
-        <button class="sizebtn" data-quality="low" role="radio" aria-checked="false">Low</button>
-      </div>
-      <p class="mode-note for-city tagline">Select a suggested US city or input any address to replicate it at the center of a
-        procedurally generated wilderness.</p>
-      <!-- the presets are built from PICKS (9-main) ahead of Custom; Custom shows the address row -->
+      <!-- the chosen Mode button's data-note (setNextMode, 9-main) -->
+      <p id="modenote" class="mode-note"></p>
+      <!-- the presets are built from PICKS (9-main) ahead of Custom; Custom's Edit button opens the address page -->
       <div id="picks" class="sizerow for-place" role="radiogroup" aria-label="City">
         <span>City</span>
         <button class="sizebtn" data-place="custom" role="radio" aria-checked="false">Custom</button>
-      </div>
-      <div id="row" class="for-place">
-        <input id="addr" type="text" value="The Loop, Chicago, IL" placeholder="The Loop, Chicago, IL" spellcheck="false"
-          autocomplete="off">
+        <button class="sizebtn edit" data-page="placecustom" aria-label="Edit custom city">Edit</button>
       </div>
       <div id="sizerow" class="sizerow" role="radiogroup" aria-label="World size">
         <span>World</span>
         <button class="sizebtn" data-size="small" role="radio" aria-checked="false">Small</button>
         <button class="sizebtn on" data-size="medium" role="radio" aria-checked="true">Medium</button>
         <button class="sizebtn" data-size="large" role="radio" aria-checked="false">Large</button>
-        <button class="sizebtn" data-size="custom" role="radio" aria-checked="false">Custom</button>
-      </div>
-      <div id="customrow" hidden>
-        <label class="customrow">Map size <output id="sizeOut">5</output><input id="size" type="range" min="1" max="10"
-            step="1" value="5"></label>
-        <label class="customrow">People <output id="peopleOut">3,000</output><input id="people" type="range" min="1000"
-            max="10000" step="1000" value="3000"></label>
+        <button class="sizebtn" data-page="more">Options</button>
       </div>
       <div id="playerrow" class="sizerow" role="radiogroup" aria-label="Player body">
         <span>Player</span>
         <button class="sizebtn on" data-player="random" role="radio" aria-checked="true">Random</button>
         <button class="sizebtn" data-player="custom" role="radio" aria-checked="false">Custom</button>
+        <button class="sizebtn edit" data-page="playercustom" aria-label="Edit custom player">Edit</button>
       </div>
-      <!-- slider ranges and starts come from PLAYER_CUSTOM (9-main) -->
-      <div id="playercustom" hidden>
+      <!-- the Graphics quality (GRAPHICS_LEVELS), applied and saved at Launch (startWorld, 9-main) -->
+      <div id="qualityrow" class="sizerow" role="radiogroup" aria-label="Quality">
+        <span>Quality</span>
+        <button class="sizebtn" data-quality="low" role="radio" aria-checked="false">Low</button>
+        <button class="sizebtn" data-quality="high" role="radio" aria-checked="false">High</button>
+        <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
+      </div>
+      <!-- Launch starts the chosen world, city or wilderness (startWorld in 9-main) -->
+      <button id="go">Launch</button>
+      <p id="status"></p>
+      <ol id="steps" hidden></ol>
+      <p class="credit">1.0.1.3 by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
+      <!-- the Custom city page -->
+      <div id="placecustom" class="cardpage">
+        <button class="sizebtn back">Back</button>
+        <p>Enter any address and the game will build it from OpenStreetMap data. This may take a bit longer to load while the
+          map data downloads.</p>
+        <input id="addr" type="text" value="The Loop, Chicago, IL" placeholder="The Loop, Chicago, IL" spellcheck="false"
+          autocomplete="off" aria-label="Address">
+        <button id="randomcity" class="sizebtn">Random map</button>
+      </div>
+      <!-- the Custom player page; slider ranges and starts come from PLAYER_CUSTOM (9-main) -->
+      <div id="playercustom" class="cardpage">
+        <button class="sizebtn back">Back</button>
         <div class="customrow choices" role="radiogroup" aria-label="Sex">Sex
           <button class="sizebtn on" data-sex="male" role="radio" aria-checked="true">M</button>
           <button class="sizebtn" data-sex="female" role="radio" aria-checked="false">F</button>
@@ -1454,8 +1459,9 @@
         <label class="customrow">Height <output id="pHeightOut"></output><input id="pHeight" type="range" step="1"></label>
         <label class="customrow">Weight <output id="pWeightOut"></output><input id="pWeight" type="range" step="1"></label>
       </div>
-      <details id="more">
-        <summary>More World Options</summary>
+      <!-- the World row's Options page -->
+      <div id="more" class="cardpage">
+        <button class="sizebtn back">Back</button>
         <div id="seedrow" class="sizerow">
           <label for="seed">Seed</label>
           <input id="seed" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12"
@@ -1475,12 +1481,7 @@
               class="thumb"></span></span>Plants</button>
         <button class="switch on" data-opt="buildings" role="switch" aria-checked="true"><span class="track"><span
               class="thumb"></span></span>Buildings</button>
-      </details>
-      <!-- Launch starts the chosen world, city or wilderness (startWorld in 9-main) -->
-      <button id="go">Launch</button>
-      <p id="status"></p>
-      <ol id="steps" hidden></ol>
-      <p class="credit">1.0.1.3 by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
+      </div>
     </div>
   </div>
   <div id="dot"></div>

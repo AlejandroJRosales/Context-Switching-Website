@@ -1049,7 +1049,8 @@ export const KEY_BINDINGS = {
   left: ['KeyA', 'ArrowLeft'],
   right: ['KeyD', 'ArrowRight'],
   jump: ['Space'],
-  run: ['ShiftLeft', 'ShiftRight']
+  run: ['ShiftLeft', 'ShiftRight'],
+  view: ['KeyV']
 };
 
 // SURVIVOR MODE: rules in SURVIVOR_CONFIG, applied by `game`.
@@ -1464,6 +1465,19 @@ export const PICKS = [
   ['Union Square', 'Union Square, San Francisco, CA'],
   ['The Loop', 'Millennium Park, Chicago, IL'],
   ['Ohio University', '1 Park Place, Athens, OH']
+];
+// The Custom city page's Random map button picks its address from these.
+export const RANDOM_CITIES = [
+  'New York, NY', 'Los Angeles, CA', 'Chicago, IL', 'Houston, TX', 'Phoenix, AZ',
+  'Philadelphia, PA', 'San Antonio, TX', 'San Diego, CA', 'Dallas, TX', 'Austin, TX',
+  'San Jose, CA', 'Fort Worth, TX', 'Jacksonville, FL', 'Columbus, OH', 'Charlotte, NC',
+  'Indianapolis, IN', 'San Francisco, CA', 'Seattle, WA', 'Denver, CO', 'Washington, DC',
+  'Boston, MA', 'Nashville, TN', 'Detroit, MI', 'Oklahoma City, OK', 'Portland, OR',
+  'Las Vegas, NV', 'Memphis, TN', 'Louisville, KY', 'Baltimore, MD', 'Milwaukee, WI',
+  'Albuquerque, NM', 'Tucson, AZ', 'Fresno, CA', 'Sacramento, CA', 'Kansas City, MO',
+  'Atlanta, GA', 'Omaha, NE', 'Colorado Springs, CO', 'Raleigh, NC', 'Miami, FL',
+  'Minneapolis, MN', 'Tampa, FL', 'New Orleans, LA', 'Cleveland, OH', 'Pittsburgh, PA',
+  'Cincinnati, OH', 'St. Louis, MO', 'Orlando, FL', 'Salt Lake City, UT', 'Honolulu, HI'
 ];
 
 // SOUND (8k-audio.js): playback only. Game code reports events through core's `sound` port; nothing here may change what

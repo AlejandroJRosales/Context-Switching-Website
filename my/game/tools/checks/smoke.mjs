@@ -18,7 +18,7 @@ const wild = args.includes('--wild');
 const low = args.includes('--low');   // start on Graphics low (the saved choice the game reads at startup)
 const walk = args.includes('--walk');   // after Go: walk, jump and sprint on the keyboard (player collision and footing)
 const zombies = args.includes('--zombies');   // choose Zombies instead of Observer (the player plays Survivor: game.update and the avatar run)
-const fast = args.includes('--fast');   // Custom size: smallest map, fewest people; shorter waits and walk
+const fast = args.includes('--fast');   // Small world size; shorter waits and walk
 if (!rootDir || !pagePath) { console.error('usage: node smoke.mjs <rootDir> <page.html> [--three <dir>] [--wild]'); process.exit(2); }
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' };
@@ -84,12 +84,8 @@ if (!fast || !wild) { r = await readout('intro'); bad ||= r.failed || r.scriptEr
 
 if (wild) {
   const t0 = Date.now();
-  if (fast) await page.evaluate(() => {   // the world size the Custom row sets: map level 1, the people slider's minimum
-    document.querySelector('.sizebtn[data-size="custom"]').click();
-    const size = document.getElementById('size'), people = document.getElementById('people');
-    size.value = size.min; people.value = people.min;
-  });
-  // City off (More World Options) makes Launch load the wilderness instead of a city
+  if (fast) await page.evaluate(() => document.querySelector('.sizebtn[data-size="small"]').click());
+  // City off (the World row's Options page) makes Launch load the wilderness instead of a city
   await page.evaluate(zombies => {
     document.querySelector(`#moderow .sizebtn[data-play="${zombies ? 'zombies' : 'observer'}"]`).click();   // --zombies: Zombies mode
     const city = document.querySelector('#more .switch[data-opt="city"]');

@@ -36,7 +36,7 @@ import * as THREE from 'three';
 import {
   EYE_HEIGHT, TIMES, SKIES, VITALS_CYCLES, LOW_LABEL_TICKS, HIGH_LABEL_TICKS, LOW_HUD_TICKS, HIGH_HUD_TICKS, NPC_TICK_S,
   NPC_TICK_SLACK, LOW_RENDER_FPS, LOW_WATER_FPS, CONFIG, WILDERNESS_STEPS, CITY_STEPS, FEATURES_VERSION,
-  CITY_FILE_RADIUS, ELEV_MARGIN, MIX_HABITAT, MIX_BLEND, PICKS
+  CITY_FILE_RADIUS, ELEV_MARGIN, MIX_HABITAT, MIX_BLEND, PICKS, RANDOM_CITIES, KEY_BINDINGS, GRAPHICS_LEVELS
 } from './1-config.js';
 import {
   loop, sound, invalidate, wake, perfProbe, fmt
@@ -60,7 +60,7 @@ import {
   simSky, plantView, ecosystem, presetHour, personInfoFields, personBodyFields
 } from './7b-sim.js';
 import {
-  updateSky, graphics, plantRenderer, skyChoice, raysEl, labels, healthBars, gfxEl, animalRenderer, blobShadows,
+  updateSky, graphics, plantRenderer, skyChoice, raysEl, RAY_VIS_MODES, labels, healthBars, gfxEl, animalRenderer, blobShadows,
   foodBoxView, visionRays, tracers, placeSkyBodies, avgFps, skyFade, rainTick, rainClock, rainAnimating, conditions,
   clockText, skyInstant, populationText, disposeRain, avgFpsEl
 } from './8a-render.js';
@@ -104,7 +104,7 @@ import {
   bindDebugReadout
 } from './8n-debug-readout.js';
 import {
-  playerBodyChoice, nextPlayMode, worldSizeChoice, loadOpts, seedValue, seedEl, bindStartScreen
+  playerBodyChoice, nextPlayMode, worldSizeChoice, loadOpts, seedValue, seedEl, bindStartScreen, showCardPage
 } from './8o-start-screen.js';
 
 // the core frame loop draws with this file's frame (wake() schedules loop.frame)
@@ -140,14 +140,20 @@ function say(msg, isError) {
 
 document.body.appendChild(renderer.domElement);
 
+// The canvas lost its picture (a resize, a restored context), so it is drawn again even behind the open settings sheet.
+let repaintPaused = false;   // true until frame() has redrawn a paused world
+function repaint() {
+  repaintPaused = settingsOpen();
+  invalidate();
+}
 addEventListener('resize', () => {
   if (renderer.xr.isPresenting) return;
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
-  invalidate();
+  repaint();
 });
-renderer.domElement.addEventListener('webglcontextrestored', () => invalidate());
+renderer.domElement.addEventListener('webglcontextrestored', repaint);
 const vitalsEl = document.getElementById('vitals');
 const collisionEl = document.getElementById('collision');   // Observer's Collision chip (COLLISION_MODES), Ragdoll at load
 const animalDmgEl = document.getElementById('animaldmg');   // Observer's Animal damage chip (game.animalDamage), off at load
@@ -223,32 +229,67 @@ function returnToIntro() {
 
 // Escape toggles the settings sheet (while the pointer is locked, Esc only releases it, which opens the sheet)
 addEventListener('keydown', e => {
-  if (e.code === 'Escape' && !e.repeat && !play.locked && play.active) setSettingsOpen(!settingsEl.classList.contains('on'));
+  if (e.code === 'Escape' && !e.repeat && !play.locked && play.active) setSettingsOpen(!settingsOpen());
 });
 bindTouch();   // its listeners, in their original place among main's
 
 bindCar(toggleCar);   // its listeners, in their original place among main's
 
-function chips(host, names, pick) {
+// SETTINGS DRAFT: a chip clicked in the open settings sheet only changes how it looks. What it sets is applied when the
+// sheet closes (setSettingsOpen), so passing through Ultra on the way to Low costs nothing. With the sheet closed (the
+// V key, or main clicking a chip) it applies at once.
+const drafts = new Set();   // settings changed since the sheet opened, last changed last
+// A chip's setting. `live` reads the value in use, `show` draws a value on the chip, `apply` puts it into the game.
+function draftSetting(live, show, apply) {
+  let drafted;
+  const setting = {
+    get value() { return drafts.has(setting) ? drafted : live(); },
+    choose(value) {
+      show(value);
+      if (!settingsOpen()) { apply(value); return; }
+      drafted = value;
+      drafts.delete(setting);   // re-added at the end, so drafts apply in the order they were made
+      drafts.add(setting);
+    },
+    commit() { apply(drafted); }
+  };
+  return setting;
+}
+function applyDrafts() {
+  const changed = [...drafts];
+  drafts.clear();
+  for (const setting of changed) setting.commit();
+}
+const nextIn = (list, current) => list[(list.indexOf(current) + 1) % list.length];
+// An on/off chip's look.
+function showPressed(el, on) {
+  el.classList.toggle('sel', on);
+  el.setAttribute('aria-pressed', String(on));
+}
+// A chip whose click chooses `next()` for its setting.
+function bindChip(el, setting, next) {
+  el.addEventListener('click', () => { setting.choose(next()); el.blur(); });
+}
+const bindToggle = (el, setting) => bindChip(el, setting, () => !setting.value);
+
+// A row of chips with one chosen; `live` reads the chosen name and `pick` applies one.
+function chips(host, names, live, pick) {
+  const showChosen = name => { for (const b of host.children) b.classList.toggle('sel', b.textContent === name); };
+  const setting = draftSetting(live, showChosen, name => { pick(name); updateSky(); refreshHud(); });
   for (const name of names) {
     const b = document.createElement('button');
     b.textContent = name;
-    b.addEventListener('click', () => {
-      pick(name);
-      for (const other of host.children) other.classList.toggle('sel', other === b);
-      b.blur();
-      updateSky();
-      refreshHud();
-    });
-    if (name === 'Game') b.classList.add('sel');
+    bindChip(b, setting, () => name);
     host.appendChild(b);
   }
+  showChosen(live());
 }
 
 // a time chip moves the game clock to its hour and stays selected; the clock runs on from there (or holds, frozen).
 // Game leaves the clock where it is.
-chips(timesEl, TIMES, n => { if (n !== 'Game') simSky.setHour(presetHour(n)); });
-chips(skiesEl, Object.keys(SKIES), n => { skyChoice.sky = n; });
+let timeChoice = 'Game';   // the chosen time chip
+chips(timesEl, TIMES, () => timeChoice, n => { timeChoice = n; if (n !== 'Game') simSky.setHour(presetHour(n)); });
+chips(skiesEl, Object.keys(SKIES), () => skyChoice.sky, n => { skyChoice.sky = n; });
 
 // FREEZE (Observer): the time row's chip holds the clock and the sun, the weather row's holds the game's weather;
 // people, animals and plants go on. Survivor's clock and weather always run, so the choices apply only while in
@@ -261,13 +302,10 @@ function applyFreeze() {
   simSky.weatherFrozen = freezeChosen.weather && !game.on;
 }
 function freezeChip(el, key) {
-  el.addEventListener('click', () => {
-    freezeChosen[key] = !freezeChosen[key];
-    el.classList.toggle('sel', freezeChosen[key]);
-    el.setAttribute('aria-pressed', String(freezeChosen[key]));
-    el.blur();
+  bindToggle(el, draftSetting(() => freezeChosen[key], on => showPressed(el, on), on => {
+    freezeChosen[key] = on;
     applyFreeze();
-  });
+  }));
 }
 freezeChip(freezeTimeEl, 'clock');
 freezeChip(freezeSkyEl, 'weather');
@@ -287,63 +325,64 @@ for (const id of ['tomenu', 'runIntro']) {   // the settings sheet's button and 
   });
 }
 
-// open or close the settings sheet; the gear becomes its close X, and closing resumes the paused world
+const settingsOpen = () => settingsEl.classList.contains('on');
+// open or close the settings sheet; the gear becomes its close X, and closing applies the drafts and resumes the paused world
 function setSettingsOpen(open) {
-  const wasOpen = settingsEl.classList.contains('on');
+  const wasOpen = settingsOpen();
   settingsEl.classList.toggle('on', open);
   gearEl.classList.toggle('open', open);
   gearEl.setAttribute('aria-label', open ? 'Close settings' : 'Settings');
-  if (wasOpen && !open) wake();
+  if (wasOpen && !open) { applyDrafts(); wake(); }
   syncAudioPause();
 }
 
 // SOUND PAUSE: the audio stops whenever the world does (settings open outside VR, or the tab hidden; see frame)
 function syncAudioPause() {
-  audio.setPaused(document.hidden || (!renderer.xr.isPresenting && settingsEl.classList.contains('on')));
+  audio.setPaused(document.hidden || (!renderer.xr.isPresenting && settingsOpen()));
 }
 
 gearEl.addEventListener('click', () => {
-  setSettingsOpen(!settingsEl.classList.contains('on'));
+  setSettingsOpen(!settingsOpen());
   gearEl.blur();
 });
 
 // VIEW AND ECOSYSTEM SETTINGS (the Arena's panel rows, as chips)
-povEl.addEventListener('click', () => { pov.cycle(); povEl.blur(); });
-raysEl.addEventListener('click', () => { labels.toggleRayVis(); raysEl.blur(); invalidate(); });
+const view = draftSetting(() => pov.mode, mode => pov.showMode(mode), mode => pov.setMode(mode));
+const nextView = () => nextIn(pov.modes(), view.value);
+bindChip(povEl, view, nextView);
+addEventListener('keydown', e => {
+  if (KEY_BINDINGS.view.includes(e.code) && !e.repeat && !e.ctrlKey && !e.metaKey && play.active) view.choose(nextView());
+});
+const rays = draftSetting(() => labels.rayVisMode, mode => labels.showRayVis(mode), mode => { labels.setRayVis(mode); invalidate(); });
+bindChip(raysEl, rays, () => nextIn(RAY_VIS_MODES, rays.value));
 // SOUND: the settings chip and the start card's switch both land here; audio.enabled is the one state they show.
-// Called from taps only, so turning sound on may create or resume the audio context (iOS).
+// Called from taps only, so turning sound on may create or resume the audio context (iOS). For that reason the chip acts at
+// once rather than as a draft; the audio is paused while the sheet is open anyway.
 function setSound(on) {
   audio.setEnabled(on);
-  soundEl.classList.toggle('sel', audio.enabled);
-  soundEl.setAttribute('aria-pressed', String(audio.enabled));
+  showPressed(soundEl, audio.enabled);
 }
-soundEl.classList.toggle('sel', audio.enabled);
-soundEl.setAttribute('aria-pressed', String(audio.enabled));
+showPressed(soundEl, audio.enabled);
 soundEl.addEventListener('click', () => { setSound(!audio.enabled); soundEl.blur(); });
 // VITALS: the chip cycles the player side's VITALS_CYCLES modes in order, from its start (setPlayMode resets it).
 const vitalsCycle = () => VITALS_CYCLES[game.on ? 'survivor' : 'observer'];   // the side's modes and labels
+const showVitals = m => { vitalsEl.textContent = `Vitals: ${vitalsCycle().labels[m]}`; };
 function setVitals(m) {
   healthBars.setMode(m);
-  vitalsEl.textContent = `Vitals: ${vitalsCycle().labels[m]}`;
+  showVitals(m);
   invalidate();
 }
 setVitals(vitalsCycle().start);
-vitalsEl.addEventListener('click', () => {
-  const keys = Object.keys(vitalsCycle().labels);
-  setVitals(keys[(keys.indexOf(healthBars.mode) + 1) % keys.length]);
-  vitalsEl.blur();
-});
+const vitals = draftSetting(() => healthBars.mode, showVitals, setVitals);
+bindChip(vitalsEl, vitals, () => nextIn(Object.keys(vitalsCycle().labels), vitals.value));
 // ANIMAL DAMAGE (Observer): the player's bumps, car hits and punches cost animals health; the player and the car still
 // take none. Off and disabled while the collision mode has no hits (applyCollision).
 function setAnimalDamage(on) {
   game.animalDamage = on;
-  animalDmgEl.classList.toggle('sel', on);
-  animalDmgEl.setAttribute('aria-pressed', String(on));
+  showPressed(animalDmgEl, on);
 }
-animalDmgEl.addEventListener('click', () => {
-  setAnimalDamage(!game.animalDamage);
-  animalDmgEl.blur();
-});
+const animalDamage = draftSetting(() => game.animalDamage, on => showPressed(animalDmgEl, on), setAnimalDamage);
+bindToggle(animalDmgEl, animalDamage);
 // WEAPON (Observer): the chip's choice (game.chooseWeapon) puts a gun in hand here and carries it into Survivor.
 const weaponEl = document.createElement('button');
 weaponEl.id = 'weapon';
@@ -353,13 +392,9 @@ weaponEl.setAttribute('aria-pressed', 'false');
 animalDmgEl.after(weaponEl);
 function setWeaponChoice(on) {
   game.chooseWeapon(on);
-  weaponEl.classList.toggle('sel', on);
-  weaponEl.setAttribute('aria-pressed', String(on));
+  showPressed(weaponEl, on);
 }
-weaponEl.addEventListener('click', () => {
-  setWeaponChoice(!game.weaponChoice);
-  weaponEl.blur();
-});
+bindToggle(weaponEl, draftSetting(() => game.weaponChoice, on => showPressed(weaponEl, on), setWeaponChoice));
 
 // CHEATS (settings): the chip shows a code input; Enter runs the typed code (any case) and clears the input when it
 // is known. Turning the chip off hides the input and ends Immunity; a gun already given stays.
@@ -398,16 +433,16 @@ function setHud(on) {
   if (on === hudOn) return;
   hudOn = on;
   document.body.classList.toggle('hud-off', !hudOn);
-  hudBtnEl.classList.toggle('sel', hudOn);
-  hudBtnEl.setAttribute('aria-pressed', String(hudOn));
+  showPressed(hudBtnEl, hudOn);
   if (!hudOn) { vitalsBeforeHud = healthBars.mode; setVitals('off'); }
   else setVitals(vitalsBeforeHud);
   if (!hudOn) { raysBeforeHud = labels.rayVisMode; labels.setRayVis('off'); }
   else labels.setRayVis(raysBeforeHud);
   invalidate();
 }
-hudBtnEl.addEventListener('click', () => { setHud(!hudOn); hudBtnEl.blur(); });
-gfxEl.addEventListener('click', () => { graphics.toggle(); gfxEl.blur(); });
+bindToggle(hudBtnEl, draftSetting(() => hudOn, on => showPressed(hudBtnEl, on), setHud));
+const quality = draftSetting(() => graphics.level, level => graphics.showLevel(level), level => graphics.choose(level));
+bindChip(gfxEl, quality, () => nextIn(GRAPHICS_LEVELS, quality.value));
 // COLLISION: the Collision chip cycles COLLISION_MODES in order (Ragdoll at load, on every Graphics level). hits: the
 // player on foot and the car collide with animals (playerBumps, carHits: pushed aside, knocked down by enough momentum); without them they pass
 // through. ragdolls: knocked-down and dying bodies fall as sim ragdolls (Ecosystem.beginFall), else the
@@ -427,26 +462,30 @@ let collisionChoice = 'ragdoll';   // the chip's mode (a COLLISION_MODES key): O
 function activeCollision() {
   return game.on && !COLLISION_MODES[collisionChoice].hits ? SURVIVOR_NO_HITS_MODE : collisionChoice;
 }
+// The Collision chip's label, and the Animal damage chip off for a mode without hits.
+function showCollision(choice) {
+  collisionEl.textContent = `Collision: ${COLLISION_MODES[choice].label}`;
+  animalDmgEl.disabled = !COLLISION_MODES[choice].hits;
+}
 function applyCollision() {
   const mode = COLLISION_MODES[activeCollision()];
   ecosystem.setRagdolls(mode.ragdolls);
   game.deathFall = mode.deathFall;
-  // no hits (None): Animal damage goes off and cannot be turned on
-  if (!mode.hits) setAnimalDamage(false);
-  animalDmgEl.disabled = !mode.hits;
+  if (!mode.hits) setAnimalDamage(false);   // and showCollision keeps it from being turned on
   for (const hook of [playerBumps, carHits]) {
     const hooked = ecosystem.afterContacts.indexOf(hook);   // -1 while this hook is not registered
     if (mode.hits && hooked < 0) ecosystem.afterContacts.push(hook);
     else if (!mode.hits && hooked >= 0) ecosystem.afterContacts.splice(hooked, 1);
   }
-  collisionEl.textContent = `Collision: ${COLLISION_MODES[collisionChoice].label}`;
+  showCollision(collisionChoice);
 }
-collisionEl.addEventListener('click', () => {
-  collisionChoice = COLLISION_ORDER[(COLLISION_ORDER.indexOf(collisionChoice) + 1) % COLLISION_ORDER.length];
+const collision = draftSetting(() => collisionChoice, showCollision, choice => {
+  collisionChoice = choice;
   applyCollision();
-  collisionEl.blur();
   invalidate();
 });
+bindChip(collisionEl, collision, () => nextIn(COLLISION_ORDER, collision.value));
+collisionEl.addEventListener('click', () => { if (!COLLISION_MODES[collision.value].hits) animalDamage.choose(false); });
 
 function fullscreenElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
 // entering fullscreen also locks landscape where the device can (the lock needs fullscreen); skipped elsewhere
@@ -509,16 +548,17 @@ function frame(now) {
   const tFrame = perfProbe.t();
   loop.rafId = 0;
   const xr = renderer.xr.isPresenting;
-  // settings open: the world is paused (no sim time passes, the loop sleeps); only a change made in the sheet redraws
-  if (!xr && settingsEl.classList.contains('on')) {
+  // settings open: the world is paused (no sim time passes, the loop sleeps) and its last picture stays up; a change made
+  // in the sheet is drawn once it closes
+  if (!xr && settingsOpen()) {
     loop.last = -1;
     simSky.lastNow = 0;
-    if (loop.sceneDirty) {
+    if (repaintPaused) {
       placeSkyBodies();
       graphics.update(now);
       if (graphics.highOrUltra) msaa.render();
       else renderer.render(scene, camera);
-      loop.sceneDirty = false;
+      repaintPaused = false;
     }
     return;
   }
@@ -1233,20 +1273,21 @@ function chooseSettings() {
 
 bindStartScreen();
 
-// QUALITY: the intro card's Graphics row (its data-quality keys); a click applies and saves it. Every graphics.apply
-// marks the current quality, so a settings chip change keeps the row in step.
+// QUALITY: the intro card's Graphics row (its data-quality keys). A click only marks it; Launch applies and saves it
+// (startWorld). Every graphics.apply marks the quality in use, so a settings chip change keeps the row in step.
 const qualityBtns = [...document.querySelectorAll('#qualityrow .sizebtn[data-quality]')];
-function markQuality() {
-  const current = graphics.level;   // the data-quality key of the setting in use
+let launchQuality = graphics.level;   // the marked data-quality key
+function markQuality(level) {
+  launchQuality = level;
   for (const b of qualityBtns) {
-    const on = b.dataset.quality === current;   // true: this button is the setting in use
+    const on = b.dataset.quality === level;   // true: this button is the marked one
     b.classList.toggle('on', on);
     b.setAttribute('aria-checked', String(on));
   }
 }
-for (const b of qualityBtns) b.addEventListener('click', () => { graphics.choose(b.dataset.quality); b.blur(); });
-graphics.onApply = markQuality;
-markQuality();
+for (const b of qualityBtns) b.addEventListener('click', () => { markQuality(b.dataset.quality); b.blur(); });
+graphics.onApply = () => markQuality(graphics.level);
+markQuality(launchQuality);
 
 // START SCREEN: the City switch picks a city in the wilderness ('city') or the wilderness alone ('wilderness').
 const citySwitchEl = document.querySelector('#more .switch[data-opt="city"]');
@@ -1258,10 +1299,12 @@ function setMode(m) {
   citySwitchEl.setAttribute('aria-checked', String(on));
   say('');
 }
-// Launch and Enter in the seed field load the chosen world: the seed's wilderness, or the city in the address
+// Launch and Enter in the seed or address field load the chosen world: the seed's wilderness, or the city in the address
 // field (a preset's query or the Custom address).
 function startWorld() {
-  audio.unlock();   // inside the Go tap or the seed field's Enter, so iOS lets the audio context start
+  graphics.choose(launchQuality);
+  showCardPage(null);   // Enter in the seed or address field loads from its page
+  audio.unlock();   // inside the Launch tap or a field's Enter, so iOS lets the audio context start
   if (startMode === 'wilderness') loadWilderness(seedValue());
   else loadPlace(addrEl.value);
 }
@@ -1276,11 +1319,10 @@ seedEl.addEventListener('keydown', e => {
   startWorld();
 });
 goEl.addEventListener('click', startWorld);
-// CITY: the PICKS presets and Custom in one radio row. A preset fills the address (Launch loads it); Custom shows the
-// address field (Launch or Enter loads it). data-place is the preset's query, or 'custom'.
+// CITY: the PICKS presets and Custom in one radio row. A preset fills the address (Launch loads it); Custom keeps
+// the address, which its Edit page changes (Launch or Enter loads it). data-place is the preset's query, or 'custom'.
 const picksEl = document.getElementById('picks');
 const placeCustomEl = picksEl.querySelector('.sizebtn[data-place="custom"]');
-const addrRowEl = document.getElementById('row');
 for (const [label, query] of PICKS) {
   const b = document.createElement('button');
   b.className = 'sizebtn';
@@ -1290,20 +1332,22 @@ for (const [label, query] of PICKS) {
   b.textContent = label;
   picksEl.insertBefore(b, placeCustomEl);
 }
-radioRow('place', place => {
-  const custom = place === 'custom';
-  if (!custom) addrEl.value = place;
-  addrRowEl.hidden = !custom;
-});
+radioRow('place', place => { if (place !== 'custom') addrEl.value = place; });
 // the opening choice: the preset the address field names, else Custom. The field holds the page's default (a city
 // file key or alias) or a saved place's label (a city file's own label after a preset loaded), so a preset matches by
 // its city file's label: the one the field resolves to, or the field itself.
 const openingLabel = cityFileFor(addrEl.value)?.label ?? addrEl.value;
 ([...picksEl.querySelectorAll('.sizebtn[data-place]')].find(b => cityFileFor(b.dataset.place)?.label === openingLabel)
   ?? placeCustomEl).click();
+const randomCityEl = document.getElementById('randomcity');
+randomCityEl.addEventListener('click', () => {
+  const otherCities = RANDOM_CITIES.filter(city => city !== addrEl.value);   // so every press changes the address
+  addrEl.value = otherCities[Math.floor(Math.random() * otherCities.length)];
+  randomCityEl.blur();
+});
 addrEl.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
-  loadPlace(addrEl.value);
+  startWorld();
 });
 
 setMode('city');
@@ -1311,4 +1355,3 @@ loadIntroScene();
 graphics.apply();
 labels.bind();
 vr.bind();
-addrEl.focus();

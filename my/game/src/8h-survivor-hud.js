@@ -56,6 +56,7 @@ function menuButton(key) {
 const slotMenuEl = document.getElementById('slotMenu');
 const MENU_KEYS = SURVIVOR_CONFIG.inventory.menuKeys;
 const menuUseEl = menuButton(MENU_KEYS.use), menuDropEl = menuButton(MENU_KEYS.drop), menuCloseEl = menuButton(MENU_KEYS.close);
+menuDropEl.className = 'drop';
 menuDropEl.querySelector('span').textContent = 'Drop';
 menuCloseEl.querySelector('span').textContent = 'Close';
 slotMenuEl.append(menuUseEl, menuDropEl, menuCloseEl);
@@ -143,9 +144,11 @@ export const survivorHud = {
     }
   },
 
-  // needs panel and run summary show in Survivor play
+  // needs panel and run summary show in Survivor play; Observer shows the panel's item slots alone while it has a gun
   showPanel(inPlay = play.active) {
-    needsEl.classList.toggle('on', inPlay && game.on);
+    const itemsOnly = !game.on && game.carriedGun() !== null;   // true in Observer with a gun, else false
+    needsEl.classList.toggle('on', inPlay && (game.on || itemsOnly));
+    needsEl.classList.toggle('items-only', itemsOnly);
     runOverEl.classList.toggle('on', inPlay && game.on && game.dead);
   },
 

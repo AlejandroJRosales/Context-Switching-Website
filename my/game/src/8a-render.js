@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  EYE_HEIGHT, GRID_CELL, LOW_PIXEL_RATIO, CAMERA_NEAR, GLOBAL_VIEW, BAR_TEXT_WIDTHS_MAX, FOG_EDGE, GRAPHICS_LEVELS, SHADOW_BY_LEVEL, VIEW_BY_LEVEL,
+  EYE_HEIGHT, GRID_CELL, LOW_PIXEL_RATIO, CAMERA_NEAR, GLOBAL_VIEW, BAR_TEXT_WIDTHS_MAX, FOG_EDGE, SHADOW_BY_LEVEL, VIEW_BY_LEVEL,
   LOW_NPC_LOD_DIST, LOW_FAR_STAT_DIST, GRAPHICS_KEY, HEMI_NIGHT, FACADE_LIGHTS_DEG, MOON_MAX, SHADOW_AHEAD, MOON_BLEND_DEG,
   NPC_TICK_S, GAIT_MAX_HZ, GAIT_GALLOP_SWING, GAIT_CADENCE_SCALE, NPC_FIGHT_MOVES,
   NPC_RIG_TOP, NPC_UNIT, PLAYER_HS, NPC_TYPES, NPC_TYPE_IDS, NPC_TYPE_COUNT, HUMAN_TYPE_ID,
@@ -2289,6 +2289,8 @@ export const raysEl = document.getElementById('rays');
 export const gfxEl = document.getElementById('gfx');
 export const avgFpsEl = document.getElementById('avg-fps');
 
+export const RAY_VIS_MODES = ['off', 'single', 'all'];   // the Vision rays chip's cycle
+
 // TARGET SELECTION (drives the SINGLE vision rays).
 class StatLabelSystem {
   constructor() {
@@ -2300,15 +2302,13 @@ class StatLabelSystem {
     this._hitPt = new THREE.Vector3();
   }
 
+  // The chip's label alone.
+  showRayVis(mode) { raysEl.textContent = `Vision rays: ${mode}`; }
+
   setRayVis(mode) {
     this.rayVisMode = mode;
-    raysEl.textContent = `Vision rays: ${mode}`;
+    this.showRayVis(mode);
     visionRays.lines.visible = mode !== 'off';
-  }
-
-  toggleRayVis() {
-    const modes = ['off', 'single', 'all'];
-    this.setRayVis(modes[(modes.indexOf(this.rayVisMode) + 1) % modes.length]);
   }
 
   // Nearest animal the view ray crosses.
@@ -2566,9 +2566,12 @@ export const graphics = {
 
   shadowsOn() { return SHADOWS_ENABLED && SHADOW_BY_LEVEL[this.level].maps && !!providers.active && providers.active.shadows; },
 
+  // The Graphics chip's label alone.
+  showLevel(level) { gfxEl.textContent = `Graphics: ${level}`; },
+
   apply() {
     const on = this.shadowsOn(), high = this.highOrUltra, S = SHADOW_BY_LEVEL[this.level];
-    gfxEl.textContent = `Graphics: ${this.level}`;
+    this.showLevel(this.level);
     // DETAIL for this quality: surface detail shaders read detailOn; the people rig swaps geometry and atlas
     const detail = DETAIL.on[this.level];
     detailOn.value = detail ? 1 : 0;
@@ -2616,7 +2619,7 @@ export const graphics = {
     invalidate();
   },
 
-  // Set a level (one of GRAPHICS_LEVELS) without saving (AUTO GRAPHICS); choose and toggle save.
+  // Set a level (one of GRAPHICS_LEVELS) without saving (AUTO GRAPHICS); choose saves.
   set(level) {
     if (level === this.level) return;
     this.level = level;
@@ -2630,9 +2633,6 @@ export const graphics = {
     this.set(level);
     try { localStorage.setItem(GRAPHICS_KEY, this.level); } catch (e) { }
   },
-
-  // The next level in GRAPHICS_LEVELS, round to the first after the last.
-  toggle() { this.choose(GRAPHICS_LEVELS[(GRAPHICS_LEVELS.indexOf(this.level) + 1) % GRAPHICS_LEVELS.length]); },
 
   // Keep the light's direction, aimed so the box sits around and ahead of the player, snapped to the movers' map's
   // whole texels (snapToTexels) so its static-looking edges hold still as the box moves.

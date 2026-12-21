@@ -46,9 +46,7 @@ export async function openGame({ rootDir, pagePath = 'index.html', threeDir = nu
       const el = document.querySelector(`#more .switch[data-opt="${opt}"]`);
       if (el.classList.contains('on') !== on) el.click();
     }
-    document.querySelector('.sizebtn[data-size="custom"]').click();
-    const size = document.getElementById('size'), people = document.getElementById('people');
-    size.value = size.min; people.value = people.min;
+    document.querySelector('.sizebtn[data-size="small"]').click();
     const city = document.querySelector('#more .switch[data-opt="city"]');
     if (city.classList.contains('on')) city.click();
     document.getElementById('go').click();

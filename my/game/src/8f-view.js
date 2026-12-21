@@ -43,8 +43,8 @@ const vrEl = document.getElementById('vr');
 const vrOverlayEl = document.getElementById('vr-overlay');
 const vrStatsEl = document.getElementById('vr-stats');
 
-// the View chip's modes and labels, in cycle order; Global is Observer only (pov.modes)
-const POV_LABELS = { '1st': '1st person', '3rd': '3rd person', global: 'Global' };
+// the view modes and the View chip's labels, in cycle order (the chip and the V key); Global is Observer only (pov.modes)
+const POV_LABELS = { '3rd': '3rd person', '1st': '1st person', global: 'Global' };
 
 export const pov = {
   mode: '3rd',
@@ -96,17 +96,15 @@ export const pov = {
     }
   },
 
-  // the modes the chip cycles in the current play mode
+  // the modes the chip and the V key cycle in the current play mode
   modes() { return Object.keys(POV_LABELS).filter(m => m !== 'global' || !game.on); },
   setMode(mode) {
     this.mode = mode;
-    povEl.textContent = POV_LABELS[mode];
+    this.showMode(mode);
     graphics.applyView();   // the Global view's near and far planes and haze, on and off
   },
-  cycle() {
-    const modes = this.modes();
-    this.setMode(modes[(modes.indexOf(this.mode) + 1) % modes.length]);
-  },
+  // The View chip's label alone.
+  showMode(mode) { povEl.textContent = POV_LABELS[mode]; },
   // a mode the play mode lacks (Global in Survivor) plays as 3rd person
   fitMode() { if (!this.modes().includes(this.mode)) this.setMode('3rd'); },
 
