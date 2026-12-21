@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+
+  <!-- Style sheet for Bootstrap -->
+  <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.3.1/css/bootstrap.min.css"
+    integrity="sha384-ggOyR0iXCbMQv3Xipma34MD+dH/1fQ784/j6cY/iJTQUOhcWr7x9JvoRxT2MZw1T" crossorigin="anonymous" />
+
+  <!-- Style sheets for "font awesome" icons -->
+  <link rel="stylesheet" href="https://use.fontawesome.com/releases/v5.13.0/css/all.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <link rel="stylesheet" href="/assets/css/style.css">
+  <link rel="stylesheet" href="/assets/css/home-style.css">
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Project Portfolio - Context Switching</title>
+</head>
+
+<body>
+  <!--Navigation bar-->
+  <div class="nav-placeholder"></div>
+  <!--end of Navigation bar-->
+
+  <div class="reveal-website-opener reveal fade-in">
+    <div class="website-intro"
+      style="color: #777;background-color:white;text-align:center;padding:50px 80px;">
+      <h3 class="topic-title">Project Portfolio</h3>
+      <div class="other-contents-page-title">
+        <div style="padding-top:10%;padding-bottom:10%;text-align:center;"><button id="dark-mode-toggle-btn" onclick="toggleDarkMode()"><i
+              class="fas fa-moon fa-xl reveal-moon fade-up"></i></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <br>
+  <br>
+
+  <div class="mini-banner">
+    <h3 class="mini-banner-label">
+      Research
+    </h3>
+  </div>
+
+  <div class="bgimg-1">
+    <div class="home-text-box">
+      <p class="homepage-info">
+        <b>Name</b>: Noise-Resilient Quantum Convolutional Neural Networks via Bivariate Bicycle Encoding
+        <br>
+        <b>Status</b>: Under review
+        <br>
+        <b>Tools</b>: Python, Qiskit
+        <br>
+        <b>Description</b>: Quantum computers make mistakes, and those mistakes limit what quantum machine learning
+        models can do. This work encodes a 4-qubit Quantum Convolutional Neural Network (QCNN) into 11 physical qubits
+        using an [[18,4,4]] bivariate bicycle code. In simulations of a quantum phase recognition task, the encoded
+        model tolerated about 1.5 to 1.9 times the error rate of the standard model at the same classification accuracy.
+      </p>
+    </div>
+  </div>
+
+  <div class="bgimg-1">
+    <div class="home-text-box">
+      <p class="homepage-info">
+        <b>Name</b>: Low-Overhead Error-Corrected QCNNs Using Bivariate Bicycle Codes
+        <a href="https://arxiv.org/abs/2607.05724">[arXiv]</a>
+        <br>
+        <b>Status</b>: Preprint, July 2026
+        <br>
+        <b>Tools</b>: Python, Qiskit
+        <br>
+        <b>Description</b>: An earlier preprint with Animesh Yadav on protecting quantum machine learning models with
+        fewer extra qubits than the surface code needs. It presents an 11-qubit encoding of a QCNN and a 29-qubit
+        circuit design that adds error correction.
+      </p>
+    </div>
+  </div>
+
+  <div class="bgimg-1">
+    <div class="home-text-box">
+      <p class="homepage-info">
+        <b>Name</b>: Quantum Convolutional Neural Network: A Tutorial on Foundations, Recent Advances, and Open
+        Challenges
+        <br>
+        <b>Status</b>: In preparation
+        <br>
+        <b>Description</b>: A tutorial written with Animesh Yadav that takes a new computer science or electrical
+        engineering graduate student from first principles to building a gate-based QCNN, and explains why each design
+        choice is made.
+      </p>
+    </div>
+  </div>
+
+  <div class="mini-banner">
+    <h3 class="mini-banner-label">
+      Software Projects
+    </h3>
+  </div>
+
+  <div class="bgimg-1">
+    <div class="home-text-box">
+      <p class="homepage-info">
+        <b>Name</b>: Nova Orbis <a href="/my/game">[Website]</a>
+        <br>
+        <b>Tools</b>: JavaScript, Three.js, OpenStreetMap
+        <br>
+        <b>Description</b>: An open-world game and simulation set in real cities pulled from OpenStreetMap. It is built
+        to run on a phone, PC, or Chromebook with nothing more than a web browser. Half of the people in the world run a
+        learning neural network. Sight, speed, strength, and toughness are inherited, so how the player plays shapes the
+        population over generations.
+      </p>
+    </div>
+  </div>
+
+  <div class="bgimg-1">
+    <div class="home-text-box">
+      <p class="homepage-info">
+        <b>Name</b>: Modular-Network of Adaptive Topologies (MAT) <a
+          href="https://github.com/AlejandroJRosales/Context-Switching-Website/blob/master/my/tinyverse/index.html">[Code]</a> <a href="/my/mat">[Website]</a>
+        <br>
+        <b>Tools</b>: JavaScript, Three.js
+        <br>
+        <b>Description</b>: A biologically grounded spiking neural network simulator with an interactive 3D view. It
+        models the brain as seven anatomically motivated regions, where each neuron's behavior depends on which of six
+        neurotransmitters it uses.
+      </p>
+    </div>
+  </div>
+
+  <div class="bgimg-1">
+    <div class="home-text-box">
+      <p class="homepage-info">
+        <b>Name</b>: Jarcey, a Cloud A.I. Controlling a Local Robot Body <a
+          href="https://www.oneai.cloud/panel">[Website]</a>
+        <br>
+        <b>Tools</b>: Python, AWS Lambda, Amazon S3
+        <br>
+        <b>Description</b>: A cloud assistant I designed and programmed from scratch, and a robot I built that talks to
+        it. The same assistant answers through the robot, a website, or any device with an internet connection, because
+        all processing happens on one remote server.
+      </p>
+      <div style="text-align:center;">
+        <video width="300" height="340" controls>
+          <source src="/assets/videos/robotjarcey.mp4" type="video/mp4">
+          Your browser does not support the video tag.
+        </video>
+      </div>
+    </div>
+  </div>
+
+  <div class="bgimg-1">
+    <div class="home-text-box">
+      <p class="homepage-info">
+        <b>Name</b>: Autonomous AI Agents Ecosystem Simulator <a
+          href="https://github.com/AlejandroJRosales/AutonomousAIAgentsEcosystemSimulator">[Code]</a>
+        <br>
+        <b>Description</b>: Machine learning agents that explore and learn in a dynamically generated virtual ecosystem.
+      </p>
+    </div>
+  </div>
+
+  <div class="bgimg-1">
+    <div class="home-text-box">
+      <p class="homepage-info">
+        <b>Name</b>: Credit Card Fraud Detection using a Quantum Support Vector Machine <a
+          href="https://github.com/AlejandroJRosales/QuantumSVMFraudDetection/blob/main/qsvm.py">[Code]</a>
+        <br>
+        <b>Tools</b>: Python, Qiskit
+        <br>
+        <b>Description</b>: Applies quantum enhanced feature spaces to credit card fraud detection, based on the
+        research paper Supervised Learning with Quantum Enhanced Feature Spaces.
+      </p>
+    </div>
+  </div>
+
+  <div class="mini-banner">
+    <h3 class="mini-banner-label">
+      Papers and Presentations
+    </h3>
+  </div>
+
+  <div class="bgimg-1">
+    <div class="home-text-box">
+      <p class="homepage-info">
+        <b>Paper</b>: Quantum Algorithms for Deep Convolutional Neural Networks
+        <a href="/my/papers/qcnn/">[PDF]</a>
+        <br>
+        <b>Presentation</b>: Quantum Algorithms for Deep Convolutional Neural Networks
+        <a href="/my/presentations/qcnn/">[PDF]</a>
+        <br>
+        <b>Presentation</b>: Quantum Enhanced Feature Space
+        <a href="/my/presentations/qsvm/">[PDF]</a>
+        <br>
+        <b>Presentation</b>: Quantum Error Code Correction Background
+        <a href="/my/presentations/qec-intro/">[PDF]</a>
+        <br>
+        <b>Presentation</b>: Quantum Information Background
+        <a href="/my/presentations/qis-intro/">[PDF]</a>
+      </p>
+    </div>
+  </div>
+
+  <div class="oneai-div"></div>
+
+  <!-- Footer bar -->
+  <div class="footer-placeholder" id="footer-placeholder"></div>
+  <!-- end of Footer bar -->
+
+  <script src="https://code.jquery.com/jquery-3.3.1.slim.min.js"
+    integrity="sha384-q8i/X+965DzO0rT7abK41JStQIAqVgRVzpbzo5smXKp4YfRvH+8abtTE1Pi6jizo"
+    crossorigin="anonymous"></script>
+  <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.3.1/js/bootstrap.min.js"
+    integrity="sha384-JjSmVgyd0p3pXB1rRibZUAYoIIy6OrQ6VrjIEaFf/nJGzIxFDsf4x0xIM+B07jRM"
+    crossorigin="anonymous"></script>
+  <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.2.1/jquery.min.js"></script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+  <script src="/assets/js/preset-divs.js"></script>
+  <script src="/assets/js/index.js"></script>
+  <script src="/assets/js/helper-functions.js"></script>
+  <script src="/assets/js/home-script.js"></script>
+</body>
+
+</html>

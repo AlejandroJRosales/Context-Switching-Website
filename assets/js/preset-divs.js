@@ -166,7 +166,7 @@ var navbar =
 					<a class="dropdown-item" href="/my/aboutme">About Me</a>
 					<a class="dropdown-item" href="/my/resume">Resume</a>
 					<a class="dropdown-item" href="/my/cv">CV</a>
-					<a class="dropdown-item" href="/my/researchandwork">Research and Projects</a>
+					<a class="dropdown-item" href="/my/portfolio">Portfolio</a>
 					<a class="dropdown-item" href="https://www.linkedin.com/in/alejandro-rosales-36ab16191/">LinkedIn</a>
 					<a class="dropdown-item" href="https://github.com/AlejandroJRosales">GitHub</a>
 					<!-- <a class="dropdown-item" href="/my/world/">Ecosystem</a> -->
