@@ -96,8 +96,8 @@ export const pov = {
     }
   },
 
-  // the modes the chip and the V key cycle in the current play mode
-  modes() { return Object.keys(POV_LABELS).filter(m => m !== 'global' || !game.on); },
+  // the modes a play mode has, the current one's by default (the chip and the V key cycle them)
+  modes(survivor = game.on) { return Object.keys(POV_LABELS).filter(m => m !== 'global' || !survivor); },
   setMode(mode) {
     this.mode = mode;
     this.showMode(mode);

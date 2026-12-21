@@ -34,7 +34,7 @@
 //   9-main.js          this file
 import * as THREE from 'three';
 import {
-  EYE_HEIGHT, TIMES, SKIES, VITALS_CYCLES, LOW_LABEL_TICKS, HIGH_LABEL_TICKS, LOW_MORE_INFO_TICKS, HIGH_MORE_INFO_TICKS, NPC_TICK_S,
+  EYE_HEIGHT, GAME_START_HOUR, TIMES, SKIES, VITALS_CYCLES, LOW_LABEL_TICKS, HIGH_LABEL_TICKS, LOW_MORE_INFO_TICKS, HIGH_MORE_INFO_TICKS, NPC_TICK_S,
   NPC_TICK_SLACK, LOW_RENDER_FPS, LOW_WATER_FPS, CONFIG, WILDERNESS_STEPS, CITY_STEPS, FEATURES_VERSION,
   CITY_FILE_RADIUS, ELEV_MARGIN, MIX_HABITAT, MIX_BLEND, PICKS, RANDOM_CITIES, KEY_BINDINGS, GRAPHICS_LEVELS
 } from './1-config.js';
@@ -175,7 +175,7 @@ function loadIntroScene() {
   simSky.site = { lat: 40, lon: tz / 60 * 15, offset: tz * 60 };
   iw.prevHour = simSky.hour;
   iw.clock = simSky;   // the clock whose hour teardown gives back
-  simSky.hour = INTRO_SCENE.hour;
+  simSky.hour = GAME_START_HOUR;   // the hour a new game starts at, so the intro has its sun and shadows
   updateSky();
   player.pos.set(0, EYE_HEIGHT, 0);
   player.vel.set(0, 0, 0);
@@ -225,7 +225,7 @@ function returnToIntro() {
   dotEl.classList.remove('on');
   panel.classList.remove('hidden');
   showControls(false);
-  syncLaunchSwitches();   // the settings chips may have changed them during play
+  syncLaunchChoices();   // the settings may have changed them during play
 }
 
 // Escape toggles the settings sheet (while the pointer is locked, Esc only releases it, which opens the sheet)
@@ -356,7 +356,7 @@ addEventListener('keydown', e => {
 });
 const rays = draftSetting(() => labels.rayVisMode, mode => labels.showRayVis(mode), mode => { labels.setRayVis(mode); invalidate(); });
 bindChip(raysEl, rays, () => nextIn(RAY_VIS_MODES, rays.value));
-// SOUND: the settings chip and the start card's switch both land here; audio.enabled is the one state they show.
+// SOUND: the settings chip and the start card's button both land here; audio.enabled is the one state they show.
 // Called from taps only, so turning sound on may create or resume the audio context (iOS). For that reason the chip acts at
 // once rather than as a draft; the audio is paused while the sheet is open anyway.
 function setSound(on) {
@@ -511,11 +511,7 @@ fsEl.addEventListener('click', () => {
   const req = root.requestFullscreen || root.webkitRequestFullscreen;
   if (req) Promise.resolve(req.call(root)).then(() => { if (canLock) return so.lock('landscape'); }).catch(() => { });
 });
-const syncFullscreen = () => {
-  const on = !!fullscreenElement();
-  fsEl.classList.toggle('sel', on);
-  fsEl.setAttribute('aria-pressed', String(on));
-};
+const syncFullscreen = () => showPressed(fsEl, !!fullscreenElement());
 document.addEventListener('fullscreenchange', syncFullscreen);
 document.addEventListener('webkitfullscreenchange', syncFullscreen);
 newEcoEl.addEventListener('click', () => { newEcoEl.blur(); newEcosystem(); });
@@ -1252,26 +1248,37 @@ function setPlayMode(survivor) {
 // collision follows the mode from the start (Observer at load), as setPlayMode sets it after
 applyCollision();
 
-// LAUNCH SWITCHES. The intro card's Fullscreen, Third person and Sound; a click only flips one, and Go applies them.
-const launchFsSwitchEl = document.getElementById('launchFsSwitch');
-const launchPovSwitchEl = document.getElementById('launchPovSwitch');
-const launchSoundSwitchEl = document.getElementById('launchSoundSwitch');
-function setSwitch(el, on) {
+// LAUNCH CHOICES. The intro card's View row and its Fullscreen and Sound buttons. A click only marks one, and Go applies them.
+const launchFsEl = document.getElementById('launchFs');
+const launchSoundEl = document.getElementById('launchSound');
+function setLaunchButton(el, on) {
   el.classList.toggle('on', on);
-  el.setAttribute('aria-checked', String(on));
+  el.setAttribute('aria-pressed', String(on));
 }
-for (const el of [launchFsSwitchEl, launchPovSwitchEl, launchSoundSwitchEl]) {
-  el.addEventListener('click', () => { setSwitch(el, !el.classList.contains('on')); el.blur(); });
+for (const el of [launchFsEl, launchSoundEl]) {
+  el.addEventListener('click', () => { setLaunchButton(el, !el.classList.contains('on')); el.blur(); });
 }
-// The switches show what is in use, at load and on every return to the intro.
-function syncLaunchSwitches() {
-  setSwitch(launchFsSwitchEl, !!fullscreenElement());
-  setSwitch(launchPovSwitchEl, pov.mode === '3rd');
-  setSwitch(launchSoundSwitchEl, audio.enabled);
+const viewBtns = [...document.querySelectorAll('#viewrow .sizebtn[data-view]')];
+let launchView = pov.mode;   // the marked data-view key, a view mode (pov.modes)
+radioRow('view', mode => { launchView = mode; });
+const markView = mode => viewBtns.find(b => b.dataset.view === mode).click();
+// The View row offers the Mode row's views. A marked one it lacks (Global in Zombies) becomes Third, as pov.fitMode does.
+function fitViewRow() {
+  const modes = pov.modes(nextPlayMode().survivor);
+  for (const b of viewBtns) b.hidden = !modes.includes(b.dataset.view);
+  if (!modes.includes(launchView)) markView('3rd');
 }
-syncLaunchSwitches();
+document.getElementById('moderow').addEventListener('click', fitViewRow);   // after the mode buttons' own handlers
+// They show what is in use, at load and on every return to the intro.
+function syncLaunchChoices() {
+  setLaunchButton(launchFsEl, !!fullscreenElement());
+  setLaunchButton(launchSoundEl, audio.enabled);
+  markView(pov.mode);
+  fitViewRow();
+}
+syncLaunchChoices();
 
-// GO, shown alone under the title once the world is ready. It applies the launch switches and starts play.
+// GO, shown alone under the title once the world is ready. It applies the launch choices and starts play.
 const chooseGoEl = document.getElementById('chooseGo');
 function waitForGo() {
   cardEl.classList.add('choosing');
@@ -1280,10 +1287,9 @@ function waitForGo() {
       cardEl.classList.remove('choosing');
       chooseGoEl.onclick = null;
       // Go is the user gesture fullscreen needs; fsEl's handler toggles it (and locks landscape)
-      if (launchFsSwitchEl.classList.contains('on') !== !!fullscreenElement()) fsEl.click();
-      const thirdPerson = launchPovSwitchEl.classList.contains('on');
-      if (thirdPerson !== (pov.mode === '3rd')) pov.setMode(thirdPerson ? '3rd' : '1st');   // off keeps a Global view
-      if (launchSoundSwitchEl.classList.contains('on') !== audio.enabled) setSound(!audio.enabled);   // Go is the tap audio needs
+      if (launchFsEl.classList.contains('on') !== !!fullscreenElement()) fsEl.click();
+      if (launchView !== pov.mode) pov.setMode(launchView);
+      if (launchSoundEl.classList.contains('on') !== audio.enabled) setSound(!audio.enabled);   // Go is the tap audio needs
       resolve();
     };
   });
@@ -1291,9 +1297,9 @@ function waitForGo() {
 
 bindStartScreen();
 
-// QUALITY: the intro card's Graphics row (its data-quality keys). A click only marks it; Launch applies and saves it
+// QUALITY: the graphics quality in the intro card's Game row (its data-quality keys). A click only marks it; Launch applies and saves it
 // (startWorld). Every graphics.apply marks the quality in use, so a settings chip change keeps the row in step.
-const qualityBtns = [...document.querySelectorAll('#qualityrow .sizebtn[data-quality]')];
+const qualityBtns = [...document.querySelectorAll('#gamerow .sizebtn[data-quality]')];
 let launchQuality = graphics.level;   // the marked data-quality key
 function markQuality(level) {
   launchQuality = level;

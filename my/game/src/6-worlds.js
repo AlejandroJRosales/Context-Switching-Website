@@ -4411,7 +4411,6 @@ export class WildernessWorld {
 // Each lane: depth range (z), walkers per species, and speed shares (of the species' Arena speed). A walker past
 // the view's edge at its depth by offscreenM comes back in at the other edge.
 export const INTRO_SCENE = {
-  hour: 20,                     // the sky's hour: dusk, lit windows
   eye: { pitch: 0.12 },         // radians, looking slightly up at the facades
   offscreenM: 3,
   walkers: {
@@ -4459,7 +4458,7 @@ export class IntroWorld {
     buildCity(features);
   }
 
-  // the sky hour the scene borrowed goes back (loadIntroScene sets INTRO_SCENE.hour)
+  // the sky hour the scene borrowed goes back (loadIntroScene sets GAME_START_HOUR)
   teardown() { if (this.prevHour !== undefined) this.clock.hour = this.prevHour; }
 
   heightAt() { return 0; }
@@ -4511,4 +4510,4 @@ export class IntroWorld {
     w.ticks++;
     return true;
   }
-}
+}

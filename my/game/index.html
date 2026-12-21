@@ -1188,21 +1188,16 @@
       cursor: pointer;
     }
 
-    /* a row of switches above Quality, applied on Go */
-    #launchswitches {
+    /* buttons on a line of their own inside a size row */
+    .rowline {
+      flex-basis: 100%;
       display: flex;
       flex-wrap: wrap;
-      gap: 12px 24px;
-      margin: 0 0 var(--menu-gap);
-    }
-
-    #launchswitches .switch+.switch {
-      margin-top: 0;
+      gap: var(--row-gap);
     }
 
     #card.loading #moderow,
     #card.loading .mode-note,
-    #card.loading #launchswitches,
     #card.loading .for-wilderness,
     #card.loading .for-place {
       display: none !important;
@@ -1380,21 +1375,24 @@
         <button class="sizebtn" data-player="custom" role="radio" aria-checked="false">Custom</button>
         <button class="sizebtn edit" data-page="playercustom" aria-label="Edit custom player">Edit</button>
       </div>
-      <!-- applied when Go is pressed after the load (waitForGo, 9-main) -->
-      <div id="launchswitches">
-        <button id="launchFsSwitch" class="switch" role="switch" aria-checked="false"><span class="track"><span
-            class="thumb"></span></span>Fullscreen</button>
-        <button id="launchPovSwitch" class="switch" role="switch" aria-checked="false"><span class="track"><span
-            class="thumb"></span></span>Third person</button>
-        <button id="launchSoundSwitch" class="switch" role="switch" aria-checked="false"><span class="track"><span
-            class="thumb"></span></span>Sound</button>
+      <!-- the view play starts in, applied at Go (waitForGo, 9-main); Global shows only while the Mode row allows it -->
+      <div id="viewrow" class="sizerow" role="radiogroup" aria-label="View">
+        <span>View</span>
+        <button class="sizebtn" data-view="1st" role="radio" aria-checked="false">First</button>
+        <button class="sizebtn on" data-view="3rd" role="radio" aria-checked="true">Third</button>
+        <button class="sizebtn" data-view="global" role="radio" aria-checked="false">Global</button>
       </div>
       <!-- the Graphics quality (GRAPHICS_LEVELS), applied and saved at Launch (startWorld, 9-main) -->
-      <div id="qualityrow" class="sizerow" role="radiogroup" aria-label="Quality">
-        <span>Quality</span>
+      <div id="gamerow" class="sizerow" role="radiogroup" aria-label="Game">
+        <span>Game</span>
         <button class="sizebtn" data-quality="low" role="radio" aria-checked="false">Low</button>
         <button class="sizebtn" data-quality="high" role="radio" aria-checked="false">High</button>
         <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
+        <!-- applied at Go, the tap fullscreen and audio need (waitForGo, 9-main) -->
+        <div class="rowline">
+          <button id="launchFs" class="sizebtn" aria-pressed="false">Fullscreen</button>
+          <button id="launchSound" class="sizebtn" aria-pressed="false">Sound</button>
+        </div>
       </div>
       <!-- Launch starts the chosen world, city or wilderness (startWorld in 9-main) -->
       <button id="go">Launch</button>
