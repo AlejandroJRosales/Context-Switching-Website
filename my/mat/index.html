@@ -42,7 +42,7 @@
   }
   body.dragging { cursor: grabbing; }
 
-  #canvas-container { position: fixed; inset: 0; }
+  #brain-canvas { position: fixed; top: 0; left: 0; }
   canvas { display: block; }
 
   /* TITLE */
@@ -64,7 +64,7 @@
 
   @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.5} }
 
-  /* FEED BUTTON ROW: toggles above the feed panels */
+  /* FEED BUTTON ROW, toggles under the title */
   #feed-btn-row {
     position: fixed;
     top: 72px; left: 20px;
@@ -75,22 +75,22 @@
     gap: 6px;
   }
 
-  /* FEED ROW: cam + audio panels side by side */
+  /* FEED ROW, cam and audio panels side by side in the bottom left corner */
   #feed-row {
     position: fixed;
-    top: 118px; left: 20px;
+    bottom: 20px; left: 20px;
     z-index: 20;
     display: flex;
     flex-direction: row;
-    align-items: flex-start;
+    align-items: flex-end;
     gap: 6px;
     pointer-events: none; /* children re-enable as needed */
   }
 
-  /* CAM COLUMN: feed box + optional switch button stacked vertically */
+  /* CAM COLUMN, optional switch button stacked above the feed box so both feed boxes share a bottom edge */
   #cam-col {
     display: flex;
-    flex-direction: column;
+    flex-direction: column-reverse;
     align-items: stretch;
     width: var(--feed-size); /* long camera names wrap instead of widening the column */
     gap: 4px;
@@ -166,7 +166,7 @@
     color: #aeeeff;
   }
 
-  /* Switch button sits below the cam feed box, inside #cam-col */
+  /* Switch button sits above the cam feed box, inside #cam-col */
   .feed-btn--switch {
     width: 100%;
     height: auto;
@@ -275,7 +275,7 @@
   }
 
   /* BUTTONS */
-  .btn-row { display: flex; gap: 8px; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
   .btn-row button {
     flex: 1;
     padding: 9px 4px;
@@ -287,6 +287,7 @@
     cursor: pointer;
     transition: border-color 0.2s, background 0.2s;
   }
+  #btn-fullscreen { flex-basis: 100%; } /* takes its own line under the other two */
   .btn-row button:hover {
     border-color: var(--accent);
     background: var(--accent-bg);
@@ -355,13 +356,13 @@
     #title { top: 28px; left: 32px; }
     #title h1 { font-size: 1.8rem; }
     #feed-btn-row { top: 96px; left: 32px; }
-    #feed-row { top: 144px; left: 32px; }
+    #feed-row { bottom: 28px; left: 32px; }
   }
 </style>
 </head>
 <body>
 
-<div id="canvas-container"></div>
+<canvas id="brain-canvas"></canvas>
 
 <div id="title">
   <h1>MAT</h1>
@@ -436,6 +437,7 @@
   <div class="btn-row">
     <button id="btn-pause">Pause Rotation</button>
     <button id="btn-reset">Reset</button>
+    <button id="btn-fullscreen" hidden>Full Screen</button>
   </div>
 
   <div class="panel-divider"></div>
@@ -505,12 +507,64 @@
   <div id="tt-body"></div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
+// MATH
+// Methods change the vector in place and return it, so chains start from clone() when the original must survive
+class Vec3 {
+  constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+  clone()    { return new Vec3(this.x, this.y, this.z); }
+  toArray()  { return [this.x, this.y, this.z]; }
+  add(v)      { this.x += v.x; this.y += v.y; this.z += v.z; return this; }
+  sub(v)      { this.x -= v.x; this.y -= v.y; this.z -= v.z; return this; }
+  multiply(v) { this.x *= v.x; this.y *= v.y; this.z *= v.z; return this; }
+  divide(v)   { this.x /= v.x; this.y /= v.y; this.z /= v.z; return this; }
+  scale(k)    { this.x *= k; this.y *= k; this.z *= k; return this; }
+  addScaled(v, k) { this.x += v.x * k; this.y += v.y * k; this.z += v.z * k; return this; }
+  lerp(v, t)      { this.x += (v.x - this.x) * t; this.y += (v.y - this.y) * t; this.z += (v.z - this.z) * t; return this; }
+  dot(v)    { return this.x * v.x + this.y * v.y + this.z * v.z; }
+  cross(v)  { return new Vec3(this.y * v.z - this.z * v.y, this.z * v.x - this.x * v.z, this.x * v.y - this.y * v.x); }
+  length()  { return Math.sqrt(this.dot(this)); }
+  normalize() { return this.scale(1 / (this.length() || 1)); }
+  distanceToSquared(v) { return (this.x - v.x) ** 2 + (this.y - v.y) ** 2 + (this.z - v.z) ** 2; }
+  distanceTo(v)        { return Math.sqrt(this.distanceToSquared(v)); }
+}
+
+const lerp  = (a, b, t) => (1 - t) * a + t * b;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+// Point at t along a cubic Bezier curve from p0 to p3
+function cubicBezierPoint(p0, p1, p2, p3, t) {
+  const k = 1 - t;
+  return p0.clone().scale(k * k * k).addScaled(p1, 3 * k * k * t).addScaled(p2, 3 * k * t * t).addScaled(p3, t * t * t);
+}
+
+// Colors are [r, g, b] arrays of 0..1 values
+const hexToRgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+
+function shiftHueLightness(rgb, hueShift, lightnessShift) {
+  const max = Math.max(...rgb), min = Math.min(...rgb), range = max - min;
+  const lightness = (max + min) / 2;
+  const [r, g, b] = rgb;
+  let hue = 0, saturation = 0;
+  if (range > 0) {
+    saturation = range / (1 - Math.abs(2 * lightness - 1));
+    if (max === r)      hue = (g - b) / range;
+    else if (max === g) hue = (b - r) / range + 2;
+    else                hue = (r - g) / range + 4;
+  }
+  const newHue = ((hue / 6 + hueShift) % 1 + 1) % 1;
+  const newLightness = clamp(lightness + lightnessShift, 0, 1);
+  const spread = saturation * Math.min(newLightness, 1 - newLightness);
+  return [0, 8, 4].map(offset => {
+    const k = (offset + newHue * 12) % 12;
+    return newLightness - spread * clamp(Math.min(k - 3, 9 - k), -1, 1);
+  });
+}
+
 // THEME (colors shared with CSS custom properties)
 const rootStyle    = getComputedStyle(document.documentElement);
 const cssVar       = name => rootStyle.getPropertyValue(name).trim();
-const BG_COLOR     = new THREE.Color(cssVar('--bg'));
+const BG_COLOR     = hexToRgb(cssVar('--bg'));
 const SENSOR_CSS   = `rgb(${cssVar('--sensor-rgb')})`;
 
 const NARROW_MAX_WIDTH = 639; // matches the CSS breakpoint
@@ -573,13 +627,13 @@ const LOBE_DEFS = [
   // Cerebellum: posterior-inferior, under the occipital lobe; Purkinje output is GABAergic
   { name: 'cerebellum',  label: 'Cerebellum',           task: 'motor coordination / timing', baseNeurons: 12, connP: 0.25, crossP: 0.10, color: '#b4ff39', region: 'cerebellum', anchor: [ 0,     0,     0    ], inhibFrac: 0.30, output: 'tones' },
 ];
-const LOBE_ANCHORS = new Map(LOBE_DEFS.map(l => [l, new THREE.Vector3(...l.anchor)]));
+const LOBE_ANCHORS = new Map(LOBE_DEFS.map(l => [l, new Vec3(...l.anchor)]));
 
 // Brain volume at Scale 1; every distance below is normalized to the cerebrum ellipsoid unless noted
 const BRAIN = {
-  cerebrum:  { center: new THREE.Vector3(0,  0.35,  0),    radii: new THREE.Vector3(1.5,  1.05, 1.8) },
-  brainstem: { center: new THREE.Vector3(0, -0.75, -0.3),  radii: new THREE.Vector3(0.25, 0.7,  0.25) },
-  cerebellum:{ center: new THREE.Vector3(0, -0.45, -1.3),  radii: new THREE.Vector3(0.9,  0.38, 0.5) }, // tucked under the occipital lobe, against the back of the brainstem
+  cerebrum:  { center: new Vec3(0,  0.35,  0),    radii: new Vec3(1.5,  1.05, 1.8) },
+  brainstem: { center: new Vec3(0, -0.75, -0.3),  radii: new Vec3(0.25, 0.7,  0.25) },
+  cerebellum:{ center: new Vec3(0, -0.45, -1.3),  radii: new Vec3(0.9,  0.38, 0.5) }, // tucked under the occipital lobe, against the back of the brainstem
   deepOuter:        0.35, // deep nuclei fill radius 0..deepOuter
   cortexInner:      0.70, // cortex fills radius cortexInner..1; the gap between is white matter
   fissureHalfWidth: 0.05, // longitudinal fissure splitting the upper hemispheres
@@ -605,7 +659,7 @@ const MAX_NEURON_COUNT = LOBE_DEFS.reduce((total, lobe) => total + lobe.baseNeur
 function applyRenderFrac() {
   const existing = neurons.length || MAX_NEURON_COUNT;
   renderFrac = Math.min(1, renderPercent / 100 * MAX_NEURON_COUNT / existing);
-  neuronUniforms.uRenderFrac.value = renderFrac;
+  neuronUniforms.uRenderFrac = renderFrac;
 }
 const msToTicks       = ms =>Math.round(ms / MS_PER_TICK);
 const hzToTickP       = hz => hz * MS_PER_TICK / 1000; // chance of a spike per tick at a given rate
@@ -634,7 +688,7 @@ const NEURON_TYPES = {
     inhibitory: true,
     synapticGain: 2.4,                        // stronger than excitation so recurrent activity stays bounded
     label: '⊖ Inhibitory', labelColor: '#ff4422', ntColor: '#ff8866',
-    axonColor: new THREE.Color('#ff3311'),
+    axonColor: hexToRgb('#ff3311'),
   },
 };
 
@@ -800,17 +854,217 @@ function pickNT(lobeName) {
   return dist[dist.length - 1].nt;
 }
 
-// SCENE
-const container = document.getElementById('canvas-container');
-const renderer  = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(isNarrowScreen() ? 1 : Math.min(window.devicePixelRatio, 1.5));
-renderer.setSize(window.innerWidth, window.innerHeight);
-container.appendChild(renderer.domElement);
+// WEBGL RENDERER
+// The only code that talks to WebGL, everything else hands it plain arrays through setContent() and draw()
+function createRenderer(canvas, background) {
+  const gl = canvas.getContext('webgl', { alpha: false, depth: false, antialias: true }); // no depth buffer, since nothing hides what is behind it
+  if (!gl) throw new Error('WebGL is not available');
 
-const scene  = new THREE.Scene();
-scene.background = BG_COLOR;
+  const UNIFORM_SETTERS = {
+    [gl.FLOAT]:      (location, value) => gl.uniform1f(location, value),
+    [gl.FLOAT_VEC3]: (location, value) => gl.uniform3fv(location, value),
+    [gl.FLOAT_MAT4]: (location, value) => gl.uniformMatrix4fv(location, false, value),
+    [gl.SAMPLER_2D]: (location, value) => gl.uniform1i(location, value),
+  };
+  let instancing;          // the instanced drawing extension
+  let programs;            // Map from shader to compiled program, so a rebuild does not recompile
+  let meshes = [];
+  let stateTexture = null;
+  let content = null;      // last setContent() argument, kept to restore a lost context
 
-const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 300);
+  function requireExtension(name) {
+    const extension = gl.getExtension(name);
+    if (!extension) throw new Error(`WebGL extension ${name} is not available`);
+    return extension;
+  }
+
+  function initContext() {
+    instancing = requireExtension('ANGLE_instanced_arrays');
+    requireExtension('OES_element_index_uint'); // the fiber mesh has more vertices than 16-bit indices can reach
+    requireExtension('OES_texture_float');      // spike times need float precision
+    if (gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) < 1) throw new Error('WebGL vertex textures are not available');
+    programs = new Map();
+    meshes = [];
+    stateTexture = null;
+    gl.clearColor(...background, 1);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  function compileShader(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    return shader;
+  }
+
+  function createProgram({ vertex, fragment }) {
+    const program = gl.createProgram();
+    const shaders = [compileShader(gl.VERTEX_SHADER, vertex), compileShader(gl.FRAGMENT_SHADER, fragment)];
+    for (const shader of shaders) gl.attachShader(program, shader);
+    gl.bindAttribLocation(program, 0, 'position'); // some drivers need a per-vertex attribute in slot 0
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+      throw new Error([gl.getProgramInfoLog(program), ...shaders.map(shader => gl.getShaderInfoLog(shader))].join('\n'));
+    }
+    const uniforms = [];
+    for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); i++) {
+      const { name, type } = gl.getActiveUniform(program, i);
+      uniforms.push({ name, set: UNIFORM_SETTERS[type], location: gl.getUniformLocation(program, name) });
+    }
+    return { program, uniforms };
+  }
+
+  function programFor(shader) {
+    if (!programs.has(shader)) programs.set(shader, createProgram(shader));
+    return programs.get(shader);
+  }
+
+  function createBuffer(target, data) {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(target, buffer);
+    gl.bufferData(target, data, gl.STATIC_DRAW);
+    return buffer;
+  }
+
+  function createMesh({ shader, attributes, index, instanceCount, cullBack }) {
+    const { program, uniforms } = programFor(shader);
+    return {
+      program, uniforms, instanceCount, cullBack,
+      attributes: attributes.map(({ name, size, data, perInstance }) => ({
+        size, perInstance,
+        isByte: data instanceof Uint8Array, // bytes are read as 0..1 fractions
+        location: gl.getAttribLocation(program, name),
+        buffer: createBuffer(gl.ARRAY_BUFFER, data),
+      })),
+      indexBuffer: createBuffer(gl.ELEMENT_ARRAY_BUFFER, index),
+      indexCount: index.length,
+    };
+  }
+
+  function deleteMesh({ attributes, indexBuffer }) {
+    for (const { buffer } of attributes) gl.deleteBuffer(buffer);
+    gl.deleteBuffer(indexBuffer);
+  }
+
+  function createStateTexture({ data, width, height }) {
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    // WebGL 1 needs clamping and no mipmaps for sizes that are not powers of two
+    for (const wrap of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, wrap, gl.CLAMP_TO_EDGE);
+    for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.FLOAT, data);
+    return texture;
+  }
+
+  // Replaces everything drawn, state being the { data, width, height } float texture the shaders read
+  function setContent(newContent) {
+    content = newContent;
+    meshes.forEach(deleteMesh);
+    gl.deleteTexture(stateTexture);
+    meshes = content.meshes.map(createMesh);
+    stateTexture = createStateTexture(content.state);
+  }
+
+  function drawMesh(mesh, uniformValues) {
+    gl.useProgram(mesh.program);
+    for (const { name, set, location } of mesh.uniforms) set(location, uniformValues[name]);
+    for (const { location, buffer, size, isByte, perInstance } of mesh.attributes) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, size, isByte ? gl.UNSIGNED_BYTE : gl.FLOAT, isByte, 0, 0);
+      instancing.vertexAttribDivisorANGLE(location, perInstance ? 1 : 0);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indexBuffer);
+    if (mesh.cullBack) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
+    instancing.drawElementsInstancedANGLE(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0, mesh.instanceCount);
+    for (const { location } of mesh.attributes) gl.disableVertexAttribArray(location);
+  }
+
+  // Uploads the latest state data, then draws every mesh in order
+  function draw(uniformValues) {
+    const { data, width, height } = content.state;
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindTexture(gl.TEXTURE_2D, stateTexture);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.FLOAT, data);
+    for (const mesh of meshes) drawMesh(mesh, uniformValues);
+  }
+
+  // Phones can drop the graphics context of a background tab, and preventDefault asks for it back
+  canvas.addEventListener('webglcontextlost', e => e.preventDefault());
+  canvas.addEventListener('webglcontextrestored', () => {
+    initContext();
+    if (content) setContent(content);
+  });
+
+  initContext();
+  return { setContent, draw };
+}
+
+// VIEW
+const brainCanvas = document.getElementById('brain-canvas');
+const renderer    = createRenderer(brainCanvas, BG_COLOR);
+const PIXEL_RATIO = isNarrowScreen() ? 1 : Math.min(window.devicePixelRatio, 1.5);
+
+const VERTICAL_FOV_DEG = 48;
+const TAN_HALF_FOV     = Math.tan(VERTICAL_FOV_DEG / 2 * Math.PI / 180);
+const WORLD_UP         = new Vec3(0, 1, 0);
+const camera = {
+  near: 0.1, far: 300,
+  aspect: 1,
+  position: new Vec3(),
+  right: new Vec3(), up: new Vec3(), back: new Vec3(), // axes of the view, back pointing from the scene to the camera
+};
+
+function fitCanvasToWindow() {
+  const { innerWidth, innerHeight } = window;
+  brainCanvas.width  = Math.floor(innerWidth  * PIXEL_RATIO);
+  brainCanvas.height = Math.floor(innerHeight * PIXEL_RATIO);
+  brainCanvas.style.width  = innerWidth  + 'px';
+  brainCanvas.style.height = innerHeight + 'px';
+  camera.aspect = innerWidth / innerHeight;
+}
+fitCanvasToWindow();
+
+function aimCameraAtOrigin() {
+  camera.back  = camera.position.clone().normalize();
+  camera.right = WORLD_UP.cross(camera.back).normalize();
+  camera.up    = camera.back.cross(camera.right);
+}
+
+// Matrices are column by column, as WebGL expects
+function projectionMatrix() {
+  const { near, far, aspect } = camera;
+  return [
+    1 / (TAN_HALF_FOV * aspect), 0, 0, 0,
+    0, 1 / TAN_HALF_FOV, 0, 0,
+    0, 0, (near + far) / (near - far), -1,
+    0, 0, 2 * near * far / (near - far), 0,
+  ];
+}
+
+// Turns brain coordinates into view coordinates, for a brain shifted by offset
+function modelViewMatrix(offset) {
+  const { right, up, back, position } = camera;
+  const eye = position.clone().sub(offset);
+  return [
+    right.x, up.x, back.x, 0,
+    right.y, up.y, back.y, 0,
+    right.z, up.z, back.z, 0,
+    -right.dot(eye), -up.dot(eye), -back.dot(eye), 1,
+  ];
+}
+
+// Direction from the camera through a point on the screen
+function rayDirectionThrough(clientX, clientY) {
+  const x = clientX / window.innerWidth  *  2 - 1;
+  const y = clientY / window.innerHeight * -2 + 1;
+  return camera.back.clone().scale(-1)
+    .addScaled(camera.right, x * TAN_HALF_FOV * camera.aspect)
+    .addScaled(camera.up,    y * TAN_HALF_FOV)
+    .normalize();
+}
 
 // SIMULATION STATE
 let simRunning = true;
@@ -873,25 +1127,12 @@ function resetInputBuffers() {
 }
 
 let neurons = [];
-let networkGroup = null;
-const raycaster = new THREE.Raycaster();
-const mouse2d   = new THREE.Vector2();
+let brainOffset = new Vec3(); // where the brain sits in the scene
 
 // BUILD BRAIN
-function disposeObject(o) {
-  if (o.geometry) o.geometry.dispose();
-  if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose());
-}
-
 function buildBrain() {
-  if (networkGroup) {
-    scene.remove(networkGroup);
-    networkGroup.traverse(disposeObject);
-  }
-  networkGroup = new THREE.Group();
   // Center the brain's vertical extent (cerebrum top to brainstem bottom) on the orbit target
-  networkGroup.position.y = -(BRAIN_TOP + BRAIN_BOTTOM) / 2 * brainScale;
-  scene.add(networkGroup);
+  brainOffset = new Vec3(0, -(BRAIN_TOP + BRAIN_BOTTOM) / 2 * brainScale, 0);
   neurons = [];
 
   const lobeNeuronMap = {}; // lobeName -> array of neuron indices
@@ -917,7 +1158,7 @@ function randomPointInSphere(radius) {
   const r     = radius * Math.cbrt(random());
   const theta = random() * Math.PI * 2;
   const phi   = Math.acos(2 * random() - 1);
-  return new THREE.Vector3(
+  return new Vec3(
     r * Math.sin(phi) * Math.cos(theta),
     r * Math.sin(phi) * Math.sin(theta),
     r * Math.cos(phi)
@@ -961,7 +1202,7 @@ function randomPointInLobe(lobe) {
     p = randomPointInSphere(1).multiply(vol.radii).add(vol.center);
     if (lobeAt(p) === lobe) break;
   }
-  return p.multiplyScalar(brainScale);
+  return p.scale(brainScale);
 }
 
 // Spawns one lobe's neurons and returns their indices
@@ -1039,19 +1280,11 @@ function wireLobes(lobeNeuronMap) {
 // NEURON DRAWING
 // All fibers share one mesh and all somas share another, so the brain takes two draw calls at any size
 const NEURON_SHADING_GLSL = `
-  uniform sampler2D uNeuronState; // row 0 holds recent spike times, row 1 holds activity (r) and render rank (g)
-  uniform float uTime, uCameraDist, uBrainRadius, uPixelSize, uRenderFrac;
+  precision highp float;
+  uniform float uCameraDist, uBrainRadius;
   uniform vec3 uBackground;
 
-  float spikeGlow(int neuron, float dist) {
-    vec4 behindFront = (uTime - texelFetch(uNeuronState, ivec2(neuron, 0), 0)) * ${SPIKE_SPEED.toFixed(2)} - dist;
-    vec4 glow = step(0.0, behindFront) * exp(-behindFront / ${SPIKE_TAIL.toFixed(2)});
-    return max(max(glow.x, glow.y), max(glow.z, glow.w));
-  }
-  float activityOf(int neuron) { return texelFetch(uNeuronState, ivec2(neuron, 1), 0).r; }
   float opacityOf(float glow) { return mix(${RESTING_ALPHA.toFixed(2)}, 1.0, glow); }
-  bool isRendered(int neuron) { return texelFetch(uNeuronState, ivec2(neuron, 1), 0).g <= uRenderFrac; }
-  const vec4 CULLED_POSITION = vec4(2.0, 2.0, 2.0, 1.0); // outside the clip volume, so the vertex draws nothing
 
   vec3 shadeNeuron(vec3 base, vec3 normal, float viewDepth, float activity, float glow) {
     float key  = max(dot(normal, normalize(vec3(0.35, 0.65, 0.7))), 0.0);
@@ -1063,17 +1296,42 @@ const NEURON_SHADING_GLSL = `
   }
 `;
 
+const NEURON_STATE_ROWS = 2; // row 0 holds recent spike times, row 1 holds activity (r) and render rank (g)
+
+// Vertex shader part shared by fibers and somas, which reads the per-neuron state texture
+const NEURON_VERTEX_GLSL = `
+  precision highp float;
+  uniform highp sampler2D uNeuronState;
+  uniform mat4 uProjection, uModelView;
+  uniform float uNeuronCount, uTime, uRenderFrac;
+
+  // Samples texel centers, because WebGL 1 can only look textures up by fraction
+  vec4 neuronState(float neuron, float row) {
+    return texture2D(uNeuronState, (vec2(neuron, row) + 0.5) / vec2(uNeuronCount, ${NEURON_STATE_ROWS.toFixed(1)}));
+  }
+  float spikeGlow(float neuron, float dist) {
+    vec4 behindFront = (uTime - neuronState(neuron, 0.0)) * ${SPIKE_SPEED.toFixed(2)} - dist;
+    vec4 glow = step(0.0, behindFront) * exp(-behindFront / ${SPIKE_TAIL.toFixed(2)});
+    return max(max(glow.x, glow.y), max(glow.z, glow.w));
+  }
+  vec3 toViewDirection(vec3 dir) { return (uModelView * vec4(dir, 0.0)).xyz; }
+  const vec4 CULLED_POSITION = vec4(2.0, 2.0, 2.0, 1.0); // outside the clip volume, so the vertex draws nothing
+`;
+
 // Fibers are ribbons that always face the camera and are shaded as if round, which needs 2 vertices per ring instead of 5 or more
-const FIBER_VERTEX_GLSL = `
-  attribute vec3 tangentDir, fiberColor;
+const FIBER_SHADER = {
+  vertex: `
+  ${NEURON_VERTEX_GLSL}
+  uniform float uPixelSize;
+  uniform vec3 uBackground;
+  attribute vec3 position, tangentDir, fiberColor;
   attribute vec2 ribbon;  // side (-1 or 1), radius
   attribute vec3 origin;  // neuron index, distance along the fiber from the soma, render rank of the fiber
   varying vec3 vColor, vSide, vFront;
   varying float vAcross, vDepth, vActivity, vGlow;
-  ${NEURON_SHADING_GLSL}
   void main() {
-    vec4 mv      = modelViewMatrix * vec4(position, 1.0);
-    vec3 tangent = normalize(normalMatrix * tangentDir);
+    vec4 mv      = uModelView * vec4(position, 1.0);
+    vec3 tangent = normalize(toViewDirection(tangentDir));
     vSide  = normalize(cross(tangent, normalize(-mv.xyz)) + vec3(1e-5));
     vFront = cross(vSide, tangent);
     vDepth = -mv.z;
@@ -1082,18 +1340,17 @@ const FIBER_VERTEX_GLSL = `
     float radius    = max(ribbon.y, minRadius);
     vColor    = mix(uBackground, fiberColor, max(ribbon.y / radius, 0.35));
     vAcross   = ribbon.x;
-    int neuron = int(origin.x + 0.5);
     if (origin.z > uRenderFrac) { gl_Position = CULLED_POSITION; return; }
-    vActivity = activityOf(neuron);
-    vGlow     = spikeGlow(neuron, origin.y);
+    vActivity = neuronState(origin.x, 1.0).r;
+    vGlow     = spikeGlow(origin.x, origin.y);
     mv.xyz   += vSide * ribbon.x * radius;
-    gl_Position = projectionMatrix * mv;
+    gl_Position = uProjection * mv;
   }
-`;
-const FIBER_FRAGMENT_GLSL = `
+`,
+  fragment: `
+  ${NEURON_SHADING_GLSL}
   varying vec3 vColor, vSide, vFront;
   varying float vAcross, vDepth, vActivity, vGlow;
-  ${NEURON_SHADING_GLSL}
   void main() {
     vec3 normal = normalize(vSide * vAcross + vFront * sqrt(max(1.0 - vAcross * vAcross, 0.0)));
     vec3 shaded = shadeNeuron(vColor, normal, vDepth, vActivity, vGlow);
@@ -1101,49 +1358,55 @@ const FIBER_FRAGMENT_GLSL = `
     float interior = 1.0 - smoothstep(${FIBER_EDGE_START.toFixed(2)}, 1.0, abs(vAcross));
     gl_FragColor = vec4(mix(uBackground, shaded, interior), opacityOf(vGlow));
   }
-`;
+`,
+};
 
-const SOMA_VERTEX_GLSL = `
-  attribute vec3 somaCenter, somaStretch, somaColor;
+const SOMA_SHADER = {
+  vertex: `
+  ${NEURON_VERTEX_GLSL}
+  attribute vec3 position, somaCenter, somaStretch, somaColor;
   attribute vec2 somaShape; // radius, neuron index
   varying vec3 vColor, vNormal;
   varying float vDepth, vActivity, vGlow;
-  ${NEURON_SHADING_GLSL}
   void main() {
     vec3 dir   = normalize(position);
     vec3 phase = dir * 3.0 + somaShape.y;
     float bump = 0.14 * (sin(phase.x) + sin(phase.y) + sin(phase.z)); // lumps differ per neuron
     vec3 local = dir * (1.0 + bump) + somaStretch * dot(dir, somaStretch);
-    vec4 mv    = modelViewMatrix * vec4(somaCenter + local * somaShape.x, 1.0);
-    vNormal    = normalMatrix * normalize(dir - 0.42 * cos(phase) - 0.5 * somaStretch * dot(dir, somaStretch));
+    vec4 mv    = uModelView * vec4(somaCenter + local * somaShape.x, 1.0);
+    vNormal    = toViewDirection(normalize(dir - 0.42 * cos(phase) - 0.5 * somaStretch * dot(dir, somaStretch)));
     vColor     = somaColor;
     vDepth     = -mv.z;
-    int neuron = int(somaShape.y + 0.5);
-    if (!isRendered(neuron)) { gl_Position = CULLED_POSITION; return; }
-    vActivity  = activityOf(neuron);
-    vGlow      = spikeGlow(neuron, 0.0);
-    gl_Position = projectionMatrix * mv;
+    vec4 state = neuronState(somaShape.y, 1.0);
+    if (state.g > uRenderFrac) { gl_Position = CULLED_POSITION; return; }
+    vActivity  = state.r;
+    vGlow      = spikeGlow(somaShape.y, 0.0);
+    gl_Position = uProjection * mv;
   }
-`;
-const SOMA_FRAGMENT_GLSL = `
+`,
+  fragment: `
+  ${NEURON_SHADING_GLSL}
   varying vec3 vColor, vNormal;
   varying float vDepth, vActivity, vGlow;
-  ${NEURON_SHADING_GLSL}
   void main() {
     gl_FragColor = vec4(shadeNeuron(vColor, normalize(vNormal), vDepth, vActivity, vGlow), opacityOf(vGlow));
   }
-`;
+`,
+};
 
 const neuronUniforms = {
-  uNeuronState: { value: null },
-  uTime:        { value: 0 },
-  uCameraDist:  { value: 1 },
-  uBrainRadius: { value: 1 },
-  uPixelSize:   { value: 0.001 },
-  uRenderFrac:  { value: 1 },
-  uBackground:  { value: BG_COLOR },
+  uNeuronState: 0, // texture unit
+  uNeuronCount: 1,
+  uTime:        0,
+  uCameraDist:  1,
+  uBrainRadius: 1,
+  uPixelSize:   0.001,
+  uRenderFrac:  1,
+  uBackground:  BG_COLOR,
+  uProjection:  null,
+  uModelView:   null,
 };
-let neuronState = null; // per-neuron texture read by both shaders
+let neuronState = null; // Float32Array behind the state texture, 4 values per neuron in each row
 let visualTime  = 0;    // seconds of rendered animation
 
 const randRange  = ([lo, hi]) => lo + random() * (hi - lo);
@@ -1152,8 +1415,8 @@ const randomTurn = amount => randomPointInSphere(amount);
 
 // The one place neuron color is decided, a shade within the lobe's color family
 function neuronColor(lobe) {
-  return new THREE.Color(lobe.color).offsetHSL(
-    (random() * 2 - 1) * HUE_SPREAD, 0, (random() * 2 - 1) * LIGHTNESS_SPREAD);
+  return shiftHueLightness(hexToRgb(lobe.color),
+    (random() * 2 - 1) * HUE_SPREAD, (random() * 2 - 1) * LIGHTNESS_SPREAD);
 }
 
 function drawNeurons() {
@@ -1166,38 +1429,28 @@ function drawNeurons() {
     for (const { input, tip } of synapses) drawAxon(fibers, input, n, tip.pos);
   });
 
-  if (neuronState) neuronState.dispose();
-  neuronState = createNeuronState(neurons.length);
-  neuronUniforms.uNeuronState.value = neuronState;
-  neuronUniforms.uBrainRadius.value = BRAIN.cerebrum.radii.z * brainScale;
-
-  addNeuronMesh(fiberGeometry(fibers), FIBER_VERTEX_GLSL, FIBER_FRAGMENT_GLSL, THREE.DoubleSide);
-  addNeuronMesh(somaGeometry(), SOMA_VERTEX_GLSL, SOMA_FRAGMENT_GLSL, THREE.FrontSide); // back faces would show through the glass
-}
-
-function addNeuronMesh(geometry, vertexShader, fragmentShader, side) {
-  const material = new THREE.ShaderMaterial({
-    uniforms: neuronUniforms, vertexShader, fragmentShader, side,
-    transparent: true,
-    depthWrite: false, // resting neurons must not hide the firing ones behind them
+  neuronState = createNeuronState();
+  neuronUniforms.uNeuronCount = neurons.length;
+  neuronUniforms.uBrainRadius = BRAIN.cerebrum.radii.z * brainScale;
+  renderer.setContent({
+    meshes: [fiberMesh(fibers), somaMesh()],
+    state: { data: neuronState, width: neurons.length, height: NEURON_STATE_ROWS },
   });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.frustumCulled = false; // the shaders move vertices, so three.js cannot know the true bounds
-  networkGroup.add(mesh);
 }
 
-function createNeuronState(count) {
-  const data = new Float32Array(count * 4 * 2);
-  data.fill(-1e6, 0, count * 4); // spike times start far in the past
-  neurons.forEach((n, i) => { data[count * 4 + i * 4 + 1] = n.renderRank; }); // row 1, g channel
-  return new THREE.DataTexture(data, count, 2, THREE.RGBAFormat, THREE.FloatType);
+function createNeuronState() {
+  const rowLength = neurons.length * 4;
+  const data = new Float32Array(rowLength * NEURON_STATE_ROWS);
+  data.fill(-1e6, 0, rowLength); // spike times start far in the past
+  neurons.forEach((n, i) => { data[rowLength + i * 4 + 1] = n.renderRank; }); // row 1, g channel
+  return data;
 }
 
 // Each sim tick, stores the time of every spike over that neuron's oldest stored one
 function recordVisualSpikes() {
   neurons.forEach((n, i) => {
     if (!n.fired) return;
-    neuronState.image.data[i * 4 + n.spikeSlot] = visualTime;
+    neuronState[i * 4 + n.spikeSlot] = visualTime;
     n.spikeSlot = (n.spikeSlot + 1) % SPIKES_PER_NEURON;
   });
 }
@@ -1207,14 +1460,13 @@ function addFiber(fibers, points, neuron, partners, color) {
   // Drawn only while its own neuron and at least one partner are drawn, so the Neurons Rendered slider leaves no loose ends
   const fiberRank = Math.max(neuron.renderRank, Math.min(...partners.map(n => n.renderRank)));
   const first = fibers.position.length / 3;
-  const tangent = new THREE.Vector3();
   points.forEach(({ pos, radius, dist }, i) => {
     const prev = points[Math.max(i - 1, 0)].pos, next = points[Math.min(i + 1, points.length - 1)].pos;
-    tangent.subVectors(next, prev).normalize();
+    const tangent = directionTo(prev, next);
     for (const side of [-1, 1]) {
       fibers.position.push(pos.x, pos.y, pos.z);
       fibers.tangentDir.push(tangent.x, tangent.y, tangent.z);
-      fibers.fiberColor.push(color.r * 255, color.g * 255, color.b * 255);
+      fibers.fiberColor.push(...color.map(channel => channel * 255));
       fibers.ribbon.push(side, radius);
       fibers.origin.push(neuron.idx, dist, fiberRank);
     }
@@ -1240,7 +1492,7 @@ const directionTo = (from, to) => to.clone().sub(from).normalize();
 
 // Average direction from a point to a set of neurons
 const aimAt = (from, targets) =>
-  targets.reduce((total, n) => total.add(directionTo(from, n.pos)), new THREE.Vector3()).normalize();
+  targets.reduce((total, n) => total.add(directionTo(from, n.pos)), new Vec3()).normalize();
 
 // Groups the strongest inputs into one bundle per trunk, each bundle holding inputs that lie in a similar direction
 function bundleInputs(neuron, strengthByInput, trunkCount) {
@@ -1266,8 +1518,8 @@ function growDendrites(fibers, neuron, strengthByInput, reach) {
   const synapses = [];
   const region = neuron.lobeDef.region;
   const inRegion = (p, overshoot) =>
-    regionOf(p.clone().divideScalar(brainScale)) === region ||
-    regionOf(p.clone().divideScalar(brainScale * overshoot)) === region;
+    regionOf(p.clone().scale(1 / brainScale)) === region ||
+    regionOf(p.clone().scale(1 / (brainScale * overshoot))) === region;
   const stepLength = DENDRITE.stepLength * reach;
 
   const growBranch = (start, heading, targets, level) => {
@@ -1282,13 +1534,13 @@ function growDendrites(fibers, neuron, strengthByInput, reach) {
       // Turn harder on each retry, so some branches bend back inside while others end at the edge
       for (let t = 1; t <= DENDRITE.turnTries; t++) {
         const dir = aim.clone().add(randomTurn(DENDRITE.crookedness * t)).normalize();
-        pos = tip.pos.clone().addScaledVector(dir, stepLength);
+        pos = tip.pos.clone().addScaled(dir, stepLength);
         blocked = !inRegion(pos, overshoot);
         if (!blocked) { heading = dir; break; }
       }
       reached = targets.some(n => n.pos.distanceTo(pos) < DENDRITE.clearance);
       if (blocked || reached) break;
-      tip = { pos, radius: THREE.MathUtils.lerp(start.radius, endRadius, s / steps), dist: tip.dist + stepLength };
+      tip = { pos, radius: lerp(start.radius, endRadius, s / steps), dist: tip.dist + stepLength };
       points.push(tip);
     }
     const isEnd = blocked || reached || level === DENDRITE.levels;
@@ -1326,11 +1578,11 @@ function flareIntoSoma(points, somaRadius) {
 function drawAxon(fibers, source, target, end) {
   const { pos: start, color, typeDef, lobeDef } = source;
   const length = start.distanceTo(end);
-  const center = BRAIN.cerebrum.center.clone().multiplyScalar(brainScale);
+  const center = BRAIN.cerebrum.center.clone().scale(brainScale);
   const inwardPull = target.lobeDef === lobeDef ? 0 : AXON.whiteMatterPull; // 0 keeps a same-lobe axon headed at its target
   const controlAt = t =>
     start.clone().lerp(end, t).lerp(center, inwardPull).add(randomTurn(length * AXON.bend));
-  const curve  = new THREE.CubicBezierCurve3(start, controlAt(0.33), controlAt(0.67), end);
+  const control1 = controlAt(0.33), control2 = controlAt(0.67);
   const wander = randomTurn(length * AXON.wobble);
   const waves  = randRange([2, 5]);
 
@@ -1339,7 +1591,7 @@ function drawAxon(fibers, source, target, end) {
   let dist = 0;
   for (let s = 0; s <= steps; s++) {
     const t   = s / steps;
-    const pos = curve.getPoint(t).addScaledVector(wander, Math.sin(t * Math.PI * waves) * Math.sin(t * Math.PI));
+    const pos = cubicBezierPoint(start, control1, control2, end, t).addScaled(wander, Math.sin(t * Math.PI * waves) * Math.sin(t * Math.PI));
     if (s > 0) dist += pos.distanceTo(points[s - 1].pos);
     const swollen = s === steps || random() < AXON.swellingChance; // every axon ends in a bouton
     points.push({ pos, dist, radius: AXON.radius * (swollen ? AXON.swellingSize : 1) });
@@ -1347,27 +1599,69 @@ function drawAxon(fibers, source, target, end) {
   addFiber(fibers, points, source, [target], typeDef.axonColor || color);
 }
 
-function fiberGeometry(fibers) {
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position',   new THREE.Float32BufferAttribute(fibers.position, 3));
-  geo.setAttribute('tangentDir', new THREE.Float32BufferAttribute(fibers.tangentDir, 3));
-  geo.setAttribute('fiberColor', new THREE.Uint8BufferAttribute(fibers.fiberColor, 3, true));
-  geo.setAttribute('ribbon',     new THREE.Float32BufferAttribute(fibers.ribbon, 2));
-  geo.setAttribute('origin',     new THREE.Float32BufferAttribute(fibers.origin, 3));
-  geo.setIndex(new THREE.Uint32BufferAttribute(fibers.index, 1));
-  return geo;
+function fiberMesh(fibers) {
+  return {
+    shader: FIBER_SHADER,
+    attributes: [
+      { name: 'position',   size: 3, data: new Float32Array(fibers.position) },
+      { name: 'tangentDir', size: 3, data: new Float32Array(fibers.tangentDir) },
+      { name: 'fiberColor', size: 3, data: new Uint8Array(fibers.fiberColor) },
+      { name: 'ribbon',     size: 2, data: new Float32Array(fibers.ribbon) },
+      { name: 'origin',     size: 3, data: new Float32Array(fibers.origin) },
+    ],
+    index: new Uint32Array(fibers.index),
+    instanceCount: 1,
+    cullBack: false,
+  };
 }
 
-function somaGeometry() {
-  const geo = new THREE.InstancedBufferGeometry().copy(new THREE.IcosahedronGeometry(1, 3));
-  const perSoma = (size, valuesOf) =>
-    new THREE.InstancedBufferAttribute(new Float32Array(neurons.flatMap(valuesOf)), size);
-  geo.setAttribute('somaCenter',  perSoma(3, n => n.pos.toArray()));
-  geo.setAttribute('somaStretch', perSoma(3, () => randomTurn(1).setLength(Math.sqrt(randRange(SOMA.stretch))).toArray()));
-  geo.setAttribute('somaColor',   perSoma(3, n => n.color.toArray()));
-  geo.setAttribute('somaShape',   perSoma(2, (n, i) => [n.somaRadius, i]));
-  geo.instanceCount = neurons.length;
-  return geo;
+// Icosahedron corners and faces, each face split into a grid of smaller triangles and rounded by the soma shader
+const GOLDEN = (1 + Math.sqrt(5)) / 2;
+const ICOSAHEDRON_CORNERS = [
+  [-1, GOLDEN, 0], [1, GOLDEN, 0], [-1, -GOLDEN, 0], [1, -GOLDEN, 0],
+  [0, -1, GOLDEN], [0, 1, GOLDEN], [0, -1, -GOLDEN], [0, 1, -GOLDEN],
+  [GOLDEN, 0, -1], [GOLDEN, 0, 1], [-GOLDEN, 0, -1], [-GOLDEN, 0, 1],
+].map(corner => new Vec3(...corner));
+const ICOSAHEDRON_FACES = [
+  [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+  [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+];
+const SOMA_EDGE_SPLITS = 4; // triangles along each icosahedron edge
+
+function splitIcosahedron(splits) {
+  const position = [], index = [];
+  for (const face of ICOSAHEDRON_FACES) {
+    const [a, b, c] = face.map(corner => ICOSAHEDRON_CORNERS[corner]);
+    const first = position.length / 3;
+    const vertexAt = (i, j) => first + i * (splits + 1) - i * (i - 1) / 2 + j; // row i has splits + 1 - i points
+    for (let i = 0; i <= splits; i++) {
+      for (let j = 0; j <= splits - i; j++) {
+        position.push(...a.clone().scale((splits - i - j) / splits).addScaled(b, i / splits).addScaled(c, j / splits).toArray());
+        if (i + j < splits)     index.push(vertexAt(i, j), vertexAt(i + 1, j), vertexAt(i, j + 1));
+        if (i + j < splits - 1) index.push(vertexAt(i + 1, j), vertexAt(i + 1, j + 1), vertexAt(i, j + 1));
+      }
+    }
+  }
+  return { position, index };
+}
+
+function somaMesh() {
+  const { position, index } = splitIcosahedron(SOMA_EDGE_SPLITS);
+  const perSoma = (name, size, valuesOf) =>
+    ({ name, size, data: new Float32Array(neurons.flatMap(valuesOf)), perInstance: true });
+  return {
+    shader: SOMA_SHADER,
+    attributes: [
+      { name: 'position', size: 3, data: new Float32Array(position) },
+      perSoma('somaCenter',  3, n => n.pos.toArray()),
+      perSoma('somaStretch', 3, () => randomTurn(1).normalize().scale(Math.sqrt(randRange(SOMA.stretch))).toArray()),
+      perSoma('somaColor',   3, n => n.color),
+      perSoma('somaShape',   2, (n, i) => [n.somaRadius, i]),
+    ],
+    index: new Uint32Array(index),
+    instanceCount: neurons.length,
+    cullBack: true, // back faces would show through the glass
+  };
 }
 
 // SENSOR RECEPTIVE FIELDS (which sensor values feed which lobe neurons)
@@ -1575,13 +1869,14 @@ function updateVisuals() {
   const activityRow = neurons.length * 4; // second texture row, after the spike times
   neurons.forEach((n, i) => {
     n.smoothPotential += (n.membranePotential - n.smoothPotential) * SMOOTH_POTENTIAL_RATE;
-    neuronState.image.data[activityRow + i * 4] = activityLevel(n);
+    neuronState[activityRow + i * 4] = activityLevel(n);
   });
-  neuronState.needsUpdate = true;
 
-  neuronUniforms.uTime.value = visualTime;
-  neuronUniforms.uCameraDist.value = zoomDist;
-  neuronUniforms.uPixelSize.value = 2 * Math.tan(camera.fov * Math.PI / 360) / renderer.domElement.height;
+  neuronUniforms.uTime = visualTime;
+  neuronUniforms.uCameraDist = zoomDist;
+  neuronUniforms.uPixelSize  = 2 * TAN_HALF_FOV / brainCanvas.height;
+  neuronUniforms.uProjection = projectionMatrix();
+  neuronUniforms.uModelView  = modelViewMatrix(brainOffset);
 
   drawAudioViz();
 }
@@ -1612,9 +1907,8 @@ function startZoom() {
   const defaultBrainScale = Math.cbrt(Number(document.getElementById('sl-scale').defaultValue));
   const halfHeight = (BRAIN_TOP - BRAIN_BOTTOM) / 2 * defaultBrainScale;
   const halfLength = BRAIN.cerebrum.radii.z * defaultBrainScale; // front to back, the widest the brain gets while rotating
-  const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const fitHeight  = halfHeight / (tanHalfFov * START_FILL.height);
-  const fitWidth   = halfLength / (tanHalfFov * camera.aspect * START_FILL.width);
+  const fitHeight  = halfHeight / (TAN_HALF_FOV * START_FILL.height);
+  const fitWidth   = halfLength / (TAN_HALF_FOV * camera.aspect * START_FILL.width);
   // halfLength also covers the part of the brain that bulges toward the camera
   return clampZoom(Math.hypot(Math.max(fitHeight, fitWidth), halfLength));
 }
@@ -1628,9 +1922,7 @@ function orbitBy(dx, dy) {
   targetSph.phi = Math.max(PHI_MARGIN, Math.min(Math.PI - PHI_MARGIN, targetSph.phi - dy * ORBIT_SENSITIVITY));
 }
 
-const cv = renderer.domElement;
-
-cv.addEventListener('mousedown', e => {
+brainCanvas.addEventListener('mousedown', e => {
   isDragging = true;
   lastMouse = { x: e.clientX, y: e.clientY };
   document.body.classList.add('dragging');
@@ -1644,7 +1936,7 @@ window.addEventListener('mousemove', e => {
   orbitBy(e.clientX - lastMouse.x, e.clientY - lastMouse.y);
   lastMouse = { x: e.clientX, y: e.clientY };
 });
-cv.addEventListener('wheel', e => {
+brainCanvas.addEventListener('wheel', e => {
   targetZoom = clampZoom(targetZoom + e.deltaY * WHEEL_ZOOM_RATE);
 }, { passive: true });
 
@@ -1653,7 +1945,7 @@ let pinchStart = null, pinchZoomStart = null;
 const pinchDistance = touches =>
   Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
 
-cv.addEventListener('touchstart', e => {
+brainCanvas.addEventListener('touchstart', e => {
   if (isNarrowScreen()) setPanelOpen(false);
   if (e.touches.length === 1) {
     isDragging = true;
@@ -1681,22 +1973,22 @@ function updateCamera() {
   spherical.theta += (targetSph.theta - spherical.theta) * CAMERA_EASE;
   spherical.phi   += (targetSph.phi   - spherical.phi  ) * CAMERA_EASE;
   zoomDist        += (targetZoom      - zoomDist       ) * CAMERA_EASE;
-  camera.position.set(
+  camera.position = new Vec3(
     zoomDist * Math.sin(spherical.phi) * Math.sin(spherical.theta),
     zoomDist * Math.cos(spherical.phi),
     zoomDist * Math.sin(spherical.phi) * Math.cos(spherical.theta)
   );
-  camera.lookAt(0, 0, 0);
+  aimCameraAtOrigin();
 }
 
-// Closest neuron to the camera whose soma lies within CLICK_RADIUS of the ray, or null
-function neuronAlongRay(ray) {
+// Closest neuron to the camera whose soma lies within CLICK_RADIUS of the line of sight, or null
+function neuronInDirection(direction) {
   let best = null, bestDist = Infinity;
-  const soma = new THREE.Vector3();
   for (const n of neurons) {
-    soma.copy(n.pos).add(networkGroup.position);
-    const dist = soma.distanceTo(ray.origin);
-    if (n.renderRank <= renderFrac && dist < bestDist && ray.distanceToPoint(soma) < CLICK_RADIUS) { best = n; bestDist = dist; }
+    const toSoma = n.pos.clone().add(brainOffset).sub(camera.position);
+    const dist   = toSoma.length();
+    const missBy = toSoma.addScaled(direction, -toSoma.dot(direction)).length();
+    if (n.renderRank <= renderFrac && dist < bestDist && missBy < CLICK_RADIUS) { best = n; bestDist = dist; }
   }
   return best;
 }
@@ -1706,11 +1998,8 @@ const tooltip = document.getElementById('tooltip');
 const TOOLTIP_MARGIN = 8; // smallest gap in pixels between the tooltip and the screen edge
 const keepOnScreen = (pos, size, screenSize) =>
   Math.max(TOOLTIP_MARGIN, Math.min(pos, screenSize - size - TOOLTIP_MARGIN));
-cv.addEventListener('click', e => {
-  mouse2d.x = (e.clientX / window.innerWidth)  *  2 - 1;
-  mouse2d.y = (e.clientY / window.innerHeight) * -2 + 1;
-  raycaster.setFromCamera(mouse2d, camera);
-  const n = neuronAlongRay(raycaster.ray);
+brainCanvas.addEventListener('click', e => {
+  const n = neuronInDirection(rayDirectionThrough(e.clientX, e.clientY));
   if (!n) {
     tooltip.style.display = 'none';
     return;
@@ -2033,7 +2322,7 @@ function animate(time) {
 
   scheduleSpeech();
   updateVisuals();
-  renderer.render(scene, camera);
+  renderer.draw(neuronUniforms);
 }
 
 // UI BINDINGS
@@ -2079,6 +2368,25 @@ document.getElementById('btn-pause').addEventListener('click', function() {
 });
 document.getElementById('btn-reset').addEventListener('click', rebuildBrain);
 
+// FULL SCREEN
+const fullscreenBtn = document.getElementById('btn-fullscreen');
+fullscreenBtn.hidden = !document.fullscreenEnabled; // some phone browsers cannot make a page full screen
+
+async function enterFullscreen() {
+  await document.documentElement.requestFullscreen();
+  // Rotation is optional, since laptops and some phone browsers refuse it or lack it
+  try { await screen.orientation.lock('landscape'); } catch (_) {}
+}
+
+fullscreenBtn.addEventListener('click', () => {
+  const change = document.fullscreenElement ? document.exitFullscreen() : enterFullscreen();
+  change.catch(err => console.warn('Full screen change failed', err));
+});
+// Follows the real state, because Escape and the back gesture also leave full screen
+document.addEventListener('fullscreenchange', () => {
+  fullscreenBtn.textContent = document.fullscreenElement ? 'Exit Full Screen' : 'Full Screen';
+});
+
 const panelEl       = document.getElementById('panel');
 const panelToggleEl = document.getElementById('panel-toggle');
 function setPanelOpen(open) {
@@ -2088,9 +2396,10 @@ function setPanelOpen(open) {
 panelToggleEl.addEventListener('click', () => setPanelOpen(panelEl.hidden));
 
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  const previousFit = startZoom();
+  fitCanvasToWindow();
+  // Refits the brain to the new screen shape, such as after rotating, while keeping how far the user has zoomed
+  targetZoom = clampZoom(targetZoom * startZoom() / previousFit);
 });
 
 // INIT
