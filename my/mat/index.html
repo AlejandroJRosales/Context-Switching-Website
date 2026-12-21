@@ -648,8 +648,8 @@ const SOMA = {
   stretch: [0.1, 0.55],        // elongation along the soma's own axis
 };
 const DENDRITE = {
-  trunks: [4, 7],              // primary branches per neuron
-  levels: 3,                   // each level doubles the branch count, so this is the main cost control
+  trunks: [4, 7],              // primary branches per neuron, fewer if it has too few inputs to aim them at
+  levels: 3,                   // each level can double the branch count, so this is the main cost control
   stepLength: 0.06 * NEURON_SIZE,
   stepsPerBranch: [2, 5],
   trunkRadiusFrac: 0.3,        // trunk radius relative to the soma, thin so the soma stands out
@@ -657,16 +657,18 @@ const DENDRITE = {
   taper: 0.62,                 // radius kept from the start to the end of one branch
   minRadius: 0.0035 * NEURON_SIZE,
   crookedness: 0.3,            // random turn per step
-  forkAngle: [0.35, 0.85],     // radians between a child branch and its parent
+  steering: 0.5,               // how strongly each step turns toward the input neurons, 0 to 1
+  clearance: 0.1 * NEURON_SIZE, // gap kept from an input neuron's center, so a branch stops short of its soma
   turnTries: 2,                // headings tried before a branch ends at the edge of its region
   overshoot: [1, 1.16],        // how far past the region each branch may stray, so the outline frays
 };
+const TIPS_PER_TRUNK = 2 ** (DENDRITE.levels - 1); // each tip can aim at its own input neuron
 const AXON = {
   radius: 0.0075 * NEURON_SIZE,
   stepLength: 0.06,
   wobble: 0.05,                // sideways wander relative to axon length
   bend: 0.1,                   // random curve relative to axon length
-  whiteMatterPull: 0.5,        // how far the middle of an axon is drawn toward the cerebrum center, 0 to 1
+  whiteMatterPull: 0.5,        // how far the middle of an axon between lobes is drawn toward the cerebrum center, 0 to 1
   swellingChance: 0.13,        // chance per step of a bouton
   swellingSize: 1.6,           // bouton radius relative to the axon, kept below the smallest soma
 };
@@ -1158,10 +1160,11 @@ function neuronColor(lobe) {
 
 function drawNeurons(lobeNeuronMap) {
   const fibers = { position: [], tangentDir: [], fiberColor: [], ribbon: [], origin: [], index: [] };
+  const inputsByNeuron = collectInputs();
   neurons.forEach((n, i) => {
     const isAnchor = Math.random() < SOMA.anchorChance;
     n.somaRadius = randRange(isAnchor ? SOMA.anchorRadius : SOMA.radius);
-    growDendrites(fibers, n, i, isAnchor ? DENDRITE.anchorReach : 1);
+    growDendrites(fibers, n, i, inputsByNeuron[i], isAnchor ? DENDRITE.anchorReach : 1);
   });
   drawAxons(fibers, lobeNeuronMap);
 
@@ -1218,33 +1221,66 @@ function addFiber(fibers, points, neuronIdx, color) {
   });
 }
 
-function growDendrites(fibers, neuron, neuronIdx, reach) {
+// For each neuron, the distinct neurons that synapse onto it
+function collectInputs() {
+  const inputs = neurons.map(() => new Set());
+  for (const n of neurons) for (const tgt of n.connections) inputs[tgt].add(n);
+  return inputs.map(set => [...set]);
+}
+
+const directionTo = (from, to) => to.clone().sub(from).normalize();
+
+// Average direction from a point to a set of neurons
+const aimAt = (from, targets) =>
+  targets.reduce((total, n) => total.add(directionTo(from, n.pos)), new THREE.Vector3()).normalize();
+
+// Groups the nearest inputs into one bundle per trunk, each bundle holding inputs that lie in a similar direction
+function bundleInputs(neuron, inputs, trunkCount) {
+  const { pos } = neuron;
+  let remaining = [...inputs]
+    .sort((a, b) => a.pos.distanceToSquared(pos) - b.pos.distanceToSquared(pos))
+    .slice(0, trunkCount * TIPS_PER_TRUNK);
+  const bundles = [];
+  while (remaining.length > 0) {
+    const lead = directionTo(pos, remaining[0].pos);
+    const alignment = new Map(remaining.map(n => [n, lead.dot(directionTo(pos, n.pos))]));
+    const bundle = [...remaining].sort((a, b) => alignment.get(b) - alignment.get(a)).slice(0, TIPS_PER_TRUNK);
+    remaining = remaining.filter(n => !bundle.includes(n));
+    bundles.push(bundle);
+  }
+  return bundles;
+}
+
+// Grows branches toward the neurons that synapse onto this one, splitting the targets at every fork
+function growDendrites(fibers, neuron, neuronIdx, inputs, reach) {
   const region = neuron.lobeDef.region;
   const inRegion = (p, overshoot) =>
     regionOf(p.clone().divideScalar(brainScale)) === region ||
     regionOf(p.clone().divideScalar(brainScale * overshoot)) === region;
   const stepLength = DENDRITE.stepLength * reach;
 
-  const growBranch = (start, heading, level) => {
+  const growBranch = (start, heading, targets, level) => {
     const points = [start];
     const steps  = randInt(DENDRITE.stepsPerBranch);
     const overshoot = randRange(DENDRITE.overshoot);
     const endRadius = Math.max(start.radius * DENDRITE.taper, DENDRITE.minRadius);
-    let tip = start, blocked = false;
+    let tip = start, blocked = false, reached = false;
     for (let s = 1; s <= steps && !blocked; s++) {
       let pos;
+      const aim = heading.clone().lerp(aimAt(tip.pos, targets), DENDRITE.steering);
       // Turn harder on each retry, so some branches bend back inside while others end at the edge
       for (let t = 1; t <= DENDRITE.turnTries; t++) {
-        const dir = heading.clone().add(randomTurn(DENDRITE.crookedness * t)).normalize();
+        const dir = aim.clone().add(randomTurn(DENDRITE.crookedness * t)).normalize();
         pos = tip.pos.clone().addScaledVector(dir, stepLength);
         blocked = !inRegion(pos, overshoot);
         if (!blocked) { heading = dir; break; }
       }
-      if (blocked) break;
+      reached = targets.some(n => n.pos.distanceTo(pos) < DENDRITE.clearance);
+      if (blocked || reached) break;
       tip = { pos, radius: THREE.MathUtils.lerp(start.radius, endRadius, s / steps), dist: tip.dist + stepLength };
       points.push(tip);
     }
-    const isEnd = blocked || level === DENDRITE.levels;
+    const isEnd = blocked || reached || level === DENDRITE.levels;
     if (isEnd) tip.radius = DENDRITE.minRadius; // a free end narrows to a point
     if (level === 1) flareIntoSoma(points, neuron.somaRadius);
     if (points.length > 1) addFiber(fibers, points, neuronIdx, neuron.color);
@@ -1253,16 +1289,16 @@ function growDendrites(fibers, neuron, neuronIdx, reach) {
       neuron.dendriteTips.push(tip);
       return;
     }
-    const forkAxis = randomTurn(1).cross(heading).normalize();
-    for (const side of [-1, 1]) {
-      growBranch(tip, heading.clone().applyAxisAngle(forkAxis, side * randRange(DENDRITE.forkAngle)), level + 1);
+    // A branch with one target left carries on toward it without forking
+    const half = Math.ceil(targets.length / 2);
+    for (const share of [targets.slice(0, half), targets.slice(half)]) {
+      if (share.length > 0) growBranch(tip, aimAt(tip.pos, share), share, level + 1);
     }
   };
 
-  const trunks = randInt(DENDRITE.trunks);
-  for (let t = 0; t < trunks; t++) {
+  for (const bundle of bundleInputs(neuron, inputs, randInt(DENDRITE.trunks))) {
     const root = { pos: neuron.pos, radius: neuron.somaRadius * DENDRITE.trunkRadiusFrac, dist: 0 };
-    growBranch(root, randomTurn(1).normalize(), 1);
+    growBranch(root, aimAt(neuron.pos, bundle), bundle, 1);
   }
 }
 
@@ -1289,14 +1325,16 @@ function drawAxons(fibers, lobeNeuronMap) {
   }
 }
 
-// Fiber from the source soma to one of the target's dendrite tips, curving inward through the white matter
+// Fiber from the source soma to the nearest of the target's dendrite tips, direct within a lobe and through the white matter between lobes
 function drawAxon(fibers, src, tgt) {
-  const { pos: start, color, typeDef } = neurons[src];
-  const end    = pick(neurons[tgt].dendriteTips).pos;
+  const { pos: start, color, typeDef, lobeDef } = neurons[src];
+  const end    = neurons[tgt].dendriteTips
+    .reduce((a, b) => (b.pos.distanceToSquared(start) < a.pos.distanceToSquared(start) ? b : a)).pos;
   const length = start.distanceTo(end);
   const center = BRAIN.cerebrum.center.clone().multiplyScalar(brainScale);
+  const inwardPull = neurons[tgt].lobeDef === lobeDef ? 0 : AXON.whiteMatterPull; // 0 keeps a same-lobe axon headed at its target
   const controlAt = t =>
-    start.clone().lerp(end, t).lerp(center, AXON.whiteMatterPull).add(randomTurn(length * AXON.bend));
+    start.clone().lerp(end, t).lerp(center, inwardPull).add(randomTurn(length * AXON.bend));
   const curve  = new THREE.CubicBezierCurve3(start, controlAt(0.33), controlAt(0.67), end);
   const wander = randomTurn(length * AXON.wobble);
   const waves  = randRange([2, 5]);
