@@ -8,7 +8,7 @@
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
   :root {
-    --bg:         #04060f;   /* also read by JS for the scene background and fog */
+    --bg:         #04060f;   /* also read by JS for the scene background and depth fade */
     --panel:      rgba(6, 10, 22, 0.93);
     --border:     rgba(80, 200, 160, 0.15);
     --accent:     #2fffa0;
@@ -591,7 +591,6 @@ const msToTicks       = ms => Math.round(ms / MS_PER_TICK);
 const hzToTickP       = hz => hz * MS_PER_TICK / 1000; // chance of a spike per tick at a given rate
 const lobeNeuronCount = lobe => Math.max(1, Math.round(lobe.baseNeurons * neuronScale));
 
-const NODE_R             = 0.09;
 const MS_PER_TICK        = 5;    // simulated time per tick; every duration and rate below converts through this
 const REFRACTORY_MS      = 10;   // time a neuron cannot fire after spiking
 const MEMBRANE_TAU_MS    = 20;   // leak time constant
@@ -603,40 +602,68 @@ const WEIGHT_SPAN        = 0.5;
 const CROSS_FAN_OUT      = 12;   // synapses per source neuron to each other lobe, multiplied by the lobe's crossP
 const RELAY_FAN_OUT      = 20;   // synapses per source neuron to the lobe named by relayTo
 
-const MAX_INTRA_EDGES_DRAWN = 50; // per lobe
-const MAX_CROSS_EDGES_DRAWN = 50; // total, split evenly across lobes
-const MAX_CROSS_PER_LOBE    = Math.ceil(MAX_CROSS_EDGES_DRAWN / LOBE_DEFS.length);
+const MAX_INTRA_AXONS_DRAWN = 50; // per lobe
+const MAX_CROSS_AXONS_DRAWN = 50; // total, split evenly across lobes
+const MAX_CROSS_PER_LOBE    = Math.ceil(MAX_CROSS_AXONS_DRAWN / LOBE_DEFS.length);
 
-// Everything that differs between excitatory and inhibitory neurons: synapse strength, labels, edge styling, render response
+// Everything that differs between excitatory and inhibitory neurons: synapse strength, labels, axon color
 const NEURON_TYPES = {
   excitatory: {
     inhibitory: false,
     synapticGain: 0.4,
     label: '⊕ Excitatory', labelColor: '#2fffa0', ntColor: '#aaffcc',
-    edgeColor: null,                          // null: edges start in the source lobe color
-    edgeOpacity: { intra: 0.06, cross: 0.04 },
-    emissive: { rest: 0.08, gain: 1.2,  fired: 2.2 },
-    opacity:  { rest: 0.20, gain: 0.75, fired: 1.0 },
+    axonColor: null,                          // null keeps the neuron's own color
   },
   inhibitory: {
     inhibitory: true,
     synapticGain: 2.4,                        // stronger than excitation so recurrent activity stays bounded
     label: '⊖ Inhibitory', labelColor: '#ff4422', ntColor: '#ff8866',
-    edgeColor: new THREE.Color('#ff3311'),
-    edgeOpacity: { intra: 0.09, cross: 0.07 },
-    emissive: { rest: 0.10, gain: 0.6,  fired: 1.4 },  // cold dim flash rather than a bright glow
-    opacity:  { rest: 0.30, gain: 0.45, fired: 0.85 },
+    axonColor: new THREE.Color('#ff3311'),
   },
 };
 
-const NEURON_SCALE_FIRED  = 1.5;  // mesh scale on the tick a neuron fires
-const NEURON_SCALE_GAIN   = 0.15; // extra mesh scale at full sub-threshold activity
 const SMOOTH_POTENTIAL_RATE = 0.25; // EMA rate of smoothPotential (visuals only)
-const EDGE_TINT_MIN       = 0.1;  // activity below this leaves edge colors at base
-const EDGE_TINT_STRENGTH  = 0.9;  // how far a fully active edge blends toward white
-const EDGE_FIRED_OPACITY_MULT = 10;
-const EDGE_ACTIVE_OPACITY_MULT = 5;
-const EDGE_MAX_OPACITY    = 0.95;
+
+// NEURON SHAPE (world units, independent of the Scale slider because neuron density stays constant)
+const NEURON_SIZE = 0.5; // scales somas, dendrites and fiber thickness, while soma positions stay fixed
+const SOMA = {
+  radius: [0.035 * NEURON_SIZE, 0.05 * NEURON_SIZE], // far above true scale, where somas would be too small to see
+  anchorRadius: [0.06 * NEURON_SIZE, 0.08 * NEURON_SIZE], // the few large cells that anchor the tangle
+  anchorChance: 0.05,
+  stretch: [0.1, 0.55],        // elongation along the soma's own axis
+};
+const DENDRITE = {
+  trunks: [4, 7],              // primary branches per neuron
+  levels: 3,                   // each level doubles the branch count, so this is the main cost control
+  stepLength: 0.06 * NEURON_SIZE,
+  stepsPerBranch: [2, 5],
+  trunkRadiusFrac: 0.3,        // trunk radius relative to the soma, thin so the soma stands out
+  anchorReach: 1.5,            // step length multiplier for anchor cells
+  taper: 0.62,                 // radius kept from the start to the end of one branch
+  minRadius: 0.0035 * NEURON_SIZE,
+  crookedness: 0.3,            // random turn per step
+  forkAngle: [0.35, 0.85],     // radians between a child branch and its parent
+  turnTries: 2,                // headings tried before a branch ends at the edge of its region
+  overshoot: [1, 1.16],        // how far past the region each branch may stray, so the outline frays
+};
+const AXON = {
+  radius: 0.0075 * NEURON_SIZE,
+  stepLength: 0.06,
+  wobble: 0.05,                // sideways wander relative to axon length
+  bend: 0.1,                   // random curve relative to axon length
+  whiteMatterPull: 0.5,        // how far the middle of an axon is drawn toward the cerebrum center, 0 to 1
+  swellingChance: 0.13,        // chance per step of a bouton
+  swellingSize: 1.6,           // bouton radius relative to the axon, kept below the smallest soma
+};
+const FIBER_EDGE_START = 0.55; // fraction of a fiber's half width where its dark outline begins
+const HUE_SPREAD       = 0.05; // how far a neuron's shade can drift from its lobe color
+const LIGHTNESS_SPREAD = 0.16;
+
+// SPIKE VISUALS (drawn slower than the simulated delivery, which takes one tick, so the eye can follow it)
+const SPIKE_SPEED       = 4;    // world units per second along a fiber
+const SPIKE_TAIL        = 0.3;  // length of the fading glow behind the front
+const SPIKES_PER_NEURON = 4;    // most recent spikes shown at once, one per RGBA channel
+const CLICK_RADIUS      = 0.12; // how close to a soma a click must land
 
 // NEUROTRANSMITTER PROFILES
 // gain         : multiplier on synaptic weight contribution to the target's input
@@ -759,29 +786,12 @@ const container = document.getElementById('canvas-container');
 const renderer  = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(isNarrowScreen() ? 1 : Math.min(window.devicePixelRatio, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
 container.appendChild(renderer.domElement);
 
 const scene  = new THREE.Scene();
 scene.background = BG_COLOR;
-scene.fog = new THREE.FogExp2(BG_COLOR, 0.018);
 
 const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 300);
-
-// Lights
-scene.add(new THREE.AmbientLight(0x0a2020, 2.5));
-const dirL = new THREE.DirectionalLight(0x20ffaa, 2.0);
-dirL.position.set(4, 8, 6);
-scene.add(dirL);
-const ptA = new THREE.PointLight(0x6040ff, 5, 55);
-ptA.position.set(-8, 5, 0);
-scene.add(ptA);
-const ptB = new THREE.PointLight(0xff3060, 3, 45);
-ptB.position.set(8, -4, 0);
-scene.add(ptB);
-
-const nodeGeo = new THREE.SphereGeometry(NODE_R, 16, 16);
 
 // SIMULATION STATE
 let simRunning = true;
@@ -866,12 +876,11 @@ function buildBrain() {
   networkGroup.position.y = -(brainTop + brainBottom) / 2 * brainScale;
   scene.add(networkGroup);
   neurons = [];
-  edgeLines = [];
 
   const lobeNeuronMap = {}; // lobeName -> array of neuron indices
   for (const lobe of LOBE_DEFS) lobeNeuronMap[lobe.name] = spawnLobe(lobe);
   wireLobes(lobeNeuronMap);
-  drawSynapses(lobeNeuronMap);
+  drawNeurons(lobeNeuronMap);
 
   statEls.lobes.textContent   = LOBE_DEFS.length;
   statEls.neurons.textContent = neurons.length;
@@ -942,7 +951,6 @@ function randomPointInLobe(lobe) {
 // Spawns one lobe's neurons and returns their indices
 function spawnLobe(lobe) {
   const inhibFrac = lobe.inhibFrac ?? INHIB_FRACTION;
-  const lobeColor = new THREE.Color(lobe.color); // neurons always use lobe color regardless of type
   const count     = lobeNeuronCount(lobe);
   const idxs = [];
 
@@ -952,17 +960,6 @@ function spawnLobe(lobe) {
     const nt      = typeDef.inhibitory ? 'GABA' : pickNT(lobe.name);
     const ntProfile = NT_PROFILES[nt];
     const nid     = neurons.length;
-
-    const mat = new THREE.MeshPhongMaterial({
-      color: lobeColor, emissive: lobeColor,
-      emissiveIntensity: 0.2,
-      shininess: 100,
-      transparent: true, opacity: 0.5
-    });
-    const mesh = new THREE.Mesh(nodeGeo, mat);
-    mesh.position.copy(pos);
-    mesh.userData = { neuronIdx: nid };
-    networkGroup.add(mesh);
 
     neurons.push({
       id: `${lobe.name}_${i}`,
@@ -981,9 +978,11 @@ function spawnLobe(lobe) {
       weights: [],       // corresponding synaptic weights
       camWeight: lobe.input === 'vision' ? (Math.random() * 0.6 + 0.2) : 0,
       refractoryLeft: 0, // ticks remaining in absolute refractory period
-      mesh,
-      mat,
       pos,
+      color: neuronColor(lobe),
+      somaRadius: 0,     // set when the neuron is drawn
+      dendriteTips: [],  // branch ends that incoming axons attach to
+      spikeSlot: 0,      // next spike time channel to overwrite
       fired: false,
     });
     idxs.push(nid);
@@ -1020,8 +1019,239 @@ function wireLobes(lobeNeuronMap) {
   }
 }
 
-// Draws a capped sample of each lobe's synapses: the first intra-lobe ones, and a random cross-lobe sample
-function drawSynapses(lobeNeuronMap) {
+// NEURON DRAWING
+// All fibers share one mesh and all somas share another, so the brain takes two draw calls at any size
+const NEURON_SHADING_GLSL = `
+  uniform sampler2D uNeuronState; // row 0 holds recent spike times, row 1 holds activity
+  uniform float uTime, uCameraDist, uBrainRadius, uPixelSize;
+  uniform vec3 uBackground;
+
+  float spikeGlow(int neuron, float dist) {
+    vec4 behindFront = (uTime - texelFetch(uNeuronState, ivec2(neuron, 0), 0)) * ${SPIKE_SPEED.toFixed(2)} - dist;
+    vec4 glow = step(0.0, behindFront) * exp(-behindFront / ${SPIKE_TAIL.toFixed(2)});
+    return max(max(glow.x, glow.y), max(glow.z, glow.w));
+  }
+  float activityOf(int neuron) { return texelFetch(uNeuronState, ivec2(neuron, 1), 0).r; }
+
+  vec3 shadeNeuron(vec3 base, vec3 normal, float viewDepth, float activity, float glow) {
+    float key  = max(dot(normal, normalize(vec3(0.35, 0.65, 0.7))), 0.0);
+    float rim  = pow(1.0 - clamp(normal.z, 0.0, 1.0), 3.0);
+    vec3 lit   = base * (0.35 + 0.85 * key + 0.15 * rim) * (0.8 + 0.35 * activity);
+    lit = mix(lit, mix(base, vec3(1.0), 0.75), glow);
+    float back = smoothstep(uCameraDist - uBrainRadius, uCameraDist + uBrainRadius, viewDepth);
+    return mix(lit, uBackground, back * 0.8);
+  }
+`;
+
+// Fibers are ribbons that always face the camera and are shaded as if round, which needs 2 vertices per ring instead of 5 or more
+const FIBER_VERTEX_GLSL = `
+  attribute vec3 tangentDir, fiberColor;
+  attribute vec2 ribbon;  // side (-1 or 1), radius
+  attribute vec2 origin;  // neuron index, distance along the fiber from the soma
+  varying vec3 vColor, vSide, vFront;
+  varying float vAcross, vDepth, vActivity, vGlow;
+  ${NEURON_SHADING_GLSL}
+  void main() {
+    vec4 mv      = modelViewMatrix * vec4(position, 1.0);
+    vec3 tangent = normalize(normalMatrix * tangentDir);
+    vSide  = normalize(cross(tangent, normalize(-mv.xyz)) + vec3(1e-5));
+    vFront = cross(vSide, tangent);
+    vDepth = -mv.z;
+    // Fibers thinner than a pixel are widened to one and faded instead, so they do not shimmer
+    float minRadius = 0.5 * uPixelSize * vDepth;
+    float radius    = max(ribbon.y, minRadius);
+    vColor    = mix(uBackground, fiberColor, max(ribbon.y / radius, 0.35));
+    vAcross   = ribbon.x;
+    int neuron = int(origin.x + 0.5);
+    vActivity = activityOf(neuron);
+    vGlow     = spikeGlow(neuron, origin.y);
+    mv.xyz   += vSide * ribbon.x * radius;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const FIBER_FRAGMENT_GLSL = `
+  varying vec3 vColor, vSide, vFront;
+  varying float vAcross, vDepth, vActivity, vGlow;
+  ${NEURON_SHADING_GLSL}
+  void main() {
+    vec3 normal = normalize(vSide * vAcross + vFront * sqrt(max(1.0 - vAcross * vAcross, 0.0)));
+    vec3 shaded = shadeNeuron(vColor, normal, vDepth, vActivity, vGlow);
+    // Dark edges keep crossing fibers of the same color apart
+    float interior = 1.0 - smoothstep(${FIBER_EDGE_START.toFixed(2)}, 1.0, abs(vAcross));
+    gl_FragColor = vec4(mix(uBackground, shaded, interior), 1.0);
+  }
+`;
+
+const SOMA_VERTEX_GLSL = `
+  attribute vec3 somaCenter, somaStretch, somaColor;
+  attribute vec2 somaShape; // radius, neuron index
+  varying vec3 vColor, vNormal;
+  varying float vDepth, vActivity, vGlow;
+  ${NEURON_SHADING_GLSL}
+  void main() {
+    vec3 dir   = normalize(position);
+    vec3 phase = dir * 3.0 + somaShape.y;
+    float bump = 0.14 * (sin(phase.x) + sin(phase.y) + sin(phase.z)); // lumps differ per neuron
+    vec3 local = dir * (1.0 + bump) + somaStretch * dot(dir, somaStretch);
+    vec4 mv    = modelViewMatrix * vec4(somaCenter + local * somaShape.x, 1.0);
+    vNormal    = normalMatrix * normalize(dir - 0.42 * cos(phase) - 0.5 * somaStretch * dot(dir, somaStretch));
+    vColor     = somaColor;
+    vDepth     = -mv.z;
+    int neuron = int(somaShape.y + 0.5);
+    vActivity  = activityOf(neuron);
+    vGlow      = spikeGlow(neuron, 0.0);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const SOMA_FRAGMENT_GLSL = `
+  varying vec3 vColor, vNormal;
+  varying float vDepth, vActivity, vGlow;
+  ${NEURON_SHADING_GLSL}
+  void main() {
+    gl_FragColor = vec4(shadeNeuron(vColor, normalize(vNormal), vDepth, vActivity, vGlow), 1.0);
+  }
+`;
+
+const neuronUniforms = {
+  uNeuronState: { value: null },
+  uTime:        { value: 0 },
+  uCameraDist:  { value: 1 },
+  uBrainRadius: { value: 1 },
+  uPixelSize:   { value: 0.001 },
+  uBackground:  { value: BG_COLOR },
+};
+let neuronState = null; // per-neuron texture read by both shaders
+let visualTime  = 0;    // seconds of rendered animation
+
+const randRange  = ([lo, hi]) => lo + Math.random() * (hi - lo);
+const randInt    = ([lo, hi]) => Math.floor(randRange([lo, hi + 1]));
+const randomTurn = amount => randomPointInSphere(amount);
+
+// The one place neuron color is decided, a shade within the lobe's color family
+function neuronColor(lobe) {
+  return new THREE.Color(lobe.color).offsetHSL(
+    (Math.random() * 2 - 1) * HUE_SPREAD, 0, (Math.random() * 2 - 1) * LIGHTNESS_SPREAD);
+}
+
+function drawNeurons(lobeNeuronMap) {
+  const fibers = { position: [], tangentDir: [], fiberColor: [], ribbon: [], origin: [], index: [] };
+  neurons.forEach((n, i) => {
+    const isAnchor = Math.random() < SOMA.anchorChance;
+    n.somaRadius = randRange(isAnchor ? SOMA.anchorRadius : SOMA.radius);
+    growDendrites(fibers, n, i, isAnchor ? DENDRITE.anchorReach : 1);
+  });
+  drawAxons(fibers, lobeNeuronMap);
+
+  if (neuronState) neuronState.dispose();
+  neuronState = createNeuronState(neurons.length);
+  neuronUniforms.uNeuronState.value = neuronState;
+  neuronUniforms.uBrainRadius.value = BRAIN.cerebrum.radii.z * brainScale;
+
+  addNeuronMesh(fiberGeometry(fibers), FIBER_VERTEX_GLSL, FIBER_FRAGMENT_GLSL);
+  addNeuronMesh(somaGeometry(), SOMA_VERTEX_GLSL, SOMA_FRAGMENT_GLSL);
+}
+
+function addNeuronMesh(geometry, vertexShader, fragmentShader) {
+  const material = new THREE.ShaderMaterial({ uniforms: neuronUniforms, vertexShader, fragmentShader, side: THREE.DoubleSide });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false; // the shaders move vertices, so three.js cannot know the true bounds
+  networkGroup.add(mesh);
+}
+
+function createNeuronState(count) {
+  const data = new Float32Array(count * 4 * 2);
+  data.fill(-1e6, 0, count * 4); // spike times start far in the past
+  return new THREE.DataTexture(data, count, 2, THREE.RGBAFormat, THREE.FloatType);
+}
+
+// Each sim tick, stores the time of every spike over that neuron's oldest stored one
+function recordVisualSpikes() {
+  neurons.forEach((n, i) => {
+    if (!n.fired) return;
+    neuronState.image.data[i * 4 + n.spikeSlot] = visualTime;
+    n.spikeSlot = (n.spikeSlot + 1) % SPIKES_PER_NEURON;
+  });
+}
+
+// Adds one tapered ribbon through points of { pos, radius, dist }
+function addFiber(fibers, points, neuronIdx, color) {
+  const first = fibers.position.length / 3;
+  const tangent = new THREE.Vector3();
+  points.forEach(({ pos, radius, dist }, i) => {
+    const prev = points[Math.max(i - 1, 0)].pos, next = points[Math.min(i + 1, points.length - 1)].pos;
+    tangent.subVectors(next, prev).normalize();
+    for (const side of [-1, 1]) {
+      fibers.position.push(pos.x, pos.y, pos.z);
+      fibers.tangentDir.push(tangent.x, tangent.y, tangent.z);
+      fibers.fiberColor.push(color.r * 255, color.g * 255, color.b * 255);
+      fibers.ribbon.push(side, radius);
+      fibers.origin.push(neuronIdx, dist);
+    }
+    if (i > 0) {
+      const v = first + i * 2;
+      fibers.index.push(v - 2, v - 1, v, v - 1, v + 1, v);
+    }
+  });
+}
+
+function growDendrites(fibers, neuron, neuronIdx, reach) {
+  const region = neuron.lobeDef.region;
+  const inRegion = (p, overshoot) =>
+    regionOf(p.clone().divideScalar(brainScale)) === region ||
+    regionOf(p.clone().divideScalar(brainScale * overshoot)) === region;
+  const stepLength = DENDRITE.stepLength * reach;
+
+  const growBranch = (start, heading, level) => {
+    const points = [start];
+    const steps  = randInt(DENDRITE.stepsPerBranch);
+    const overshoot = randRange(DENDRITE.overshoot);
+    const endRadius = Math.max(start.radius * DENDRITE.taper, DENDRITE.minRadius);
+    let tip = start, blocked = false;
+    for (let s = 1; s <= steps && !blocked; s++) {
+      let pos;
+      // Turn harder on each retry, so some branches bend back inside while others end at the edge
+      for (let t = 1; t <= DENDRITE.turnTries; t++) {
+        const dir = heading.clone().add(randomTurn(DENDRITE.crookedness * t)).normalize();
+        pos = tip.pos.clone().addScaledVector(dir, stepLength);
+        blocked = !inRegion(pos, overshoot);
+        if (!blocked) { heading = dir; break; }
+      }
+      if (blocked) break;
+      tip = { pos, radius: THREE.MathUtils.lerp(start.radius, endRadius, s / steps), dist: tip.dist + stepLength };
+      points.push(tip);
+    }
+    const isEnd = blocked || level === DENDRITE.levels;
+    if (isEnd) tip.radius = DENDRITE.minRadius; // a free end narrows to a point
+    if (level === 1) flareIntoSoma(points, neuron.somaRadius);
+    if (points.length > 1) addFiber(fibers, points, neuronIdx, neuron.color);
+
+    if (isEnd) {
+      neuron.dendriteTips.push(tip);
+      return;
+    }
+    const forkAxis = randomTurn(1).cross(heading).normalize();
+    for (const side of [-1, 1]) {
+      growBranch(tip, heading.clone().applyAxisAngle(forkAxis, side * randRange(DENDRITE.forkAngle)), level + 1);
+    }
+  };
+
+  const trunks = randInt(DENDRITE.trunks);
+  for (let t = 0; t < trunks; t++) {
+    const root = { pos: neuron.pos, radius: neuron.somaRadius * DENDRITE.trunkRadiusFrac, dist: 0 };
+    growBranch(root, randomTurn(1).normalize(), 1);
+  }
+}
+
+// Widens the first points of a trunk so the soma tapers into it
+function flareIntoSoma(points, somaRadius) {
+  const flare = [0.8, 0.5];
+  points.slice(0, flare.length).forEach((p, i) => {
+    points[i] = { ...p, radius: Math.max(p.radius, somaRadius * flare[i]) };
+  });
+}
+
+// Draws a capped sample of each lobe's synapses as axons, the first intra-lobe ones and a random cross-lobe sample
+function drawAxons(fibers, lobeNeuronMap) {
   for (const lobe of LOBE_DEFS) {
     const intra = [], cross = [];
     for (const src of lobeNeuronMap[lobe.name]) {
@@ -1030,30 +1260,57 @@ function drawSynapses(lobeNeuronMap) {
       }
     }
     shuffle(cross);
-    intra.slice(0, MAX_INTRA_EDGES_DRAWN).forEach(([src, tgt]) => drawSynapse(src, tgt, 'intra'));
-    cross.slice(0, MAX_CROSS_PER_LOBE).forEach(([src, tgt]) => drawSynapse(src, tgt, 'cross'));
+    const drawn = [...intra.slice(0, MAX_INTRA_AXONS_DRAWN), ...cross.slice(0, MAX_CROSS_PER_LOBE)];
+    drawn.forEach(([src, tgt]) => drawAxon(fibers, src, tgt));
   }
 }
 
-// edgeLines: flat array of { mat, geo, srcIdx, tgtIdx, baseOpacity, colA, colB }
-let edgeLines = [];
+// Fiber from the source soma to one of the target's dendrite tips, curving inward through the white matter
+function drawAxon(fibers, src, tgt) {
+  const { pos: start, color, typeDef } = neurons[src];
+  const end    = pick(neurons[tgt].dendriteTips).pos;
+  const length = start.distanceTo(end);
+  const center = BRAIN.cerebrum.center.clone().multiplyScalar(brainScale);
+  const controlAt = t =>
+    start.clone().lerp(end, t).lerp(center, AXON.whiteMatterPull).add(randomTurn(length * AXON.bend));
+  const curve  = new THREE.CubicBezierCurve3(start, controlAt(0.33), controlAt(0.67), end);
+  const wander = randomTurn(length * AXON.wobble);
+  const waves  = randRange([2, 5]);
 
-function addLine(pA, pB, colA, colB, opacity) {
-  const geo = new THREE.BufferGeometry().setFromPoints([pA, pB]);
-  geo.setAttribute('color', new THREE.BufferAttribute(
-    new Float32Array([colA.r, colA.g, colA.b, colB.r, colB.g, colB.b]), 3));
-  const mat  = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity });
-  networkGroup.add(new THREE.Line(geo, mat));
-  return { mat, geo };
+  const steps = Math.max(4, Math.ceil(length / AXON.stepLength));
+  const points = [];
+  let dist = 0;
+  for (let s = 0; s <= steps; s++) {
+    const t   = s / steps;
+    const pos = curve.getPoint(t).addScaledVector(wander, Math.sin(t * Math.PI * waves) * Math.sin(t * Math.PI));
+    if (s > 0) dist += pos.distanceTo(points[s - 1].pos);
+    const swollen = s === steps || Math.random() < AXON.swellingChance; // every axon ends in a bouton
+    points.push({ pos, dist, radius: AXON.radius * (swollen ? AXON.swellingSize : 1) });
+  }
+  addFiber(fibers, points, src, typeDef.axonColor || color);
 }
 
-function drawSynapse(src, tgt, kind) {
-  const { typeDef, lobeDef, pos } = neurons[src];
-  const colA = typeDef.edgeColor || new THREE.Color(lobeDef.color);
-  const colB = new THREE.Color(neurons[tgt].lobeDef.color);
-  const baseOpacity = typeDef.edgeOpacity[kind];
-  const { mat, geo } = addLine(pos, neurons[tgt].pos, colA, colB, baseOpacity);
-  edgeLines.push({ mat, geo, srcIdx: src, tgtIdx: tgt, baseOpacity, colA, colB });
+function fiberGeometry(fibers) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position',   new THREE.Float32BufferAttribute(fibers.position, 3));
+  geo.setAttribute('tangentDir', new THREE.Float32BufferAttribute(fibers.tangentDir, 3));
+  geo.setAttribute('fiberColor', new THREE.Uint8BufferAttribute(fibers.fiberColor, 3, true));
+  geo.setAttribute('ribbon',     new THREE.Float32BufferAttribute(fibers.ribbon, 2));
+  geo.setAttribute('origin',     new THREE.Float32BufferAttribute(fibers.origin, 2));
+  geo.setIndex(new THREE.Uint32BufferAttribute(fibers.index, 1));
+  return geo;
+}
+
+function somaGeometry() {
+  const geo = new THREE.InstancedBufferGeometry().copy(new THREE.IcosahedronGeometry(1, 3));
+  const perSoma = (size, valuesOf) =>
+    new THREE.InstancedBufferAttribute(new Float32Array(neurons.flatMap(valuesOf)), size);
+  geo.setAttribute('somaCenter',  perSoma(3, n => n.pos.toArray()));
+  geo.setAttribute('somaStretch', perSoma(3, () => randomTurn(1).setLength(Math.sqrt(randRange(SOMA.stretch))).toArray()));
+  geo.setAttribute('somaColor',   perSoma(3, n => n.color.toArray()));
+  geo.setAttribute('somaShape',   perSoma(2, (n, i) => [n.somaRadius, i]));
+  geo.instanceCount = neurons.length;
+  return geo;
 }
 
 // SENSOR RECEPTIVE FIELDS (which sensor values feed which lobe neurons)
@@ -1227,6 +1484,7 @@ function simTick() {
     }
   }
   recordSpeakerSpikes();
+  recordVisualSpikes();
 
   // Step 3: queue fired outputs for the next tick, scaled by sender's gains, with probabilistic vesicle release failure
   for (const n of neurons) {
@@ -1246,44 +1504,20 @@ function simTick() {
 }
 
 // RENDER UPDATE
-// Writes color c blended toward white by boost (0 = base color) into arr at offset
-function writeTint(arr, offset, c, boost) {
-  const k = boost * EDGE_TINT_STRENGTH;
-  arr[offset]     = Math.min(c.r + k * (1 - c.r), 1);
-  arr[offset + 1] = Math.min(c.g + k * (1 - c.g), 1);
-  arr[offset + 2] = Math.min(c.b + k * (1 - c.b), 1);
-}
-
 // Visual activity 0..1; magnitude so inhibited (negative) neurons still show activity
 const activityLevel = n => Math.min(Math.abs(n.smoothPotential) / n.threshold, 1.0);
 
 function updateVisuals() {
-  for (const n of neurons) {
+  const activityRow = neurons.length * 4; // second texture row, after the spike times
+  neurons.forEach((n, i) => {
     n.smoothPotential += (n.membranePotential - n.smoothPotential) * SMOOTH_POTENTIAL_RATE;
-    const v = activityLevel(n);
-    const { emissive, opacity } = n.typeDef;
-    n.mat.emissiveIntensity = n.fired ? emissive.fired : emissive.rest + v * emissive.gain;
-    n.mat.opacity           = n.fired ? opacity.fired  : opacity.rest  + v * opacity.gain;
-    n.mesh.scale.setScalar(n.fired ? NEURON_SCALE_FIRED : 1.0 + v * NEURON_SCALE_GAIN);
-  }
+    neuronState.image.data[activityRow + i * 4] = activityLevel(n);
+  });
+  neuronState.needsUpdate = true;
 
-  // Light up edges based on whether either endpoint neuron is active/fired
-  for (const e of edgeLines) {
-    const nSrc = neurons[e.srcIdx];
-    const nTgt = neurons[e.tgtIdx];
-    const activity = Math.max(activityLevel(nSrc), activityLevel(nTgt));
-    const anyFired = nSrc.fired || nTgt.fired;
-
-    e.mat.opacity = anyFired
-      ? Math.min(e.baseOpacity * EDGE_FIRED_OPACITY_MULT, EDGE_MAX_OPACITY)
-      : e.baseOpacity + activity * e.baseOpacity * EDGE_ACTIVE_OPACITY_MULT;
-
-    const boost = anyFired ? 1.0 : (activity > EDGE_TINT_MIN ? activity : 0);
-    const colArr = e.geo.attributes.color.array;
-    writeTint(colArr, 0, e.colA, boost);
-    writeTint(colArr, 3, e.colB, boost);
-    e.geo.attributes.color.needsUpdate = true;
-  }
+  neuronUniforms.uTime.value = visualTime;
+  neuronUniforms.uCameraDist.value = zoomDist;
+  neuronUniforms.uPixelSize.value = 2 * Math.tan(camera.fov * Math.PI / 360) / renderer.domElement.height;
 
   drawAudioViz();
 }
@@ -1389,19 +1623,29 @@ function updateCamera() {
   camera.lookAt(0, 0, 0);
 }
 
+// Closest neuron to the camera whose soma lies within CLICK_RADIUS of the ray, or null
+function neuronAlongRay(ray) {
+  let best = null, bestDist = Infinity;
+  const soma = new THREE.Vector3();
+  for (const n of neurons) {
+    soma.copy(n.pos).add(networkGroup.position);
+    const dist = soma.distanceTo(ray.origin);
+    if (dist < bestDist && ray.distanceToPoint(soma) < CLICK_RADIUS) { best = n; bestDist = dist; }
+  }
+  return best;
+}
+
 // CLICK -> TOOLTIP
 const tooltip = document.getElementById('tooltip');
 cv.addEventListener('click', e => {
   mouse2d.x = (e.clientX / window.innerWidth)  *  2 - 1;
   mouse2d.y = (e.clientY / window.innerHeight) * -2 + 1;
   raycaster.setFromCamera(mouse2d, camera);
-  const hit = raycaster.intersectObjects(networkGroup.children)
-    .find(h => h.object.userData.neuronIdx !== undefined);
-  if (!hit) {
+  const n = neuronAlongRay(raycaster.ray);
+  if (!n) {
     tooltip.style.display = 'none';
     return;
   }
-  const n = neurons[hit.object.userData.neuronIdx];
   const { lobeDef, typeDef } = n;
   document.getElementById('tt-title').textContent = n.id;
   document.getElementById('tt-body').innerHTML =
@@ -1705,6 +1949,7 @@ function animate(time) {
 
   const dt = Math.min((time - lastTime) / 1000, 0.05);
   lastTime = time;
+  visualTime += dt;
 
   if (!isDragging && autoRotate) targetSph.theta += dt * AUTO_ROTATE_SPEED;
   updateCamera();
