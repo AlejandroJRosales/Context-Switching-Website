@@ -11,7 +11,7 @@
 // places, city files, detail.
 import * as THREE from 'three';
 import {
-  DEFAULT_LEVELS, METERS_PER_LVL, OVERPASS_TIMEOUT_MS, OVERPASS_QUERY_TIMEOUT, OVERPASS_HEDGE_MS,
+  DEFAULT_LEVELS, SMALL_BUILDING_M2, SMALL_BUILDING_LEVELS, METERS_PER_LVL, OVERPASS_TIMEOUT_MS, OVERPASS_QUERY_TIMEOUT, OVERPASS_HEDGE_MS,
   OVERPASS_MAX_PARALLEL, OVERPASS_MIRRORS, NOMINATIM_URL, TERRAIN_URL, TERRAIN_MAX_Z, TERRAIN_MIN_Z, TERRAIN_TILE_PX,
   TERRAIN_MAX_TILES, TERRAIN_TIMEOUT_MS, ELEV_STEP, ELEV_MARGIN, SPIKE_SLOPE, SPIKE_HALF_WIDTH_M, SPIKE_FILL_M, SPIKE_FILL_SWEEPS, ROAD_WIDTH,
   AREA_COLOR, WATERWAY_WIDTH, BARRIER, TREE_ROW_SPACING, LANDUSE_RE, LEISURE_RE, BARRIER_RE, PLACE_KEYS, PLACE_OF,
@@ -1092,7 +1092,8 @@ export function parseLength(raw) {
   return Number.isFinite(v) && v > 0 ? v : null;
 }
 
-export function heightOf(tags) {
+// Ground to top in metres as mapped, or null when the map gives neither a height nor a floor count.
+export function mappedHeightOf(tags) {
   // these are ground-to-top already, so they win; est_height ranks above a levels guess
   const direct = parseLength(tags.height)
     ?? parseLength(tags['building:height'])
@@ -1105,7 +1106,13 @@ export function heightOf(tags) {
       ?? (parseLength(tags['roof:levels']) ?? 0) * METERS_PER_LVL;
     return lv * METERS_PER_LVL + roof;
   }
-  return DEFAULT_LEVELS * METERS_PER_LVL;
+  return null;
+}
+
+// The mapped height, else a guess from the footprint's area in square metres.
+export function heightOf(tags, area) {
+  const guessedLevels = area < SMALL_BUILDING_M2 ? SMALL_BUILDING_LEVELS : DEFAULT_LEVELS;
+  return mappedHeightOf(tags) ?? guessedLevels * METERS_PER_LVL;
 }
 
 export function minHeightOf(tags) {

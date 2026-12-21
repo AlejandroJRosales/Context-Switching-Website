@@ -11,7 +11,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  METERS_PER_LVL, FACADE_FLOOR_JITTER_M, FACADE_SILL_M, FACADE_WIN_H_M, FACADE_CURTAIN_SILL_M, FACADE_CURTAIN_TOP_GAP_M,
+  METERS_PER_LVL, SMALL_BUILDING_M2, SMALL_BUILDINGS,
+  FACADE_FLOOR_JITTER_M, FACADE_SILL_M, FACADE_WIN_H_M, FACADE_CURTAIN_SILL_M, FACADE_CURTAIN_TOP_GAP_M,
   FACADE_TALL_M, DETAIL, HEAD_CLEAR, EYE_HEIGHT, GRID_CELL, WALL_T, WALL_T_MIN, DOOR_W, DOOR_MIN_W, DOOR_H, PIER, PIER_MIN,
   FRAME_W, FLOOR_Y, CEIL_GAP, ENTRANCE_REACH, ROAD_NEAR, ROAD_FAR, ROAD_CELL, ELEV_STEP, ELEV_MARGIN, LAYER_BIAS,
   LAYER_Y, ROAD_WIDTH, PATH_KINDS, ROAD_COLOR, PATH_COLOR, AREA_COLOR, MIX_GREEN_PULL, MIX_EDGE_FADE, MIX_GREEN_KINDS,
@@ -33,7 +34,8 @@ import {
 } from './2-core.js';
 import {
   renderer, scene, camera, ground, cssColor, rgb, newBuf, pushTri, pushQuad, bufGeom, tint, nonIndexed, UP, ribbon,
-  areaGeom, cellCull, box, cyl, perf, parseLength, heightOf, minHeightOf, signLabel, radialAlphaCanvas, detailOn,
+  areaGeom, cellCull, box, cyl, perf, parseLength, heightOf, mappedHeightOf, minHeightOf,
+  signLabel, radialAlphaCanvas, detailOn,
   groundDetail, SURFACE, sunShade, castStaticShadow
 } from './3-gfx-io.js';
 import {
@@ -775,6 +777,65 @@ function roofDetail(b, s, R, wc) {
   }
 }
 
+// SMALL BUILDINGS (config SMALL_BUILDINGS). They stay out of collision.shells, since an open shelter is not indoors.
+const smallBuildings = {
+  list: [],   // { spec, box, height, groundLow, groundHigh } for the current city
+
+  // The record for a footprint one of the types fits, or null when it should be an ordinary building.
+  recordFor(outer, area, tags, hasHoles) {
+    if (area >= SMALL_BUILDING_M2 || hasHoles || minHeightOf(tags) > 0) return null;
+    const spec = Object.values(SMALL_BUILDINGS).find(s =>
+      Object.entries(s.match).some(([key, values]) => values.includes(tags[key])));
+    const box = spec && obbOf(outer);
+    if (!box) return null;
+    const [groundLow, groundHigh] = elevation.span(outer);
+    return { spec, box, height: mappedHeightOf(tags) ?? spec.height, groundLow, groundHigh };
+  },
+
+  // Is (x, z) inside one? Street lamps and parked cars keep off them.
+  covers(x, z) {
+    return this.list.some(({ box }) => {
+      const dx = x - box.cx, dz = z - box.cz;
+      return Math.abs(dx * box.ux + dz * box.uz) < box.hu && Math.abs(dx * box.vx + dz * box.vz) < box.hv;
+    });
+  },
+
+  // One merged mesh for all of them. Returns their colliders, and files their rain roofs and doorway lanes.
+  build(roads) {
+    const buf = newBuf(), solids = [];
+    for (const { spec, box, height, groundLow, groundHigh } of this.list) {
+      const { cx, cz, ux, uz, vx, vz, hu, hv } = box;
+      const road = nearestRoad(roads, cx, cz, ROAD_FAR);
+      const front = road && (road.x - cx) * vx + (road.z - cz) * vz < 0 ? -1 : 1;
+      const at = (x, z) => [cx + ux * x + vx * z * front, cz + uz * x + vz * z * front];
+      const wallTop = height - spec.pitch;
+
+      for (const { x: [x0, x1], z: [z0, z1], y: [y0, y1], color, solid, blocksSight, underside } of spec.parts(hu, hv, wallTop)) {
+        // parts that stand on the ground reach its lowest point, so none floats on a slope
+        const base = y0 === 0 ? groundLow : groundHigh + y0, top = groundHigh + y1;
+        const corners = [at(x0, z0), at(x1, z0), at(x1, z1), at(x0, z1)];
+        if (color !== undefined) {
+          const c = rgb(color), [mx, mz] = at((x0 + x1) / 2, (z0 + z1) / 2);
+          pushBox(buf, mx, mz, ux, uz, (x1 - x0) / 2, (z1 - z0) / 2, base, top, c);
+          if (underside) pushQuad(buf, ...corners.map(([x, z]) => [x, base, z]), c, [0, -1, 0]);
+        }
+        if (solid) solids.push({ pts: corners, ...bounds(corners), base, top, tags: null, blocksSight });
+      }
+      if (spec.pitch) roofOf(buf, box, groundHigh + wallTop, groundHigh + height, 'gabled', rgb(spec.roofColor));
+      if (spec.doorway) collision.obstacleThroats.push([...at(0, hv), ...at(0, hv - WALL_T)]);
+
+      // rain stops at the roof; zero room size, since only cabins protect the player from harm
+      shelters.list.push({
+        cx, cz, cosR: ux, sinR: -uz, minX: -hu, maxX: hu, minZ: -hv, maxZ: hv, topY: groundHigh + height,
+        reach: Math.hypot(hu, hv), inHalfX: 0, inHalfZ: 0, floorY: groundHigh, ceilY: groundHigh + wallTop
+      });
+    }
+    const geometry = bufGeom(buf);
+    if (geometry) castStaticShadow(addLayer([geometry], litMaterial())).receiveShadow = true;
+    return solids;
+  }
+};
+
 export function buildCity(features) {
   clearLayers();
 
@@ -795,6 +856,7 @@ export function buildCity(features) {
   };
   const floorBuf = newBuf();
   const list = [];
+  smallBuildings.list = [];
   let skipped = 0;
 
   // Pass 1: every shell record, so door placement can check neighbours.
@@ -805,7 +867,9 @@ export function buildCity(features) {
     if (foot < 4) { skipped++; continue; }
 
     const tags = ring.tags || {};
-    const top = heightOf(tags);
+    const small = smallBuildings.recordFor(outer, foot, tags, !!ring.holes);
+    if (small) { smallBuildings.list.push(small); continue; }
+    const top = heightOf(tags, foot);
     const base = Math.min(minHeightOf(tags), top - 0.5);
     if (!(top - base > 0.5)) { skipped++; continue; }
 
@@ -938,7 +1002,7 @@ export function buildCity(features) {
   }
 
   indoorClip.finish();
-  const count = list.length;
+  const count = list.length + smallBuildings.list.length;
   // one facade material shared by every chunk (one program, one set of uniforms)
   const facade = facadeMaterial();
   for (const c of chunks.values()) {
@@ -952,9 +1016,10 @@ export function buildCity(features) {
   buildGround(features);
   const trunkSolids = buildTrees(features.trees);
   const barrierBoxes = buildBarriers(features.barriers);
-  buildGrid(solids.concat(barrierBoxes, trunkSolids));
-  // building walls, tree trunks and the barriers marked blocksSight (BARRIER) block NPC sight
-  cover.add(solids.concat(barrierBoxes.filter(b => b.blocksSight), trunkSolids));
+  const smallSolids = smallBuildings.build(roads);
+  buildGrid(solids.concat(barrierBoxes, trunkSolids, smallSolids));
+  // building walls, tree trunks and the barriers and small buildings marked blocksSight (config) block NPC sight
+  cover.add(solids.concat(barrierBoxes.concat(smallSolids).filter(b => b.blocksSight), trunkSolids));
   buildSigns(signs);
   return { count, skipped };
 }
@@ -2315,7 +2380,8 @@ export const streets = {
       addLamp({ x: p.x, z: p.z, ax, az, arm });
     }
 
-    const open = (x, z) => this.inSquare(x, z, 1) && roadGap(vidx, x, z, 0) >= 0 && shellAt(x, z) < 0 && !cityWater.wetAt(x, z);
+    const open = (x, z) => this.inSquare(x, z, 1) && roadGap(vidx, x, z, 0) >= 0 && shellAt(x, z) < 0 && !smallBuildings.covers(x, z) &&
+      !cityWater.wetAt(x, z);
 
     const cars = [];   // { x, z, yaw }
 
@@ -2394,7 +2460,7 @@ export const streets = {
       if (Math.random() >= PARK_P) continue;
       const t = tA + pad + (j + 0.5) * L;
       const x = x0 + ux * t + nx * off, z = z0 + uz * t + nz * off;
-      if (!this.inSquare(x, z, CAR_LEN) || cityWater.wetAt(x, z) || shellAt(x, z) >= 0) continue;
+      if (!this.inSquare(x, z, CAR_LEN) || cityWater.wetAt(x, z) || shellAt(x, z) >= 0 || smallBuildings.covers(x, z)) continue;
       if (roadGap(vidx, x, z, PARK_CLEAR, id) < PARK_CLEAR) continue;
       cars.push({ x, z, yaw });
     }

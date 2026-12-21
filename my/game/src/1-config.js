@@ -10,6 +10,8 @@ export const WORLD_SIZES = {
 export const CITY_LADDER = [500, 350, 200];
 export const DEFAULT_LEVELS = 3;
 export const METERS_PER_LVL = 3.2;
+export const SMALL_BUILDING_M2 = 40;   // footprints under this are small buildings, and may match SMALL_BUILDINGS
+export const SMALL_BUILDING_LEVELS = 1;   // floors of a small building whose height is not mapped
 export const HEAD_CLEAR = 0.15;
 export const PLAYER_HEIGHT = 1.753;   // metres (5'9"), feet to crown
 export const EYE_HEIGHT = PLAYER_HEIGHT - HEAD_CLEAR;
@@ -141,6 +143,95 @@ export const ROOF_SHAPE = {
   hipped: 'hipped', 'half-hipped': 'hipped', mansard: 'hipped',
   pyramidal: 'pyramidal', dome: 'pyramidal', onion: 'pyramidal',
   skillion: 'skillion', 'lean_to': 'skillion', monopitch: 'skillion'
+};
+
+// SMALL BUILDINGS, the street structures with a mesh of their own instead of walls, windows and a door.
+// Adding a type takes one entry here. A building uses the first entry that `match` fits, by OSM key and value.
+//   height    metres to the top when the map gives none
+//   pitch     metres of the height taken by a gabled roof, coloured roofColor (0 for a flat top)
+//   doorway   true when people walk in through a gap in the front wall
+//   parts     the boxes, from half the length, half the depth and the height under any pitched roof
+// A part spans x along the building, z from back to front (the front faces the nearest road) and y up from the ground.
+// It may be solid (blocks walking), blocksSight (hides people from each other) and underside (seen from below). A part
+// with no color is only a collider.
+const SMALL_WALL_T = 0.12;
+const SMALL_DOOR = { halfWidth: 0.55, height: 2.2 };
+const SMALL_ROOF_T = 0.12;
+
+// Four walls with a doorway in the front one, shared by the types people can walk into.
+const smallRoom = (w, d, h, color) => {
+  const t = SMALL_WALL_T, door = Math.min(SMALL_DOOR.halfWidth, w - 2 * t), doorTop = Math.min(SMALL_DOOR.height, h - 0.2);
+  const wall = (x, z, y = [0, h]) => ({ x, z, y, color, solid: true, blocksSight: true });
+  return [
+    wall([-w, w], [-d, t - d]),
+    wall([-w, t - w], [t - d, d - t]),
+    wall([w - t, w], [t - d, d - t]),
+    wall([-w, -door], [d - t, d]),
+    wall([door, w], [d - t, d]),
+    { ...wall([-door, door], [d - t, d], [doorTop, h]), underside: true }
+  ];
+};
+const smallRoof = (w, d, h, color, over) => ({
+  x: [-w - over, w + over], z: [-d - over, d + over], y: [h - SMALL_ROOF_T, h], color, solid: true, underside: true
+});
+
+export const SMALL_BUILDINGS = {
+  newsstand: {
+    match: { shop: ['newsagent', 'kiosk'], building: ['kiosk'] },
+    height: 2.8, pitch: 0, doorway: false,
+    parts(w, d, h) {
+      const green = 0x35564a, steel = 0xaeb4b8, dark = 0x23282b, under = h - SMALL_ROOF_T;
+      const recess = Math.min(0.7, d * 0.6), back = d - recess;
+      return [
+        { x: [-w, w], z: [-d, d], y: [0, h], solid: true, blocksSight: true },
+        { x: [-w, w], z: [-d, back], y: [0, under], color: green },
+        { x: [0.1 - w, w - 0.1], z: [back, back + 0.02], y: [1, under], color: dark },
+        { x: [-w, w], z: [back, d - 0.1], y: [0, 0.95], color: green },
+        { x: [-w, w], z: [back, d], y: [0.95, 1], color: steel },
+        { x: [-w, 0.1 - w], z: [back, d - 0.1], y: [1, under], color: green },
+        { x: [w - 0.1, w], z: [back, d - 0.1], y: [1, under], color: green },
+        { x: [0.2 - w, w - 0.2], z: [d - 0.1, d - 0.04], y: [0.3, 0.85], color: 0xb8864a },
+        { x: [-w, w], z: [-d, d + 0.4], y: [under, h], color: steel, underside: true }
+      ];
+    }
+  },
+  shelter: {
+    match: { amenity: ['shelter'] },
+    height: 2.7, pitch: 0, doorway: false,
+    parts(w, d, h) {
+      const glass = 0xa9c4cf, steel = 0x596169, t = 0.08, under = h - SMALL_ROOF_T;
+      const post = x => ({ x, z: [d - t, d], y: [0, under], color: steel });
+      return [
+        { x: [-w, w], z: [-d, t - d], y: [0, under], color: glass, solid: true },
+        { x: [-w, t - w], z: [t - d, d * 0.4], y: [0, under], color: glass, solid: true },
+        { x: [w - t, w], z: [t - d, d * 0.4], y: [0, under], color: glass, solid: true },
+        post([-w, t - w]),
+        post([w - t, w]),
+        { x: [-w * 0.6, w * 0.6], z: [t - d, t - d + Math.min(0.4, d * 0.6)], y: [0.42, 0.48], color: 0x9b7648 },
+        smallRoof(w, d, h, steel, 0.1)
+      ];
+    }
+  },
+  guardBooth: {
+    match: { building: ['guardhouse'], office: ['security'] },
+    height: 2.8, pitch: 0, doorway: true,
+    parts(w, d, h) {
+      const pane = x => ({ x, z: [-d * 0.6, d * 0.6], y: [1, 1.95], color: 0x2b3a44 });
+      return [
+        ...smallRoom(w, d, h - SMALL_ROOF_T, 0xc9ccc8),
+        pane([-w - 0.01, -w]),
+        pane([w, w + 0.01]),
+        smallRoof(w, d, h, 0x4d5157, 0.15)
+      ];
+    }
+  },
+  shed: {
+    match: { building: ['shed'] },
+    height: 3.2, pitch: 0.7, roofColor: 0x5f5f63, doorway: true,
+    parts(w, d, h) {
+      return [...smallRoom(w, d, h - SMALL_ROOF_T, 0x8d7355), smallRoof(w, d, h, 0x6b563f, 0)];
+    }
+  }
 };
 
 export const TREE_ROW_SPACING = 9;

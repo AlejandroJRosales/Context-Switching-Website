@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-21T01:02:33.989Z",
+ "generated": "2026-12-21T01:26:35.599Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -21,6 +21,8 @@
     "+CITY_LADDER: number[]",
     "+DEFAULT_LEVELS: number",
     "+METERS_PER_LVL: number",
+    "+SMALL_BUILDING_M2: number",
+    "+SMALL_BUILDING_LEVELS: number",
     "+HEAD_CLEAR: number",
     "+PLAYER_HEIGHT: number",
     "+EYE_HEIGHT: number",
@@ -87,6 +89,8 @@
     "+MIX_GREEN_PULL: number",
     "+MIX_EDGE_FADE: number",
     "+MIX_GREEN_KINDS: Set",
+    "-SMALL_WALL_T: number",
+    "-SMALL_ROOF_T: number",
     "+TREE_ROW_SPACING: number",
     "+SIGN_COLS: number",
     "+SIGN_CELL_W: number",
@@ -541,6 +545,8 @@
     "+PICKS: string[][]"
    ],
    "functions": [
+    "-smallRoom(w, d, h, color): object[]",
+    "-smallRoof(w, d, h, color, over): object",
     "+fightMassShare(f): number",
     "+bodyJumpSpeed(baseSpeed, pace): number",
     "-kindMask(field): array",
@@ -564,6 +570,8 @@
     "1-config.js#WALL_MATERIAL_COLOR",
     "1-config.js#ROOF_MATERIAL_COLOR",
     "1-config.js#ROOF_SHAPE",
+    "1-config.js#SMALL_DOOR",
+    "1-config.js#SMALL_BUILDINGS",
     "1-config.js#PLACE_KINDS",
     "1-config.js#PLACE_OF",
     "1-config.js#PLACE_RE",
@@ -826,6 +834,26 @@
     "skillion: string",
     "lean_to: string",
     "monopitch: string"
+   ],
+   "methods": []
+  },
+  "1-config.js#SMALL_DOOR": {
+   "kind": "object",
+   "visibility": "-",
+   "attributes": [
+    "halfWidth: number",
+    "height: number"
+   ],
+   "methods": []
+  },
+  "1-config.js#SMALL_BUILDINGS": {
+   "kind": "object",
+   "visibility": "+",
+   "attributes": [
+    "newsstand: object",
+    "shelter: object",
+    "guardBooth: object",
+    "shed: object"
    ],
    "methods": []
   },
@@ -1838,7 +1866,8 @@
     "+cityFileFor(query): unknown|null",
     "+fetchCityFile(file): Promise<null|unknown>",
     "+parseLength(raw): null|number",
-    "+heightOf(tags): null|number",
+    "+mappedHeightOf(tags): null|number",
+    "+heightOf(tags, area): null|number",
     "+minHeightOf(tags): null|number",
     "+makeProjector(lat0, lon0): function",
     "-geometriesOf(el): unknown[]",
@@ -2186,6 +2215,7 @@
    "contains": [
     "6-worlds.js#groundMatch",
     "6-worlds.js#facadeLit",
+    "6-worlds.js#smallBuildings",
     "6-worlds.js#elevation",
     "6-worlds.js#places",
     "6-worlds.js#foodBoxes",
@@ -2224,6 +2254,18 @@
     "value: THREE.Vector2"
    ],
    "methods": []
+  },
+  "6-worlds.js#smallBuildings": {
+   "kind": "object",
+   "visibility": "-",
+   "attributes": [
+    "list: array"
+   ],
+   "methods": [
+    "recordFor(outer, area, tags, hasHoles): null|object",
+    "covers(x, z): boolean",
+    "build(roads): array"
+   ]
   },
   "6-worlds.js#elevation": {
    "kind": "object",
@@ -5208,6 +5250,8 @@
    "type": "imports",
    "names": [
     "DEFAULT_LEVELS",
+    "SMALL_BUILDING_M2",
+    "SMALL_BUILDING_LEVELS",
     "METERS_PER_LVL",
     "OVERPASS_TIMEOUT_MS",
     "OVERPASS_QUERY_TIMEOUT",
@@ -5369,6 +5413,8 @@
    "type": "imports",
    "names": [
     "METERS_PER_LVL",
+    "SMALL_BUILDING_M2",
+    "SMALL_BUILDINGS",
     "FACADE_FLOOR_JITTER_M",
     "FACADE_SILL_M",
     "FACADE_WIN_H_M",
@@ -5543,6 +5589,7 @@
     "perf",
     "parseLength",
     "heightOf",
+    "mappedHeightOf",
     "minHeightOf",
     "signLabel",
     "radialAlphaCanvas",
@@ -6774,6 +6821,26 @@
    "type": "uses"
   },
   {
+   "from": "6-worlds.js#smallBuildings",
+   "to": "1-config.js#SMALL_BUILDINGS",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#smallBuildings",
+   "to": "6-worlds.js#elevation",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#smallBuildings",
+   "to": "5-collision.js#collision",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#smallBuildings",
+   "to": "6-worlds.js#shelters",
+   "type": "uses"
+  },
+  {
    "from": "6-worlds.js#places",
    "to": "1-config.js#PLACE_KINDS",
    "type": "uses"
@@ -6831,6 +6898,11 @@
   {
    "from": "6-worlds.js#streets",
    "to": "6-worlds.js#roadGapAt",
+   "type": "uses"
+  },
+  {
+   "from": "6-worlds.js#streets",
+   "to": "6-worlds.js#smallBuildings",
    "type": "uses"
   },
   {
