@@ -9,21 +9,30 @@
 
   :root {
     --bg:         #030713;   /* also read by JS for the scene background and depth fade */
-    --panel:      rgba(6, 10, 22, 0.93);
-    --border:     rgba(80, 200, 160, 0.15);
-    --accent:     #2fffa0;
-    --accent2:    #a06fff;
-    --accent3:    #ff6fa0;
-    --text:       #b8d8c8;
-    --dim:        #406050;
+    --panel:      rgba(16, 23, 32, 0.96);
+    --border:     rgba(150, 185, 175, 0.24);
+    --accent:     #86d4b0;
+    --accent-bg:  rgba(134, 212, 176, 0.12);
+    --alert:      #e59ab2;
+    --text:       #d6dfdb;
+    --text-muted: #a3b3ac;
+    --text-strong:#f1f5f3;
+    --font-ui:    system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --size-small: 0.75rem;
+    --size-body:  0.875rem;
+    --size-head:  0.9375rem;
+    --panel-pad:  16px;
+    --track-size: 4px;
+    --thumb-size: 16px;
     --sensor-rgb: 86, 180, 233;  /* camera/mic feed color, also read by JS for the audio visualizer */
-    --feed-size:  68px;
+    --feed-size:  88px;
   }
 
   body {
     background: var(--bg);
     color: var(--text);
-    font-family: 'Courier New', Courier, monospace;
+    font-family: var(--font-ui);
+    font-variant-numeric: tabular-nums; /* digits keep one width so live readouts do not jitter */
     height: 100dvh;
     overflow: hidden;
     touch-action: none;
@@ -44,17 +53,16 @@
     z-index: 10;
   }
   #title h1 {
-    font-family: system-ui, -apple-system, sans-serif;
     font-weight: 800;
     font-size: 1.5rem;
     letter-spacing: 0.06em;
-    color: #fff;
+    color: var(--text-strong);
     text-transform: uppercase;
     line-height: 1;
   }
   #title h1 span { color: var(--accent); }
 
-  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.5} }
 
   /* FEED BUTTON ROW: toggles above the feed panels */
   #feed-btn-row {
@@ -84,6 +92,7 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
+    width: var(--feed-size); /* long camera names wrap instead of widening the column */
     gap: 4px;
     pointer-events: auto;
   }
@@ -102,17 +111,18 @@
     image-rendering: pixelated;
   }
   .feed-label {
-    position: absolute; bottom: 3px; left: 0; right: 0;
-    text-align: center; font-size: 0.36rem;
-    letter-spacing: 0.1em; color: rgb(var(--sensor-rgb));
-    text-transform: uppercase; pointer-events: none; opacity: 0.7;
+    position: absolute; bottom: 0; left: 0; right: 0;
+    padding: 2px 0;
+    text-align: center; font-size: var(--size-small);
+    color: var(--text-strong);
+    background: rgba(0, 0, 0, 0.6); /* keeps the label legible over a bright camera image */
+    pointer-events: none;
   }
   .feed-dot {
     position: absolute; top: 5px; right: 5px;
     width: 5px; height: 5px; border-radius: 50%;
     background: rgb(var(--sensor-rgb));
-    box-shadow: 0 0 6px rgb(var(--sensor-rgb));
-    animation: blink 1.2s ease-in-out infinite;
+    animation: blink 2.4s ease-in-out infinite;
   }
 
   /* FEED BUTTONS */
@@ -146,8 +156,8 @@
     stroke-width: 2.2;
   }
   .feed-btn--off {
-    color: rgba(var(--sensor-rgb), 0.45);
-    border-color: rgba(var(--sensor-rgb), 0.25);
+    color: rgba(var(--sensor-rgb), 0.75);
+    border-color: rgba(var(--sensor-rgb), 0.4);
     background: rgba(6, 10, 22, 0.6);
   }
   .feed-btn:hover {
@@ -160,11 +170,11 @@
   .feed-btn--switch {
     width: 100%;
     height: auto;
-    padding: 4px 0;
-    font-size: 0.34rem;
-    font-family: 'Courier New', Courier, monospace;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    padding: 5px 4px;
+    font-size: var(--size-small);
+    font-family: inherit;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
     border-radius: 6px;
   }
 
@@ -175,16 +185,16 @@
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 8px;
-    padding: 8px 12px;
-    font-size: 0.5rem;
-    line-height: 1.9;
+    padding: 10px 14px;
+    font-size: var(--size-body);
+    line-height: 1.6;
     color: var(--text);
     backdrop-filter: blur(12px);
     z-index: 50;
     display: none;
     white-space: nowrap;
   }
-  #tooltip .tt-title { color: #fff; font-size: 0.55rem; margin-bottom: 3px; }
+  #tooltip .tt-title { color: var(--text-strong); font-size: var(--size-head); font-weight: 600; margin-bottom: 4px; }
 
   /* PANEL TOGGLE */
   #panel-toggle {
@@ -204,181 +214,148 @@
     transition: border-color 0.2s, color 0.2s;
   }
   #panel-toggle:hover { border-color: var(--accent); }
-  #panel-toggle.panel-open { color: var(--accent3); border-color: var(--accent3); }
+  #panel-toggle.panel-open { color: var(--alert); border-color: var(--alert); }
 
   /* SIDE PANEL */
   #panel {
     position: fixed;
     top: 58px; right: 14px;
     z-index: 99;
-    width: 200px;
+    width: min(290px, calc(100vw - 28px));
     max-height: calc(100dvh - 72px);
     overflow-y: auto;
     overflow-x: hidden;
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 12px;
-    padding: 12px;
+    padding: var(--panel-pad);
     backdrop-filter: blur(16px);
     scrollbar-width: thin;
-    scrollbar-color: var(--dim) transparent;
+    scrollbar-color: var(--text-muted) transparent;
   }
-  #panel::-webkit-scrollbar { width: 3px; }
-  #panel::-webkit-scrollbar-thumb { background: var(--dim); border-radius: 2px; }
+  #panel::-webkit-scrollbar { width: 6px; }
+  #panel::-webkit-scrollbar-thumb { background: var(--text-muted); border-radius: 3px; }
+  #panel h5, #panel h6 { font-size: var(--size-body); font-weight: 500; }
+  #panel h5 { color: var(--text-muted); }
 
   /* LOBE LEGEND */
   #lobe-legend strong {
     display: block;
-    font-family: system-ui, -apple-system, sans-serif;
-    font-size: 0.48rem;
-    letter-spacing: 0.25em;
-    text-transform: uppercase;
-    color: var(--dim);
-    margin-bottom: 7px;
+    font-size: var(--size-head);
+    font-weight: 600;
+    color: var(--text-strong);
+    margin-bottom: 6px;
   }
-  #lobe-legend div {
-    font-size: 0.47rem;
-    letter-spacing: 0.05em;
-    line-height: 1.9;
-    color: var(--text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  #lobe-legend .nt-row {
+  .legend-row {
     display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 4px;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--size-body);
+    line-height: 1.75;
+    white-space: nowrap;
   }
-  .nt-count { color: var(--accent); font-size: 0.43rem; }
-  .nt-pct   { color: var(--dim); }
+  .legend-dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .legend-value { margin-left: auto; }
+  .legend-pct {
+    display: inline-block;
+    min-width: 3.6em;
+    text-align: right;
+    color: var(--text-muted);
+  }
 
   /* DIVIDER */
   .panel-divider {
     height: 1px;
     background: var(--border);
-    margin: 10px -12px;
+    margin: 14px calc(-1 * var(--panel-pad));
   }
 
   /* BUTTONS */
-  #panel button {
-    width: 100%;
-    padding: 7px 0;
+  .btn-row { display: flex; gap: 8px; }
+  .btn-row button {
+    flex: 1;
+    padding: 9px 4px;
     background: transparent;
     border: 1px solid var(--border);
     border-radius: 6px;
     color: var(--accent);
-    font-family: 'Courier New', Courier, monospace;
-    font-size: 0.44rem;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
+    font: 500 var(--size-body) var(--font-ui);
     cursor: pointer;
-    transition: border-color 0.2s, color 0.2s, background 0.2s;
-    margin-bottom: 6px;
-  }
-  #panel button:hover {
-    border-color: var(--accent);
-    background: rgba(47, 255, 160, 0.07);
-  }
-  #panel button:last-child { margin-bottom: 0; }
-
-  .btn-row {
-    display: flex;
-    gap: 6px;
-    margin-bottom: 0;
-  }
-  .btn-row button {
-    flex: 1;
-    margin-bottom: 0;
+    transition: border-color 0.2s, background 0.2s;
   }
   .btn-row button:hover {
-    border-color: var(--accent2);
-    background: rgba(160, 111, 255, 0.07);
-    color: var(--accent2);
+    border-color: var(--accent);
+    background: var(--accent-bg);
   }
 
   /* SLIDERS */
-  .slider-group { display: flex; flex-direction: column; gap: 8px; }
+  .slider-group { display: flex; flex-direction: column; }
 
   .slider-label {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    margin-bottom: 2px;
+    font-size: var(--size-body);
   }
-  .slider-name {
-    font-size: 0.42rem;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--dim);
-  }
-  .slider-val {
-    font-size: 0.46rem;
-    color: var(--accent);
-    letter-spacing: 0.06em;
-    min-width: 28px;
-    text-align: right;
-  }
+  /* Space goes above each label, so a label reads as part of the slider below it */
+  input[type=range] + .slider-label { margin-top: 12px; }
+  .slider-val { color: var(--accent); }
 
   input[type=range] {
     -webkit-appearance: none;
     appearance: none;
     width: 100%;
-    height: 2px;
-    background: var(--border);
-    border-radius: 2px;
-    outline: none;
+    height: 24px; /* taller than the visible track, so it is easier to grab */
+    background: transparent;
     cursor: pointer;
+  }
+  /* The WebKit and Firefox rules stay separate because a browser drops a whole rule if it does not know one selector */
+  input[type=range]::-webkit-slider-runnable-track {
+    height: var(--track-size);
+    background: var(--border);
+    border-radius: var(--track-size);
+  }
+  input[type=range]::-moz-range-track {
+    height: var(--track-size);
+    background: var(--border);
+    border-radius: var(--track-size);
   }
   input[type=range]::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    width: 10px; height: 10px;
+    width: var(--thumb-size); height: var(--thumb-size);
+    margin-top: calc((var(--track-size) - var(--thumb-size)) / 2);
     border-radius: 50%;
     background: var(--accent);
-    border: none;
-    box-shadow: 0 0 6px var(--accent);
-    transition: box-shadow 0.15s;
   }
   input[type=range]::-moz-range-thumb {
-    width: 10px; height: 10px;
+    width: var(--thumb-size); height: var(--thumb-size);
     border-radius: 50%;
     background: var(--accent);
     border: none;
-    box-shadow: 0 0 6px var(--accent);
   }
-  input[type=range]:hover::-webkit-slider-thumb { box-shadow: 0 0 10px var(--accent); }
 
   /* STATS */
-  #stats { display: flex; flex-direction: column; gap: 3px; }
+  #stats { display: flex; flex-direction: column; gap: 5px; }
   .stat-row {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
+    font-size: var(--size-body);
   }
-  .stat-key {
-    font-size: 0.41rem;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--dim);
-  }
-  .stat-val {
-    font-size: 0.46rem;
-    color: var(--text);
-    letter-spacing: 0.06em;
-  }
+  .stat-key { color: var(--text-muted); }
 
   /* BREAKPOINT: 640px, mirrored by NARROW_MAX_WIDTH in JS */
   @media (min-width: 640px) {
-    :root { --feed-size: 80px; }
+    :root { --feed-size: 96px; }
     #title { top: 28px; left: 32px; }
     #title h1 { font-size: 1.8rem; }
     #feed-btn-row { top: 96px; left: 32px; }
     #feed-row { top: 144px; left: 32px; }
-  }
-  @media (max-width: 639px) {
-    #panel { width: 180px; }
   }
 </style>
 </head>
@@ -448,7 +425,7 @@
 <button id="panel-toggle" aria-label="Toggle controls">&#9776;</button>
 
 <div id="panel" hidden>
-  <h6><a style="color:white" class="sp-link-gradient" href="https://www.contextswitching.org/neuro/mat">Read about this simulation</a></h6>
+  <h6><a style="color:var(--text-strong)" class="sp-link-gradient" href="https://www.contextswitching.org/neuro/mat">Read about this simulation</a></h6>
   <br>
 
   <!-- lobe legend populated by JS -->
@@ -472,7 +449,7 @@
     <input type="range" id="sl-speed" min="1" max="20" value="5">
 
     <label class="slider-label">
-      <span class="slider-name">Fire Thresh</span>
+      <span class="slider-name">Fire Threshold</span>
       <span class="slider-val" id="vb-thresh"></span>
     </label>
     <input type="range" id="sl-thresh" min="10" max="90" value="50">
@@ -506,12 +483,6 @@
       <span class="slider-val" id="vb-render"></span>
     </label>
     <input type="range" id="sl-render" min="0" max="100" step="1" value="100">
-
-    <label class="slider-label">
-      <span class="slider-name">Resolution</span>
-      <span class="slider-val" id="vb-res"></span>
-    </label>
-    <input type="range" id="sl-res" min="10" max="50" step="5" value="20">
   </div>
 
   <div class="panel-divider"></div>
@@ -582,6 +553,8 @@ const BRAIN = {
   fissureHalfWidth: 0.05, // longitudinal fissure splitting the upper hemispheres
   medialCut: { y: -0.45, x: 0.35 }, // empty medial underside where the brainstem attaches
 };
+const BRAIN_TOP    = BRAIN.cerebrum.center.y + BRAIN.cerebrum.radii.y;
+const BRAIN_BOTTOM = BRAIN.brainstem.center.y - BRAIN.brainstem.radii.y;
 const REGION_VOLUME = { cortex: BRAIN.cerebrum, deep: BRAIN.cerebrum, brainstem: BRAIN.brainstem, cerebellum: BRAIN.cerebellum };
 
 const INHIB_FRACTION      = 0.20; // ~20% of cortical neurons are GABAergic interneurons
@@ -833,8 +806,9 @@ function randGauss() {
 const jitteredThreshold = () => fireThresh + (Math.random() - 0.5) * THRESH_JITTER;
 
 // Camera/vision input
-let camRes;          // grid side length, set by the Resolution slider
-let pixelValues;     // greyscale 0..1, camRes * camRes
+const CAM_RES            = 25; // camera grid side length
+const VISION_VALUE_COUNT = CAM_RES * CAM_RES;
+let pixelValues;     // greyscale 0..1, one per grid cell
 let camActive = false;
 
 // Audio/hearing input: frequency bands (Hz), each split into AUDIO_COLS values
@@ -860,13 +834,10 @@ let audioAnalyser = null;
 let audioStream   = null;
 let audioFFTBuf   = null; // Uint8Array for analyser
 
-// Neurons the vision input wires into, kept so a Resolution change can rewire without a full rebuild
-let visionTargetIdxs = [];
-
 function resetInputBuffers() {
-  pixelValues = new Float32Array(visionValueCount());
+  pixelValues = new Float32Array(VISION_VALUE_COUNT);
   audioValues = new Float32Array(AUDIO_NODE_COUNT);
-  camCanvas.width = camCanvas.height = camRes;
+  camCanvas.width = camCanvas.height = CAM_RES;
 }
 
 let neurons = [];
@@ -887,9 +858,7 @@ function buildBrain() {
   }
   networkGroup = new THREE.Group();
   // Center the brain's vertical extent (cerebrum top to brainstem bottom) on the orbit target
-  const brainTop    = BRAIN.cerebrum.center.y + BRAIN.cerebrum.radii.y;
-  const brainBottom = BRAIN.brainstem.center.y - BRAIN.brainstem.radii.y;
-  networkGroup.position.y = -(brainTop + brainBottom) / 2 * brainScale;
+  networkGroup.position.y = -(BRAIN_TOP + BRAIN_BOTTOM) / 2 * brainScale;
   scene.add(networkGroup);
   neurons = [];
 
@@ -903,8 +872,7 @@ function buildBrain() {
   statEls.conns.textContent   = neurons.reduce((sum, n) => sum + n.connections.length, 0);
   buildLobeLegend(lobeNeuronMap);
 
-  visionTargetIdxs = neuronIdxsWhere(lobeNeuronMap, 'input', 'vision');
-  visionFields = buildReceptiveFields(visionValueCount(), visionTargetIdxs);
+  visionFields = buildReceptiveFields(VISION_VALUE_COUNT, neuronIdxsWhere(lobeNeuronMap, 'input', 'vision'));
   audioFields  = buildReceptiveFields(AUDIO_NODE_COUNT, neuronIdxsWhere(lobeNeuronMap, 'input', 'audio'));
   wireSpeaker(neuronIdxsWhere(lobeNeuronMap, 'output', 'tones'), neuronIdxsWhere(lobeNeuronMap, 'output', 'driver'));
 }
@@ -1371,8 +1339,6 @@ function somaGeometry() {
 }
 
 // SENSOR RECEPTIVE FIELDS (which sensor values feed which lobe neurons)
-const visionValueCount = () => camRes * camRes;
-
 let visionFields = [];
 let audioFields  = [];
 
@@ -1446,16 +1412,25 @@ function drawAudioViz() {
 // Lobe Legend
 const NT_DISPLAY_ORDER = ['glutamate', 'GABA', 'acetylcholine', 'dopamine', 'serotonin', 'norepinephrine'];
 
+// One legend line, with color only in the dot so every name stays equally readable
+function addLegendRow(parentEl, { color, name, valueHtml, title = '' }) {
+  const row = document.createElement('div');
+  row.className = 'legend-row';
+  row.title = title;
+  row.innerHTML = `<span class="legend-dot" style="background:${color}"></span>${name}<span class="legend-value">${valueHtml}</span>`;
+  parentEl.appendChild(row);
+}
+
 function buildLobeLegend(lobeNeuronMap) {
   const el = document.getElementById('lobe-legend');
   el.innerHTML = '<strong>Lobes</strong>';
   for (const lobe of LOBE_DEFS) {
     const idxs = lobeNeuronMap[lobe.name] || [];
     const inhibCount = idxs.filter(i => neurons[i].typeDef.inhibitory).length;
-    const row = document.createElement('div');
-    row.title = lobe.task;
-    row.innerHTML = `&#9679; <span style="color:${lobe.color}">${lobe.label}</span> ${idxs.length - inhibCount}e, ${inhibCount}i`;
-    el.appendChild(row);
+    addLegendRow(el, {
+      color: lobe.color, name: lobe.label, title: lobe.task,
+      valueHtml: `${idxs.length - inhibCount}e, ${inhibCount}i`,
+    });
   }
 
   // NT COUNT SUMMARY
@@ -1467,10 +1442,10 @@ function buildLobeLegend(lobeNeuronMap) {
     const count = ntTotals[nt] || 0;
     if (count === 0) continue;
     const pct = ((count / neurons.length) * 100).toFixed(1);
-    const row = document.createElement('div');
-    row.className = 'nt-row';
-    row.innerHTML = `<span>&#9679; <span style="color:${NT_PROFILES[nt].color}">${nt}</span></span><span class="nt-count">${count} <span class="nt-pct">(${pct}%)</span></span>`;
-    el.appendChild(row);
+    addLegendRow(el, {
+      color: NT_PROFILES[nt].color, name: nt,
+      valueHtml: `${count} <span class="legend-pct">${pct}%</span>`,
+    });
   }
 }
 
@@ -1580,6 +1555,7 @@ function updateVisuals() {
 }
 
 // ORBIT CAMERA
+const INITIAL_THETA     = Math.PI / 2; // side profile with the forehead facing left, negate it to face right
 const INITIAL_PHI       = Math.PI * 0.42;
 const PHI_MARGIN        = 0.12;  // keeps the camera off the poles
 const ORBIT_SENSITIVITY = 0.007; // radians per dragged pixel
@@ -1587,19 +1563,32 @@ const AUTO_ROTATE_SPEED = 0.06;  // radians per second
 const CAMERA_EASE       = 0.1;   // per-frame lerp toward target orbit/zoom
 const ZOOM_MIN          = 5;
 const ZOOM_MAX          = 110;
-const START_ZOOM        = 16;    // same on every device, and far enough back that a tall phone fits the brain at the default Scale
+const START_FILL        = { width: 0.95, height: 0.75 }; // most of the screen the brain may span at the start
 const WHEEL_ZOOM_RATE   = 0.04;
 
 let isDragging = false, autoRotate = true;
 let lastMouse = { x: 0, y: 0 };
-let spherical = { theta: 0, phi: INITIAL_PHI };
-let targetSph = { theta: 0, phi: INITIAL_PHI };
+let spherical = { theta: INITIAL_THETA, phi: INITIAL_PHI };
+let targetSph = { theta: INITIAL_THETA, phi: INITIAL_PHI };
 let zoomDist, targetZoom;
 
 const clampZoom = z => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
 
+// Closest distance at which the brain stays within START_FILL on both axes, so narrow and wide screens each get a fitting view
+// Sized for the default Scale, so raising the Scale slider still makes the brain look bigger
+function startZoom() {
+  const defaultBrainScale = Math.cbrt(Number(document.getElementById('sl-scale').defaultValue));
+  const halfHeight = (BRAIN_TOP - BRAIN_BOTTOM) / 2 * defaultBrainScale;
+  const halfLength = BRAIN.cerebrum.radii.z * defaultBrainScale; // front to back, the widest the brain gets while rotating
+  const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const fitHeight  = halfHeight / (tanHalfFov * START_FILL.height);
+  const fitWidth   = halfLength / (tanHalfFov * camera.aspect * START_FILL.width);
+  // halfLength also covers the part of the brain that bulges toward the camera
+  return clampZoom(Math.hypot(Math.max(fitHeight, fitWidth), halfLength));
+}
+
 function resetZoom() {
-  zoomDist = targetZoom = START_ZOOM;
+  zoomDist = targetZoom = startZoom();
 }
 
 function orbitBy(dx, dy) {
@@ -1682,6 +1671,9 @@ function neuronAlongRay(ray) {
 
 // CLICK -> TOOLTIP
 const tooltip = document.getElementById('tooltip');
+const TOOLTIP_MARGIN = 8; // smallest gap in pixels between the tooltip and the screen edge
+const keepOnScreen = (pos, size, screenSize) =>
+  Math.max(TOOLTIP_MARGIN, Math.min(pos, screenSize - size - TOOLTIP_MARGIN));
 cv.addEventListener('click', e => {
   mouse2d.x = (e.clientX / window.innerWidth)  *  2 - 1;
   mouse2d.y = (e.clientY / window.innerHeight) * -2 + 1;
@@ -1702,9 +1694,9 @@ cv.addEventListener('click', e => {
     `Threshold: ${n.threshold.toFixed(3)}<br>` +
     `Synapses: ${n.connections.length}` +
     (n.camWeight > 0 ? `<br>Cam weight: ${n.camWeight.toFixed(3)}` : '');
-  tooltip.style.left = (e.clientX + 14) + 'px';
-  tooltip.style.top  = (e.clientY - 10) + 'px';
-  tooltip.style.display = 'block';
+  tooltip.style.display = 'block'; // shown first, since a hidden element has no size to measure
+  tooltip.style.left = keepOnScreen(e.clientX + 14, tooltip.offsetWidth,  window.innerWidth)  + 'px';
+  tooltip.style.top  = keepOnScreen(e.clientY - 10, tooltip.offsetHeight, window.innerHeight) + 'px';
 });
 
 // SHARED FEED HELPERS
@@ -1806,8 +1798,8 @@ camSwitchEl.addEventListener('click', async () => {
 function drawBW() {
   if (!camActive) return;
   if (camVideo.readyState >= 2) {
-    camCtx.drawImage(camVideo, 0, 0, camRes, camRes);
-    const img = camCtx.getImageData(0, 0, camRes, camRes);
+    camCtx.drawImage(camVideo, 0, 0, CAM_RES, CAM_RES);
+    const img = camCtx.getImageData(0, 0, CAM_RES, CAM_RES);
     const d   = img.data;
     for (let i = 0; i < d.length; i += 4) {
       const grey = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
@@ -2024,7 +2016,6 @@ const SLIDERS = [
   { id: 'sl-spont',  out: 'vb-spont',  apply: v => { spontRateHz = (v / 100) ** 2 * SPONT_MAX_HZ; return spontRateHz.toFixed(2) + ' Hz'; } },
   { id: 'sl-scale',  out: 'vb-scale',  apply: v => { applyNeuronScale(v); return v; }, onInput: rebuildBrain },
   { id: 'sl-render', out: 'vb-render', apply: v => { renderPercent = v; applyRenderFrac(); return v + '%'; } },
-  { id: 'sl-res',    out: 'vb-res',    apply: v => { camRes = v; return v; }, onInput: applyResolution },
 ];
 
 function bindSliders() {
@@ -2035,11 +2026,6 @@ function bindSliders() {
     sync();
     input.addEventListener('input', () => { sync(); if (onInput) onInput(); });
   }
-}
-
-function applyResolution() {
-  resetInputBuffers();
-  visionFields = buildReceptiveFields(visionValueCount(), visionTargetIdxs);
 }
 
 function rebuildBrain() {
