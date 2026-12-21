@@ -394,7 +394,7 @@
 <!-- Feed toggle button row -->
 <div id="feed-btn-row">
   <!-- Vision toggle -->
-  <button id="cam-prompt" class="feed-btn feed-btn--off" title="Toggle camera vision -> feeds Occipital lobe">
+  <button id="cam-prompt" class="feed-btn feed-btn--off" title="Toggle camera vision -> feeds Thalamus, which relays to Occipital lobe">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <ellipse cx="12" cy="12" rx="9" ry="5.5"/>
       <circle cx="12" cy="12" r="2.5"/>
@@ -543,7 +543,7 @@ const isNarrowScreen   = () => window.innerWidth <= NARROW_MAX_WIDTH;
 // Anatomically-motivated layout (Y=up, Z=anterior/front, X=right)
 // Anterior (forehead) toward +Z, posterior (occipital) toward -Z, superior = +Y
 // region picks the brain volume a lobe fills; anchor is its center in unit-cerebrum coords (surface = radius 1)
-// baseNeurons is the count at Scale 1; optional fields: input (sensor feeding the lobe), output (speaker role), inhibFrac (overrides INHIB_FRACTION)
+// baseNeurons is the count at Scale 1; optional fields: input (sensor feeding the lobe), output (speaker role), relayTo (lobe that receives this lobe's strongest projection), inhibFrac (overrides INHIB_FRACTION)
 const LOBE_DEFS = [
   // Prefrontal Cortex: anterior, superior; large frontal mass
   { name: 'prefrontal',  label: 'Prefrontal Cortex',   task: 'planning / decision',      baseNeurons: 18, connP: 0.25, crossP: 0.12, color: '#2fffa0', region: 'cortex',    anchor: [ 0,     0.35,  0.90 ] },
@@ -552,13 +552,13 @@ const LOBE_DEFS = [
   // Parietal Lobe: superior, posterior to motor (post-central gyrus and beyond)
   { name: 'parietal',    label: 'Parietal Lobe',        task: 'sensory integration',      baseNeurons: 12, connP: 0.18, crossP: 0.09, color: '#a06fff', region: 'cortex',    anchor: [ 0,     0.75, -0.50 ] },
   // Occipital Lobe: most posterior; visual cortex at the very back
-  { name: 'occipital',   label: 'Occipital Lobe',       task: 'visual processing',        baseNeurons: 16, connP: 0.22, crossP: 0.08, color: '#56b4e9', region: 'cortex',    anchor: [ 0,     0.15, -0.95 ], input: 'vision' },
+  { name: 'occipital',   label: 'Occipital Lobe',       task: 'visual processing',        baseNeurons: 16, connP: 0.22, crossP: 0.08, color: '#56b4e9', region: 'cortex',    anchor: [ 0,     0.15, -0.95 ] },
   // Temporal Lobe (R): right hemisphere (+X side), lateral and inferior
   { name: 'temporal_r',  label: 'Temporal Lobe (R)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', region: 'cortex',    anchor: [ 0.85, -0.50,  0.15 ], input: 'audio' },
   // Temporal Lobe (L): left hemisphere (-X side), mirror of right
   { name: 'temporal_l',  label: 'Temporal Lobe (L)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', region: 'cortex',    anchor: [-0.85, -0.50,  0.15 ], input: 'audio' },
   // Thalamus: deep midline, central relay; neuromodulator-heavy, fewer interneurons
-  { name: 'thalamus',    label: 'Thalamus',             task: 'inter-lobe routing',       baseNeurons:  8, connP: 0.30, crossP: 0.25, color: '#e8e8e8', region: 'deep',      anchor: [ 0,     0,     0    ], inhibFrac: 0.10 },
+  { name: 'thalamus',    label: 'Thalamus',             task: 'inter-lobe routing',       baseNeurons:  8, connP: 0.30, crossP: 0.25, color: '#e8e8e8', region: 'deep',      anchor: [ 0,     0,     0    ], inhibFrac: 0.10, input: 'vision', relayTo: 'occipital' },
   // Brainstem: inferior, posterior; neuromodulator-heavy, fewer interneurons
   { name: 'brainstem',   label: 'Brainstem',            task: 'reflex / survival drives', baseNeurons:  6, connP: 0.35, crossP: 0.18, color: '#ff4444', region: 'brainstem', anchor: [ 0,     0,     0    ], inhibFrac: 0.10, output: 'driver' },
   // Cerebellum: posterior-inferior, under the occipital lobe; Purkinje output is GABAergic
@@ -587,23 +587,31 @@ function applyNeuronScale(scale) {
   neuronScale = scale;
   brainScale  = Math.cbrt(scale);
 }
+const msToTicks       = ms => Math.round(ms / MS_PER_TICK);
+const hzToTickP       = hz => hz * MS_PER_TICK / 1000; // chance of a spike per tick at a given rate
 const lobeNeuronCount = lobe => Math.max(1, Math.round(lobe.baseNeurons * neuronScale));
 
 const NODE_R             = 0.09;
-const REFRACTORY_TICKS   = 2;    // ticks a neuron cannot fire after spiking
+const MS_PER_TICK        = 5;    // simulated time per tick; every duration and rate below converts through this
+const REFRACTORY_MS      = 10;   // time a neuron cannot fire after spiking
+const MEMBRANE_TAU_MS    = 20;   // leak time constant
+const MEMBRANE_DECAY     = Math.exp(-MS_PER_TICK / MEMBRANE_TAU_MS); // fraction of potential kept each tick
+const MEMBRANE_FLOOR     = -1;   // lowest potential, so inhibition cannot build up without limit
 const THRESH_JITTER      = 0.1;  // per-neuron threshold spread around fireThresh
 const WEIGHT_MIN         = 0.05; // |synaptic weight| is drawn from [WEIGHT_MIN, WEIGHT_MIN + WEIGHT_SPAN)
 const WEIGHT_SPAN        = 0.5;
-const MIN_CROSS_PER_PAIR = 20;   // guaranteed synapses from each lobe to every other lobe
+const CROSS_FAN_OUT      = 12;   // synapses per source neuron to each other lobe, multiplied by the lobe's crossP
+const RELAY_FAN_OUT      = 20;   // synapses per source neuron to the lobe named by relayTo
 
 const MAX_INTRA_EDGES_DRAWN = 50; // per lobe
 const MAX_CROSS_EDGES_DRAWN = 50; // total, split evenly across lobes
 const MAX_CROSS_PER_LOBE    = Math.ceil(MAX_CROSS_EDGES_DRAWN / LOBE_DEFS.length);
 
-// Everything that differs between excitatory and inhibitory neurons: labels, edge styling, render response
+// Everything that differs between excitatory and inhibitory neurons: synapse strength, labels, edge styling, render response
 const NEURON_TYPES = {
   excitatory: {
     inhibitory: false,
+    synapticGain: 0.4,
     label: '⊕ Excitatory', labelColor: '#2fffa0', ntColor: '#aaffcc',
     edgeColor: null,                          // null: edges start in the source lobe color
     edgeOpacity: { intra: 0.06, cross: 0.04 },
@@ -612,6 +620,7 @@ const NEURON_TYPES = {
   },
   inhibitory: {
     inhibitory: true,
+    synapticGain: 2.4,                        // stronger than excitation so recurrent activity stays bounded
     label: '⊖ Inhibitory', labelColor: '#ff4422', ntColor: '#ff8866',
     edgeColor: new THREE.Color('#ff3311'),
     edgeOpacity: { intra: 0.09, cross: 0.07 },
@@ -622,7 +631,7 @@ const NEURON_TYPES = {
 
 const NEURON_SCALE_FIRED  = 1.5;  // mesh scale on the tick a neuron fires
 const NEURON_SCALE_GAIN   = 0.15; // extra mesh scale at full sub-threshold activity
-const SMOOTH_INPUT_RATE   = 0.25; // EMA rate of smoothInput (visuals only)
+const SMOOTH_POTENTIAL_RATE = 0.25; // EMA rate of smoothPotential (visuals only)
 const EDGE_TINT_MIN       = 0.1;  // activity below this leaves edge colors at base
 const EDGE_TINT_STRENGTH  = 0.9;  // how far a fully active edge blends toward white
 const EDGE_FIRED_OPACITY_MULT = 10;
@@ -630,54 +639,54 @@ const EDGE_ACTIVE_OPACITY_MULT = 5;
 const EDGE_MAX_OPACITY    = 0.95;
 
 // NEUROTRANSMITTER PROFILES
-// gain         : multiplier on synaptic weight contribution to inputSum
-// refractoryMod: added ticks to base REFRACTORY_TICKS (kinetics speed)
-// spontBoost   : extra spontaneous-fire probability beyond the global spontaneous rate
+// gain         : multiplier on synaptic weight contribution to the target's input
+// refractoryAddMs: added to base REFRACTORY_MS (kinetics speed)
+// spontBoostHz : extra spontaneous firing rate beyond the global spontaneous rate
 // color        : legend swatch color
 // inhibitory   : whether this NT is sign-negative on targets
 const NT_PROFILES = {
   // Fast amino acids
   glutamate: {
     gain: 1.00,         // reference excitatory; dominant in cortex (~80-90% excit. synapses)
-    refractoryMod: 0,   // fast kinetics
-    spontBoost: 0.000,
+    refractoryAddMs: 0,   // fast kinetics
+    spontBoostHz: 0.0,
     color: '#2fffa0',
     inhibitory: false,
   },
   GABA: {
     gain: 1.10,         // slightly stronger per synapse (well-coupled Cl⁻ channels)
-    refractoryMod: 1,   // slightly prolonged silence after inhibition
-    spontBoost: 0.000,
+    refractoryAddMs: 5,   // slightly prolonged silence after inhibition
+    spontBoostHz: 0.0,
     color: '#ff6fa0',
     inhibitory: true,
   },
   // Cholinergic
   acetylcholine: {
     gain: 0.75,         // modulatory; slower nicotinic/muscarinic kinetics
-    refractoryMod: 1,
-    spontBoost: 0.002,  // thalamus drives spontaneous rhythms
+    refractoryAddMs: 5,
+    spontBoostHz: 0.4,  // thalamus drives spontaneous rhythms
     color: '#e6a020',
     inhibitory: false,
   },
   // Monoamines
   dopamine: {
     gain: 0.55,         // neuromodulatory; slow volume transmission
-    refractoryMod: 2,   // slow firing rate (VTA/SNc neurons ~4 Hz baseline)
-    spontBoost: 0.004,  // tonic dopamine drive
+    refractoryAddMs: 10,   // slow firing rate (VTA/SNc neurons ~4 Hz baseline)
+    spontBoostHz: 0.8,  // tonic dopamine drive
     color: '#c084fc',
     inhibitory: false,
   },
   serotonin: {
     gain: 0.45,         // broad inhibitory-modulatory effect; slow autoreceptor feedback
-    refractoryMod: 3,   // raphe neurons very slow (~1-3 Hz)
-    spontBoost: 0.003,
+    refractoryAddMs: 15,   // raphe neurons very slow (~1-3 Hz)
+    spontBoostHz: 0.6,
     color: '#f97316',
     inhibitory: false,
   },
   norepinephrine: {
     gain: 0.65,         // locus coeruleus: arousal and signal-to-noise amplification
-    refractoryMod: 2,
-    spontBoost: 0.005,  // highest spontaneous drive (arousal baseline)
+    refractoryAddMs: 10,
+    spontBoostHz: 1.0,  // highest spontaneous drive (arousal baseline)
     color: '#ff4444',
     inhibitory: false,
   },
@@ -783,9 +792,9 @@ let firesThisTick = 0;
 let simSpeed;
 let fireThresh;
 let membraneNoise;   // std-dev of per-tick Gaussian membrane noise
-let spontFireP;      // probability of spontaneous spike per neuron per tick
+let spontRateHz;     // global spontaneous firing rate per neuron
 let synFailP;        // probability a synapse silently fails to transmit
-const SPONT_MAX_P = 0.018; // spontaneous rate at the slider's top end
+const SPONT_MAX_HZ = 3.6; // spontaneous rate at the slider's top end
 
 // Box-Muller Gaussian sample (mean 0, std 1)
 function randGauss() {
@@ -825,7 +834,7 @@ let audioAnalyser = null;
 let audioStream   = null;
 let audioFFTBuf   = null; // Uint8Array for analyser
 
-// Occipital neurons the vision input wires into, kept so a Resolution change can rewire without a full rebuild
+// Neurons the vision input wires into, kept so a Resolution change can rewire without a full rebuild
 let visionTargetIdxs = [];
 
 function resetInputBuffers() {
@@ -959,13 +968,15 @@ function spawnLobe(lobe) {
       id: `${lobe.name}_${i}`,
       lobeDef: lobe,
       typeDef,
-      inputSum: 0,       // weighted sum of inputs this tick
-      smoothInput: 0,    // EMA for visuals
+      membranePotential: 0, // leaky accumulated input, compared with threshold
+      tickInput: 0,         // input arriving this tick
+      nextTickInput: 0,     // synaptic input sent this tick, delivered on the next one
+      smoothPotential: 0,   // EMA for visuals
       threshold: jitteredThreshold(),
       neurotransmitter: nt,
       ntGain: ntProfile.gain,                               // synaptic strength multiplier
-      ntRefractory: REFRACTORY_TICKS + ntProfile.refractoryMod, // kinetics-adjusted refractory length
-      ntSpontBoost: ntProfile.spontBoost,                   // per-NT spontaneous drive
+      refractoryTicks: msToTicks(REFRACTORY_MS + ntProfile.refractoryAddMs), // kinetics-adjusted refractory length
+      ntSpontBoostHz: ntProfile.spontBoostHz,               // per-NT spontaneous drive
       connections: [],   // indices of target neurons
       weights: [],       // corresponding synaptic weights
       camWeight: lobe.input === 'vision' ? (Math.random() * 0.6 + 0.2) : 0,
@@ -1001,12 +1012,10 @@ function wireLobes(lobeNeuronMap) {
 
     for (const other of LOBE_DEFS) {
       if (other === lobe) continue;
-      const targetIdxs = lobeNeuronMap[other.name];
-      let pairConns = 0;
-      for (const src of idxs) {
-        if (Math.random() < lobe.crossP) { connect(src, pick(targetIdxs)); pairConns++; }
-      }
-      for (; pairConns < MIN_CROSS_PER_PAIR; pairConns++) connect(pick(idxs), pick(targetIdxs));
+      const targetIdxs   = lobeNeuronMap[other.name];
+      const fanOut       = other.name === lobe.relayTo ? RELAY_FAN_OUT : lobe.crossP * CROSS_FAN_OUT;
+      const pairSynapses = Math.max(1, Math.round(idxs.length * fanOut));
+      for (let i = 0; i < pairSynapses; i++) connect(pick(idxs), pick(targetIdxs));
     }
   }
 }
@@ -1167,17 +1176,17 @@ function injectSensor(fields, values, weightOf) {
     let sum = 0;
     for (const k of nodeIdxs) sum += values[k];
     const n = neurons[neuronIdx];
-    n.inputSum += weightOf(n) * sum / nodeIdxs.length;
+    n.tickInput += weightOf(n) * sum / nodeIdxs.length;
   }
 }
 
 function simTick() {
   firesThisTick = 0;
 
-  // Step 1: reset inputSum, tick down refractory counters
+  // Step 1: deliver synaptic input sent on the previous tick
   for (const n of neurons) {
-    n.inputSum = 0;
-    if (n.refractoryLeft > 0) n.refractoryLeft--;
+    n.tickInput = n.nextTickInput;
+    n.nextTickInput = 0;
   }
 
   if (camActive) injectSensor(visionFields, pixelValues, n => n.camWeight);
@@ -1190,41 +1199,49 @@ function simTick() {
     }
   }
 
-  // Membrane noise: Gaussian thermal fluctuation on every neuron's inputSum
+  // Membrane noise: Gaussian thermal fluctuation on every neuron's tickInput
   if (membraneNoise > 0) {
-    for (const n of neurons) n.inputSum += randGauss() * membraneNoise;
+    for (const n of neurons) n.tickInput += randGauss() * membraneNoise;
   }
 
   // Spontaneous firing: global rate plus NT-specific drive, pushes just over threshold
   for (const n of neurons) {
     if (n.refractoryLeft > 0) continue;
-    const p = spontFireP + n.ntSpontBoost;
-    if (p > 0 && Math.random() < p) n.inputSum += n.threshold * 1.05;
+    const p = hzToTickP(spontRateHz + n.ntSpontBoostHz);
+    if (p > 0 && Math.random() < p) n.tickInput += n.threshold * 1.05;
   }
 
-  // Step 2: fire if inputSum meets threshold and not refractory
+  // Step 2: leak, integrate and fire; input arriving during the refractory period is lost
   for (const n of neurons) {
-    n.fired = n.refractoryLeft === 0 && n.inputSum >= n.threshold;
+    if (n.refractoryLeft > 0) {
+      n.refractoryLeft--;
+      n.fired = false;
+      continue;
+    }
+    n.membranePotential = Math.max(MEMBRANE_FLOOR, n.membranePotential * MEMBRANE_DECAY + n.tickInput);
+    n.fired = n.membranePotential >= n.threshold;
     if (n.fired) {
       firesThisTick++;
-      n.refractoryLeft = n.ntRefractory;
+      n.membranePotential = 0;
+      n.refractoryLeft = n.refractoryTicks;
     }
   }
   recordSpeakerSpikes();
 
-  // Step 3: propagate fired outputs scaled by sender's ntGain, with probabilistic vesicle release failure
+  // Step 3: queue fired outputs for the next tick, scaled by sender's gains, with probabilistic vesicle release failure
   for (const n of neurons) {
     if (!n.fired) continue;
+    const outputGain = n.ntGain * n.typeDef.synapticGain;
     for (let ci = 0; ci < n.connections.length; ci++) {
       if (synFailP > 0 && Math.random() < synFailP) continue;
-      neurons[n.connections[ci]].inputSum += n.weights[ci] * n.ntGain;
+      neurons[n.connections[ci]].nextTickInput += n.weights[ci] * outputGain;
     }
   }
 
   tickCount++;
 
   statEls.tick.textContent   = tickCount;
-  statEls.active.textContent = neurons.filter(n => n.inputSum > 0).length;
+  statEls.active.textContent = neurons.filter(n => n.membranePotential > 0).length;
   statEls.fires.textContent  = firesThisTick;
 }
 
@@ -1238,11 +1255,11 @@ function writeTint(arr, offset, c, boost) {
 }
 
 // Visual activity 0..1; magnitude so inhibited (negative) neurons still show activity
-const activityLevel = n => Math.min(Math.abs(n.smoothInput) / n.threshold, 1.0);
+const activityLevel = n => Math.min(Math.abs(n.smoothPotential) / n.threshold, 1.0);
 
 function updateVisuals() {
   for (const n of neurons) {
-    n.smoothInput += (n.inputSum - n.smoothInput) * SMOOTH_INPUT_RATE;
+    n.smoothPotential += (n.membranePotential - n.smoothPotential) * SMOOTH_POTENTIAL_RATE;
     const v = activityLevel(n);
     const { emissive, opacity } = n.typeDef;
     n.mat.emissiveIntensity = n.fired ? emissive.fired : emissive.rest + v * emissive.gain;
@@ -1392,7 +1409,7 @@ cv.addEventListener('click', e => {
     `Type: <span style="color:${typeDef.labelColor}">${typeDef.label}</span><br>` +
     `Task: ${lobeDef.task}<br>` +
     `NT: <span style="color:${typeDef.ntColor}">${n.neurotransmitter}</span><br>` +
-    `Input sum: ${n.inputSum.toFixed(3)}<br>` +
+    `Membrane potential: ${n.membranePotential.toFixed(3)}<br>` +
     `Threshold: ${n.threshold.toFixed(3)}<br>` +
     `Synapses: ${n.connections.length}` +
     (n.camWeight > 0 ? `<br>Cam weight: ${n.camWeight.toFixed(3)}` : '');
@@ -1714,7 +1731,7 @@ const SLIDERS = [
   { id: 'sl-syn',    out: 'vb-syn',    apply: v => { synFailP = v / 100; return v + '%'; } },
   { id: 'sl-mem',    out: 'vb-mem',    apply: v => { membraneNoise = v / 1000; return membraneNoise.toFixed(3); } },
   // Quadratic mapping gives finer control at low rates
-  { id: 'sl-spont',  out: 'vb-spont',  apply: v => { spontFireP = (v / 100) ** 2 * SPONT_MAX_P; return spontFireP.toFixed(4); } },
+  { id: 'sl-spont',  out: 'vb-spont',  apply: v => { spontRateHz = (v / 100) ** 2 * SPONT_MAX_HZ; return spontRateHz.toFixed(2) + ' Hz'; } },
   { id: 'sl-scale',  out: 'vb-scale',  apply: v => { applyNeuronScale(v); return v; }, onInput: rebuildBrain },
   { id: 'sl-res',    out: 'vb-res',    apply: v => { camRes = v; return v; }, onInput: applyResolution },
 ];
