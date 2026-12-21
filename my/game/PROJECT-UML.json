@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-21T01:34:40.060Z",
+ "generated": "2026-12-21T01:44:27.313Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -76,6 +76,7 @@
     "+TERRAIN_MAX_TILES: number",
     "+TERRAIN_TIMEOUT_MS: number",
     "+ELEV_STEP: number",
+    "+ELEV_FLAT_M: number",
     "+ELEV_MARGIN: number",
     "+SPIKE_SLOPE: number",
     "+SPIKE_HALF_WIDTH_M: number",
@@ -83,6 +84,7 @@
     "+SPIKE_FILL_SWEEPS: number",
     "+STEP_UP: number",
     "+GROUND_SNAP: number",
+    "+BEND_STEP: number",
     "+PATH_KINDS: Set",
     "+ROAD_COLOR: number",
     "+PATH_COLOR: number",
@@ -1850,7 +1852,7 @@
     "+bufGeom(b): null|THREE.BufferGeometry",
     "+tint(g, c): unknown",
     "+nonIndexed(g): unknown",
-    "-pushDisc(b, x, y, z, r, c): void",
+    "-pushBend(b, x, y, z, from, to, h, c): void",
     "+ribbon(b, pts, width, y, c): void",
     "+areaGeom(pts, y, c): null|unknown",
     "-cellSplitFlat(g, clip, S): null|object",
@@ -2184,6 +2186,7 @@
     "-buildBarriers(list): array",
     "-facingWalkway(walkways, x, z): number",
     "-buildProps(list, roads): void",
+    "-clipPolygon(polygon, a, b, c): array",
     "-drape(g): null|THREE.BufferGeometry",
     "-terrainGrid(westX, eastX, northZ, southZ, y): THREE.PlaneGeometry",
     "+buildTerrainBase(radius, paint?: null): void",
@@ -2285,6 +2288,7 @@
     "reset(): void",
     "clear(): void",
     "at(x, z): number",
+    "normalAt(x, z, out, o): void",
     "span(pts): number[]"
    ]
   },
@@ -5268,6 +5272,7 @@
     "TERRAIN_TIMEOUT_MS",
     "ELEV_STEP",
     "ELEV_MARGIN",
+    "BEND_STEP",
     "SPIKE_SLOPE",
     "SPIKE_HALF_WIDTH_M",
     "SPIKE_FILL_M",
@@ -5317,7 +5322,8 @@
    "type": "imports",
    "names": [
     "ringArea",
-    "pointInRing"
+    "pointInRing",
+    "wrapAngle"
    ]
   },
   {
@@ -5441,6 +5447,7 @@
     "ROAD_FAR",
     "ROAD_CELL",
     "ELEV_STEP",
+    "ELEV_FLAT_M",
     "ELEV_MARGIN",
     "LAYER_BIAS",
     "LAYER_Y",

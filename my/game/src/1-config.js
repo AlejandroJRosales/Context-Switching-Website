@@ -72,6 +72,7 @@ export const TERRAIN_TILE_PX = 256;
 export const TERRAIN_MAX_TILES = 16;
 export const TERRAIN_TIMEOUT_MS = 10000;
 export const ELEV_STEP = 5;       // metres between height samples and mesh vertices
+export const ELEV_FLAT_M = 0.02;    // most a ground square may bend and still count as flat; layers sink at most half of this
 export const ELEV_MARGIN = 100;
 // Ground that stands above both of its sides more steeply than SPIKE_SLOPE is taken as an error in the height tiles.
 export const SPIKE_SLOPE = 0.67;       // rise over run, about 34 degrees, near the steepest that loose soil holds
@@ -92,6 +93,7 @@ export const ROAD_WIDTH = {
   residential: 7, unclassified: 6.5, living_street: 6, service: 4.5, road: 6.5,
   pedestrian: 6, track: 3.5, footway: 2, path: 1.8, cycleway: 2.2, steps: 1.6, bridleway: 2
 };
+export const BEND_STEP = Math.PI / 12;   // roundness of road and path bends, one straight edge per this much turn
 export const PATH_KINDS = new Set(['pedestrian', 'track', 'footway', 'path', 'cycleway', 'steps', 'bridleway']);
 export const ROAD_COLOR = 0x3f4247;
 export const PATH_COLOR = 0x8c8578;

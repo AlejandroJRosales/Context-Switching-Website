@@ -14,7 +14,7 @@ import {
   METERS_PER_LVL, SMALL_BUILDING_M2, SMALL_BUILDINGS,
   FACADE_FLOOR_JITTER_M, FACADE_SILL_M, FACADE_WIN_H_M, FACADE_CURTAIN_SILL_M, FACADE_CURTAIN_TOP_GAP_M,
   FACADE_TALL_M, DETAIL, HEAD_CLEAR, EYE_HEIGHT, GRID_CELL, WALL_T, WALL_T_MIN, DOOR_W, DOOR_MIN_W, DOOR_H, PIER, PIER_MIN,
-  FRAME_W, FLOOR_Y, CEIL_GAP, ENTRANCE_REACH, ROAD_NEAR, ROAD_FAR, ROAD_CELL, ELEV_STEP, ELEV_MARGIN, LAYER_BIAS,
+  FRAME_W, FLOOR_Y, CEIL_GAP, ENTRANCE_REACH, ROAD_NEAR, ROAD_FAR, ROAD_CELL, ELEV_STEP, ELEV_FLAT_M, ELEV_MARGIN, LAYER_BIAS,
   LAYER_Y, ROAD_WIDTH, PATH_KINDS, ROAD_COLOR, PATH_COLOR, AREA_COLOR, MIX_GREEN_PULL, MIX_EDGE_FADE, MIX_GREEN_KINDS,
   BARRIER, WALL_MATERIAL_COLOR, ROOF_MATERIAL_COLOR, ROOF_SHAPE, SIGN_COLS, SIGN_CELL_W, SIGN_CELL_H, SIGN_MAX,
   PLACE_KINDS, BUILDING_CHUNK_M, TERRAIN_CELL_M, TREE_TRUNK_TOP_R, TREE_TRUNK_BASE_R, TREE_TRUNK_SOLID_R, SIGN_FONT,
@@ -1229,9 +1229,20 @@ export const elevation = {
     fz = fz < 0 ? 0 : fz > last ? last : fz;
     const i = Math.min(Math.floor(fx), last - 1), j = Math.min(Math.floor(fz), last - 1);
     const tx = fx - i, tz = fz - j, d = this.data, k = j * n + i;
-    const a = d[k] + (d[k + 1] - d[k]) * tx;
-    const b = d[k + n] + (d[k + n + 1] - d[k + n]) * tx;
-    return a + (b - a) * tz;
+    // Each grid square is two flat triangles, split where tx + tz = 1, exactly as terrainGrid's mesh draws it. Feet,
+    // roads and buildings all read this, so they meet the ground that is seen.
+    if (tx + tz <= 1) return d[k] + (d[k + 1] - d[k]) * tx + (d[k + n] - d[k]) * tz;
+    const far = d[k + n + 1];
+    return far + (d[k + n] - far) * (1 - tx) + (d[k + 1] - far) * (1 - tz);
+  },
+
+  // Writes the ground's upward direction at (x, z) to out[o..o + 2]. Taken across a whole step on each side, so shading
+  // flows over the triangles instead of showing each one.
+  normalAt(x, z, out, o) {
+    const st = this.step;
+    const nx = this.at(x - st, z) - this.at(x + st, z), nz = this.at(x, z - st) - this.at(x, z + st), ny = 2 * st;
+    const len = Math.hypot(nx, ny, nz);
+    out[o] = nx / len; out[o + 1] = ny / len; out[o + 2] = nz / len;
   },
 
   // Lowest and highest ground under a footprint, from corners plus interior samples.
@@ -1250,52 +1261,63 @@ export const elevation = {
   }
 };
 
-// Split edges longer than ELEV_STEP (longest-edge midpoints, so no cracks), drop triangles off the grid, lift to the ground.
+// The part of a convex polygon of [u, v] points where a * u + b * v >= c.
+function clipPolygon(polygon, a, b, c) {
+  const kept = [];
+  for (let i = 0; i < polygon.length; i++) {
+    const p = polygon[i], q = polygon[(i + 1) % polygon.length];
+    const dp = a * p[0] + b * p[1] - c, dq = a * q[0] + b * q[1] - c;
+    if (dp >= 0) kept.push(p);
+    if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) {
+      const t = dp / (dp - dq);
+      kept.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+    }
+  }
+  return kept;
+}
+
+// Lays a flat layer (one height and colour per triangle) on the ground. Every triangle is cut along the ground mesh's
+// own triangles, so each piece lies flat on the one under it and the ground cannot show through on a slope.
 function drape(g) {
   const P = g.attributes.position.array, C = g.attributes.color.array;
-  const E2 = ELEV_STEP * ELEV_STEP;
-  const L = elevation.half + ELEV_STEP;
-  let pos = new Float32Array(Math.max(1024, P.length * 2)), col = new Float32Array(pos.length), n = 0;
-  // Depth-first stack of triangles, 18 numbers each (3 corners of x, y, z, r, g, b).
-  const DEPTH = 96, S = new Float64Array(18 * DEPTH);
+  const { half, step } = elevation, last = elevation.n - 1;
+  let pos = new Float32Array(Math.max(1024, P.length * 2)), col = new Float32Array(pos.length), nor = new Float32Array(pos.length);
+  let n = 0;
+  const grown = array => { const bigger = new Float32Array(array.length * 2); bigger.set(array); return bigger; };
+
+  const emit = (polygon, t) => {
+    for (let k = 1; k < polygon.length - 1; k++) {
+      const [a, b, c] = [polygon[0], polygon[k], polygon[k + 1]];
+      if (Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) < 1e-9) continue;   // no area
+      if (n + 9 > pos.length) { pos = grown(pos); col = grown(col); nor = grown(nor); }
+      for (const [u, v] of [a, b, c]) {
+        const x = u * step - half, z = v * step - half;
+        pos[n] = x; pos[n + 1] = P[t + 1] + elevation.at(x, z); pos[n + 2] = z;
+        col[n] = C[t]; col[n + 1] = C[t + 1]; col[n + 2] = C[t + 2];
+        elevation.normalAt(x, z, nor, n);
+        n += 3;
+      }
+    }
+  };
 
   for (let t = 0; t < P.length; t += 9) {
-    for (let k = 0; k < 3; k++) {
-      for (let c = 0; c < 3; c++) { S[k * 6 + c] = P[t + k * 3 + c]; S[k * 6 + 3 + c] = C[t + k * 3 + c]; }
-    }
-    let sp = 1;
-    while (sp > 0) {
-      const o = --sp * 18;
-      const ax = S[o], az = S[o + 2], bx = S[o + 6], bz = S[o + 8], cx = S[o + 12], cz = S[o + 14];
-      if ((ax < -L && bx < -L && cx < -L) || (ax > L && bx > L && cx > L) ||
-        (az < -L && bz < -L && cz < -L) || (az > L && bz > L && cz > L)) continue;
-      const ab = (ax - bx) ** 2 + (az - bz) ** 2;
-      const bc = (bx - cx) ** 2 + (bz - cz) ** 2;
-      const ca = (cx - ax) ** 2 + (cz - az) ** 2;
-      const m = Math.max(ab, bc, ca);
-      if (m <= E2 || sp + 2 > DEPTH) {
-        if (n + 9 > pos.length) {
-          const p2 = new Float32Array(pos.length * 2), c2 = new Float32Array(pos.length * 2);
-          p2.set(pos); c2.set(col); pos = p2; col = c2;
-        }
-        for (let k = 0; k < 3; k++) {
-          const v = o + k * 6, x = S[v], z = S[v + 2];
-          pos[n] = x; pos[n + 1] = S[v + 1] + elevation.at(x, z); pos[n + 2] = z;
-          col[n] = S[v + 3]; col[n + 1] = S[v + 4]; col[n + 2] = S[v + 5];
-          n += 3;
-        }
-        continue;
+    // in grid squares, where the ground's triangle edges are whole u, whole v and whole u + v
+    const triangle = [0, 3, 6].map(k => [(P[t + k] + half) / step, (P[t + k + 2] + half) / step]);
+    const us = triangle.map(p => p[0]), vs = triangle.map(p => p[1]);
+    const i0 = Math.max(0, Math.floor(Math.min(...us))), i1 = Math.min(last - 1, Math.floor(Math.max(...us)));
+    for (let i = i0; i <= i1; i++) {
+      const column = clipPolygon(clipPolygon(triangle, 1, 0, i), -1, 0, -i - 1);
+      if (column.length < 3) continue;
+      const cv = column.map(p => p[1]);
+      const j0 = Math.max(0, Math.floor(Math.min(...cv))), j1 = Math.min(last - 1, Math.floor(Math.max(...cv)));
+      for (let j = j0; j <= j1; j++) {
+        const square = clipPolygon(clipPolygon(column, 0, 1, j), 0, -1, -j - 1);
+        // a square this close to flat needs no diagonal cut, which saves triangles on level streets
+        const k = j * (last + 1) + i, D = elevation.data;
+        if (Math.abs(D[k] + D[k + last + 2] - D[k + 1] - D[k + last + 1]) < ELEV_FLAT_M) { emit(square, t); continue; }
+        emit(clipPolygon(square, -1, -1, -i - j - 1), t);
+        emit(clipPolygon(square, 1, 1, i + j + 1), t);
       }
-      // Split the longest edge i-j at its midpoint q; both halves keep the parent's winding.
-      const i = m === ab ? 0 : m === bc ? 1 : 2, j = (i + 1) % 3;
-      const o2 = o + 18;
-      for (let c = 0; c < 18; c++) S[o2 + c] = S[o + c];
-      for (let c = 0; c < 6; c++) {
-        const q = (S[o + i * 6 + c] + S[o + j * 6 + c]) / 2;
-        S[o + j * 6 + c] = q;
-        S[o2 + i * 6 + c] = q;
-      }
-      sp += 2;
     }
   }
   g.dispose();
@@ -1303,7 +1325,7 @@ function drape(g) {
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos.slice(0, n), 3));
   out.setAttribute('color', new THREE.BufferAttribute(col.slice(0, n), 3));
-  out.computeVertexNormals();
+  out.setAttribute('normal', new THREE.BufferAttribute(nor.slice(0, n), 3));
   return out;
 }
 

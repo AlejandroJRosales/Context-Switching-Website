@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import {
   DEFAULT_LEVELS, SMALL_BUILDING_M2, SMALL_BUILDING_LEVELS, METERS_PER_LVL, OVERPASS_TIMEOUT_MS, OVERPASS_QUERY_TIMEOUT, OVERPASS_HEDGE_MS,
   OVERPASS_MAX_PARALLEL, OVERPASS_MIRRORS, NOMINATIM_URL, TERRAIN_URL, TERRAIN_MAX_Z, TERRAIN_MIN_Z, TERRAIN_TILE_PX,
-  TERRAIN_MAX_TILES, TERRAIN_TIMEOUT_MS, ELEV_STEP, ELEV_MARGIN, SPIKE_SLOPE, SPIKE_HALF_WIDTH_M, SPIKE_FILL_M, SPIKE_FILL_SWEEPS, ROAD_WIDTH,
+  TERRAIN_MAX_TILES, TERRAIN_TIMEOUT_MS, ELEV_STEP, ELEV_MARGIN, BEND_STEP, SPIKE_SLOPE, SPIKE_HALF_WIDTH_M, SPIKE_FILL_M, SPIKE_FILL_SWEEPS, ROAD_WIDTH,
   AREA_COLOR, WATERWAY_WIDTH, BARRIER, TREE_ROW_SPACING, LANDUSE_RE, LEISURE_RE, BARRIER_RE, PLACE_KEYS, PLACE_OF,
   PLACE_RE, LOW_PIXEL_RATIO, POWER_PREFERENCE, FOG_DENSITY, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, CAMERA_FOV, CAMERA_NEAR, LOW_NPC_LOD_DIST,
   LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, TINYWORLD_LIGHT, SHADOW_EDGE_FADE,
@@ -21,7 +21,7 @@ import {
   HIGH_FAR_STAT_DIST, DETAIL, WILD_LOOK, STATIC_SHADOW_LAYER, GRAPHICS_LEVELS
 } from './1-config.js';
 import {
-  ringArea, pointInRing
+  ringArea, pointInRing, wrapAngle
 } from './2-core.js';
 
 // GFX HALF
@@ -591,18 +591,24 @@ export function nonIndexed(g) {
 
 export const UP = [0, 1, 0];
 
-function pushDisc(b, x, y, z, r, c) {
-  const N = 6;
-  for (let k = 0; k < N; k++) {
-    const a0 = k / N * Math.PI * 2, a1 = (k + 1) / N * Math.PI * 2;
-    pushTri(b, [x, y, z],
-      [x + Math.cos(a0) * r, y, z + Math.sin(a0) * r],
-      [x + Math.cos(a1) * r, y, z + Math.sin(a1) * r], c, UP);
-  }
+// Rounds the outer side of a bend, from the end of one stretch of ribbon to the start of the next. `from` and `to` are
+// the directions of the two stretches in radians, and `h` is half the ribbon's width.
+function pushBend(b, x, y, z, from, to, h, c) {
+  // wrapAngle gives 0 to a full turn, so the half turn shift makes it -PI to PI, the short way round
+  const turn = wrapAngle(to - from + Math.PI) - Math.PI;
+  const steps = Math.ceil(Math.abs(turn) / BEND_STEP);
+  // turning one way opens the gap on the other side
+  const outer = from - Math.sign(turn) * Math.PI / 2;
+  const rim = k => { const a = outer + turn * k / steps; return [x + Math.cos(a) * h, y, z + Math.sin(a) * h]; };
+  for (let k = 0; k < steps; k++) pushTri(b, [x, y, z], rim(k), rim(k + 1), c, UP);
 }
 
+// A strip `width` wide along `pts`, with its bends filled in. A loop is joined where it closes too.
 export function ribbon(b, pts, width, y, c) {
   const h = Math.max(width, 0.6) / 2;
+  const [first, last] = [pts[0], pts[pts.length - 1]];
+  const isLoop = pts.length > 2 && Math.hypot(last[0] - first[0], last[1] - first[1]) < 0.05;
+  let firstHeading = null, heading = null;
   for (let i = 0; i < pts.length - 1; i++) {
     const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
     const dx = x1 - x0, dz = z1 - z0;
@@ -612,8 +618,12 @@ export function ribbon(b, pts, width, y, c) {
     pushQuad(b,
       [x0 + nx, y, z0 + nz], [x1 + nx, y, z1 + nz],
       [x1 - nx, y, z1 - nz], [x0 - nx, y, z0 - nz], c, UP);
-    if (i > 0) pushDisc(b, x0, y, z0, h, c);
+    const next = Math.atan2(dz, dx);
+    if (heading === null) firstHeading = next;
+    else pushBend(b, x0, y, z0, heading, next, h, c);
+    heading = next;
   }
+  if (isLoop && heading !== null) pushBend(b, first[0], y, first[1], heading, firstHeading, h, c);
 }
 
 export function areaGeom(pts, y, c) {
