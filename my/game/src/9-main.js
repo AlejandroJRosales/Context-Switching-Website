@@ -32,7 +32,6 @@
 //   8n-debug-readout.js  the settings sheet's Debug report
 //   8o-start-screen.js the choices made before a load
 //   9-main.js          this file
-// INVENTORY.md logs the first split, when 8b to 8o were one file (8b-player-game.js).
 import * as THREE from 'three';
 import {
   EYE_HEIGHT, TIMES, SKIES, VITALS_CYCLES, LOW_LABEL_TICKS, HIGH_LABEL_TICKS, LOW_HUD_TICKS, HIGH_HUD_TICKS, NPC_TICK_S,

@@ -134,5 +134,3 @@ python3 -I tools/sound/export_models.py sounds.json src/1b-sound-models.js foots
 ## Not covered
 
 Runtime behaviour beyond the readout, the in-game checklist, and TDZ order inside the modules. Modules don't load from `file://`, so open `index.html` through a static server (`npx serve` or `python3 -m http.server` from the project folder).
-
-The one-time split tools (cut scripts, `placement.json`, the per-phase edits, `inventory.mjs`, `check-decls.mjs`) were removed once the split was done. `INVENTORY.md` records what they did, and section 9 holds the full placement.
