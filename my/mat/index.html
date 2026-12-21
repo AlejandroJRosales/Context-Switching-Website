@@ -516,6 +516,38 @@ const SENSOR_CSS   = `rgb(${cssVar('--sensor-rgb')})`;
 const NARROW_MAX_WIDTH = 639; // matches the CSS breakpoint
 const isNarrowScreen   = () => window.innerWidth <= NARROW_MAX_WIDTH;
 
+// SEEDED RANDOMNESS
+// Every random draw in the brain and simulation uses random(), because Math.random cannot be seeded
+const DEFAULT_SEED = '03132024';
+let random; // the current generator, set by initSeed()
+
+// FNV-1a turns the seed text into a 32-bit integer, so leading zeros and arbitrary length both survive
+function seedToInt(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str);
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+// Mulberry32, returns a function giving values in [0, 1) like Math.random
+function makeRNG(seedInt) {
+  let a = seedInt >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function initSeed(seedText) {
+  random = makeRNG(seedToInt(seedText || DEFAULT_SEED));
+}
+
 // MAT BRAIN CONFIG mirrors yaml structure
 // Anatomically-motivated layout (Y=up, Z=anterior/front, X=right)
 // Anterior (forehead) toward +Z, posterior (occipital) toward -Z, superior = +Y
@@ -759,7 +791,7 @@ const LOBE_NT_DIST = {
 // Pick NT for an excitatory neuron in a lobe using weighted random draw
 function pickNT(lobeName) {
   const dist = LOBE_NT_DIST[lobeName] || [{ nt: 'glutamate', frac: 1.0 }];
-  const r = Math.random();
+  const r = random();
   let cum = 0;
   for (const { nt, frac } of dist) {
     cum += frac;
@@ -798,12 +830,12 @@ const SPONT_MAX_HZ = 3.6; // spontaneous rate at the slider's top end
 // Box-Muller Gaussian sample (mean 0, std 1)
 function randGauss() {
   let u, v;
-  do { u = Math.random(); } while (u === 0);
-  v = Math.random();
+  do { u = random(); } while (u === 0);
+  v = random();
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
 }
 
-const jitteredThreshold = () => fireThresh + (Math.random() - 0.5) * THRESH_JITTER;
+const jitteredThreshold = () => fireThresh + (random() - 0.5) * THRESH_JITTER;
 
 // Camera/vision input
 const CAM_RES            = 25; // camera grid side length
@@ -882,9 +914,9 @@ const neuronIdxsWhere = (lobeNeuronMap, field, value) =>
   LOBE_DEFS.filter(l => l[field] === value).flatMap(l => lobeNeuronMap[l.name]);
 
 function randomPointInSphere(radius) {
-  const r     = radius * Math.cbrt(Math.random());
-  const theta = Math.random() * Math.PI * 2;
-  const phi   = Math.acos(2 * Math.random() - 1);
+  const r     = radius * Math.cbrt(random());
+  const theta = random() * Math.PI * 2;
+  const phi   = Math.acos(2 * random() - 1);
   return new THREE.Vector3(
     r * Math.sin(phi) * Math.cos(theta),
     r * Math.sin(phi) * Math.sin(theta),
@@ -940,7 +972,7 @@ function spawnLobe(lobe) {
 
   for (let i = 0; i < count; i++) {
     const pos     = randomPointInLobe(lobe);
-    const typeDef = Math.random() < inhibFrac ? NEURON_TYPES.inhibitory : NEURON_TYPES.excitatory;
+    const typeDef = random() < inhibFrac ? NEURON_TYPES.inhibitory : NEURON_TYPES.excitatory;
     const nt      = typeDef.inhibitory ? 'GABA' : pickNT(lobe.name);
     const ntProfile = NT_PROFILES[nt];
     const nid     = neurons.length;
@@ -961,9 +993,9 @@ function spawnLobe(lobe) {
       ntSpontBoostHz: ntProfile.spontBoostHz,               // per-NT spontaneous drive
       connections: [],   // indices of target neurons
       weights: [],       // corresponding synaptic weights
-      camWeight: lobe.input === 'vision' ? (Math.random() * 0.6 + 0.2) : 0,
+      camWeight: lobe.input === 'vision' ? (random() * 0.6 + 0.2) : 0,
       refractoryLeft: 0, // ticks remaining in absolute refractory period
-      renderRank: 1 - Math.random(), // in (0,1], the neuron is drawn while this is at most renderFrac, so lowering the slider hides a stable random subset
+      renderRank: 1 - random(), // in (0,1], the neuron is drawn while this is at most renderFrac, so lowering the slider hides a stable random subset
       pos,
       color: neuronColor(lobe),
       somaRadius: 0,     // set when the neuron is drawn
@@ -975,13 +1007,13 @@ function spawnLobe(lobe) {
   return idxs;
 }
 
-const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const pick = arr => arr[Math.floor(random() * arr.length)];
 
 // Adds a synapse; inhibitory sources release GABA, so their weights are negative
 function connect(src, tgt) {
   const sign = neurons[src].typeDef.inhibitory ? -1 : 1;
   neurons[src].connections.push(tgt);
-  neurons[src].weights.push(sign * (WEIGHT_MIN + Math.random() * WEIGHT_SPAN));
+  neurons[src].weights.push(sign * (WEIGHT_MIN + random() * WEIGHT_SPAN));
 }
 
 function wireLobes(lobeNeuronMap) {
@@ -990,7 +1022,7 @@ function wireLobes(lobeNeuronMap) {
 
     for (const src of idxs) {
       for (const tgt of idxs) {
-        if (src !== tgt && Math.random() < lobe.connP) connect(src, tgt);
+        if (src !== tgt && random() < lobe.connP) connect(src, tgt);
       }
     }
 
@@ -1114,21 +1146,21 @@ const neuronUniforms = {
 let neuronState = null; // per-neuron texture read by both shaders
 let visualTime  = 0;    // seconds of rendered animation
 
-const randRange  = ([lo, hi]) => lo + Math.random() * (hi - lo);
+const randRange  = ([lo, hi]) => lo + random() * (hi - lo);
 const randInt    = ([lo, hi]) => Math.floor(randRange([lo, hi + 1]));
 const randomTurn = amount => randomPointInSphere(amount);
 
 // The one place neuron color is decided, a shade within the lobe's color family
 function neuronColor(lobe) {
   return new THREE.Color(lobe.color).offsetHSL(
-    (Math.random() * 2 - 1) * HUE_SPREAD, 0, (Math.random() * 2 - 1) * LIGHTNESS_SPREAD);
+    (random() * 2 - 1) * HUE_SPREAD, 0, (random() * 2 - 1) * LIGHTNESS_SPREAD);
 }
 
 function drawNeurons() {
   const fibers = { position: [], tangentDir: [], fiberColor: [], ribbon: [], origin: [], index: [] };
   const inputStrengths = collectInputStrengths();
   neurons.forEach((n, i) => {
-    const isAnchor = Math.random() < SOMA.anchorChance;
+    const isAnchor = random() < SOMA.anchorChance;
     n.somaRadius = randRange(isAnchor ? SOMA.anchorRadius : SOMA.radius);
     const synapses = growDendrites(fibers, n, inputStrengths[i], isAnchor ? DENDRITE.anchorReach : 1);
     for (const { input, tip } of synapses) drawAxon(fibers, input, n, tip.pos);
@@ -1309,7 +1341,7 @@ function drawAxon(fibers, source, target, end) {
     const t   = s / steps;
     const pos = curve.getPoint(t).addScaledVector(wander, Math.sin(t * Math.PI * waves) * Math.sin(t * Math.PI));
     if (s > 0) dist += pos.distanceTo(points[s - 1].pos);
-    const swollen = s === steps || Math.random() < AXON.swellingChance; // every axon ends in a bouton
+    const swollen = s === steps || random() < AXON.swellingChance; // every axon ends in a bouton
     points.push({ pos, dist, radius: AXON.radius * (swollen ? AXON.swellingSize : 1) });
   }
   addFiber(fibers, points, source, [target], typeDef.axonColor || color);
@@ -1497,7 +1529,7 @@ function simTick() {
   for (const n of neurons) {
     if (n.refractoryLeft > 0) continue;
     const p = hzToTickP(spontRateHz + n.ntSpontBoostHz);
-    if (p > 0 && Math.random() < p) n.tickInput += n.threshold * 1.05;
+    if (p > 0 && random() < p) n.tickInput += n.threshold * 1.05;
   }
 
   // Step 2: leak, integrate and fire; input arriving during the refractory period is lost
@@ -1523,7 +1555,7 @@ function simTick() {
     if (!n.fired) continue;
     const outputGain = n.ntGain * n.typeDef.synapticGain;
     for (let ci = 0; ci < n.connections.length; ci++) {
-      if (synFailP > 0 && Math.random() < synFailP) continue;
+      if (synFailP > 0 && random() < synFailP) continue;
       neurons[n.connections[ci]].nextTickInput += n.weights[ci] * outputGain;
     }
   }
@@ -2034,6 +2066,7 @@ function rebuildBrain() {
   simTickMs = 0;
   lastTime  = 0;
   resetInputBuffers();
+  initSeed(DEFAULT_SEED);
   buildBrain();
   applyRenderFrac();
   resetZoom();
