@@ -71,6 +71,11 @@ export const TERRAIN_MAX_TILES = 16;
 export const TERRAIN_TIMEOUT_MS = 10000;
 export const ELEV_STEP = 5;       // metres between height samples and mesh vertices
 export const ELEV_MARGIN = 100;
+// Ground that stands above both of its sides more steeply than SPIKE_SLOPE is taken as an error in the height tiles.
+export const SPIKE_SLOPE = 0.67;       // rise over run, about 34 degrees, near the steepest that loose soil holds
+export const SPIKE_HALF_WIDTH_M = 30;  // wider features are kept whatever their slope, since they can be real hills
+export const SPIKE_FILL_M = 0.002;     // the fill under a removed spike has settled once no node moves more than this
+export const SPIKE_FILL_SWEEPS = 1000; // limit on the fill's passes
 export const STEP_UP = 0.45;    // highest ledge walked onto without a jump
 export const GROUND_SNAP = 0.5;
 

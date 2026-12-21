@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-11T08:05:41.829Z",
+ "generated": "2026-12-21T01:02:33.989Z",
  "howToUpdate": "node tools/build-uml.mjs (regenerated from src/; do not edit by hand)",
  "legend": {
   "+ / -": "exported from its file / private to it",
@@ -75,6 +75,10 @@
     "+TERRAIN_TIMEOUT_MS: number",
     "+ELEV_STEP: number",
     "+ELEV_MARGIN: number",
+    "+SPIKE_SLOPE: number",
+    "+SPIKE_HALF_WIDTH_M: number",
+    "+SPIKE_FILL_M: number",
+    "+SPIKE_FILL_SWEEPS: number",
     "+STEP_UP: number",
     "+GROUND_SNAP: number",
     "+PATH_KINDS: Set",
@@ -1847,6 +1851,8 @@
     "-prettify(v): string",
     "+signLabel(tags): string|null",
     "+fetchTerrain(lat, lon, radius, onNote?: function): Promise<null|object>",
+    "-squareFilter(src, n, reach, pick): Float32Array",
+    "-removeSpikes(data, n, step): void",
     "-tileOf(lat, lon, z): object",
     "-fetchTile(url, signal): Promise<null|object>",
     "-decodePng(buffer): Promise<object>"
@@ -5217,6 +5223,10 @@
     "TERRAIN_TIMEOUT_MS",
     "ELEV_STEP",
     "ELEV_MARGIN",
+    "SPIKE_SLOPE",
+    "SPIKE_HALF_WIDTH_M",
+    "SPIKE_FILL_M",
+    "SPIKE_FILL_SWEEPS",
     "ROAD_WIDTH",
     "AREA_COLOR",
     "WATERWAY_WIDTH",

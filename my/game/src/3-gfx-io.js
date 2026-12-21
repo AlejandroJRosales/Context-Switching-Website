@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import {
   DEFAULT_LEVELS, METERS_PER_LVL, OVERPASS_TIMEOUT_MS, OVERPASS_QUERY_TIMEOUT, OVERPASS_HEDGE_MS,
   OVERPASS_MAX_PARALLEL, OVERPASS_MIRRORS, NOMINATIM_URL, TERRAIN_URL, TERRAIN_MAX_Z, TERRAIN_MIN_Z, TERRAIN_TILE_PX,
-  TERRAIN_MAX_TILES, TERRAIN_TIMEOUT_MS, ELEV_STEP, ELEV_MARGIN, ROAD_WIDTH,
+  TERRAIN_MAX_TILES, TERRAIN_TIMEOUT_MS, ELEV_STEP, ELEV_MARGIN, SPIKE_SLOPE, SPIKE_HALF_WIDTH_M, SPIKE_FILL_M, SPIKE_FILL_SWEEPS, ROAD_WIDTH,
   AREA_COLOR, WATERWAY_WIDTH, BARRIER, TREE_ROW_SPACING, LANDUSE_RE, LEISURE_RE, BARRIER_RE, PLACE_KEYS, PLACE_OF,
   PLACE_RE, LOW_PIXEL_RATIO, POWER_PREFERENCE, FOG_DENSITY, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, CAMERA_FOV, CAMERA_NEAR, LOW_NPC_LOD_DIST,
   LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, TINYWORLD_LIGHT, SHADOW_EDGE_FADE,
@@ -1372,9 +1372,11 @@ export async function fetchTerrain(lat, lon, radius, onNote = () => { }) {
       data[j * n + i] = sample((t.x - x0) * P - 0.5, (t.y - y0) * P - 0.5);
     }
   }
+  removeSpikes(data, n, step);
 
-  const t0 = tileOf(lat, lon, z);
-  const origin = sample((t0.x - x0) * P - 0.5, (t0.y - y0) * P - 0.5);
+  // The zero height is read after the cleanup, so a spike at the start point cannot sink the whole city
+  const middle = (n - 1) >> 1;
+  const origin = data[middle * n + middle];
   let min = Infinity, max = -Infinity;
   for (let i = 0; i < data.length; i++) {
     const h = data[i] - origin;
@@ -1383,6 +1385,63 @@ export async function fetchTerrain(lat, lon, radius, onNote = () => { }) {
     if (h > max) max = h;
   }
   return { half: (n - 1) * step / 2, step, n, data, min, max, z, tiles: total };
+}
+
+// SPIKE REMOVAL
+
+// Each node's pick (Math.min or Math.max) over the square of nodes within `reach` of it, clipped at the grid edge.
+function squareFilter(src, n, reach, pick) {
+  const alongRows = new Float32Array(src.length), out = new Float32Array(src.length);
+  const pass = (from, to, stride, lineStride) => {
+    for (let line = 0; line < n; line++) {
+      for (let i = 0; i < n; i++) {
+        const first = Math.max(0, i - reach), last = Math.min(n - 1, i + reach);
+        let best = from[line * lineStride + first * stride];
+        for (let q = first + 1; q <= last; q++) best = pick(best, from[line * lineStride + q * stride]);
+        to[line * lineStride + i * stride] = best;
+      }
+    }
+  };
+  pass(src, alongRows, 1, n);
+  pass(alongRows, out, n, 1);
+  return out;
+}
+
+// Replaces false towers and walls in the height tiles with ground filled in from around them, in place.
+function removeSpikes(data, n, step) {
+  // The lowest-then-highest filter gives the ground without anything narrower than its window, and leaves slopes and
+  // one-sided cliffs where they are. The height allowed for a real feature grows with its width, so each width is
+  // judged on its own, always against the untouched heights.
+  const isSpike = new Uint8Array(data.length);
+  for (let reach = 1; reach * step <= SPIKE_HALF_WIDTH_M; reach++) {
+    const ground = squareFilter(squareFilter(data, n, reach, Math.min), n, reach, Math.max);
+    const tooHigh = SPIKE_SLOPE * reach * step;
+    for (let k = 0; k < data.length; k++) if (data[k] - ground[k] > tooHigh) isSpike[k] = 1;
+  }
+  if (!isSpike.includes(1)) return;
+
+  // One node of skirt goes too, since resampling leaves a part-height ring around each spike
+  const bad = [];
+  squareFilter(isSpike, n, 1, Math.max).forEach((marked, k) => { if (marked) bad.push(k); });
+
+  // Settle each bad node to the mean of its neighbours until nothing moves, so the fill follows the slope around it.
+  // The low filter's height is the start, already close to the ground.
+  const low = squareFilter(data, n, Math.floor(SPIKE_HALF_WIDTH_M / step), Math.min);
+  for (const k of bad) data[k] = low[k];
+  for (let sweep = 0, moved = Infinity; moved > SPIKE_FILL_M && sweep < SPIKE_FILL_SWEEPS; sweep++) {
+    moved = 0;
+    for (const k of bad) {
+      const i = k % n, j = (k - i) / n;
+      let sum = 0, count = 0;
+      if (i > 0) { sum += data[k - 1]; count++; }
+      if (i < n - 1) { sum += data[k + 1]; count++; }
+      if (j > 0) { sum += data[k - n]; count++; }
+      if (j < n - 1) { sum += data[k + n]; count++; }
+      const mean = sum / count;
+      moved = Math.max(moved, Math.abs(mean - data[k]));
+      data[k] = mean;
+    }
+  }
 }
 
 // TILE HELPERS
