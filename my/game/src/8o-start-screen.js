@@ -23,8 +23,7 @@ export function showCardPage(page) {
   cardEl.parentElement.scrollTop = 0;   // the panel scrolls on a short screen; Back is at the top
 }
 
-// FOLDED ROWS: each .fold row's name opens it, closing any other, or closes it. A pick closes its row, while the Game
-// row's Fullscreen and Sound leave it open, since both may be wanted.
+// FOLDED ROWS: each .fold row's name opens it, closing any other, or closes it. A pick closes its row.
 function bindFoldRows() {
   const rows = [...document.querySelectorAll('#card .fold')];
   const openOnly = row => {   // null closes them all

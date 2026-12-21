@@ -1297,9 +1297,9 @@ function waitForGo() {
 
 bindStartScreen();
 
-// QUALITY: the graphics quality in the intro card's Game row (its data-quality keys). A click only marks it; Launch applies and saves it
+// QUALITY: the graphics quality in the intro card's Graphics row (its data-quality keys). A click only marks it; Launch applies and saves it
 // (startWorld). Every graphics.apply marks the quality in use, so a settings chip change keeps the row in step.
-const qualityBtns = [...document.querySelectorAll('#gamerow .sizebtn[data-quality]')];
+const qualityBtns = [...document.querySelectorAll('#graphicsrow .sizebtn[data-quality]')];
 let launchQuality = graphics.level;   // the marked data-quality key
 function markQuality(level) {
   launchQuality = level;
