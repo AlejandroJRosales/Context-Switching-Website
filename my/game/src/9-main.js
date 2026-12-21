@@ -15,6 +15,7 @@
 //   6-worlds.js        city and wilderness construction, providers (CityWorld, WildernessWorld, IntroWorld)
 //   7a-ml.js           the spiking network, brain tunables, BrainFactory (brains), maskLists
 //   7b-sim.js          Animal, Plant, Ecosystem, simSky; loads without a page
+//   7c-brain-view.js   BrainView, one person's network drawn in the MAT look
 //   8a-render.js       renderers, human rig, sky, rain, graphics; reads the player and game through renderInputs
 //   8b-player-state.js player, body, keys, controls, stance, chase camera
 //   8c-car.js          the car's data, mesh, parking and physics

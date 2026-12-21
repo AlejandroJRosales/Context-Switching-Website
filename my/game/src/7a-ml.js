@@ -133,13 +133,16 @@ function maskLists(mask, nPre, nPost) {
 }
 
 export class SpikingNetwork {
+  static OUTPUT_DIMS = 8;
+
   constructor(inputDims, learningRate = BRAIN_LEARNING_RATE, weightDecay = BRAIN_WEIGHT_DECAY, masks = null) {
     this.inputDims = inputDims;
-    this.outputDims = 8;
+    this.outputDims = SpikingNetwork.OUTPUT_DIMS;
     this.learningRate = learningRate;
     this.weightDecay = weightDecay;
     this.output = null;
     this.turnAngle = 0;
+    this.decisions = 0;   // think() calls so far; the brain view starts its pulses when this moves
     this.input = new Float32Array(inputDims);   // last inputs read (the brain view shows them)
 
     const I = inputDims;
@@ -279,6 +282,7 @@ export class SpikingNetwork {
   // Returns the turn (radians, relative to facing): the direction of forward plus the output ring's population vector,
   // plus jitter. A flat ring (no preference) keeps going straight; a confident ring turns up to nearly 90 degrees per decision.
   think(inputs) {
+    this.decisions++;
     this.input.set(inputs);
     this.prevB.set(this.actB);
     const values = this.propagate(inputs);

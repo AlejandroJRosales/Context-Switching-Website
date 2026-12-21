@@ -4,7 +4,7 @@
 cd tools && npm install
 ```
 
-Pinned dependencies: esbuild (the bundle), acorn and eslint-scope (check-layers), acorn-walk (build-uml). The browser checks use Playwright, from `PLAYWRIGHT_PATH` or a normal `require('playwright')`.
+Pinned dependencies: esbuild (the bundle), acorn and eslint-scope (check-layers). The browser checks use Playwright, from `PLAYWRIGHT_PATH` or a normal `require('playwright')`.
 
 ## bundle.mjs: one HTML for the production pipeline
 

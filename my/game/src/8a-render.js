@@ -1,5 +1,5 @@
 // 8a-render.js: RENDER, what draws the world. Reads the player and game only through renderInputs, so it never imports
-// 8b to 8o. May import 1-config.js to 7b-sim.js and three.
+// 8b to 8o. May import 1-config.js to 7c-brain-view.js and three.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -17,8 +17,8 @@ import {
   SUN_DIST, SHADOWS_ENABLED, BLOB_DIST, BLOB_MAX, BLOB_OPACITY, BLOB_FULL_SUN,
   BLOB_LIFT, BLOB_SPREAD, DETAIL, BAR_STEPS, BAR_RELEASE_TICKS, ARROW_STEPS, BAR_W_M, BAR_ABOVE, BAR_COLORS, BAR_ICONS,
   EMOJI_FONT, FAR_STAT_MAX, FAR_PANEL_SCALE, FAR_PAGE_PX, FAR_CELL_GUTTER, FAR_REDRAW_MAX, BAR_CANVAS_W, BAR_CANVAS_H, BAR_ROW_H, BAR_TEXT_FONT, BAR_ROW_GAP, BAR_SPRITE_CANVAS_H,
-  BAR_PX, BAR_H_M, LOBE_RADIUS, LOBE_COLS, BRAIN_SCALE, BRAIN_HALF_H, BRAIN_ABOVE, VITALS_MODES, VITALS_CYCLES, BRAIN_TILT, BRAIN_DIM,
-  BRAIN_IN_GROUPS, BRAIN_GROUP_COLS, SKIES, SKY, SKY_DIST, SKY_FAR_FRACTION, SKY_BODY_DEG, SKY_TEX, SKY_FADE_S,
+  BAR_PX, BAR_H_M, LOBE_RADIUS, LOBE_COLS, BRAIN_SCALE, BRAIN_HALF_H, BRAIN_ABOVE, VITALS_MODES, VITALS_CYCLES, BRAIN_DIM,
+  BRAIN_BUILDS_PER_TICK, SKIES, SKY, SKY_DIST, SKY_FAR_FRACTION, SKY_BODY_DEG, SKY_TEX, SKY_FADE_S,
   RAIN_SPAN, RAIN_HEIGHT, RAIN_FPS_IDLE, RAIN_FADE_S, RAIN_TIME_WRAP, ROOF_MAP_N, ROOF_MAP_SIZE, ROOF_MAP_SNAP,
   RAIN_BY_CODE, SPECIES, NPC_FALL_S, NPC_GETUP_S, HUMAN_RAG_DRAWN, PLAYER_RAGDOLL_ANCHOR_PER_S, HUMAN_RAG_ROWS,
   BULLET_MAX, TRACER_M, TRACER_COLOR, HUMAN_LEAN, HUMAN_BOB, GUN_POSE, GUN_WAIST, GUN_MODEL, GUN_DRAW, GUN_RELOAD, GUN_MAG,
@@ -44,9 +44,15 @@ import {
   facadeLit, foodBoxMesh, streets, shelters, groundBake
 } from './6-worlds.js';
 import {
+  SpikingNetwork
+} from './7a-ml.js';
+import {
   humanFightAct, sampleFightKeys, personInfoKey, personInfoFields, personBodyFields, averageHumanLook, plantView, ecosystem,
-  simSky, downShare, HumanFall, fallRigs
+  simSky, downShare, HumanFall, fallRigs, Animal
 } from './7b-sim.js';
+import {
+  BrainView, LOBE_CENTERS
+} from './7c-brain-view.js';
 
 
 // RENDER INPUTS: what this file reads from the player and game; 8j-player-step.js fills it at load, the defaults cover before then.
@@ -2892,141 +2898,6 @@ class BlobShadows {
   }
 }
 export const blobShadows = new BlobShadows();
-const BRAIN_NODE_GEO = new THREE.SphereGeometry(0.13, 8, 6);
-const brainNodeMat = new THREE.MeshBasicMaterial({ toneMapped: false });
-const brainLineMat = new THREE.LineBasicMaterial({
-  vertexColors: true, transparent: true, depthWrite: false, toneMapped: false
-});
-const _bCol = new THREE.Color(), _bMat = new THREE.Matrix4();
-
-function buildBrain(nn) {
-  const I = nn.inputDims, NA = nn.lobeSizeA, NB = nn.lobeSizeB, O = nn.outputDims;
-  const spread = (count, radius) => Array.from({ length: count }, (_, i) => {
-    const ang = (i / count) * Math.PI * 2;
-    return new THREE.Vector3(0, Math.cos(ang) * radius, Math.sin(ang) * radius);
-  });
-  const posIn = [], inCol = [];
-  const G = BRAIN_IN_GROUPS.length;
-  for (let g = 0; g < G; g++) {
-    const ga = (g / G) * Math.PI * 2 - Math.PI / 2;
-    const gy = Math.cos(ga) * 1.5, gz = Math.sin(ga) * 1.5;
-    for (let k = 0; k < BRAIN_IN_GROUPS[g]; k++) {
-      const ka = (k / BRAIN_IN_GROUPS[g]) * Math.PI * 2;
-      posIn.push(new THREE.Vector3(Math.cos(ka) * 0.30, gy + Math.sin(ka) * 0.30, gz));
-      inCol.push(BRAIN_GROUP_COLS[g]);
-    }
-  }
-  const posA = spread(NA, 0.55), posB = spread(NB, 0.55), posOut = spread(O, 0.90);
-  posIn.forEach(p => p.x += -2.8);
-  posA.forEach(p => p.y += 1.1);
-  posB.forEach(p => p.y -= 1.1);
-  posOut.forEach(p => p.x += 2.8);
-
-  const oA = I, oB = I + NA, oOut = I + NA + NB, total = oOut + O;
-  const nodePos = [...posIn, ...posA, ...posB, ...posOut];
-  const baseCol = [], fireCol = [];
-  for (let k = 0; k < total; k++) {
-    const hex = k < oA ? inCol[k] : k < oB ? 0x00e5ff : k < oOut ? 0xaaff00 : 0x00ff88;
-    baseCol.push(new THREE.Color(hex));
-    fireCol.push(new THREE.Color(k >= oOut ? 0xff4444 : hex));
-  }
-  const mesh = new THREE.InstancedMesh(BRAIN_NODE_GEO, brainNodeMat, total);
-  for (let k = 0; k < total; k++) {
-    mesh.setMatrixAt(k, _bMat.makeTranslation(nodePos[k].x, nodePos[k].y, nodePos[k].z));
-    mesh.setColorAt(k, _bCol.copy(baseCol[k]).multiplyScalar(BRAIN_DIM));
-  }
-
-  const verts = [], cols = [], outEdges = Array.from({ length: total }, () => []);
-  const pushSeg = (p, q, c, op) => {
-    verts.push(p.x, p.y, p.z, q.x, q.y, q.z);
-    cols.push(c.r, c.g, c.b, op, c.r, c.g, c.b, op);
-  };
-  const edgeCol = w => new THREE.Color(w >= 0 ? 0x50a0ff : 0xff5050);
-  const straight = (src, pa, pb, w) => {
-    const start = verts.length / 3;
-    pushSeg(pa, pb, edgeCol(w), 0.18);
-    outEdges[src].push({ start, end: start + 2, baseOp: 0.18 });
-  };
-  const curved = (src, pa, pb, w, zBias) => {
-    const mid = pa.clone().lerp(pb, 0.5); mid.z += zBias;
-    const pts = new THREE.QuadraticBezierCurve3(pa, mid, pb).getPoints(16);
-    const c = edgeCol(w), start = verts.length / 3;
-    for (let i = 0; i < pts.length - 1; i++) pushSeg(pts[i], pts[i + 1], c, 0.22);
-    outEdges[src].push({ start, end: verts.length / 3, baseOp: 0.22 });
-  };
-  for (let i = 0; i < I; i++) for (let j = 0; j < NA; j++) {
-    const k = i * NA + j; if (nn.maskIA[k]) straight(i, posIn[i], posA[j], nn.wIA[k]);
-  }
-  for (let i = 0; i < I; i++) for (let j = 0; j < NB; j++) {
-    const k = i * NB + j; if (nn.maskIB[k]) straight(i, posIn[i], posB[j], nn.wIB[k]);
-  }
-  for (let i = 0; i < NA; i++) for (let j = 0; j < NB; j++) {
-    const k = i * NB + j; if (nn.maskAB[k]) curved(oA + i, posA[i], posB[j], nn.wAB[k], 0.70);
-  }
-  for (let i = 0; i < NB; i++) for (let j = 0; j < NA; j++) {
-    const k = i * NA + j; if (nn.maskBA[k]) curved(oB + i, posB[i], posA[j], nn.wBA[k], -0.70);
-  }
-  for (let i = 0; i < NA; i++) for (let j = 0; j < O; j++) {
-    const k = i * O + j; if (nn.maskAO[k]) straight(oA + i, posA[i], posOut[j], nn.wAO[k]);
-  }
-  for (let i = 0; i < NB; i++) for (let j = 0; j < O; j++) {
-    const k = i * O + j; if (nn.maskBO[k]) straight(oB + i, posB[i], posOut[j], nn.wBO[k]);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-  const colorAttr = new THREE.Float32BufferAttribute(cols, 4);
-  geo.setAttribute('color', colorAttr);
-  const lines = new THREE.LineSegments(geo, brainLineMat);
-  lines.renderOrder = 2;
-
-  const group = new THREE.Group();
-  group.add(mesh, lines);
-  group.scale.setScalar(BRAIN_SCALE);
-  group.visible = false;
-  scene.add(group);
-  return {
-    group, mesh, lines, colorAttr, outEdges, nodePos, baseCol, fireCol,
-    fire: new Int8Array(total).fill(-1), total, oA, oB, oOut
-  };
-}
-
-function disposeBrain(b) {
-  scene.remove(b.group);
-  b.lines.geometry.dispose();
-  b.mesh.dispose();
-}
-
-// A dead body's brain: nothing fires, so every node and weight shows at rest.
-function brainActivity(b, a) {
-  const nn = a.brain, out = nn.output ?? 0, alive = a.alive;   // alive false: a corpse, nothing fires
-  const arr = b.colorAttr.array;
-  let dirty = false;
-  for (let k = 0; k < b.total; k++) {
-    let f;
-    if (!alive) f = false;
-    else if (k < b.oA) f = Math.abs(nn.input[k]) > 0.5;
-    else if (k < b.oB) f = nn.actA[k - b.oA] >= 1.0;
-    else if (k < b.oOut) f = nn.actB[k - b.oB] >= 1.0;
-    else f = (k - b.oOut) === out;
-    const v = f ? 1 : 0;
-    if (b.fire[k] === v) continue;
-    b.fire[k] = v;
-    dirty = true;
-    const sc = f ? 1.6 : 1.0, p = b.nodePos[k];
-    b.mesh.setMatrixAt(k, _bMat.makeScale(sc, sc, sc).setPosition(p.x, p.y, p.z));
-    b.mesh.setColorAt(k, f ? b.fireCol[k] : _bCol.copy(b.baseCol[k]).multiplyScalar(BRAIN_DIM));
-    for (const e of b.outEdges[k]) {
-      const op = f ? 0.75 : e.baseOp;
-      for (let vi = e.start; vi < e.end; vi++) arr[vi * 4 + 3] = op;
-    }
-  }
-  if (dirty) {
-    b.mesh.instanceMatrix.needsUpdate = true;
-    b.mesh.instanceColor.needsUpdate = true;
-    b.colorAttr.needsUpdate = true;
-  }
-}
-
 const STAT_LABEL_MAX = 100;   // top of each stat's scale
 const BAR_PAD = 4;            // panel padding px
 const PERSON_ROWS = 3;        // people's rows with the composition row: body, info, stats (one fewer without it)
@@ -3078,15 +2949,7 @@ class HealthBars {
 
     // Hidden stand-ins so compileAsync builds the sprite and brain shaders.
     this.warmBar = this.makeBar();
-    const warmGeo = new THREE.BufferGeometry();
-    warmGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 3));
-    warmGeo.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1], 4));
-    this.warmLines = new THREE.LineSegments(warmGeo, brainLineMat);
-    this.warmLines.visible = false;
-    this.warmNodes = new THREE.InstancedMesh(BRAIN_NODE_GEO, brainNodeMat, 1);
-    this.warmNodes.setColorAt(0, this._c);
-    this.warmNodes.visible = false;
-    scene.add(this.warmLines, this.warmNodes);
+    this.warmBrain = new BrainView(new SpikingNetwork(Animal.INPUT_DIMS));
   }
 
   // VITALS: the chip's mode (a VITALS_MODES key); the HUD off sets it to off (setHud, 9-main). A mode change repaints
@@ -3104,7 +2967,7 @@ class HealthBars {
     if (this.enabled) return;
     for (const bar of this.bars.values()) {
       bar.sprite.visible = false;
-      if (bar.brain) bar.brain.group.visible = false;
+      if (bar.brain) bar.brain.hide();
     }
     for (const page of this.pages) perf.instances(page.mesh, 0);
     perf.instances(this.farLobes, 0);
@@ -3192,7 +3055,7 @@ class HealthBars {
     scene.add(sprite);
     return {
       sprite, canvas, ctx: canvas.getContext('2d'), tex, scale: 1, x: 0, y: 0, key: -1, infoKey: -1,
-      brain: null, brainFor: null, nearTick: 0
+      brain: null, nearTick: 0
     };
   }
 
@@ -3395,7 +3258,8 @@ class HealthBars {
     this._right.set(1, 0, 0).applyQuaternion(cq);
     this._up.set(0, 1, 0).applyQuaternion(cq);
     const lod2 = perf.npcLodDist * perf.npcLodDist, farMax2 = perf.farStatDist * perf.farStatDist;
-    const lobeOff = 1.1 * BRAIN_SCALE;
+    BrainView.syncViewport();
+    let builds = 0;   // brains built this tick
     let nf = 0;
     let nl = 0;
     let redraws = 0;   // far panels painted this frame
@@ -3451,11 +3315,12 @@ class HealthBars {
         if (nn) {
           const by = this.brainY(barY);
           const fireA = a.alive ? this.firing(nn.actA) : 0, fireB = a.alive ? this.firing(nn.actB) : 0;   // a corpse: still
+          const sin = Math.sin(a.facingAngle), cos = Math.cos(a.facingAngle);
           for (let l = 0; l < 2; l++) {
-            const o = (nl * 2 + l) * 16;
-            lobeArr[o + 12] = px;
-            lobeArr[o + 13] = by + (l === 0 ? lobeOff : -lobeOff);
-            lobeArr[o + 14] = pz;
+            const o = (nl * 2 + l) * 16, ahead = LOBE_CENTERS[l].z * BRAIN_SCALE;   // where the near brain has this lobe
+            lobeArr[o + 12] = px + sin * ahead;
+            lobeArr[o + 13] = by + LOBE_CENTERS[l].y * BRAIN_SCALE;
+            lobeArr[o + 14] = pz + cos * ahead;
             const k = BRAIN_DIM + (1 - BRAIN_DIM) * (l === 0 ? fireA : fireB);
             this.farLobes.setColorAt(nl * 2 + l, this._c.copy(this.lobeBase[l]).multiplyScalar(k));
           }
@@ -3481,25 +3346,22 @@ class HealthBars {
       }
       bar.sprite.visible = showPanel;
 
-      if (!nn) { if (bar.brain) bar.brain.group.visible = false; continue; }
-      if (bar.brainFor !== nn) {
-        if (bar.brain) disposeBrain(bar.brain);
-        bar.brain = buildBrain(nn);
-        bar.brainFor = nn;
+      // a reused slot may still hold its last person's brain
+      if (bar.brain && bar.brain.nn !== nn) { bar.brain.dispose(); bar.brain = null; }
+      if (!nn) continue;
+      if (!bar.brain) {
+        if (builds >= BRAIN_BUILDS_PER_TICK) continue;   // built on a later tick
+        bar.brain = new BrainView(nn);
+        builds++;
       }
-      const b = bar.brain;
-      brainActivity(b, a);
-      b.group.position.set(px, this.brainY(barY), pz);
-      // the brain faces the way its animal does: the layout's inputs (-x) behind, outputs (+x) in front. A facing h
-      // walks along (sin h, cos h) (Animal.speedAlong), and a yaw of h - PI/2 turns local +x onto it.
-      b.group.rotation.set(BRAIN_TILT, a.facingAngle - Math.PI / 2, 0, 'YXZ');
-      b.group.visible = true;
+      bar.brain.update(a.alive, now);
+      bar.brain.place(px, this.brainY(barY), pz, a.facingAngle);
     }
     for (const [a, bar] of this.bars) {
       const listed = seen.has(a);   // true: still among the animals or corpses this pass
       if (listed && bar.nearTick === tick) continue;
       bar.sprite.visible = false;
-      if (bar.brain) bar.brain.group.visible = false;
+      if (bar.brain) bar.brain.hide();
       if (listed && tick - bar.nearTick <= BAR_RELEASE_TICKS) continue;
       this.bars.delete(a);
       this.spare.push(bar);

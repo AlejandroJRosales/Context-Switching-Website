@@ -1133,14 +1133,14 @@ export const BAR_ROW_GAP = 8;
 export const BAR_SPRITE_CANVAS_H = BAR_CANVAS_H + BAR_ROW_H;
 export const BAR_W_M = BAR_CANVAS_W * BAR_PX;
 export const BAR_H_M = BAR_SPRITE_CANVAS_H * BAR_PX;
-export const LOBE_RADIUS = 0.7;
+export const LOBE_RADIUS = 0.35;   // far view's lobe balls, in brain units
 export const LOBE_COLS = [0x00e5ff, 0xaaff00];
 
-export const BRAIN_SCALE = 0.11;
-export const BRAIN_HALF_H = 2.1;
+// BRAIN VIEW (7c-brain-view.js), MAT's look for a person's own network. Lengths are brain units, BRAIN_SCALE metres each.
+export const BRAIN_SCALE = 0.165;
+export const BRAIN_HALF_H = 1.45;
 export const BRAIN_ABOVE = 0.06;
-export const BRAIN_TILT = 0.18;
-export const BRAIN_DIM = 0.3;
+export const BRAIN_DIM = 0.3;   // a still far lobe ball's brightness
 export const BRAIN_IN_GROUPS = [4, 4, 4, 4, 3];
 
 // VITALS modes. on: brains show over animals that have one. panel: the stats panel shows (stats, then brain,
@@ -1159,6 +1159,36 @@ export const VITALS_CYCLES = {
   survivor: { start: 'off', labels: { off: 'Off', stats: 'Stats', comp: 'Stats+Comp' } }
 };
 export const BRAIN_GROUP_COLS = [0xe67e22, 0x3498db, 0xe74c3c, 0x9b59b6, 0x2ecc71];
+export const BRAIN_OUT_COL = 0x00ff88;
+export const BRAIN_AXON_COLS = { excites: 0x50a0ff, inhibits: 0xff5050 };   // by the sign of the synapse's weight
+// A human brain's outline. Points are shares of its half sizes (x right, y up, z forward), where length 1 is the surface
+// of the cerebrum and the brainstem hangs below it. A drawing choice only, the network has no such regions
+export const BRAIN_LAYOUT = {
+  halfWidth: 1.20, dome: 1.25, base: 0.75, halfLength: 1.60,   // brain units
+  frontTaper: 0.10,                  // share the front end narrows by, and the back end widens by
+  centerY: -0.10,                    // brain units, the middle height of cerebrum and stem, which stands over the head
+  inputs: { anchor: [0, 0.02, -0.92], spread: 0.55 },   // occipital
+  lobes: [                                              // cortex regions of lobes A and B, in that order
+    { anchor: [0, 0.30, 0.85], spread: 0.65 },          // prefrontal
+    { anchor: [0, 0.85, -0.25], spread: 0.55 }          // parietal
+  ],
+  cortex: [0.85, 1], fissure: 0.12,
+  stem: { top: [0, -1.25, -0.18], bottom: [0, -1.90, -0.30], ring: 0.17, levels: 2 },   // outputs, in rings down the brainstem
+  tries: 12                          // spots tried per neuron, the roomiest kept
+};
+// MAT's cell bodies and fibers are about 4 times thicker here, since a whole brain is under a metre long
+export const BRAIN_CELL = { radius: [0.07, 0.10], stretch: [0.1, 0.55], detail: 1 };   // detail 0 is 20 triangles, 1 is 80, 2 is 180
+export const BRAIN_DENDRITE = { inputsPerTrunk: 3, trunk: 0.20, twig: 0.16, trunkRadius: 0.032, twigRadius: 0.018, spread: 0.3 };
+// pieces sets how smooth an axon is. Its middle is lifted by `wrap` toward a depth in `depth` (1 is the surface), so the
+// axons arch along the brain's outline
+export const BRAIN_AXON = { pieces: 7, bend: 0.16, wrap: 0.85, depth: [0.55, 1], startRadius: 0.022, endRadius: 0.009 };
+// Pulses, seconds and brain units. A person decides about once a second, so one decision's wave ends before the next
+export const BRAIN_SPIKE = { speed: 5, tail: 0.3, cellFadeS: 0.3, layerDelayS: [0, 0.3, 0.45, 0.75] };
+// Glass at rest, solid and near white only where a pulse is. restAlpha is a resting neuron's opacity, rimAlpha the
+// opacity at a resting cell body's outline, so the glass still shows against a bright sky. backFade is
+// the share of its opacity resting glass loses at the brain's far side; firing neurons keep theirs
+export const BRAIN_LIGHT = { restAlpha: 0.2, rimAlpha: 0.6, backFade: 0.8, whiten: 0.75, minCoverage: 0.35, edgeStart: 0.55 };
+export const BRAIN_BUILDS_PER_TICK = 1;   // new brains built per sim tick, so meeting a crowd does not stall a frame
 
 
 export const STICK_RADIUS = 55;
