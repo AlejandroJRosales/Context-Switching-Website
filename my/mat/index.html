@@ -502,6 +502,12 @@
     <input type="range" id="sl-scale" min="2" max="8" step="1" value="5">
 
     <label class="slider-label">
+      <span class="slider-name">Neurons Rendered</span>
+      <span class="slider-val" id="vb-render"></span>
+    </label>
+    <input type="range" id="sl-render" min="0" max="100" step="1" value="100">
+
+    <label class="slider-label">
       <span class="slider-name">Resolution</span>
       <span class="slider-val" id="vb-res"></span>
     </label>
@@ -587,7 +593,16 @@ function applyNeuronScale(scale) {
   neuronScale = scale;
   brainScale  = Math.cbrt(scale);
 }
-const msToTicks       = ms => Math.round(ms / MS_PER_TICK);
+// Most neurons that can exist, at the Scale slider's top end; the Neurons Rendered percent is measured against this
+const MAX_NEURON_COUNT = LOBE_DEFS.reduce((total, lobe) => total + lobe.baseNeurons, 0) * Number(document.getElementById('sl-scale').max);
+
+// Turns the percent of MAX_NEURON_COUNT into the fraction of current neurons drawn, and pushes it to the shaders
+function applyRenderFrac() {
+  const existing = neurons.length || MAX_NEURON_COUNT;
+  renderFrac = Math.min(1, renderPercent / 100 * MAX_NEURON_COUNT / existing);
+  neuronUniforms.uRenderFrac.value = renderFrac;
+}
+const msToTicks       = ms =>Math.round(ms / MS_PER_TICK);
 const hzToTickP       = hz => hz * MS_PER_TICK / 1000; // chance of a spike per tick at a given rate
 const lobeNeuronCount = lobe => Math.max(1, Math.round(lobe.baseNeurons * neuronScale));
 
@@ -804,6 +819,8 @@ let fireThresh;
 let membraneNoise;   // std-dev of per-tick Gaussian membrane noise
 let spontRateHz;     // global spontaneous firing rate per neuron
 let synFailP;        // probability a synapse silently fails to transmit
+let renderPercent;   // Neurons Rendered slider value, as a percent of MAX_NEURON_COUNT
+let renderFrac;      // fraction of the neurons that exist right now that get drawn (the simulation still runs all of them)
 const SPONT_MAX_HZ = 3.6; // spontaneous rate at the slider's top end
 
 // Box-Muller Gaussian sample (mean 0, std 1)
@@ -978,6 +995,7 @@ function spawnLobe(lobe) {
       weights: [],       // corresponding synaptic weights
       camWeight: lobe.input === 'vision' ? (Math.random() * 0.6 + 0.2) : 0,
       refractoryLeft: 0, // ticks remaining in absolute refractory period
+      renderRank: 1 - Math.random(), // in (0,1], the neuron is drawn while this is at most renderFrac, so lowering the slider hides a stable random subset
       pos,
       color: neuronColor(lobe),
       somaRadius: 0,     // set when the neuron is drawn
@@ -1022,8 +1040,8 @@ function wireLobes(lobeNeuronMap) {
 // NEURON DRAWING
 // All fibers share one mesh and all somas share another, so the brain takes two draw calls at any size
 const NEURON_SHADING_GLSL = `
-  uniform sampler2D uNeuronState; // row 0 holds recent spike times, row 1 holds activity
-  uniform float uTime, uCameraDist, uBrainRadius, uPixelSize;
+  uniform sampler2D uNeuronState; // row 0 holds recent spike times, row 1 holds activity (r) and render rank (g)
+  uniform float uTime, uCameraDist, uBrainRadius, uPixelSize, uRenderFrac;
   uniform vec3 uBackground;
 
   float spikeGlow(int neuron, float dist) {
@@ -1032,6 +1050,8 @@ const NEURON_SHADING_GLSL = `
     return max(max(glow.x, glow.y), max(glow.z, glow.w));
   }
   float activityOf(int neuron) { return texelFetch(uNeuronState, ivec2(neuron, 1), 0).r; }
+  bool isRendered(int neuron) { return texelFetch(uNeuronState, ivec2(neuron, 1), 0).g <= uRenderFrac; }
+  const vec4 CULLED_POSITION = vec4(2.0, 2.0, 2.0, 1.0); // outside the clip volume, so the vertex draws nothing
 
   vec3 shadeNeuron(vec3 base, vec3 normal, float viewDepth, float activity, float glow) {
     float key  = max(dot(normal, normalize(vec3(0.35, 0.65, 0.7))), 0.0);
@@ -1063,6 +1083,7 @@ const FIBER_VERTEX_GLSL = `
     vColor    = mix(uBackground, fiberColor, max(ribbon.y / radius, 0.35));
     vAcross   = ribbon.x;
     int neuron = int(origin.x + 0.5);
+    if (!isRendered(neuron)) { gl_Position = CULLED_POSITION; return; }
     vActivity = activityOf(neuron);
     vGlow     = spikeGlow(neuron, origin.y);
     mv.xyz   += vSide * ribbon.x * radius;
@@ -1098,6 +1119,7 @@ const SOMA_VERTEX_GLSL = `
     vColor     = somaColor;
     vDepth     = -mv.z;
     int neuron = int(somaShape.y + 0.5);
+    if (!isRendered(neuron)) { gl_Position = CULLED_POSITION; return; }
     vActivity  = activityOf(neuron);
     vGlow      = spikeGlow(neuron, 0.0);
     gl_Position = projectionMatrix * mv;
@@ -1118,6 +1140,7 @@ const neuronUniforms = {
   uCameraDist:  { value: 1 },
   uBrainRadius: { value: 1 },
   uPixelSize:   { value: 0.001 },
+  uRenderFrac:  { value: 1 },
   uBackground:  { value: BG_COLOR },
 };
 let neuronState = null; // per-neuron texture read by both shaders
@@ -1161,6 +1184,7 @@ function addNeuronMesh(geometry, vertexShader, fragmentShader) {
 function createNeuronState(count) {
   const data = new Float32Array(count * 4 * 2);
   data.fill(-1e6, 0, count * 4); // spike times start far in the past
+  neurons.forEach((n, i) => { data[count * 4 + i * 4 + 1] = n.renderRank; }); // row 1, g channel
   return new THREE.DataTexture(data, count, 2, THREE.RGBAFormat, THREE.FloatType);
 }
 
@@ -1630,7 +1654,7 @@ function neuronAlongRay(ray) {
   for (const n of neurons) {
     soma.copy(n.pos).add(networkGroup.position);
     const dist = soma.distanceTo(ray.origin);
-    if (dist < bestDist && ray.distanceToPoint(soma) < CLICK_RADIUS) { best = n; bestDist = dist; }
+    if (n.renderRank <= renderFrac && dist < bestDist && ray.distanceToPoint(soma) < CLICK_RADIUS) { best = n; bestDist = dist; }
   }
   return best;
 }
@@ -1978,6 +2002,7 @@ const SLIDERS = [
   // Quadratic mapping gives finer control at low rates
   { id: 'sl-spont',  out: 'vb-spont',  apply: v => { spontRateHz = (v / 100) ** 2 * SPONT_MAX_HZ; return spontRateHz.toFixed(2) + ' Hz'; } },
   { id: 'sl-scale',  out: 'vb-scale',  apply: v => { applyNeuronScale(v); return v; }, onInput: rebuildBrain },
+  { id: 'sl-render', out: 'vb-render', apply: v => { renderPercent = v; applyRenderFrac(); return v + '%'; } },
   { id: 'sl-res',    out: 'vb-res',    apply: v => { camRes = v; return v; }, onInput: applyResolution },
 ];
 
@@ -2003,6 +2028,7 @@ function rebuildBrain() {
   lastTime  = 0;
   resetInputBuffers();
   buildBrain();
+  applyRenderFrac();
   snapZoomToFit();
   animate(0);
 }
