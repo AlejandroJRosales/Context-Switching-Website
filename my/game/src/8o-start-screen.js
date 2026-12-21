@@ -25,21 +25,6 @@ export function showCardPage(page) {
   cardEl.parentElement.scrollTop = 0;   // the panel scrolls on a short screen, so each page starts at its top
 }
 
-// FOLDED ROWS: each .fold row's name opens it, closing any other, or closes it. A pick closes its row.
-function bindFoldRows() {
-  const rows = [...document.querySelectorAll('#card .fold')];
-  const openOnly = row => {   // null closes them all
-    for (const r of rows) {
-      r.classList.toggle('open', r === row);
-      r.querySelector('.rowname').setAttribute('aria-expanded', String(r === row));
-    }
-  };
-  for (const row of rows) {
-    row.querySelector('.rowname').addEventListener('click', () => openOnly(row.classList.contains('open') ? null : row));
-    row.addEventListener('click', e => { if (e.target.closest('[role="radio"], [data-page]')) openOnly(null); });
-  }
-}
-
 let worldSize = 'medium';   // a WORLD_SIZES key
 export const seedEl = document.getElementById('seed');
 
@@ -135,7 +120,6 @@ export function bindStartScreen() {
       el.blur();
     });
   }
-  bindFoldRows();
   for (const b of modeBtns) b.addEventListener('click', () => { setNextMode(b.dataset.play); b.blur(); });
   setNextMode(nextMode);
   // the Arena's seed field: digits only, the default seed when left empty

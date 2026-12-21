@@ -1249,16 +1249,11 @@ function setPlayMode(survivor) {
 // collision follows the mode from the start (Observer at load), as setPlayMode sets it after
 applyCollision();
 
-// LAUNCH CHOICES. The intro card's View row and its Fullscreen and Sound buttons. A click only marks one, and Go applies them.
-const launchFsEl = document.getElementById('launchFs');
-const launchSoundEl = document.getElementById('launchSound');
-function setLaunchButton(el, on) {
-  el.classList.toggle('on', on);
-  el.setAttribute('aria-pressed', String(on));
-}
-for (const el of [launchFsEl, launchSoundEl]) {
-  el.addEventListener('click', () => { setLaunchButton(el, !el.classList.contains('on')); el.blur(); });
-}
+// LAUNCH CHOICES. The Options page's View, Fullscreen and Sound rows. A click only marks one, and Go applies them.
+let launchFs = false, launchSound = false;   // the marked choices, true for On
+radioRow('fullscreen', v => { launchFs = v === 'on'; });
+radioRow('sound', v => { launchSound = v === 'on'; });
+const markOnOff = (field, on) => document.querySelector(`.sizebtn[data-${field}="${on ? 'on' : 'off'}"]`).click();
 const viewBtns = [...document.querySelectorAll('#viewrow .sizebtn[data-view]')];
 let launchView = pov.mode;   // the marked data-view key, a view mode (pov.modes)
 radioRow('view', mode => { launchView = mode; });
@@ -1272,8 +1267,8 @@ function fitViewRow() {
 document.getElementById('moderow').addEventListener('click', fitViewRow);   // after the mode buttons' own handlers
 // They show what is in use, at load and on every return to the intro.
 function syncLaunchChoices() {
-  setLaunchButton(launchFsEl, !!fullscreenElement());
-  setLaunchButton(launchSoundEl, audio.enabled);
+  markOnOff('fullscreen', !!fullscreenElement());
+  markOnOff('sound', audio.enabled);
   markView(pov.mode);
   fitViewRow();
 }
@@ -1288,9 +1283,9 @@ function waitForGo() {
       cardEl.classList.remove('choosing');
       chooseGoEl.onclick = null;
       // Go is the user gesture fullscreen needs; fsEl's handler toggles it (and locks landscape)
-      if (launchFsEl.classList.contains('on') !== !!fullscreenElement()) fsEl.click();
+      if (launchFs !== !!fullscreenElement()) fsEl.click();
       if (launchView !== pov.mode) pov.setMode(launchView);
-      if (launchSoundEl.classList.contains('on') !== audio.enabled) setSound(!audio.enabled);   // Go is the tap audio needs
+      if (launchSound !== audio.enabled) setSound(!audio.enabled);   // Go is the tap audio needs
       resolve();
     };
   });
