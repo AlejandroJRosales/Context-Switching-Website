@@ -47,8 +47,8 @@ export const steps = {
     this.showWindow();
   },
 
-  // The rows shown, LOAD_STEPS_SHOWN in list order round the focus step, the one before it, it, then the next (held
-  // inside the list at its ends). The focus is a failed step first, else the latest started step still active, else
+  // The rows shown, LOAD_STEPS_SHOWN in list order from the one before the focus step (held inside the list
+  // at its ends), so with 2 that is the step before it and it. The focus is a failed step first, else the latest started step still active, else
   // the last to change, so a finished step stays in view until the next one starts.
   showWindow() {
     let focus = null;

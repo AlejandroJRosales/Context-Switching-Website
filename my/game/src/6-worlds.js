@@ -48,25 +48,24 @@ import {
   foodBoxes
 } from './5b-food-boxes.js';
 
-// The measured square's half size the green land cover fades over (loadPlace sets it).
+// The measured square's half size, which the green land cover's own tint fades out toward (loadPlace sets it).
 export const groundMatch = {
   half: 0
 };
 
-// Per vertex after draping: green toward Tinyworld's grass (full at the edge), then its rock on slopes, like the wild ground.
+// Per vertex after draping: Tinyworld's rock on slopes, and aWild, how far the shader (groundLook.AREA) takes the tag's
+// colour to the wild ground's. Green goes most of the way, all of it at the edge; other land cover keeps its own colour.
+// Mixing per pixel lets the dry grass patches run on under a park's outline, which one colour per vertex could not.
 function matchWildGround(g, green) {
   const p = g.attributes.position.array, n = g.attributes.normal.array, c = g.attributes.color.array;
-  const gr = groundLook.color(WILD_LOOK.colors.grass), r = groundLook.color(WILD_LOOK.colors.rock);
-  const half = groundMatch.half || 1;
+  const r = groundLook.color(WILD_LOOK.colors.rock), half = groundMatch.half || 1;
+  const wild = new Float32Array(n.length / 3);
   for (let i = 0; i < n.length; i += 3) {
     if (green) {
       const d = Math.min(1, Math.max(Math.abs(p[i]), Math.abs(p[i + 2])) / half);
       let e = Math.max(0, Math.min(1, (d - (1 - MIX_EDGE_FADE)) / MIX_EDGE_FADE));
       e = e * e * (3 - 2 * e);
-      const k = MIX_GREEN_PULL + (1 - MIX_GREEN_PULL) * e;
-      c[i] += (gr.r - c[i]) * k;
-      c[i + 1] += (gr.g - c[i + 1]) * k;
-      c[i + 2] += (gr.b - c[i + 2]) * k;
+      wild[i / 3] = MIX_GREEN_PULL + (1 - MIX_GREEN_PULL) * e;
     }
     const t = wildTerrain.smoothstep(0.28, 0.45, 1 - n[i + 1]);   // Tinyworld's slope rock, without its noise
     c[i] += (r.r - c[i]) * t;
@@ -74,6 +73,7 @@ function matchWildGround(g, green) {
     c[i + 2] += (r.b - c[i + 2]) * t;
   }
   g.attributes.color.needsUpdate = true;
+  g.setAttribute('aWild', new THREE.BufferAttribute(wild, 1));
 }
 
 export const layers = [];
@@ -1096,7 +1096,7 @@ function buildGround(features) {
   for (const g of greens) matchWildGround(g, true);
   // DETAIL ground maps go on last (outermost), over the clips and lamp light
   const areaMesh = addLayer(areas.concat(greens),
-    groundDetail(indoorClip.apply(lampLight.apply(waterClip.apply(groundLook.apply(litMaterial(LAYER_BIAS.area), groundLook.LAYER)))), SURFACE.natural));
+    groundDetail(indoorClip.apply(lampLight.apply(waterClip.apply(groundLook.apply(litMaterial(LAYER_BIAS.area), groundLook.AREA)))), SURFACE.natural));
   // the wild ground takes shadows, so land cover must too or it reads lighter than the grass around it
   if (areaMesh) cellCull(areaMesh, true).receiveShadow = true;
   // the wild water's surface (reflective, moving, see-through, both faces), UVs in metres for its normal maps
@@ -3128,6 +3128,7 @@ export const groundLook = {
   uniforms: { uLookSea: { value: 0 }, uLookPeak: { value: 1 } },   // sea level and highest peak, metres (WildernessWorld)
   TERRAIN: { palette: true, ao: true },
   LAYER: { palette: false, ao: true },   // city ground layers draped on the terrain
+  AREA: { palette: false, blend: true, ao: true },   // land cover, its colour mixed toward the palette by aWild (matchWildGround)
   TREE: { palette: false, ao: false },
 
   // A Tinyworld colour (sRGB) as linear: a THREE.Color, or GLSL text.
@@ -3174,7 +3175,8 @@ vec3 lookGround(vec3 w, vec3 n, float forest, float shore) {
     mat.onBeforeCompile = (sh, r) => {
       prev.call(mat, sh, r);
       Object.assign(sh.uniforms, u);
-      sh.vertexShader = 'varying vec3 vLookW, vLookN;\n' + sh.vertexShader
+      const wildVarying = opts.blend ? 'varying float vWild;\n' : '';
+      sh.vertexShader = (opts.blend ? 'attribute float aWild;\n' : '') + wildVarying + 'varying vec3 vLookW, vLookN;\n' + sh.vertexShader
         .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
   vLookN = mat3(modelMatrix) * objectNormal;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -3182,15 +3184,17 @@ vec3 lookGround(vec3 w, vec3 n, float forest, float shore) {
   #ifdef USE_INSTANCING
   lookW = instanceMatrix * lookW;
   #endif
-  vLookW = (modelMatrix * lookW).xyz;`);
-      let fs = header + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+  vLookW = (modelMatrix * lookW).xyz;${opts.blend ? '\n  vWild = aWild;' : ''}`);
+      let fs = wildVarying + header + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
   vec4 lookBake = lookBakeAt(vLookW.xz);` + (opts.palette ? `
   diffuseColor.rgb = lookGround(vLookW, normalize(vLookN), lookBake.b, lookBake.a);` : ''));
+      if (opts.blend) fs = fs.replace('#include <color_fragment>', `#include <color_fragment>
+  if (vWild > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, lookGround(vLookW, normalize(vLookN), lookBake.b, lookBake.a), vWild);`);
       if (opts.ao) fs = fs.replace('#include <aomap_fragment>', `#include <aomap_fragment>
   reflectedLight.indirectDiffuse *= lookBake.g;`);
       sh.fragmentShader = fs;
     };
-    mat.customProgramCacheKey = () => prevKey.call(mat) + `|groundlook${opts.palette ? 'p' : ''}${opts.ao ? 'a' : ''}`;
+    mat.customProgramCacheKey = () => prevKey.call(mat) + `|groundlook${opts.palette ? 'p' : ''}${opts.blend ? 'b' : ''}${opts.ao ? 'a' : ''}`;
     return mat;
   }
 };
@@ -4426,7 +4430,7 @@ export const INTRO_SCENE = {
 };
 
 // INTRO WORLD: the provider for the intro scene. It drives its walkers itself (drive, called from Ecosystem.step),
-// so no brain, hunt or need runs; no HUD (hud: false).
+// so no brain, hunt or need runs; no details under More (details: false).
 export class IntroWorld {
   constructor() {
     this.kind = 'intro';
@@ -4436,7 +4440,7 @@ export class IntroWorld {
     this.companion = false;
     this.rays = 'off';
     this.city = null;
-    this.hud = false;
+    this.details = false;
     this.lanes = new Map();   // walker -> { z, dir, speedScale }
   }
 

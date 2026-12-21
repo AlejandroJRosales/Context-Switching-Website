@@ -2831,7 +2831,7 @@ export const simSky = {
 
   site: null,   // the world's { lat, lon, offset }
   sunAltDeg: 90,   // drawn sun altitude, degrees
-  onSkyStep: null, onMinute: null,   // sky redraw and HUD minute hooks
+  onSkyStep: null, onMinute: null,   // sky redraw and More details minute hooks
   get on() { return this.running; },
 
   start() {

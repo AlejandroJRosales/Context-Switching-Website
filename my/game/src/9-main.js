@@ -1,5 +1,5 @@
 // 9-main.js: MAIN. Starts the game and owns what ties the other files together.
-// Owns: the start card's launch and city picks, the settings chips, the HUD line (refreshHud), fullscreen, the world loads
+// Owns: the start card's launch and city picks, the settings chips, More's details (refreshMoreInfo), fullscreen, the world loads
 // (runLoad, loadPlace, loadWilderness, finishLoad, populate, teardownWorld, newEcosystem, loadIntroScene), the frame loop
 // (frame, drawEcosystem), visibility and resize, and the start sequence at the end (binds in the original listener order).
 // May import: three (importmap) and src/1 to src/8o.
@@ -34,7 +34,7 @@
 //   9-main.js          this file
 import * as THREE from 'three';
 import {
-  EYE_HEIGHT, TIMES, SKIES, VITALS_CYCLES, LOW_LABEL_TICKS, HIGH_LABEL_TICKS, LOW_HUD_TICKS, HIGH_HUD_TICKS, NPC_TICK_S,
+  EYE_HEIGHT, TIMES, SKIES, VITALS_CYCLES, LOW_LABEL_TICKS, HIGH_LABEL_TICKS, LOW_MORE_INFO_TICKS, HIGH_MORE_INFO_TICKS, NPC_TICK_S,
   NPC_TICK_SLACK, LOW_RENDER_FPS, LOW_WATER_FPS, CONFIG, WILDERNESS_STEPS, CITY_STEPS, FEATURES_VERSION,
   CITY_FILE_RADIUS, ELEV_MARGIN, MIX_HABITAT, MIX_BLEND, PICKS, RANDOM_CITIES, KEY_BINDINGS, GRAPHICS_LEVELS
 } from './1-config.js';
@@ -113,9 +113,9 @@ loop.frame = frame;
 // the intro scene behind the start card stays silent (loadIntroScene mutes it, finishLoad unmutes for play)
 const playSound = audio.emit.bind(audio), noSound = () => {};
 function soundInPlay(on) { sound.emit = on ? playSound : noSound; }
-// the sim's sky clock redraws the sky and the HUD minute through these
+// the sim's sky clock redraws the sky and More's minute through these
 simSky.onSkyStep = updateSky;
-simSky.onMinute = refreshHud;
+simSky.onMinute = refreshMoreInfo;
 
 let storedPlace = localStorage.getItem('lastPlace') ? JSON.parse(localStorage.getItem('lastPlace')) : null;
 if (storedPlace) {
@@ -127,7 +127,7 @@ const addrEl = document.getElementById('addr');
 const goEl = document.getElementById('go');
 const goLabel = goEl.textContent;   // the page's own label, put back after a 'Try again'
 const statEl = document.getElementById('status');
-const hudEl = document.getElementById('hud');
+const moreInfoEl = document.getElementById('moreinfo');
 const gearEl = document.getElementById('gear');
 const settingsEl = document.getElementById('settings');
 const timesEl = document.getElementById('times');
@@ -275,7 +275,7 @@ const bindToggle = (el, setting) => bindChip(el, setting, () => !setting.value);
 // A row of chips with one chosen; `live` reads the chosen name and `pick` applies one.
 function chips(host, names, live, pick) {
   const showChosen = name => { for (const b of host.children) b.classList.toggle('sel', b.textContent === name); };
-  const setting = draftSetting(live, showChosen, name => { pick(name); updateSky(); refreshHud(); });
+  const setting = draftSetting(live, showChosen, name => { pick(name); updateSky(); refreshMoreInfo(); });
   for (const name of names) {
     const b = document.createElement('button');
     b.textContent = name;
@@ -424,9 +424,20 @@ cheatCodeEl.addEventListener('keydown', e => {
   if (Object.hasOwn(CHEAT_CODES, code) && CHEAT_CODES[code]()) cheatCodeEl.value = '';
 });
 
+// MORE (settings, Observer only). The chip shows the world's and the player's details, which refreshMoreInfo writes.
+const moreBtnEl = document.getElementById('morebtn');
+function showMoreInfo(on) {
+  moreInfoEl.hidden = !on;
+  showPressed(moreBtnEl, on);
+}
+moreBtnEl.addEventListener('click', () => {
+  showMoreInfo(moreInfoEl.hidden);
+  moreBtnEl.blur();
+});
+
 bindDebugReadout();   // its listeners, in their original place among main's
 
-// HUD off: the Arena's clearHud (text, crosshair, vitals and vision rays hide together). The Vitals chip still cycles
+// HUD off: the Arena's clearHud (crosshair, vitals and vision rays hide together). The Vitals chip still cycles
 // with the HUD off, without turning it back on; the HUD on restores the vitals it turned off.
 let hudOn = true, raysBeforeHud = 'off', vitalsBeforeHud = VITALS_CYCLES.observer.start;
 function setHud(on) {
@@ -524,11 +535,11 @@ let waterAt = -1e9;
 let npcAcc = 0;
 let npcElapsed = 0;
 
-// drawn frames in the current one-second window; Observer mode shows the rate on the HUD
+// drawn frames in the current one-second window; Observer mode shows the rate under More
 let fpsFrames = 0, fpsAt = 0;
-let hudFps = 0;
+let shownFps = 0;
 
-// One sim tick drawn: the renderers, labels, rays and HUD read the tick before endTick advances its clock (they ran
+// One sim tick drawn: the renderers, labels, rays and More's details read the tick before endTick advances its clock (they ran
 // at the end of step before).
 function drawEcosystem(dt) {
   animalRenderer.update(ecosystem.animals, dt);
@@ -539,8 +550,8 @@ function drawEcosystem(dt) {
   if (ecosystem.ticks % (perf.lowPower ? LOW_LABEL_TICKS : HIGH_LABEL_TICKS) === 0) labels.updateTarget();
   visionRays.update(ecosystem.animals);
   tracers.update(ecosystem.projectiles.list);
-  if (ecosystem.populationChanged()) refreshHud();
-  if (ecosystem.ticks % (perf.lowPower ? LOW_HUD_TICKS : HIGH_HUD_TICKS) === 0) refreshHud();
+  if (ecosystem.populationChanged()) refreshMoreInfo();
+  if (ecosystem.ticks % (perf.lowPower ? LOW_MORE_INFO_TICKS : HIGH_MORE_INFO_TICKS) === 0) refreshMoreInfo();
 }
 
 function frame(now) {
@@ -652,7 +663,7 @@ function frame(now) {
   if (now - fpsAt >= 1000) {
     const fps = Math.round(fpsFrames * 1000 / (now - fpsAt));
     if (game.on) avgFps.show();
-    else if (fps !== hudFps) { hudFps = fps; refreshHud(); }
+    else if (fps !== shownFps) { shownFps = fps; refreshMoreInfo(); }
     if (xr) vr.updateHud();
     fpsFrames = 0; fpsAt = now;
   }
@@ -681,24 +692,24 @@ document.addEventListener('visibilitychange', () => {
 wake();
 
 
-let hudPlace = '';
-let hudBuildings = 0;
+let placeLabel = '';
+let buildingCount = 0;
 
-function refreshHud() {
-  if (!providers.active || providers.active.hud === false) { perf.setText(hudEl, ''); return; }
+function refreshMoreInfo() {
+  if (!providers.active || providers.active.details === false) { perf.setText(moreInfoEl, ''); return; }
   let head;
   if (!providers.active.city) head = `Wilderness, seed ${providers.active.seed}`;
   else {
-    head = `${fmt(hudBuildings)} buildings ${hudPlace}`;
+    head = `${fmt(buildingCount)} buildings ${placeLabel}`;
     head += `, wilderness seed ${providers.active.seed}`;
   }
-  // last line: time and conditions, then (Observer) the player's stats, comma-separated like the rest of the HUD
+  // last line: time and conditions, then (Observer) the player's stats, comma-separated like the rest
   const c = conditions(), info = game.on ? -1 : physique.infoKey();
   const sky = simSky.site ? `${clockText(skyInstant())}${c ? '  ' + c.label : ''}` : '';
   const stats = info >= 0 ? [...personInfoFields(info, physique.sex), ...personBodyFields(info, physique.sex, physique.look)] : [];
   const last = [sky, ...stats].filter(Boolean).join(', ');
-  const fps = !game.on && hudFps ? `, ${hudFps} fps` : '';
-  perf.setText(hudEl, head + '\n' + populationText() + fps + (last ? '\n' + last : ''));
+  const fps = !game.on && shownFps ? `, ${shownFps} fps` : '';
+  perf.setText(moreInfoEl, head + '\n' + populationText() + fps + (last ? '\n' + last : ''));
 }
 
 // LOAD
@@ -709,7 +720,7 @@ let lastQuery = '';
 let startMode = 'city';
 
 // A new population on `provider`: the player's state and body, the renderers ready before the first plant, the sim's
-// own spawn, then its instance data and the HUD (the order initialize ran them in, renderer init moved ahead of it).
+// own spawn, then its instance data and More's details (the order initialize ran them in, renderer init moved ahead of it).
 function populate(provider) {
   game.reset();
   // each spawned world gives the player a new body: Random, or the Custom one
@@ -722,10 +733,10 @@ function populate(provider) {
   blobShadows.update(ecosystem.animals);
   foodBoxView.render();
   plantRenderer.update(ecosystem.plants);
-  if (ecosystem.populationChanged()) refreshHud();
+  if (ecosystem.populationChanged()) refreshMoreInfo();
 }
 
-// The ecosystem emptied, and its renderers and HUD with it (what clear drew before).
+// The ecosystem emptied, and its renderers and More's details with it (what clear drew before).
 function clearEcosystem() {
   ecosystem.clear();
   animalRenderer.update(ecosystem.animals, 0);
@@ -734,7 +745,7 @@ function clearEcosystem() {
   plantRenderer.update(ecosystem.plants);
   healthBars.update(ecosystem.animals);
   tracers.update(ecosystem.projectiles.list);
-  if (ecosystem.populationChanged()) refreshHud();
+  if (ecosystem.populationChanged()) refreshMoreInfo();
 }
 
 // Everything the last world built: its provider's layers, the city's, the obstacle index, the population and sky.
@@ -765,7 +776,7 @@ function teardownWorld() {
   cat.reset();
   car.reset();
   labels.reset();
-  hudPlace = ''; hudBuildings = 0;
+  placeLabel = ''; buildingCount = 0;
   providers.version++;
   graphics.apply();
 }
@@ -831,7 +842,7 @@ async function finishLoad(provider, autoGraphics = false) {
   //   graphics.set(high ? 'high' : 'low');
   //   steps.note('scene', `${Math.round(fps)} fps on high graphics: Graphics set to ${high ? 'high' : 'low'}.`);
   // }
-  refreshHud();
+  refreshMoreInfo();
   steps.done('scene');
   steps.finish(true);
   await chooseSettings();
@@ -998,8 +1009,8 @@ async function loadPlace(query) {
     if (world.cabins.length) startInCabin(world, 0, features.roads, o.car);
     else startOnStreet(features.roads, o.car);
 
-    hudBuildings = built.count;
-    hudPlace = `for ${shortLabel(place)} (${built.skipped} skipped)`;
+    buildingCount = built.count;
+    placeLabel = `for ${shortLabel(place)} (${built.skipped} skipped)`;
 
     steps.current = 'scene';
     await finishLoad(world, true);
@@ -1220,16 +1231,17 @@ function setPlayMode(survivor) {
   if (game.on) { hudBeforeGame = hudOn; setHud(false); }
   else setHud(hudBeforeGame);
   setVitals(vitalsCycle().start);
-  // no Vision rays, HUD, Collision, Animal damage or Weapon chips in Survivor mode
+  // no Vision rays, HUD, Collision, Animal damage, Weapon or More chips in Survivor mode
   syncSkyset();
   applyFreeze();   // Survivor's clock runs; Observer's follows the Freeze chip
-  raysEl.hidden = hudBtnEl.hidden = collisionEl.hidden = animalDmgEl.hidden = weaponEl.hidden = game.on;
-  // fps: the HUD line in Observer mode, the settings sheet's average in Survivor mode
+  raysEl.hidden = hudBtnEl.hidden = collisionEl.hidden = animalDmgEl.hidden = weaponEl.hidden = moreBtnEl.hidden = game.on;
+  if (game.on) showMoreInfo(false);
+  // fps goes in More's text in Observer mode, the settings sheet's average in Survivor mode
   avgFpsEl.hidden = !game.on;
   if (game.on) avgFps.show();
   newEcoEl.textContent = game.on ? 'New game' : 'New ecosystem';
   updateSky();
-  refreshHud();
+  refreshMoreInfo();
   // no flying in Survivor mode: land and hide the button
   if (game.on && player.flying) toggleFly();
   updateCarButton();

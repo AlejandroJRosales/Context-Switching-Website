@@ -321,18 +321,6 @@
       }
     }
 
-    #hud {
-      position: fixed;
-      left: 14px;
-      top: 16px;
-      font: 400 13px/1.4 var(--font-ui);
-      color: rgba(232, 228, 220, 0.55);
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
-      pointer-events: none;
-      z-index: 5;
-      white-space: pre-line;
-    }
-
     #needs {
       position: fixed;
       left: 14px;
@@ -452,15 +440,6 @@
 
     #needs.items-only #slots {
       margin-top: 0;
-    }
-
-    /* the HUD text shares the panel's corner, so it moves below the slots, and below their menu while it is open */
-    #hud:has(+ #needs.on.items-only) {
-      top: 66px;
-    }
-
-    #hud:has(+ #needs.on.items-only #slotMenu:not([hidden])) {
-      top: 101px;
     }
 
     /* the craft slot: a placeholder for what the inventory slots combine into */
@@ -1307,6 +1286,13 @@
       display: none;
     }
 
+    #moreinfo {
+      margin: 12px 0 0;
+      font: 400 13px/1.4 var(--font-ui);
+      color: rgba(232, 228, 220, 0.85);
+      white-space: pre-line;
+    }
+
     #avg-fps {
       margin: 12px 0 0;
       font: 400 11px/1 var(--font-ui);
@@ -1344,7 +1330,6 @@
       border-radius: 3px;
     }
 
-    body.hud-off #hud,
     body.hud-off #dot {
       visibility: hidden;
     }
@@ -1432,7 +1417,7 @@
       <button id="go">Launch</button>
       <p id="status"></p>
       <ol id="steps" hidden></ol>
-      <p class="credit">1.0.1.3-opt by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
+      <p class="credit">1.0.1.3 by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
       <!-- the Custom city page -->
       <div id="placecustom" class="cardpage">
         <button class="sizebtn back">Back</button>
@@ -1488,7 +1473,6 @@
   <div id="stick">
     <div id="knob"></div>
   </div>
-  <div id="hud"></div>
   <div id="needs">
     <div id="needTop"><span id="needDay" aria-live="polite">Day 1</span><span id="needInfo"></span></div>
     <div id="needBody"></div>
@@ -1583,11 +1567,13 @@
       <button id="neweco" hidden>New ecosystem</button>
       <button id="tomenu">Back to intro</button>
       <button id="debug" aria-pressed="false">Debug</button>
+      <button id="morebtn" aria-pressed="false">More</button>
       <button id="debugcopy" hidden>Copy</button>
       <button id="cheats" aria-pressed="false">Cheats</button>
     </div>
     <input id="cheatcode" type="text" hidden autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter a code" aria-label="Cheat code">
     <textarea id="debuginfo" readonly hidden spellcheck="false" aria-label="Debug info"></textarea>
+    <p id="moreinfo" hidden></p>
     <p id="avg-fps" hidden></p>
   </div>
   <div id="vr-overlay">

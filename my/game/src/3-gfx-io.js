@@ -479,7 +479,8 @@ const SURFACE_STRENGTH = [DETAIL.ground.natural, DETAIL.ground.road, DETAIL.grou
 let detailMap = null;
 
 // Adds the detail maps to a built-in lit material, keeping any onBeforeCompile it already has. Apply it last (outermost),
-// so its cache key wraps the others'. `surface` is a SURFACE value; natural picks grass or bare ground by greenness.
+// so its cache key wraps the others'. It works just before alphamap_fragment, after every patch that sets the colour at
+// color_fragment. `surface` is a SURFACE value; natural picks grass or bare ground by greenness.
 export function groundDetail(mat, surface) {
   if (!detailMap) detailMap = groundDetailMap();
   const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
@@ -492,7 +493,7 @@ export function groundDetail(mat, surface) {
     sh.vertexShader = 'varying vec3 vDetailPos;\n' + sh.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\n  vDetailPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = 'uniform float uDetailOn, uSurface, uSurfaceStrength;\nuniform sampler2D uDetailMap;\nvarying vec3 vDetailPos;\n' +
-      sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      sh.fragmentShader.replace('#include <alphamap_fragment>', `
   if (uDetailOn > 0.5) {
     float dFade = 1.0 - smoothstep(${f(G.fade[0])}, ${f(G.fade[1])}, distance(vDetailPos, cameraPosition));
     if (dFade > 0.0) {
@@ -506,7 +507,8 @@ export function groundDetail(mat, surface) {
       else { dn = dNear.b; df = dFar.b; }
       diffuseColor.rgb *= max(0.0, 1.0 + 2.0 * uSurfaceStrength * dFade * (dn + 0.6 * df));
     }
-  }`);
+  }
+#include <alphamap_fragment>`);
   };
   mat.customProgramCacheKey = () => prevKey.call(mat) + '|grounddetail';
   return mat;

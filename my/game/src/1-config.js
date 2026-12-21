@@ -288,7 +288,7 @@ export const WILDERNESS_STEPS = [
   ['people', 'Populating', 'Spawning people, coyotes, deer and plants and wiring the brains.'],
   ['scene', 'Preparing the scene', 'Compiling shaders and uploading textures so the first frame does not stall.']
 ];
-export const LOAD_STEPS_SHOWN = 3;   // rows the loading card shows at once, round the step under way
+export const LOAD_STEPS_SHOWN = 2;   // rows the loading card shows at once, round the step under way
 
 
 export const LOW_PIXEL_RATIO = 1.5;
@@ -308,7 +308,7 @@ export const CAMERA_FOV = 72, CAMERA_NEAR = 0.25;
 export const LOW_NPC_LOD_DIST = 70;
 export const LOW_FAR_STAT_DIST = 120;
 export const HIGH_LABEL_TICKS = 2, LOW_LABEL_TICKS = 4;
-export const HIGH_HUD_TICKS = 60, LOW_HUD_TICKS = 120;
+export const HIGH_MORE_INFO_TICKS = 60, LOW_MORE_INFO_TICKS = 120;
 export const LOW_WATER_FPS = 15;
 // AUTO GRAPHICS: with no saved choice, a city load drops to low below AUTO_GRAPHICS_LOW_FPS. Off: the tester in
 // 9-main.js (measureFps, finishLoad) is commented out, so every load starts on high unless the player saved low.

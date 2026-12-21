@@ -4,7 +4,7 @@
 //
 // PROVIDER CONTRACT (CityWorld, WildernessWorld, IntroWorld; what the engine and the other layers read):
 //   kind ("city" | "wilderness" | "intro"), bounds { minX, maxX, minZ, maxZ }, wraps (torus wrap vs clamp at the edge),
-//   flags: shadows, companion (the cat comes along), rays ("off" | "single" | ...), hud (false hides the HUD), city
+//   flags: shadows, companion (the cat comes along), rays ("off" | "single" | ...), details (false leaves More's text empty), city
 //   (the CityWorld inside, or null), seed; cabins (wilderness), playerStart.
 //   heightAt(x, z) ground height; isWater(x, z); surface(x, z, out) fills out.base (footing: floor, water surface or
 //   ground), out.dip (bed below the base, negative in water) and out.float (swim depth); waterSources() [x, z, y]
