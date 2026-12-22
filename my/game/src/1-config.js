@@ -451,7 +451,9 @@ export const POUNCE_LAND_SHORT = 0.5;
 export const FIGHT_KEY_FIELDS = ['rise', 'lunge', 'pitch', 'head', 'front', 'back'];
 export const NPC_AGE_DEPLETION_RATE = 0;
 export const DEER_REPRO_SHARE = 0.4;
-const WILDLIFE_GRACE = 3;   // how many times longer than people deer and coyotes wait between young (SPECIES grace)
+// SPECIES grace, how many times the base wait of 60 to 120 s each kind takes between young, with zombies counted as people
+const PEOPLE_GRACE = 3;
+const WILDLIFE_GRACE = 3;
 export const MATE_TIME_MULT = 4;
 export const REPRO_NEED_MAX = 100;
 const NPC_DAY_TICKS = Math.round(DAY_S / NPC_TICK_S);
@@ -549,7 +551,7 @@ const HUMAN_SPEED = 17.5;
 const DEER_SPEED_PER_HUMAN = 2;
 // Arena units, and relation fields such as hunts and carrion name kinds
 export const SPECIES = {
-  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, shootsOnSight: { zombie: true }, armedStands: { zombie: true, coyote: true }, food: null, grazes: true, crates: true, speed: HUMAN_SPEED, health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: 1, childDrop: 20 },
+  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, shootsOnSight: { zombie: true }, armedStands: { zombie: true, coyote: true }, food: null, grazes: true, crates: true, speed: HUMAN_SPEED, health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: PEOPLE_GRACE, childDrop: 20 },
   coyote: { brain: false, hunts: { deer: true, human: true }, carrion: { deer: true, human: true }, nightPrey: { human: true }, pack: true, food: 'deer', grazes: false, speed: 25, health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 6.5, lift: 11.5, grace: WILDLIFE_GRACE, childDrop: 10 },
   deer: { brain: false, hunts: {}, food: 'plant', grazes: true, speed: HUMAN_SPEED * DEER_SPEED_PER_HUMAN, health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 }
 };
@@ -1336,6 +1338,9 @@ export const WEAPONS = {
 export const BULLET_G = CAR_G;
 // 1/m, 0.5 x air density x Cd x area / mass
 export const bulletDragPerM = w => 0.5 * AIR_DENSITY * w.cd * Math.PI * (w.diameterM / 2) ** 2 / w.bulletKg;
+// A real 9 mm moves a person about 0.04 m/s, too little to see, so NPCs take its momentum this many times over
+export const BULLET_PUSH_SCALE = 50;
+export const STAGGER_STOP_MS2 = 6;         // how fast the feet of someone still standing stop the slide
 export const BULLET_MAX = 64;               // the oldest is dropped past this
 export const BULLET_GROUND_STEP_M = 0.5;
 export const BULLET_DOWN_HIT_M = 0.35;

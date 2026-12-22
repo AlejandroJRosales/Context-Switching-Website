@@ -20,7 +20,7 @@ import {
   BUMP_HEALTH_PER_J, CORPSE_S, CORPSE_MAX, GAME_START_HOUR, GAME_START_SKY, HUMAN_RIG, HUMAN_ARM_FLARE, RAGDOLL_G, RAGDOLL_DAMP, RAGDOLL_ITERS,
   RAGDOLL_FRICTION, RAGDOLL_STATIC_MS, RAGDOLL_MAX_DV, RAGDOLL_TOP_SHARE, RAGDOLL_BASE_SHARE, FALL_SETTLE_MS, FALL_SETTLE_S,
   RAGDOLL_SOFT_DEG, RAGDOLL_NEUTRAL_K, RAGDOLL_NEUTRAL_DAMPING, RAGDOLL_ARM_SWING, RAGDOLL_LEG_SWING, RAGDOLL_SWING_SPREAD,
-  RAGDOLL_MASS_SHARES, BULLET_G, bulletDragPerM, BULLET_MAX, BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, CARRION_MASK,
+  RAGDOLL_MASS_SHARES, BULLET_G, bulletDragPerM, BULLET_PUSH_SCALE, STAGGER_STOP_MS2, BULLET_MAX, BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, CARRION_MASK,
   RULE_PEOPLE, APOCALYPSE, WEAPONS, PLAYER_HEIGHT, PLAYER_RADIUS, ZOMBIES, NPC_KIND_SPECS, NPC_KINDS, NPC_KIND_IDS, NPC_KIND_COUNT,
   HUMAN_KIND_ID, ZOMBIE_KIND_ID, SHOOTS_ON_SIGHT_MASK, ARMED_STANDS_MASK, NPC_GENE_START, NPC_FOOD_PER_HEALTH_TICK, BROKEN_BONE
 } from './1-config.js';
@@ -416,8 +416,6 @@ class VerletBody {
     this.prev[o] -= dvx * h; this.prev[o + 1] -= dvy * h; this.prev[o + 2] -= dvz * h;
   }
 
-  still() { this.prev.set(this.pos); }
-
   nearest(x, y, z) {
     const pos = this.pos;
     let best = 0, bestSq = Infinity;
@@ -485,6 +483,12 @@ class Fall {
   shot(i, kg, vx, vy, vz, bodyKg) {
     const perKg = kg / (this.massShares[i] * bodyKg);
     this.body.kick(i, vx * perKg, vy * perKg, vz * perKg);
+    this.asleep = false; this.stillS = 0;
+  }
+
+  // Every particle gets the same push, so the body moves whole
+  push(dvx, dvy, dvz) {
+    for (let i = 0; i < this.body.n; i++) this.body.kick(i, dvx, dvy, dvz);
     this.asleep = false; this.stillS = 0;
   }
 }
@@ -2157,16 +2161,26 @@ class Projectiles {
   strike(b, hit, px, py, pz) {
     const body = hit.body, zone = hit.zone, struckPart = hit.part;   // read before applyHit, as `hit` is shared scratch
     const hadFall = !!body.fall;   // true means the body was already in a fall when struck
+    const bodyKg = body.bodyMassKg(), speedMS = Math.hypot(b.vx, b.vy, b.vz);
+    const pushScale = body instanceof Animal ? BULLET_PUSH_SCALE : 1;   // 1 for the player, who takes the real momentum
     if (body.alive) {
-      const push = Ecosystem.impact(b.gun.bulletKg, body.bodyMassKg(), Math.hypot(b.vx, b.vy, b.vz));
-      this.eco.applyHit(body, b.shooter, b.hurts ? HIT_DAMAGE[zone] * body.startHealth : 0, push.pushN, b.feeds);
+      const pushN = Ecosystem.impact(b.gun.bulletKg, bodyKg, speedMS).pushN * pushScale;
+      this.eco.applyHit(body, b.shooter, b.hurts ? HIT_DAMAGE[zone] * body.startHealth : 0, pushN, b.feeds);
     }
+    // The whole body's speed gain per m/s of bullet, capped as a fall's launch is
+    const gain = Math.min(pushScale * b.gun.bulletKg / bodyKg, RAGDOLL_MAX_DV / speedMS);
     const f = body.fall;
-    if (!f) return;
-    if (!hadFall) f.body.still();
-    // A fall this hit started has no struck particle yet, so take the nearest
+    if (!f) {
+      if (body instanceof Animal && body.alive && !body.isDown(this.eco.time)) this.eco.stagger(body, b.vx * gain, b.vz * gain);
+      return;
+    }
+    // startFall launches a new fall with only what beat the hold, so the rest is added here
+    const launchedMS = hadFall ? 0 : Math.min(body.downDV, RAGDOLL_MAX_DV);
+    const rest = Math.max(0, gain - launchedMS / speedMS);
+    f.push(b.vx * rest, b.vy * rest, b.vz * rest);
+    // A new fall has no struck particle yet, so take the nearest
     const part = hadFall ? struckPart : f.body.nearest(px, py, pz);
-    f.shot(part, b.gun.bulletKg, b.vx, b.vy, b.vz, body.bodyMassKg());
+    f.shot(part, b.gun.bulletKg, b.vx, b.vy, b.vz, bodyKg);
   }
 }
 
@@ -2225,6 +2239,7 @@ export class Ecosystem {
     this._contactR = Ecosystem.CONTACT_DIST;
     this._bumpVel = { x: 0, z: 0 };
     this.projectiles = new Projectiles(this);
+    this.staggers = [];            // { body, vx, vz } in m/s, for those shot but still standing
   }
 
   // Counts ticks, so it pauses with the sim
@@ -2245,6 +2260,7 @@ export class Ecosystem {
     this.corpses.length = 0;
     this.dropFalls();
     this.projectiles.clear();
+    this.staggers.length = 0;
     this.plants.length = 0;
     this._plantAdds.length = 0;
     this._plantDrops.length = 0;
@@ -2269,6 +2285,7 @@ export class Ecosystem {
     this.plantsDied = false;
     this.ticks = 0;
     this.projectiles.clear();
+    this.staggers.length = 0;
     this._animalGridDrops.length = 0;
     const b = provider.bounds;
     this.minX = b.minX; this.maxX = b.maxX;
@@ -2588,6 +2605,25 @@ export class Ecosystem {
     b.position.x = x; b.position.z = z;
   }
 
+  // Shots landing during a stagger add up
+  stagger(body, dvx, dvz) {
+    let s = this.staggers.find(s => s.body === body);
+    if (!s) { s = { body, vx: 0, vz: 0 }; this.staggers.push(s); }
+    s.vx += dvx; s.vz += dvz;
+  }
+  // The slide ends once the feet stop it, a wall blocks it or the body goes down
+  stepStaggers() {
+    const L = this.staggers, now = this.time;
+    for (let i = L.length - 1; i >= 0; i--) {
+      const s = L[i], b = s.body, speed = Math.hypot(s.vx, s.vz);
+      const x = this.fitX(b.position.x + s.vx * NPC_TICK_S), z = this.fitZ(b.position.z + s.vz * NPC_TICK_S);
+      const left = speed - STAGGER_STOP_MS2 * NPC_TICK_S;
+      if (left <= 0 || !b.alive || b.isDown(now) || occ.blockedAt(x, z)) { L.splice(i, 1); continue; }
+      this.shove(b, x, z);
+      s.vx *= left / speed; s.vz *= left / speed;
+    }
+  }
+
   setRagdolls(on) {
     this.ragdolls = on;
     if (!on) this.dropFalls();
@@ -2749,6 +2785,7 @@ export class Ecosystem {
     perfProbe.add('collisions', tCollisions);
     for (const f of this.afterContacts) f(dt);
     this.projectiles.step();   // before deaths are counted, so a shot kill leaves its corpse this tick
+    this.stepStaggers();
     this.eatCorpses();
 
     this.expireCorpses();
