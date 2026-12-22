@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  CAR_MAX_HEALTH, CAR_LEN, CAR_SCALE, CAR_WID, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, CAR_CIRCLES, CAR_R, CAR_STEP_UP,
+  CAR_MAX_HEALTH, CAR_SCALE, CAR_WID, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, CAR_CIRCLES, CAR_R, CAR_STEP_UP,
   CAR_TOP, PATH_KINDS, ROAD_WIDTH, STREET_STEP, CABIN_SCALE, CABIN_M, CABIN_CAR_GAP, CABIN_CAR_WALKWAY, CAR_MASS_KG,
   CAR_STEER_MAX, CAR_STEER_FALL, CAR_STEER_RATE, CAR_BRAKE, CAR_ACCEL_MAX, CAR_POWER, CAR_REV_MAX, CAR_REV_ACCEL,
   CAR_ROLL, carDragPerM, CAR_ENGINE_BRK, CAR_HANDBRAKE, CAR_G, CAR_DRIFT, CAR_GRIP, CAR_SUBSTEP, CAR_GLANCE, CAR_ALIGN,
@@ -12,6 +12,12 @@ import {
 import {
   scene
 } from './3-gfx-io.js';
+import {
+  paintedMaterial
+} from './3b-painted-parts.js';
+import {
+  CAR_SHAPE, CAR_PAINT, CAR_DETAIL, carBodyGeometry, carWheelGeometry
+} from './3c-car-model.js';
 import {
   groundAt, isWaterAt
 } from './4-provider.js';
@@ -46,83 +52,22 @@ export const car = {
 };
 
 {
-  const mat = c => new THREE.MeshLambertMaterial({ color: c });
-  const paint = mat(0x9c2f2a), glass = mat(0x28313b), trim = mat(0x1d1f22);
-  const tyre = mat(0x151617), head = mat(0xf2ecd8), tail = mat(0xb3261e);
-  // Built full size, then scaled by CAR_SCALE
-  const LEN = CAR_LEN / CAR_SCALE, WID = CAR_WID / CAR_SCALE, WB = CAR_WHEELBASE / CAR_SCALE;
-  const TRACK = CAR_TRACK / CAR_SCALE, WR = CAR_WHEEL_R / CAR_SCALE;
+  const C = CAR_SHAPE, paint = paintedMaterial();   // also shared by the wheels
   const root = new THREE.Group();
   const g = new THREE.Group();
   g.scale.setScalar(CAR_SCALE);
   root.add(g);
-  const part = (w, h, d, x, y, z, m) => {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-    b.position.set(x, y, z);
-    g.add(b);
-    return b;
-  };
-  {
-    const yb = 0.31, yt = 0.93, L = LEN / 2, R = WR + 0.09;
-    const arches = [-WB / 2, WB / 2];
-    const core = 0.46;                 // clear at full lock
-    const side = WID / 2 - core;
-    const prof = new THREE.Shape();
-    prof.moveTo(-L, yb);
-    for (const c of arches) {
-      prof.lineTo(c - R, yb);
-      prof.lineTo(c - R, WR);
-      prof.absarc(c, WR, R, Math.PI, 0, true);
-      prof.lineTo(c + R, yb);
-    }
-    prof.lineTo(L, yb);
-    prof.lineTo(L, yt);
-    prof.lineTo(-L, yt);
-    prof.closePath();
-    const panelGeo = new THREE.ExtrudeGeometry(prof, { depth: side, bevelEnabled: false, curveSegments: 12 });
-    panelGeo.rotateY(Math.PI / 2);     // profile z to car z, extrusion to +x
-    for (const sx of [-1, 1]) {
-      const m = new THREE.Mesh(panelGeo, paint);
-      m.position.x = sx > 0 ? core : -WID / 2;
-      g.add(m);
-    }
-    part(core * 2, yt - yb, LEN, 0, (yb + yt) / 2, 0, paint);
-    const liner = new THREE.MeshLambertMaterial({ color: 0x0d0e10, side: THREE.DoubleSide });
-    for (const c of arches) {
-      const well = new THREE.Shape();
-      well.moveTo(c - R, yb);
-      well.lineTo(c + R, yb);
-      well.lineTo(c + R, WR);
-      well.absarc(c, WR, R, 0, Math.PI, false);
-      well.closePath();
-      const wellGeo = new THREE.ShapeGeometry(well, 12);
-      wellGeo.rotateY(Math.PI / 2);
-      for (const sx of [-1, 1]) {
-        const m = new THREE.Mesh(wellGeo, liner);
-        m.position.x = sx * (core + 0.005);
-        g.add(m);
-      }
-    }
-  }
-  part(WID - 0.2, 0.5, 2.2, 0, 1.18, 0.25, glass);
-  part(WID - 0.24, 0.05, 2.0, 0, 1.44, 0.25, paint);
-  part(WID + 0.02, 0.18, 0.12, 0, 0.42, -LEN / 2, trim);
-  part(WID + 0.02, 0.18, 0.12, 0, 0.42, LEN / 2, trim);
-  for (const s of [-1, 1]) {
-    part(0.34, 0.14, 0.04, s * 0.62, 0.72, -LEN / 2 - 0.01, head);
-    part(0.34, 0.12, 0.04, s * 0.62, 0.74, LEN / 2 + 0.01, tail);
-  }
-  const wheelGeo = new THREE.CylinderGeometry(WR, WR, 0.24, 14);
-  wheelGeo.rotateZ(Math.PI / 2);
-  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+  g.add(new THREE.Mesh(carBodyGeometry(CAR_PAINT.body, CAR_DETAIL.full), paint));
+  const wheelGeo = carWheelGeometry(CAR_DETAIL.full);
+  for (const [sx, axle] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) {
     const pivot = new THREE.Group();
-    pivot.position.set(sx * TRACK / 2, WR, sz * WB / 2);
-    const w = new THREE.Mesh(wheelGeo, tyre);
+    pivot.position.set(sx * C.track / 2, C.wheelR, C.axles[axle]);
+    const w = new THREE.Mesh(wheelGeo, paint);
     w.rotation.order = 'YXZ';
     pivot.add(w);
     g.add(pivot);
     car.wheels.push(w);
-    if (sz < 0) car.front.push(pivot);
+    if (axle === 0) car.front.push(pivot);
   }
   root.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });   // a mover, so it goes in three's sun.shadow map
   root.rotation.order = 'YXZ';

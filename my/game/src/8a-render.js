@@ -429,14 +429,18 @@ const ringMarks = spine => {
 function buildQuadrupedPart({ spines = [], limbs = [] }) {
   const loft = ringLoft();
   const place = shape => ({ rect: QUADRUPED_RECTS[shape.paint], tile: QUADRUPED_TILE });
+  const caps = (shape, start, end) => ({ capStart: shape.open === 'start' ? undefined : start, capEnd: shape.open === 'end' ? undefined : end });
   for (const spine of spines) {
+    const drawn = spine.drawn ?? spine.rings.map((_, i) => i);
     // u 0 is the back and u 0.5 the belly, and a tilt of 90 degrees travels straight down with the belly forward
-    const rings = spine.rings.map(([y, z, tiltDeg, rx, back, belly]) => {
+    const rings = drawn.map(i => {
+      const [y, z, tiltDeg, rx, back, belly] = spine.rings[i];
       const c = Math.cos(tiltDeg * Math.PI / 180), s = Math.sin(tiltDeg * Math.PI / 180);
       return loft.oval(spine.sides, 0, 0, 0, rx, 1).map(([x, , e]) => { const r = e * (e > 0 ? belly : back); return [x, y - r * c, z + r * s]; });
     });
     const [y0, z0] = spine.start, [y1, z1] = spine.end;
-    loft.part({ rings, vs: lengthShares(spinePath(spine)).slice(1, -1), capStart: [0, y0, z0, 0], capEnd: [0, y1, z1, 1], ...place(spine) });
+    const shares = lengthShares(spinePath(spine)).slice(1, -1);
+    loft.part({ rings, vs: drawn.map(i => shares[i]), ...caps(spine, [0, y0, z0, 0], [0, y1, z1, 1]), ...place(spine) });
   }
   const t = new THREE.Vector3(), f = new THREE.Vector3(), w = new THREE.Vector3();
   for (const limb of limbs) for (const side of [1, -1]) {
@@ -449,7 +453,7 @@ function buildQuadrupedPart({ spines = [], limbs = [] }) {
       w.crossVectors(f, t);
       return loft.oval(limb.sides, 0, 0, 0, width, depth).map(([x, , z]) => [c[0] + w.x * x + f.x * z, c[1] + w.y * x + f.y * z, c[2] + w.z * x + f.z * z]);
     });
-    loft.part({ rings, vs: vs.slice(1, last), capStart: [...path[0], 0], capEnd: [...path[last], 1], ...place(limb) });
+    loft.part({ rings, vs: vs.slice(1, last), ...caps(limb, [...path[0], 0], [...path[last], 1]), ...place(limb) });
   }
   return loft.geometry();
 }
