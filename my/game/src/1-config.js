@@ -822,7 +822,7 @@ export const PARKING_KINDS = new Set(['secondary', 'tertiary', 'residential', 'u
 export const PARK_MIN_HALF = 3.4;
 export const PARK_GAP = 1.6;
 export const PARK_CURB_GAP = 0.2;
-export const PARK_P = 0.275;
+export const PARK_P = 0.1375;             // chance that a parking space holds a car
 export const PARK_CLEAR = 8;
 export const PARKED_COLORS = [0x1c1f24, 0xe4e4e2, 0x9ea3a8, 0x5a5f66, 0x7a1f1f, 0x1f3a6b, 0x2f4a3a, 0xb8a98a, 0x3a3f46, 0xc9c9c4];
 
