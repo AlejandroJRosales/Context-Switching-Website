@@ -1,7 +1,7 @@
 // Draws nothing, and reaches the gun view and HUD through gamePorts
 import * as THREE from 'three';
 import {
-  ICONS, SURVIVOR_CONFIG, RULE_PEOPLE, FOOD_BOX_HEIGHT, FOOD_BOX_REACH, HUMAN_KIND_ID, NPC_GENE_START, NPC_FIGHT_MOVES,
+  ICONS, SURVIVOR_CONFIG, RULE_PEOPLE, HUMAN_KIND_ID, NPC_GENE_START, NPC_FIGHT_MOVES,
   HUNTS_MASK, NIGHT_PREY_MASK, ZOMBIES, DIET_WATER_SHARE, WEAPONS, OBSERVER_WEAPON, CHEAT_GUN, BULLET_AIM_M, GRAVITY,
   EYE_HEIGHT, HEAD_CLEAR, HUMAN_GAIT_JUMP, PLAYER_RADIUS, NPC_RADIUS, NPC_ATTACK_COOLDOWN_S, CARRION_MASK,
   HUMAN_TYPE_ID, playerPlantFood
@@ -22,6 +22,9 @@ import {
   foodBoxes
 } from './5b-food-boxes.js';
 import {
+  makeItem, rollLoot, searchBody, hasLoot, groundItems
+} from './5c-loot.js';
+import {
   shelters
 } from './6-worlds.js';
 import {
@@ -39,7 +42,7 @@ import {
 
 // `consumed` empties the slot
 export const SURVIVOR_ACTIONS = {
-  open: { verb: 'Open', consumed: false, run(g, slot) { g.takeItem(g.rollLoot(), slot); } },
+  open: { verb: 'Open', consumed: false, run(g, slot) { g.takeItem(rollLoot(), slot); } },
   eat: { verb: 'Eat', past: 'Ate', consumed: true, run(g, slot, item) { g.eat(Math.min(item.food, g.foodNeed)); } },
   drink: { verb: 'Drink', past: 'Drank', consumed: true, run(g, slot, item) { g.drink(item.water); } },
   treat: { verb: 'Use', past: 'Used', consumed: true, run(g, slot, item) { g.cure(item.cures); } },
@@ -78,7 +81,7 @@ export const SURVIVOR_FIELD_ACTIONS = {
     find: (g, x, feet, z) => g.inventory.includes(null) ? g.carcassInReach(x, feet, z) : null,
     run: (g, body) => g.butcher(body)
   },
-  // Searched once, for nothing or one item
+  // Nothing or one item, and more from a body that had collected some
   loot: {
     label: 'Loot',
     icon: ICONS.harvest,
@@ -124,34 +127,16 @@ function cabinAt(x, y, z) {
 const GAME_CLOCKS = { nextShotAt: 0, reloadUntil: -1, turnAt: Infinity };   // -1 is no reload under way, Infinity is uninfected
 const AVATAR_CLOCKS = { nextAttackAt: 0, moveAt: -Infinity, fightFrom: 0, fightUntil: 0, downAt: -Infinity, downUntil: 0 };
 
-// { item, x, y, z } each, not drawn
-export const groundItems = {
-  list: [],
-  put(item, x, y, z) { this.list.push({ item, x, y, z }); },
-  // FOOD_BOX_REACH across and FOOD_BOX_HEIGHT up or down
-  touching(x, y, z, ok) {
-    for (const d of this.list) {
-      if (Math.abs(d.y - y) > FOOD_BOX_HEIGHT) continue;
-      if (tools.distSq(x, z, d.x, d.z) < FOOD_BOX_REACH * FOOD_BOX_REACH && ok(d.item)) return d;
-    }
-    return null;
-  },
-  // The gun leaves the body, so looting it draws like an unarmed one
-  dropGunOf(body) {
-    if (body.gun === null) return;
-    if (game.on) {
-      const rounds = rollLootRounds(), mag = Math.min(rounds, body.gun.magazine);
-      this.put(game.makeItem(RULE_GUN_KIND, { mag, reserve: rounds - mag }), body.position.x, body.position.y, body.position.z);
-    }
-    body.gun = null;
-  },
-  take(drop) { const i = this.list.indexOf(drop); if (i >= 0) this.list.splice(i, 1); },
-  clear() { this.list.length = 0; }
-};
-
-ecosystem.onCorpse = body => groundItems.dropGunOf(body);
-
-const lootedBodies = new WeakSet();   // a body is never reused, so none are cleared
+// The gun leaves the body, so looting it draws like an unarmed one
+function dropGunOf(body) {
+  if (body.gun === null) return;
+  if (game.on) {
+    const rounds = rollLootRounds(), mag = Math.min(rounds, body.gun.magazine);
+    groundItems.put(makeItem(RULE_GUN_KIND, { mag, reserve: rounds - mag }), body.position.x, body.position.y, body.position.z, body);
+  }
+  body.gun = null;
+}
+ecosystem.onCorpse = dropGunOf;
 
 // Filled at load by the files above, which this one may not import
 export const gamePorts = {
@@ -300,14 +285,7 @@ export const game = {
 
   tally(kind) { this.run.eaten[kind] = (this.run.eaten[kind] || 0) + 1; },
 
-  // `own` overrides its food and water
-  makeItem(kind, own = null) {
-    const def = SURVIVOR_CONFIG.inventory.items[kind], gun = def.weapon ? WEAPONS[def.weapon] : null;   // null unless a weapon
-    return {
-      kind, food: def.food ?? 0, water: def.water ?? 0, cures: def.cures ?? [],
-      mag: gun ? gun.magazine : 0, reserve: gun ? gun.reserve : 0, ...own
-    };
-  },
+  makeItem,
 
   // At once, since gamePorts.gun.draw is what animates. A magazine change in progress stops
   equip(item, drawn = true) {
@@ -459,18 +437,6 @@ export const game = {
     for (const i of c.slots) this.inventory[i] = null;
     this.inventory[Math.min(...c.slots)] = this.makeItem(c.recipe.makes);
     gamePorts.hud.draw();
-  },
-
-  rollLoot() {
-    const items = SURVIVOR_CONFIG.inventory.items;
-    let total = 0;
-    for (const k in items) total += items[k].loot ?? 0;
-    let r = Math.random() * total;
-    for (const k in items) {
-      const w = items[k].loot ?? 0;
-      if (w > 0 && (r -= w) < 0) return this.makeItem(k);
-    }
-    return null;
   },
 
   // From the drop height v^2 / 2g, so a teleport never counts as a fall
@@ -665,16 +631,15 @@ export const game = {
   },
 
   lootableInReach(px, feet, pz) {
-    return this.corpseInReach(px, feet, pz, c => c.typeId === HUMAN_TYPE_ID && !lootedBodies.has(c));
+    return this.corpseInReach(px, feet, pz, c => c.typeId === HUMAN_TYPE_ID && hasLoot(c));
   },
 
-  // The body stays, searched. An armed one's gun is already on the ground
+  // One item a search, and the body stays. An armed one's gun is already on the ground
   loot(body) {
     if (!this.canLoot()) return;
     const free = this.inventory.indexOf(null);
-    lootedBodies.add(body);
-    if (Math.random() < SURVIVOR_CONFIG.bodyEmptyShare) return;
-    this.takeItem(this.rollLoot(), free);
+    const found = searchBody(body).pop();   // undefined when it had nothing
+    if (found) this.takeItem(found, free);
   },
 
   // An armed body's gun is on the ground, so only a free slot matters

@@ -23,7 +23,7 @@ async function section(name, fn) {
 const g = await openGame({ rootDir, threeDir, mode: 'zombies' });
 await g.page.evaluate(async () => {
   const sim = await import('/src/7b-sim.js'), cfg = await import('/src/1-config.js'), col = await import('/src/5-collision.js');
-  const pg = { ...await import('/src/8b-player-state.js'), ...await import('/src/8e-survivor.js'), ...await import('/src/8h-survivor-hud.js') };
+  const pg = { ...await import('/src/8b-player-state.js'), ...await import('/src/8e-survivor.js'), ...await import('/src/8h-survivor-hud.js'), ...await import('/src/5c-loot.js') };
   const E = sim.ecosystem, shots = [];
   const strike = E.projectiles.strike.bind(E.projectiles);
   E.projectiles.strike = (b, body, zone) => { shots.push({ shooter: b.shooter, body }); strike(b, body, zone); };
@@ -198,7 +198,7 @@ await section('aiming at people (Zombies)', async () => {
       const yaw = Math.random() * Math.PI * 2, x = av.position.x + Math.sin(yaw) * 15, z = av.position.z + Math.cos(yaw) * 15;
       p.position.x = x; p.position.z = z; p.freeX = x; p.freeZ = z; p._fx = x; p._fz = z;
       p.aimedAtBy(av, now);   // what aimAtPeople calls when the ray finds p
-      out[armed ? 'armed' : 'unarmed'] = { foe: p.foe === av, avoid: p.avoidPlayerUntil > now };
+      out[armed ? 'armed' : 'unarmed'] = { foe: p.foe === av, avoid: p.avoidAimerUntil > now };
       F.cur[armed ? 'armed' : 'unarmed'] = p;
     }
     F.cur.n0 = F.shots.length;

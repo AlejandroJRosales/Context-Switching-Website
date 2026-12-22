@@ -21,7 +21,7 @@ import {
   RAGDOLL_FRICTION, RAGDOLL_STATIC_MS, RAGDOLL_MAX_DV, RAGDOLL_TOP_SHARE, RAGDOLL_BASE_SHARE, FALL_SETTLE_MS, FALL_SETTLE_S,
   RAGDOLL_SOFT_DEG, RAGDOLL_NEUTRAL_K, RAGDOLL_NEUTRAL_DAMPING, RAGDOLL_ARM_SWING, RAGDOLL_LEG_SWING, RAGDOLL_SWING_SPREAD,
   RAGDOLL_MASS_SHARES, BULLET_G, bulletDragPerM, BULLET_MAX, BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, CARRION_MASK,
-  RULE_PEOPLE, WEAPONS, PLAYER_HEIGHT, PLAYER_RADIUS, ZOMBIES, NPC_KIND_SPECS, NPC_KINDS, NPC_KIND_IDS, NPC_KIND_COUNT,
+  RULE_PEOPLE, APOCALYPSE, WEAPONS, PLAYER_HEIGHT, PLAYER_RADIUS, ZOMBIES, NPC_KIND_SPECS, NPC_KINDS, NPC_KIND_IDS, NPC_KIND_COUNT,
   HUMAN_KIND_ID, ZOMBIE_KIND_ID, SHOOTS_ON_SIGHT_MASK, ARMED_STANDS_MASK, NPC_GENE_START, NPC_FOOD_PER_HEALTH_TICK, BROKEN_BONE
 } from './1-config.js';
 import {
@@ -36,6 +36,9 @@ import {
 import {
   foodBoxes
 } from './5b-food-boxes.js';
+import {
+  searchBody, groundItems
+} from './5c-loot.js';
 import {
   brains, SpikingNetwork
 } from './7a-ml.js';
@@ -776,10 +779,9 @@ export class Animal extends Entity {
     // One roll splits people into a zombie slice, an armed brainless slice and the rest
     const human = type === 'human';
     const zombieShare = ecosystem.seedingZombies ? RULE_PEOPLE.zombieShare : 0;   // only at world load in Zombies mode
-    const armedShare = ecosystem.armedOn ? RULE_PEOPLE.armedShare : 0;            // only where the mode arms people
     const roll = human ? Math.random() : 1;   // 1 puts every other species in no slice
     this.seedZombie = roll < zombieShare;                                         // true means no brain, no gun, and turned by startOutbreak
-    const armed = !this.seedZombie && roll < zombieShare + armedShare;            // true means no brain and a gun
+    const armed = !this.seedZombie && roll < zombieShare + ecosystem.armedShare;  // true means no brain and a gun
     const ruled = human && (this.seedZombie || armed || ecosystem.brainlessOn);    // true means no brain, so the rule AI drives it
     this.brain = spec.brain && !ruled ? new SpikingNetwork(Animal.INPUT_DIMS) : null;
     this.ACTION_HOLD = this.brain ? 60 : DEER_THINK_TICKS;
@@ -791,12 +793,17 @@ export class Animal extends Entity {
     this.aimErrorRad = armed ? (hunterMOA + Math.random() * (averageMOA - hunterMOA)) / 2 * Math.PI / (180 * 60) : 0;
     this.looter = armed && Math.random() < RULE_PEOPLE.looterShare;   // true means it shoots a Survivor player, then stands over the body
     this.lootMark = null;                               // the player it has shot at, whose body is the loot
+    this.killsToLoot = [];                              // people it shot dead in Apocalypse, oldest first
+    this.lootDoneAt = Infinity;                         // when the search under way ends, Infinity with none
+    this.inventory = [];                                // items it has collected, with no limit
+    this.searched = false;                              // true once its body has been looted
     this.setFood(ruled ? RULE_PEOPLE.food : spec.food);
     this.prey = null;                                   // the food in sight, or null
     this.onSight = null;                                // the nearest body of a kind it shoots on sight, or null
     this.foe = null; this.foeUntil = 0;                 // the last attacker, and until when it is a target
-    this.avoidPlayerFrom = 0;                           // set after the reaction delay
-    this.avoidPlayerUntil = 0;
+    this.aimer = null;                                  // the player or armed person last seen aiming at it
+    this.avoidAimerFrom = 0;                            // set after the reaction delay
+    this.avoidAimerUntil = 0;
     this.playerNoticedAt = NaN;                         // NaN while out of sight
     this.lastShotAt = -Infinity;
     this.nextShotAt = 0;
@@ -1003,8 +1010,9 @@ export class Animal extends Entity {
     if (food.known && this.foodNeed > bestV) { best = 'food'; bestV = this.foodNeed; }
     if (water.known && this.waterNeed > bestV) { best = 'water'; bestV = this.waterNeed; }
     if (mate.known && this.reproductionNeed > bestV) { best = 'mate'; bestV = this.reproductionNeed; }
-    // Once the player it shot lies dead, the body comes before everything but fleeing
-    if (best !== 'predator' && this.looting()) best = 'loot';
+    // Once someone it shot lies dead, the body comes before everything but fleeing
+    const lootBody = this.bodyToLoot();
+    if (best !== 'predator' && lootBody !== null) best = 'loot';
     // A fight comes before all but fleeing, while prey is shot within the food goal instead
     if (best !== 'predator' && this.gun !== null && this.fightTarget(ecosystem.time) !== null) best = 'fight';
     this.priority = best;
@@ -1014,7 +1022,7 @@ export class Animal extends Entity {
       const ax = x - predator.x, az = z - predator.z;
       if (ax !== 0 || az !== 0) this.headTo(wrapAngle(Math.atan2(ax, az)));
     } else if (best === 'hunt') { this.focusX = this.quarry.position.x; this.focusZ = this.quarry.position.z; }
-    else if (best === 'loot') { this.focusX = this.lootMark.position.x; this.focusZ = this.lootMark.position.z; }
+    else if (best === 'loot') { this.focusX = lootBody.position.x; this.focusZ = lootBody.position.z; }
     else if (best === 'food') { this.focusX = food.x; this.focusZ = food.z; }
     else if (best === 'water') { this.focusX = water.x; this.focusZ = water.z; }
     else if (best === 'mate') { this.focusX = mate.x; this.focusZ = mate.z; }
@@ -1063,14 +1071,42 @@ export class Animal extends Entity {
     }
   }
 
-  looting() { return this.lootMark !== null && this.lootMark.corpse; }
+  get corpse() { return !this.alive && ecosystem.time < this.corpseUntil; }   // a body still lying there, for looters
 
-  // A body gone (a new run) ends it
+  // Its own kills first, then the player's body, or null. Kills gone or already searched are let go
+  bodyToLoot() {
+    const kills = this.killsToLoot;
+    while (kills.length > 0 && (!kills[0].corpse || kills[0].searched)) kills.shift();
+    if (kills.length > 0) return kills[0];
+    return this.lootMark !== null && this.lootMark.corpse ? this.lootMark : null;
+  }
+
+  // A body gone (eaten, expired or a new run) ends it. It searches a person's body, and only stands over the player's
   steerLoot() {
-    if (!this.looting()) { this.priority = null; this.sprinting = false; this.actionTimer = 0; return; }
-    const b = this.lootMark.position, dx = b.x - this.position.x, dz = b.z - this.position.z, r = RULE_PEOPLE.lootStandM;
-    if (dx * dx + dz * dz > r * r) { this.focusX = b.x; this.focusZ = b.z; this.aimAtFocus(); this.moving = true; return; }
+    const body = this.bodyToLoot(), now = ecosystem.time;
+    if (body === null) { this.priority = null; this.sprinting = false; this.actionTimer = 0; this.lootDoneAt = Infinity; return; }
+    const b = body.position, dx = b.x - this.position.x, dz = b.z - this.position.z, r = RULE_PEOPLE.lootStandM;
+    if (dx * dx + dz * dz > r * r) {
+      this.focusX = b.x; this.focusZ = b.z; this.aimAtFocus(); this.moving = true; this.lootDoneAt = Infinity;
+      return;
+    }
     if (this.moving) { this.headToward(b.x, b.z, 1); this.moving = false; this.sprinting = false; }
+    if (body === this.lootMark) return;
+    if (this.lootDoneAt === Infinity) this.lootDoneAt = now + RULE_PEOPLE.lootS;
+    if (now >= this.lootDoneAt) { this.lootPerson(body); this.lootDoneAt = Infinity; this.actionTimer = 0; }
+  }
+
+  // It takes everything, the dropped gun too
+  lootPerson(body) {
+    for (const item of searchBody(body).splice(0)) this.takeItem(item);
+    const gun = groundItems.takeFrom(body);
+    if (gun !== null) this.takeItem(gun);
+  }
+  // Food and water are used up at once, needed or not, and the rest is kept
+  takeItem(item) {
+    if (item.food > 0) this.eatFood(item.food);
+    if (item.water > 0) this.waterNeed = Math.max(0, this.waterNeed - item.water);
+    if (item.food === 0 && item.water === 0) this.inventory.push(item);
   }
 
   canHunt(q) {
@@ -1141,6 +1177,7 @@ export class Animal extends Entity {
     if (mate.animal) this.seen(T.mate, mate.animal.position);
     this.onSight = shootOnSight.animal;
     this.assessPlayer(predator.d2);
+    this.assessAimer(predator.d2);
     // A pack hunter joins the nearest packmate's attack unless its own pick ranks ahead
     if (packHunter.animal) {
       const joined = packHunter.animal.quarry;
@@ -1162,7 +1199,7 @@ export class Animal extends Entity {
     const x = this.position.x, z = this.position.z, r = this.visionDistance, vd = this.visionDistSq;
     const food = this.food, foodId = this.foodId, kind = this.kindId, sex = this.sex;
     // An armed animal stands against some kinds it would otherwise flee
-    const armed = this.gun !== null, sightMask = armed ? SHOOTS_ON_SIGHT_MASK[kind] : 0, standMask = armed ? ARMED_STANDS_MASK[kind] : 0;
+    const armed = this.gun !== null, sightMask = armed ? SHOOTS_ON_SIGHT_MASK[kind] | ecosystem.peopleShotMask : 0, standMask = armed ? ARMED_STANDS_MASK[kind] : 0;
     const huntedBy = HUNTED_BY_MASK[kind] & ~quarryMask & ~standMask;
     const pack = this.kindSpec.pack === true;   // packmates in sight are summed, so no early stop
     const joins = quarryMask !== 0 && pack;     // true means it looks for packmates' hunts to join
@@ -1214,13 +1251,11 @@ export class Animal extends Entity {
     if (best.yieldsTo(d2, key) && this.inSight(other.position.x, other.position.y, other.position.z)) best.take(other, d2, key);
   }
 
-  // A predator by kind or aim, or prey by night (isPreyFor) or always (isFoodFor, zombies)
+  // A predator by kind, or prey by night (isPreyFor) or always (isFoodFor, zombies)
   assessPlayer(predatorD2) {
     const player = ecosystem.avatar, now = ecosystem.time;
     const isPrey = player.isPreyFor(this.kindId) || player.isFoodFor(this.foodId);
-    // Aiming alone makes a player a threat, once the reaction delay has passed
-    const aimThreat = player.alive && now >= this.avoidPlayerFrom && now < this.avoidPlayerUntil;
-    const isThreat = player.isThreatTo(this.kindId) || aimThreat;
+    const isThreat = player.isThreatTo(this.kindId);
     if (!isThreat) this.playerNoticedAt = NaN;
     if (!isThreat && !isPrey) return;
     const at = player.position, d2 = this.groundD2(at), inRange = d2 <= this.visionDistSq;
@@ -1232,8 +1267,18 @@ export class Animal extends Entity {
     const visible = inRange && this.inSight(at.x, at.y, at.z);
     if (!visible) this.playerNoticedAt = NaN;
     else if (Number.isNaN(this.playerNoticedAt) && this.inFov(at.x, at.y, at.z)) this.playerNoticedAt = now;
-    const reacted = aimThreat || now >= this.playerNoticedAt + NPC_REACT_S;   // false while playerNoticedAt is NaN
+    const reacted = now >= this.playerNoticedAt + NPC_REACT_S;   // false while playerNoticedAt is NaN
     if (visible && reacted && d2 <= predatorD2) { this.seen(this.targets.predator, at); this.avoidNeed = Infinity; }
+  }
+
+  // Aiming alone makes the player or an armed person a threat, once the reaction delay has passed
+  assessAimer(predatorD2) {
+    const aimer = this.aimer, now = ecosystem.time;
+    if (aimer === null || !aimer.alive || now < this.avoidAimerFrom || now >= this.avoidAimerUntil) return;
+    const at = aimer.position, d2 = this.groundD2(at);
+    if (d2 > this.visionDistSq || d2 > predatorD2 || !this.inSight(at.x, at.y, at.z)) return;
+    this.seen(this.targets.predator, at);
+    this.avoidNeed = Infinity;
   }
 
   // Night prey is hunted, food only chased when hunger leads
@@ -1420,11 +1465,11 @@ export class Animal extends Entity {
     if (hungry && this.priority === 'food' && this.canShoot(this.prey)) return this.prey;
     return null;
   }
-  // The last attacker first, then a looter's player, then kinds it shoots on sight
+  // The last attacker first, then a looter's player, then kinds it shoots on sight once its kills are looted
   fightTarget(now) {
     if (now < this.foeUntil && this.canShoot(this.foe)) return this.foe;
     if (this.looter && this.canShoot(ecosystem.avatar)) return ecosystem.avatar;   // alive only in Survivor play
-    if (this.canShoot(this.onSight)) return this.onSight;
+    if (this.killsToLoot.length === 0 && this.canShoot(this.onSight)) return this.onSight;
     return null;
   }
   canShoot(t) {
@@ -1445,6 +1490,7 @@ export class Animal extends Entity {
     // It fires only once facing the target within fireConeRad
     const bearing = Math.atan2(dx, dz), off = bearing - this.facingAngle;
     this.headToward(t.position.x, t.position.z, 1);
+    if (t.type === 'human') t.aimedAtBy(this, now);
     if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > RULE_PEOPLE.fireConeRad) return;
     const yaw = bearing + (Math.random() * 2 - 1) * S, pitch = Math.asin(dy / len) + (Math.random() * 2 - 1) * S;
     if (this.looter && t === ecosystem.avatar) this.lootMark = t;   // its body is this looter's once dead
@@ -1496,6 +1542,7 @@ export class Animal extends Entity {
       this.foe = attacker.type === 'car' ? ecosystem.avatar : attacker;
       this.foeUntil = now + RULE_PEOPLE.foeS;
     }
+    if (this.gun === null && attacker.gun) this.fleeAimer(attacker, now);   // shot by an armed person, so it knows without seeing
     if (!move.flees || now < this.fleeUntil) return;
     this.headToward(attacker.position.x, attacker.position.z, -1);
     startFightMove(this, move, now);
@@ -1515,15 +1562,19 @@ export class Animal extends Entity {
     this.actionTimer = this.ACTION_HOLD;
   }
 
-  // Only when the player is in its field of view
-  aimedAtBy(player, now) {
+  // `aimer` is the player or an armed person. The armed shoot back, and the unarmed flee one in their field of view
+  aimedAtBy(aimer, now) {
     if (this.brain !== null || this.zombie) return;
-    if (this.gun !== null) { this.foe = player; this.foeUntil = now + RULE_PEOPLE.foeS; return; }
-    const p = player.position;
-    if (!this.inFov(p.x, p.y, p.z)) return;
-    // Aiming again while the threat is pending or running only extends it
-    if (!(now < this.avoidPlayerUntil)) this.avoidPlayerFrom = now + NPC_REACT_S;
-    this.avoidPlayerUntil = Math.max(this.avoidPlayerFrom, now) + RULE_PEOPLE.foeS;
+    if (this.gun !== null) { this.foe = aimer; this.foeUntil = now + RULE_PEOPLE.foeS; return; }
+    const p = aimer.position;
+    if (this.inFov(p.x, p.y, p.z)) this.fleeAimer(aimer, now);
+  }
+  // Aiming again while the threat is pending or running only extends it
+  fleeAimer(aimer, now) {
+    if (this.brain !== null || this.zombie) return;
+    this.aimer = aimer;
+    if (!(now < this.avoidAimerUntil)) this.avoidAimerFrom = now + NPC_REACT_S;
+    this.avoidAimerUntil = Math.max(this.avoidAimerFrom, now) + RULE_PEOPLE.foeS;
   }
 
   // `sign` is 1 toward and -1 away
@@ -1535,10 +1586,14 @@ export class Animal extends Entity {
     if (this.turnRate === Infinity) this.heading = this.facingAngle = a;
   }
 
-  // Health comes back by regenStep only
+  // Health comes back by regenStep only. In Apocalypse a person shot dead is looted, not eaten
   feedOn(victim) {
-    this.foodNeed = Math.max(0, this.foodNeed - victim.startHealth);
-    this.dietWater(victim.startHealth);
+    if (ecosystem.apocalypse && this.gun !== null && victim.type === 'human') this.killsToLoot.push(victim);
+    else this.eatFood(victim.startHealth);
+  }
+  eatFood(food) {
+    this.foodNeed = Math.max(0, this.foodNeed - food);
+    this.dietWater(food);
   }
 
   dietWater(food) {
@@ -2133,8 +2188,10 @@ export class Ecosystem {
     this.night = false;   // true once the sun is below NIGHT_SUN_ALT_DEG
     this.afterContacts = [];   // fn(dt) after each tick's contacts
     this.avatar = null;        // registered by the game
-    this.brainlessOn = false;  // true in Zombies mode, where nobody has a brain
-    this.armedOn = false;      // true where the mode arms RULE_PEOPLE.armedShare of people, at spawn and birth
+    this.brainlessOn = false;  // true in Zombies and Apocalypse, where nobody has a brain
+    this.armedShare = 0;       // of people, at spawn and birth, and 0 where the mode arms nobody
+    this.apocalypse = false;   // true in Apocalypse mode, where armed people loot the people they kill
+    this.peopleShotMask = 0;   // the living people's kind bit in Apocalypse, which armed people shoot on sight, else 0
     this.seedingZombies = false; // true only while the world's first people spawn in Zombies mode
 
     this._qPlant = [];
@@ -2212,7 +2269,10 @@ export class Ecosystem {
     for (const w of provider.waterSources()) this.waterSight.insert({ position: { x: w[0], y: w[2], z: w[1] } });
     foodBoxes.buildSight(spanX, spanZ);
     this.brainlessOn = provider.opts?.brainless === true;   // read by Animal's constructor, at spawn and birth
-    this.armedOn = provider.opts?.armed === true;           // read by Animal's constructor, at spawn and birth
+    this.apocalypse = provider.opts?.apocalypse === true;
+    this.peopleShotMask = this.apocalypse ? 1 << HUMAN_KIND_ID : 0;
+    const modeArmedShare = this.apocalypse ? APOCALYPSE.armedShare : RULE_PEOPLE.armedShare;
+    this.armedShare = provider.opts?.armed === true ? modeArmedShare : 0;   // read by Animal's constructor, at spawn and birth
     const outbreak = !provider.drive && provider.opts?.zombies === true;   // the intro drives its own walkers, so it has no outbreak
 
     occ.build();

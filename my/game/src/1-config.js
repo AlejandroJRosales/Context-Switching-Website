@@ -589,7 +589,13 @@ export const RULE_PEOPLE = {
   foeS: 30,             // seconds an attacker or an aiming player stays its target or threat
   looterShare: 0.5,
   lootStandM: 0.8,
+  lootS: 1,             // seconds to search a body, as long as the player's squat
   lootRounds: { max: 30, nextShare: 0.95 }
+};
+// Armed people shoot the people they see and loot them. Zombies mode's living people and guns, with the zombies left out
+export const APOCALYPSE = {
+  peopleCountScale: ZOMBIES.peopleCountScale * (1 - RULE_PEOPLE.zombieShare),
+  armedShare: RULE_PEOPLE.armedShare / (1 - RULE_PEOPLE.zombieShare)
 };
 
 export const NPC_REF_BODY_FAT = Object.fromEntries(Object.keys(NPC_REF_BMI).map(sex =>
@@ -1176,7 +1182,7 @@ export const VITALS_MODES = {
   stats: { on: true, panel: true, comp: false },
   comp: { on: true, panel: true, comp: true }
 };
-// Nobody has a brain in Zombies, which plays as Survivor, so its labels leave Neural out
+// Nobody has a brain in Zombies or Apocalypse, which play as Survivor, so its labels leave Neural out
 export const VITALS_CYCLES = {
   observer: { start: 'neural', labels: { off: 'Off', neural: 'Neural', stats: 'Neural+Stats', comp: 'Neural+Stats+Comp' } },
   survivor: { start: 'off', labels: { off: 'Off', stats: 'Stats', comp: 'Stats+Comp' } }
