@@ -281,8 +281,10 @@
       color: #d98b7a;
     }
 
-    .sizerow+.switch,
-    .switch+.switch {
+    #worldoptions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 176px));
+      gap: var(--gap-m) 0;
       margin-top: var(--gap-m);
     }
 
@@ -1218,7 +1220,7 @@
     }
 
     /* no buildings exist with City off */
-    #card[data-mode="wilderness"] #more .switch[data-opt="buildings"] {
+    #card[data-mode="wilderness"] #worldoptions .switch[data-opt="buildings"] {
       display: none;
     }
 
@@ -1234,6 +1236,7 @@
     #seed {
       grid-column: 2 / -1;
       justify-self: start;
+      margin-left: var(--btn-pad);   /* the box starts where the options' words do */
       width: 9.5em;
       padding: 9px 12px;
       background: rgba(8, 12, 16, 0.6);
@@ -1418,9 +1421,16 @@
       justify-content: center;
     }
 
+    /* where Back is on the other pages */
     #card .credit {
-      margin: var(--gap-m) 0 0;
+      margin: 0;
       font-size: 17px;
+    }
+
+    @media (max-width: 480px) {
+      #card .credit {
+        font-size: 15px;   /* leaves room for Next on the same line */
+      }
     }
 
     #card .credit a {
@@ -1579,7 +1589,7 @@
           <p id="note-observer">People populate the ecosystem with two-lobed, spiking brains with neural plasticity. Local wildlife hunts, eats, drinks, and passes traits to its young.</p>
           <p id="note-apocalypse">People have basic AI. Armed people shoot others on sight and loot the bodies, unarmed people run, and you try to stay alive.</p>
           <p id="note-zombies">People and zombies have basic AI. Local wildlife, people, and zombies hunt, eat, drink, and pass traits to their young while you try to stay alive.</p>
-          <p id="note-settings">View and graphics.</p>
+          <p id="note-settings">View, graphics and what the world is made with.</p>
         </div>
         <!-- data-play is a PLAY_MODES key in 8o, data-next the page Next opens, and data-portrait a picture taken by 8p -->
         <div id="modecards" role="radiogroup" aria-label="Mode">
@@ -1601,9 +1611,9 @@
           </button>
         </div>
         <div class="pagenav">
+          <p class="credit">1.0.1.6 by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
           <button id="modeNext" class="item next lead">Next</button>
         </div>
-        <p class="credit">1.0.1.6 by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
       </div>
       <div id="startsettings" class="cardpage menu" data-back="modepage">
         <div id="viewrow" class="sizerow" role="radiogroup" aria-label="View">
@@ -1618,6 +1628,27 @@
           <button class="sizebtn" data-quality="low" role="radio" aria-checked="false">Low</button>
           <button class="sizebtn" data-quality="high" role="radio" aria-checked="false">High</button>
           <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
+        </div>
+        <div id="seedrow" class="sizerow">
+          <label for="seed">Seed</label>
+          <input id="seed" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12"
+            value="03132024">
+        </div>
+        <div id="worldoptions">
+          <button class="switch on" data-opt="city" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>City</button>
+          <button class="switch on" data-opt="car" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>Car</button>
+          <button class="switch on" data-opt="terrain" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>Terrain</button>
+          <button class="switch on" data-opt="people" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>People</button>
+          <button class="switch on" data-opt="deer" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>Deer</button>
+          <button class="switch on" data-opt="plants" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>Plants</button>
+          <button class="switch on" data-opt="buildings" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>Buildings</button>
         </div>
         <div class="pagenav">
           <button class="item back lead">Back</button>
@@ -1635,7 +1666,6 @@
           <button class="sizebtn" data-size="small" role="radio" aria-checked="false">Small</button>
           <button class="sizebtn on" data-size="medium" role="radio" aria-checked="true">Medium</button>
           <button class="sizebtn" data-size="large" role="radio" aria-checked="false">Large</button>
-          <button class="sizebtn" data-page="more">Options</button>
         </div>
         <div class="pagenav">
           <button class="item back">Back</button>
@@ -1694,29 +1724,6 @@
           <button class="item back lead">Back</button>
         </div>
       </div>
-      <div id="more" class="cardpage menu" data-back="worldpage">
-        <div id="seedrow" class="sizerow">
-          <label for="seed">Seed</label>
-          <input id="seed" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12"
-            value="03132024">
-        </div>
-        <button class="switch on" data-opt="city" role="switch" aria-checked="true"><span class="track"><span
-              class="thumb"></span></span>City</button>
-        <button class="switch on" data-opt="car" role="switch" aria-checked="true"><span class="track"><span
-              class="thumb"></span></span>Car</button>
-        <button class="switch on" data-opt="terrain" role="switch" aria-checked="true"><span class="track"><span
-              class="thumb"></span></span>Terrain</button>
-        <button class="switch on" data-opt="people" role="switch" aria-checked="true"><span class="track"><span
-              class="thumb"></span></span>People</button>
-        <button class="switch on" data-opt="deer" role="switch" aria-checked="true"><span class="track"><span
-              class="thumb"></span></span>Deer</button>
-        <button class="switch on" data-opt="plants" role="switch" aria-checked="true"><span class="track"><span
-              class="thumb"></span></span>Plants</button>
-        <button class="switch on" data-opt="buildings" role="switch" aria-checked="true"><span class="track"><span
-              class="thumb"></span></span>Buildings</button>
-        <div class="pagenav">
-          <button class="item back lead">Back</button>
-        </div>
       </div>
     </div>
   </div>

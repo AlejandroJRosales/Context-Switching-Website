@@ -82,7 +82,7 @@ if (wild) {
   if (fast) await page.evaluate(() => document.querySelector('.sizebtn[data-size="small"]').click());
   await page.evaluate(zombies => {
     document.querySelector(`#modecards [data-play="${zombies ? 'zombies' : 'observer'}"]`).click();
-    const city = document.querySelector('#more .switch[data-opt="city"]');
+    const city = document.querySelector('#worldoptions .switch[data-opt="city"]');
     if (city.classList.contains('on')) city.click();
     document.getElementById('go').click();
   }, zombies);

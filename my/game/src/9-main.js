@@ -1171,7 +1171,7 @@ for (const b of qualityBtns) b.addEventListener('click', () => { graphics.choose
 graphics.onApply = () => markQuality(graphics.level);
 markQuality(graphics.level);
 
-const citySwitchEl = document.querySelector('#more .switch[data-opt="city"]');
+const citySwitchEl = document.querySelector('#worldoptions .switch[data-opt="city"]');
 function setMode(m) {
   startMode = m;
   cardEl.dataset.mode = m;

@@ -11,7 +11,7 @@ const SETTLE_MS = 3000;   // as smoke.mjs's --fast waits
 export const WAIT_LIMIT_MS = 180000;   // past it the test is reported as timed out
 const POLL_MS = 500;
 
-// `mode` is a mode card's data-play, and `switches` maps More options to on or off
+// `mode` is a mode card's data-play, and `switches` maps the world switches in Settings to on or off
 export async function openGame({ rootDir, pagePath = 'index.html', threeDir = null, low = true, mode = 'observer', switches = {} }) {
   const server = http.createServer((req, res) => {
     const file = path.join(path.resolve(rootDir), decodeURIComponent(new URL(req.url, 'http://x').pathname));
@@ -41,11 +41,11 @@ export async function openGame({ rootDir, pagePath = 'index.html', threeDir = nu
     // The mode card goes first, since it sets the people, armed share and zombies
     document.querySelector(`#modecards [data-play="${mode}"]`).click();
     for (const [opt, on] of Object.entries(switches)) {
-      const el = document.querySelector(`#more .switch[data-opt="${opt}"]`);
+      const el = document.querySelector(`#worldoptions .switch[data-opt="${opt}"]`);
       if (el.classList.contains('on') !== on) el.click();
     }
     document.querySelector('.sizebtn[data-size="small"]').click();
-    const city = document.querySelector('#more .switch[data-opt="city"]');
+    const city = document.querySelector('#worldoptions .switch[data-opt="city"]');
     if (city.classList.contains('on')) city.click();
     document.getElementById('go').click();
   }, { mode, switches });

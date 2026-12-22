@@ -103,7 +103,7 @@ function restoreWorldSize() {
 }
 
 export function bindStartScreen() {
-  for (const el of document.querySelectorAll('#more .switch')) {
+  for (const el of document.querySelectorAll('#worldoptions .switch')) {
     if (el.dataset.opt === 'city') continue;   // the City switch picks the world (9-main's setMode), not a build option
     el.addEventListener('click', () => {
       const k = el.dataset.opt;
