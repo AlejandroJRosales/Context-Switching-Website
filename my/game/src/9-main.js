@@ -1125,9 +1125,9 @@ function setPlayMode(survivor) {
 
 applyCollision();
 
-// Fullscreen and sound act on the tap itself, and marking what is already in use changes nothing
-radioRow('fullscreen', v => { if ((v === 'on') !== !!fullscreenElement()) fsEl.click(); });
-radioRow('sound', v => { if ((v === 'on') !== audio.enabled) setSound(!audio.enabled); });
+let goFullscreen = false, goSound = false;   // the marked choices, applied at Go
+radioRow('fullscreen', v => { goFullscreen = v === 'on'; });
+radioRow('sound', v => { goSound = v === 'on'; });
 const markChoice = (field, value) => document.querySelector(`button[data-${field}="${value}"]`).click();
 const markFullscreen = () => markChoice('fullscreen', fullscreenElement() ? 'on' : 'off');
 let goView = pov.mode;   // a pov.modes key, applied at Go because Global would take over the intro's camera
@@ -1147,6 +1147,9 @@ function waitForGo() {
     chooseGoEl.onclick = () => {
       cardEl.classList.remove('choosing');
       chooseGoEl.onclick = null;
+      // Go is the tap that fullscreen and audio need
+      if (goFullscreen !== !!fullscreenElement()) fsEl.click();
+      if (goSound !== audio.enabled) setSound(goSound);
       pov.setMode(pov.modes(nextPlayMode().survivor).includes(goView) ? goView : '3rd');   // only Observer has Global
       resolve();
     };

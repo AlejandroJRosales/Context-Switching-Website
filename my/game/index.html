@@ -389,6 +389,27 @@
       margin-left: auto;
     }
 
+    /* off an upright phone the City and World options stop short of the page's edge, so Next starts where their last column does */
+    @media (min-width: 481px) {
+      #worldpage .pagenav {
+        display: grid;
+        grid-template-columns: calc(var(--label-w) - var(--btn-pad)) var(--option-cols);
+        font-size: 16px;   /* the options' own, since their columns are in em */
+      }
+
+      #worldpage .next {
+        grid-column: -2 / -1;
+        margin-left: var(--btn-pad);
+      }
+    }
+
+    /* with no sliders beside the two player cards, Launch ends where the cards do */
+    @media (min-width: 721px), (orientation: landscape) {
+      #playerpick:not(:has(.on[data-player="custom"])) + .pagenav {
+        width: calc(50% - var(--gap-l) / 2);
+      }
+    }
+
     #card.loading>.cardpage {
       display: none;
     }
@@ -1264,7 +1285,8 @@
     }
 
     @media (max-width: 720px) {
-      .sizerow {
+      .sizerow,
+      #worldpage .pagenav {
         --option-cols: 7em minmax(0, 1fr);
       }
 
@@ -1537,7 +1559,7 @@
       <h1>Nova Orbis</h1>
       <!-- shown once the world is loaded, since pointer lock needs a tap -->
       <div id="choose" class="menu">
-        <!-- both act on the tap itself, which fullscreen and audio need -->
+        <!-- applied at Go, which is the tap fullscreen and audio need -->
         <div id="fullscreenrow" class="sizerow" role="radiogroup" aria-label="Fullscreen">
           <span>Fullscreen</span>
           <button class="sizebtn on" data-fullscreen="off" role="radio" aria-checked="true">Off</button>
