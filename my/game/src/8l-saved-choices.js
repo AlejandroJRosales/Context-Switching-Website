@@ -7,7 +7,7 @@ export function saveChoice(key, value) {
 }
 // Picks are clicked and sliders send input events, so the page's own handlers run. Unknown values are skipped
 export function restoreChoice(picks, sliders, saved) {
-  for (const [field, value] of picks) document.querySelector(`.sizebtn[data-${field}="${value}"]`)?.click();
+  for (const [field, value] of picks) document.querySelector(`button[data-${field}="${value}"]`)?.click();
   for (const k in sliders) {
     if (!Number.isFinite(saved[k])) continue;
     sliders[k].value = saved[k];
@@ -16,7 +16,7 @@ export function restoreChoice(picks, sliders, saved) {
 }
 
 export function radioRow(field, pick) {
-  const btns = [...document.querySelectorAll(`.sizebtn[data-${field}]`)];
+  const btns = [...document.querySelectorAll(`button[data-${field}]`)];
   for (const b of btns) {
     b.addEventListener('click', () => {
       for (const o of btns) {

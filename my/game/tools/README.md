@@ -52,7 +52,7 @@ node tools/checks/smoke.mjs <rootDir> <page.html> [--wild] [--low] [--walk] [--z
 It serves `rootDir` from a local static server and opens the page in headless Chromium (SwiftShader). It reads the Debug readout (graphics, shader programs and failed links, people, script errors) on the intro scene. Options:
 
 - `--wild`: read it again after a wilderness load (the City switch on the World row's Options page turned off, then Launch) and Observer, Go.
-- `--zombies`: choose Zombies in the Mode row instead of Observer.
+- `--zombies`: choose the Zombies card instead of Observer.
 - `--walk` (with `--wild`): walk, jump and sprint on the keyboard, then read the readout again.
 - `--low`: start on Graphics low.
 - `--fast`: Small world size, a 480x300 viewport, shorter waits, and one readout at the last stage. A run takes about 1 to 2.5 minutes.

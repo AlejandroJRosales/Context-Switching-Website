@@ -87,7 +87,7 @@
       font-size: 14px;
     }
 
-    /* the mode descriptions share one grid cell, so the tallest sets the height and a new mode never moves the rows */
+    /* the descriptions share one grid cell, so the tallest sets the height and a new pick never moves the cards */
     #modenotes {
       display: grid;
     }
@@ -99,6 +99,118 @@
 
     #modenotes p:not(.on) {
       visibility: hidden;
+    }
+
+    /* four across, or two by two where four would be too narrow to read */
+    #modecards {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin: 0;
+    }
+
+    @media (max-width: 720px) and (orientation: portrait) {
+      #modecards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+    }
+
+    /* the sliders sit beside the two cards, or under them on an upright phone */
+    #playerpick {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: center;
+      gap: 14px 28px;
+    }
+
+    #playercards {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    #playercards:not(:has(.on[data-player="custom"])) + #playercustom {
+      display: none;
+    }
+
+    #playercustom .customrow {
+      margin: 0 0 14px;
+    }
+
+    #playercustom .customrow:last-child {
+      margin: 0;
+    }
+
+    @media (max-width: 720px) and (orientation: portrait) {
+      #playerpick {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      #playercards {
+        gap: 10px;
+      }
+    }
+
+    .pickcard {
+      display: flex;
+      flex-direction: column;
+      padding: 0;
+      background: rgba(8, 12, 16, 0.6);
+      border: 1px solid var(--menu-line);
+      color: var(--menu-ink-soft);
+      text-align: left;
+      text-shadow: inherit;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: border-color 0.15s;
+    }
+
+    .pickcard:is(.on, :hover, :focus-visible) {
+      outline: none;
+      border-color: var(--menu-accent);
+    }
+
+    .pickcard.on {
+      outline: 1px solid var(--menu-accent);   /* a thicker line than hover's, with no change in size */
+    }
+
+    .pickcard canvas,
+    .pickcard svg {
+      box-sizing: border-box;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 4 / 5;
+      object-fit: cover;
+      object-position: top;
+    }
+
+    .pickcard svg {
+      padding: 26%;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.2;
+    }
+
+    /* shorter pictures, cut from below, so every mode fits a phone */
+    @media (max-width: 720px) and (orientation: portrait), (max-height: 480px) {
+
+      #modecards canvas,
+      #modecards svg {
+        aspect-ratio: 5 / 4;
+      }
+
+      #modecards svg {
+        padding: 10%;
+      }
+    }
+
+    .pickcard strong {
+      padding: 10px;
+      color: var(--menu-ink);
+      font: 500 16px/1.2 var(--font-ui);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
     }
 
     #addr {
@@ -147,7 +259,6 @@
       color: var(--menu-accent);
     }
 
-    #go,
     #chooseGo {
       margin-top: 20px;
     }
@@ -246,8 +357,54 @@
       display: none;
     }
 
-    .cardpage .back {
-      margin-top: 20px;
+    /* Back at the left edge, Next or Launch at the right */
+    .pagenav {
+      display: flex;
+      align-items: center;
+      margin: 20px 0 var(--menu-gap);
+    }
+
+    /* a phone on its side has just enough height for the cards and the arrows */
+    @media (max-height: 480px) {
+      #card {
+        --card-top: 2vh;
+      }
+
+      .cardpage {
+        margin-top: 10px;
+      }
+
+      .pagenav {
+        margin-top: 8px;
+      }
+    }
+
+    .pagenav .item {
+      margin: 0;
+    }
+
+    .pagenav .next {
+      margin-left: auto;
+    }
+
+    .pagenav [aria-label] {
+      padding: 12px 12px 12px 0;   /* a finger-sized tap area, with the arrow kept on the page's edge */
+    }
+
+    .pagenav svg {
+      display: block;
+      width: 34px;
+      height: 19px;
+      fill: currentColor;
+      filter: drop-shadow(0 1px 1.5px rgba(8, 12, 16, 0.8));   /* the letters' shadow */
+    }
+
+    .pagenav .back svg {
+      transform: scaleX(-1);
+    }
+
+    .pagenav .next[aria-label] {
+      padding: 12px 0 12px 12px;
     }
 
     #card.loading>.cardpage {
@@ -1035,6 +1192,7 @@
       }
 
       #card {
+        width: min(var(--card-w), calc(100vw - var(--card-left) - var(--panel-gap)));
         margin-left: var(--card-left);
       }
     }
@@ -1215,6 +1373,27 @@
       display: block;
     }
 
+    /* the Go screen sits in the middle, with the shade even behind it */
+    #panel:has(#card.choosing) {
+      background: var(--menu-shade);
+    }
+
+    #card.choosing {
+      width: fit-content;
+      margin: auto;
+      padding: 0;
+    }
+
+    #card.choosing h1,
+    #choose .item {
+      margin-inline: auto;
+    }
+
+    #choose .sizerow {
+      --option-cols: auto auto;
+      justify-content: center;
+    }
+
     #card .credit {
       font-size: 17px;
     }
@@ -1350,25 +1529,18 @@
 <body>
 
   <div id="water-tint"></div>
+  <!-- Next's arrow, which Back mirrors. Drawn, since the menu's fonts have none and a fallback's would not match the letters -->
+  <svg hidden>
+    <symbol id="arrow" viewBox="0 0 36 20">
+      <path d="M1 6.2H1.9C2.1 8.1 2.8 9 4.6 9H28.4C25.9 7.3 24.2 4.7 23.4 1.6L25 1C27 5.4 30.6 8.6 35.6 10C30.6 11.4 27 14.6 25 19L23.4 18.4C24.2 15.3 25.9 12.7 28.4 11H4.6C2.8 11 2.1 11.9 1.9 13.8H1Z" />
+    </symbol>
+  </svg>
   <div id="panel">
     <div id="card" data-mode="city">
       <h1>Nova Orbis</h1>
+      <!-- shown once the world is loaded, since pointer lock needs a tap -->
       <div id="choose" class="menu">
-        <!-- applied at Go, and Global shows only while the mode allows it -->
-        <div id="viewrow" class="sizerow" role="radiogroup" aria-label="View">
-          <span>View</span>
-          <button class="sizebtn" data-view="1st" role="radio" aria-checked="false">First</button>
-          <button class="sizebtn on" data-view="3rd" role="radio" aria-checked="true">Third</button>
-          <button class="sizebtn" data-view="global" role="radio" aria-checked="false">Global</button>
-        </div>
-        <!-- applied and saved at Go -->
-        <div id="graphicsrow" class="sizerow" role="radiogroup" aria-label="Graphics">
-          <span>Graphics</span>
-          <button class="sizebtn" data-quality="low" role="radio" aria-checked="false">Low</button>
-          <button class="sizebtn" data-quality="high" role="radio" aria-checked="false">High</button>
-          <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
-        </div>
-        <!-- applied at Go, because fullscreen and audio need a tap -->
+        <!-- both act on the tap itself, which fullscreen and audio need -->
         <div id="fullscreenrow" class="sizerow" role="radiogroup" aria-label="Fullscreen">
           <span>Fullscreen</span>
           <button class="sizebtn on" data-fullscreen="off" role="radio" aria-checked="true">Off</button>
@@ -1381,20 +1553,58 @@
         </div>
         <button id="chooseGo" class="item lead">Go</button>
       </div>
-      <div id="landingpage" class="cardpage menu open">
-        <!-- keyed by data-play, matching the Mode buttons -->
+      <!-- the start runs modepage, worldpage, playerpage. data-page opens a page, and a page's Back opens its data-back -->
+      <div id="modepage" class="cardpage menu open">
+        <!-- each is the aria-describedby of its card -->
         <div id="modenotes">
-          <p data-mode-note="observer" class="on">People populate the ecosystem with two-lobed, spiking brains with neural plasticity. Local wildlife hunts, eats, drinks, and passes traits to its young.</p>
-          <p data-mode-note="zombies">People and zombies have basic AI. Local wildlife, people, and zombies hunt, eat, drink, and pass traits to their young while you try to stay alive.</p>
-          <p data-mode-note="apocalypse">People have basic AI and there are no zombies. Armed people shoot others on sight and loot the bodies, unarmed people run, and you try to stay alive.</p>
+          <p id="note-observer">People populate the ecosystem with two-lobed, spiking brains with neural plasticity. Local wildlife hunts, eats, drinks, and passes traits to its young.</p>
+          <p id="note-apocalypse">People have basic AI and there are no zombies. Armed people shoot others on sight and loot the bodies, unarmed people run, and you try to stay alive.</p>
+          <p id="note-zombies">People and zombies have basic AI. Local wildlife, people, and zombies hunt, eat, drink, and pass traits to their young while you try to stay alive.</p>
+          <p id="note-settings">View and graphics.</p>
         </div>
-        <!-- the modes are PLAY_MODES in 9-main -->
-        <div id="moderow" class="sizerow" role="radiogroup" aria-label="Mode">
-          <span>Mode</span>
-          <button class="sizebtn on" data-play="observer" role="radio" aria-checked="true">Observer</button>
-          <button class="sizebtn" data-play="zombies" role="radio" aria-checked="false">Zombies</button>
-          <button class="sizebtn" data-play="apocalypse" role="radio" aria-checked="false">Apocalypse</button>
+        <!-- data-play is a PLAY_MODES key in 8o, data-next the page Next opens, and data-portrait a picture taken by 8p -->
+        <div id="modecards" role="radiogroup" aria-label="Mode">
+          <button class="pickcard" data-play="observer" data-next="worldpage" role="radio" aria-checked="false" aria-describedby="note-observer">
+            <canvas data-portrait="observer" width="480" height="600" aria-hidden="true"></canvas>
+            <strong>Observer</strong>
+          </button>
+          <button class="pickcard" data-play="apocalypse" data-next="worldpage" role="radio" aria-checked="false" aria-describedby="note-apocalypse">
+            <canvas data-portrait="apocalypse" width="480" height="600" aria-hidden="true"></canvas>
+            <strong>Apocalypse</strong>
+          </button>
+          <button class="pickcard" data-play="zombies" data-next="worldpage" role="radio" aria-checked="false" aria-describedby="note-zombies">
+            <canvas data-portrait="zombies" width="480" height="600" aria-hidden="true"></canvas>
+            <strong>Zombies</strong>
+          </button>
+          <button class="pickcard" data-next="startsettings" role="radio" aria-checked="false" aria-describedby="note-settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+            <strong>Settings</strong>
+          </button>
         </div>
+        <div class="pagenav">
+          <button id="modeNext" class="item next lead" aria-label="Next"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
+        </div>
+        <p class="credit">1.0.1.5-opt by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
+      </div>
+      <div id="startsettings" class="cardpage menu" data-back="modepage">
+        <div id="viewrow" class="sizerow" role="radiogroup" aria-label="View">
+          <span>View</span>
+          <button class="sizebtn" data-view="1st" role="radio" aria-checked="false">First</button>
+          <button class="sizebtn on" data-view="3rd" role="radio" aria-checked="true">Third</button>
+          <button class="sizebtn" data-view="global" role="radio" aria-checked="false">Global</button>
+        </div>
+        <!-- applied and saved at once -->
+        <div id="graphicsrow" class="sizerow" role="radiogroup" aria-label="Graphics">
+          <span>Graphics</span>
+          <button class="sizebtn" data-quality="low" role="radio" aria-checked="false">Low</button>
+          <button class="sizebtn" data-quality="high" role="radio" aria-checked="false">High</button>
+          <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
+        </div>
+        <div class="pagenav">
+          <button class="item back lead" aria-label="Back"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
+        </div>
+      </div>
+      <div id="worldpage" class="cardpage menu" data-back="modepage">
         <!-- the presets are built from PICKS in 9-main, ahead of Custom -->
         <div id="picks" class="sizerow for-place" role="radiogroup" aria-label="City">
           <span>City</span>
@@ -1408,44 +1618,61 @@
           <button class="sizebtn" data-size="large" role="radio" aria-checked="false">Large</button>
           <button class="sizebtn" data-page="more">Options</button>
         </div>
-        <div id="playerrow" class="sizerow" role="radiogroup" aria-label="Player body">
-          <span>Player</span>
-          <button class="sizebtn on" data-player="random" role="radio" aria-checked="true">Random</button>
-          <button class="sizebtn" data-player="custom" role="radio" aria-checked="false">Custom</button>
-          <button class="sizebtn edit" data-page="playercustom" aria-label="Edit custom player">Edit</button>
+        <div class="pagenav">
+          <button class="item back" aria-label="Back"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
+          <button class="item next lead" data-page="playerpage" aria-label="Next"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
         </div>
-        <!-- startWorld in 9-main starts the chosen world -->
-        <button id="go" class="item lead">Launch</button>
-        <p class="credit">1.0.1.6 by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
+      </div>
+      <div id="playerpage" class="cardpage menu" data-back="worldpage">
+        <div id="playerpick">
+          <!-- both pictures are drawn by 8p, the custom one again on every change below -->
+          <div id="playercards" role="radiogroup" aria-label="Player body">
+            <button class="pickcard on" data-player="random" role="radio" aria-checked="true">
+              <canvas width="480" height="600" aria-hidden="true"></canvas>
+              <strong>Random</strong>
+            </button>
+            <button class="pickcard" data-player="custom" role="radio" aria-checked="false">
+              <canvas width="480" height="600" aria-hidden="true"></canvas>
+              <strong>Custom</strong>
+            </button>
+          </div>
+          <!-- shown while Custom is picked. Slider ranges and starts come from PLAYER_CUSTOM in 1-config -->
+          <div id="playercustom">
+          <div class="customrow choices" role="radiogroup" aria-label="Sex">Sex
+            <button class="sizebtn on" data-sex="male" role="radio" aria-checked="true">M</button>
+            <button class="sizebtn" data-sex="female" role="radio" aria-checked="false">F</button>
+          </div>
+          <div class="customrow choices" role="radiogroup" aria-label="Body type">Body type
+            <button class="sizebtn" data-type="endo" role="radio" aria-checked="false">Endo</button>
+            <button class="sizebtn on" data-type="meso" role="radio" aria-checked="true">Meso</button>
+            <button class="sizebtn" data-type="ecto" role="radio" aria-checked="false">Ecto</button>
+          </div>
+          <label class="customrow">Age <output id="pAgeOut"></output><input id="pAge" type="range" step="1"></label>
+          <label class="customrow">Body fat <output id="pFatOut"></output><input id="pFat" type="range" step="1"></label>
+          <label class="customrow">Height <output id="pHeightOut"></output><input id="pHeight" type="range" step="1"></label>
+          <label class="customrow">Weight <output id="pWeightOut"></output><input id="pWeight" type="range" step="1"></label>
+          </div>
+        </div>
+        <div class="pagenav">
+          <button class="item back" aria-label="Back"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
+          <!-- startWorld in 9-main starts the chosen world -->
+          <button id="go" class="item next lead">Launch</button>
+        </div>
       </div>
       <p id="status"></p>
       <ol id="steps" hidden></ol>
-      <div id="placecustom" class="cardpage menu">
+      <div id="placecustom" class="cardpage menu" data-back="worldpage">
         <p>Enter any address and the game will build it from OpenStreetMap data. This may take a bit longer to load while the
           map data downloads.</p>
         <input id="addr" type="text" value="The Loop, Chicago, IL" placeholder="The Loop, Chicago, IL" spellcheck="false"
           autocomplete="off" aria-label="Address">
         <button id="randomcity" class="sizebtn">Random map</button>
-        <button class="item back lead">Back</button>
-      </div>
-      <!-- slider ranges and starts come from PLAYER_CUSTOM in 9-main -->
-      <div id="playercustom" class="cardpage menu">
-        <div class="customrow choices" role="radiogroup" aria-label="Sex">Sex
-          <button class="sizebtn on" data-sex="male" role="radio" aria-checked="true">M</button>
-          <button class="sizebtn" data-sex="female" role="radio" aria-checked="false">F</button>
+        <div class="pagenav">
+          <button class="item back lead" aria-label="Back"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
         </div>
-        <div class="customrow choices" role="radiogroup" aria-label="Body type">Body type
-          <button class="sizebtn" data-type="endo" role="radio" aria-checked="false">Endo</button>
-          <button class="sizebtn on" data-type="meso" role="radio" aria-checked="true">Meso</button>
-          <button class="sizebtn" data-type="ecto" role="radio" aria-checked="false">Ecto</button>
-        </div>
-        <label class="customrow">Age <output id="pAgeOut"></output><input id="pAge" type="range" step="1"></label>
-        <label class="customrow">Body fat <output id="pFatOut"></output><input id="pFat" type="range" step="1"></label>
-        <label class="customrow">Height <output id="pHeightOut"></output><input id="pHeight" type="range" step="1"></label>
-        <label class="customrow">Weight <output id="pWeightOut"></output><input id="pWeight" type="range" step="1"></label>
-        <button class="item back lead">Back</button>
       </div>
-      <div id="more" class="cardpage menu">
+      </div>
+      <div id="more" class="cardpage menu" data-back="worldpage">
         <div id="seedrow" class="sizerow">
           <label for="seed">Seed</label>
           <input id="seed" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12"
@@ -1465,7 +1692,9 @@
               class="thumb"></span></span>Plants</button>
         <button class="switch on" data-opt="buildings" role="switch" aria-checked="true"><span class="track"><span
               class="thumb"></span></span>Buildings</button>
-        <button class="item back lead">Back</button>
+        <div class="pagenav">
+          <button class="item back lead" aria-label="Back"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
+        </div>
       </div>
     </div>
   </div>

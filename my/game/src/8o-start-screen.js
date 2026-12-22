@@ -2,7 +2,7 @@ import {
   DEFAULT_SEED, WORLD_SIZES, MAP_SIZE_SCALES, CITY_LADDER, M_PER_IN, LB_PER_KG, PLAYER_CUSTOM
 } from './1-config.js';
 import {
-  feetInches
+  feetInches, humanLook
 } from './7b-sim.js';
 import {
   cardEl
@@ -12,7 +12,7 @@ import {
 } from './8l-saved-choices.js';
 
 const cardPages = [...document.querySelectorAll('#card .cardpage')];
-export const landingPage = document.getElementById('landingpage');
+export const firstPage = document.getElementById('modepage'), launchPage = document.getElementById('playerpage');
 export function showCardPage(page) {
   for (const p of cardPages) p.classList.toggle('open', p === page);
   cardEl.parentElement.scrollTop = 0;   // the panel scrolls on a short screen, so each page starts at its top
@@ -39,16 +39,8 @@ const PLAY_MODES = {
   apocalypse: { survivor: true, zombies: false, apocalypse: true, brainless: true, armed: true }
 };
 let nextMode = 'observer';   // a PLAY_MODES key
-const modeBtns = [...document.querySelectorAll('#moderow .sizebtn[data-play]')];
-const modeNotes = [...document.querySelectorAll('#modenotes [data-mode-note]')];
 function setNextMode(m) {
   nextMode = m;
-  for (const b of modeBtns) {
-    const on = b.dataset.play === m;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-checked', String(on));
-  }
-  for (const note of modeNotes) note.classList.toggle('on', note.dataset.modeNote === m);
   const pm = PLAY_MODES[m];
   loadOpts.zombies = pm.zombies;
   loadOpts.apocalypse = pm.apocalypse;
@@ -57,15 +49,28 @@ function setNextMode(m) {
 }
 export const nextPlayMode = () => PLAY_MODES[nextMode];
 
-let playerBody = document.querySelector('.sizebtn.on[data-player]').dataset.player;
+// Picking a card shows its description and says where Next goes. Settings is a card but no mode
+const modeCards = [...document.querySelectorAll('#modecards .pickcard')];
+const modeNextEl = document.getElementById('modeNext');
+function pickModeCard(picked) {
+  for (const card of modeCards) {
+    const on = card === picked;
+    card.classList.toggle('on', on);
+    card.setAttribute('aria-checked', String(on));
+    document.getElementById(card.getAttribute('aria-describedby')).classList.toggle('on', on);
+  }
+  modeNextEl.dataset.page = picked.dataset.next;
+  if (picked.dataset.play) setNextMode(picked.dataset.play);
+}
+
+let playerBody = document.querySelector('.pickcard.on[data-player]').dataset.player;
 let playerSex = document.querySelector('.sizebtn.on[data-sex]').dataset.sex;
 let playerType = document.querySelector('.sizebtn.on[data-type]').dataset.type;
-const playerCustomEl = document.getElementById('playercustom');
 // Range and start come from PLAYER_CUSTOM
 const pAgeEl = document.getElementById('pAge'), pFatEl = document.getElementById('pFat'), pHeightEl = document.getElementById('pHeight'), pWeightEl = document.getElementById('pWeight');
 // Clicks and slider input bubble up here after each control's own handler, so one listener saves every change
 const PLAYER_BODY_KEY = 'playerBody';
-const playerRowEl = document.getElementById('playerrow');
+export const playerPickEl = document.getElementById('playerpick');   // both player cards and the custom rows
 const playerSliders = { age: pAgeEl, fat: pFatEl, height: pHeightEl, weight: pWeightEl };
 function savePlayerBody() {
   const saved = { body: playerBody, sex: playerSex, type: playerType };
@@ -76,12 +81,15 @@ function restorePlayerBody() {
   const saved = loadChoice(PLAYER_BODY_KEY);
   if (saved) restoreChoice([['player', saved.body], ['sex', saved.sex], ['type', saved.type]], playerSliders, saved);
 }
-// Null for Random, and Custom's weight becomes BMI at its height
-export function playerBodyChoice() {
-  if (playerBody !== 'custom') return null;
+// One face, skin and outfit per sex for the visit, so the person on the card is the one who is played
+const customLooks = { male: humanLook('male'), female: humanLook('female') };
+// Null for Random
+export const playerBodyChoice = () => playerBody === 'custom' ? customBody() : null;
+// The weight becomes BMI at its height
+export function customBody() {
   const heightM = +pHeightEl.value * M_PER_IN, kg = +pWeightEl.value / LB_PER_KG;
   return {
-    sex: playerSex, bodyType: playerType, bodyFat: +pFatEl.value / 100, heightM, bmi: kg / (heightM * heightM),
+    look: customLooks[playerSex], sex: playerSex, bodyType: playerType, bodyFat: +pFatEl.value / 100, heightM, bmi: kg / (heightM * heightM),
     age: +pAgeEl.value
   };
 }
@@ -105,8 +113,8 @@ export function bindStartScreen() {
       el.blur();
     });
   }
-  for (const b of modeBtns) b.addEventListener('click', () => { setNextMode(b.dataset.play); b.blur(); });
-  setNextMode(nextMode);
+  for (const card of modeCards) card.addEventListener('click', () => pickModeCard(card));
+  pickModeCard(modeCards.find(card => card.dataset.play === nextMode));
   // Digits only, with the default seed when left empty
   seedEl.addEventListener('input', () => {
     const cleaned = seedEl.value.replace(/[^0-9]/g, '');
@@ -129,16 +137,18 @@ export function bindStartScreen() {
     el.addEventListener('input', sync);
     sync();
   }
-  for (const el of [playerRowEl, playerCustomEl]) {
-    el.addEventListener('click', e => { if (e.target.closest('.sizebtn')) savePlayerBody(); });
-    el.addEventListener('input', savePlayerBody);
-  }
+  playerPickEl.addEventListener('click', e => { if (e.target.closest('button')) savePlayerBody(); });
+  playerPickEl.addEventListener('input', savePlayerBody);
   restorePlayerBody();
   for (const opener of document.querySelectorAll('#card [data-page]')) {
     opener.addEventListener('click', () => { showCardPage(document.getElementById(opener.dataset.page)); opener.blur(); });
   }
-  for (const backBtn of document.querySelectorAll('#card .cardpage .back')) {
-    backBtn.addEventListener('click', () => { showCardPage(landingPage); backBtn.blur(); });
+  for (const page of cardPages) {
+    const backBtn = page.querySelector('.back');
+    if (!backBtn) continue;   // the first page has none
+    backBtn.addEventListener('click', () => { showCardPage(document.getElementById(page.dataset.back)); backBtn.blur(); });
+    // Enter in a page's text field is done with the page, as Back is
+    page.querySelector('input[type="text"]')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.target.blur(); backBtn.click(); } });
   }
   document.getElementById('sizerow').addEventListener('click', e => { if (e.target.closest('.sizebtn')) saveWorldSize(); });
   restoreWorldSize();

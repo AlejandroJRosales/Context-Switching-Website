@@ -11,6 +11,16 @@ import {
   humanLook, customizeHumanLook, ecosystem, humanMassKg, humanFightMassKg, personInfoKey
 } from './7b-sim.js';
 
+// Null for Random, or Custom with only its choices drawn. The look is a copy, so a later change to the choices leaves this body as it is
+export function playerBodyOf(custom) {
+  const sex = custom ? custom.sex : (Math.random() < 0.5 ? 'male' : 'female');
+  const look = custom ? structuredClone(custom.look) : humanLook(sex);
+  if (custom) customizeHumanLook(look, custom);
+  const sizes = NPC_SIZE.human, [mean, std] = sizes[sex];
+  const heightM = custom ? custom.heightM : mean + std * Math.max(-NPC_SIZE_Z_MAX, Math.min(NPC_SIZE_Z_MAX, tools.gauss()));
+  return { sex, look, heightScale: heightM / (sizes.rig * NPC_UNIT) };
+}
+
 // The eye and collision stay at PLAYER_HEIGHT whatever body is drawn
 export const physique = {
   look: null,
@@ -19,14 +29,8 @@ export const physique = {
   ageBase: NPC_ADULT_AGE,   // at tick 0, aging on the people's clock
   mesh: null,
 
-  // Null for Random, or Custom with only its looks drawn
   draw(custom) {
-    this.sex = custom ? custom.sex : (Math.random() < 0.5 ? 'male' : 'female');
-    this.look = humanLook(this.sex);
-    if (custom) customizeHumanLook(this.look, custom);
-    const sizes = NPC_SIZE.human, [mean, std] = sizes[this.sex];
-    const heightM = custom ? custom.heightM : mean + std * Math.max(-NPC_SIZE_Z_MAX, Math.min(NPC_SIZE_Z_MAX, tools.gauss()));
-    this.heightScale = heightM / (sizes.rig * NPC_UNIT);
+    Object.assign(this, playerBodyOf(custom));
     this.ageBase = custom ? custom.age : NPC_START_AGE[0] + Math.random() * (NPC_START_AGE[1] - NPC_START_AGE[0]);
   },
 

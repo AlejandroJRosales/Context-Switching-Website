@@ -81,7 +81,7 @@ if (wild) {
   const t0 = Date.now();
   if (fast) await page.evaluate(() => document.querySelector('.sizebtn[data-size="small"]').click());
   await page.evaluate(zombies => {
-    document.querySelector(`#moderow .sizebtn[data-play="${zombies ? 'zombies' : 'observer'}"]`).click();
+    document.querySelector(`#modecards [data-play="${zombies ? 'zombies' : 'observer'}"]`).click();
     const city = document.querySelector('#more .switch[data-opt="city"]');
     if (city.classList.contains('on')) city.click();
     document.getElementById('go').click();

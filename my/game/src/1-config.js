@@ -1175,6 +1175,24 @@ export const BRAIN_ABOVE = 0.06;
 export const BRAIN_DIM = 0.3;   // a still far lobe ball's brightness
 export const BRAIN_IN_GROUPS = [4, 4, 4, 4, 3];
 
+// The start cards' photos, taken on the intro's near sidewalk. Lengths in metres, angles in radians
+export const MODE_PORTRAIT = {
+  x: 0, z: -5.6,
+  fov: 30,              // degrees, narrow so the face is not stretched
+  brainFacing: 0.9,     // turned so both lobes and the stem show
+  decisions: 2,         // made just before the photo, so enough neurons are lit to see at card size
+  spikeAgeS: 0.12,      // how long ago the last one was
+  // `viewM` is the height the photo spans, and `aboveHeadM` the room over the head inside it
+  shots: {
+    observer: { viewM: 1.35, aboveHeadM: 0.57, facing: 0.35 },
+    apocalypse: { viewM: 1.4, aboveHeadM: 0.16, facing: 0.4 },
+    zombies: { viewM: 1.4, aboveHeadM: 0.16, facing: 0 }
+  }
+};
+
+// The player cards' figures, on a plain backdrop. One fixed frame for every body, so a taller person looks taller
+export const PLAYER_FIGURE = { viewM: 2.4, underFeetM: 0.1, facing: 0.35, backdrop: 0x6f7f88 };
+
 // Comp is the body composition row
 export const VITALS_MODES = {
   off: { on: false, panel: false, comp: false },

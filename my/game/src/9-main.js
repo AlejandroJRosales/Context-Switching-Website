@@ -71,8 +71,11 @@ import {
   bindDebugReadout
 } from './8n-debug-readout.js';
 import {
-  playerBodyChoice, nextPlayMode, worldSizeChoice, loadOpts, seedValue, seedEl, bindStartScreen, showCardPage, landingPage
+  playerBodyChoice, nextPlayMode, worldSizeChoice, loadOpts, seedValue, seedEl, bindStartScreen, showCardPage, firstPage, launchPage, playerPickEl
 } from './8o-start-screen.js';
+import {
+  drawCardPictures, customFigure
+} from './8p-card-pictures.js';
 
 // wake() schedules loop.frame
 loop.frame = frame;
@@ -187,7 +190,7 @@ function returnToIntro() {
   dotEl.classList.remove('on');
   panel.classList.remove('hidden');
   showControls(false);
-  syncGoChoices();   // the settings may have changed them during play
+  syncStartSettings();   // the settings may have changed them during play
 }
 
 // While the pointer is locked Esc only releases it, which opens the sheet
@@ -267,7 +270,7 @@ function backToIntro() {
   if (!play.active || busy) return;
   setSettingsOpen(false);
   returnToIntro();
-  showCardPage(landingPage);
+  showCardPage(firstPage);
   loadIntroScene();   // populate resets the game later
 }
 
@@ -446,7 +449,7 @@ fsEl.addEventListener('click', () => {
   const req = root.requestFullscreen || root.webkitRequestFullscreen;
   if (req) Promise.resolve(req.call(root)).then(() => { if (canLock) return so.lock('landscape'); }).catch(() => { });
 });
-const syncFullscreen = () => showPressed(fsEl, !!fullscreenElement());
+const syncFullscreen = () => { showPressed(fsEl, !!fullscreenElement()); markFullscreen(); };
 document.addEventListener('fullscreenchange', syncFullscreen);
 document.addEventListener('webkitfullscreenchange', syncFullscreen);
 newEcoEl.addEventListener('click', () => { newEcoEl.blur(); newEcosystem(); });
@@ -561,6 +564,7 @@ function frame(now) {
   }
   if (wantDraw && !capped) {
     drawnAt = now;
+    customFigure.redraw();
     placeSkyBodies();
     if (graphics.highOrUltra || now - waterAt >= 1000 / LOW_WATER_FPS) {
       waterAt = now;
@@ -1121,29 +1125,20 @@ function setPlayMode(survivor) {
 
 applyCollision();
 
-let goFullscreen = false, goSound = false;   // the marked choices, applied at Go
-radioRow('fullscreen', v => { goFullscreen = v === 'on'; });
-radioRow('sound', v => { goSound = v === 'on'; });
-const markOnOff = (field, on) => document.querySelector(`.sizebtn[data-${field}="${on ? 'on' : 'off'}"]`).click();
-const viewBtns = [...document.querySelectorAll('#viewrow .sizebtn[data-view]')];
-let goView = pov.mode;   // a pov.modes key
+// Fullscreen and sound act on the tap itself, and marking what is already in use changes nothing
+radioRow('fullscreen', v => { if ((v === 'on') !== !!fullscreenElement()) fsEl.click(); });
+radioRow('sound', v => { if ((v === 'on') !== audio.enabled) setSound(!audio.enabled); });
+const markChoice = (field, value) => document.querySelector(`button[data-${field}="${value}"]`).click();
+const markFullscreen = () => markChoice('fullscreen', fullscreenElement() ? 'on' : 'off');
+let goView = pov.mode;   // a pov.modes key, applied at Go because Global would take over the intro's camera
 radioRow('view', mode => { goView = mode; });
-const markView = mode => viewBtns.find(b => b.dataset.view === mode).click();
-// A marked view the mode lacks (Global in Zombies) becomes Third, as pov.fitMode does
-function fitViewRow() {
-  const modes = pov.modes(nextPlayMode().survivor);
-  for (const b of viewBtns) b.hidden = !modes.includes(b.dataset.view);
-  if (!modes.includes(goView)) markView('3rd');
-}
-document.getElementById('moderow').addEventListener('click', fitViewRow);   // after the mode buttons' own handlers
 // Shows what is in use, at load and on every return to the intro
-function syncGoChoices() {
-  markOnOff('fullscreen', !!fullscreenElement());
-  markOnOff('sound', audio.enabled);
-  markView(pov.mode);
-  fitViewRow();
+function syncStartSettings() {
+  markFullscreen();
+  markChoice('sound', audio.enabled ? 'on' : 'off');
+  markChoice('view', pov.mode);
 }
-syncGoChoices();
+syncStartSettings();
 
 const chooseGoEl = document.getElementById('chooseGo');
 function waitForGo() {
@@ -1152,11 +1147,7 @@ function waitForGo() {
     chooseGoEl.onclick = () => {
       cardEl.classList.remove('choosing');
       chooseGoEl.onclick = null;
-      // Go is the user gesture fullscreen needs
-      if (goFullscreen !== !!fullscreenElement()) fsEl.click();
-      if (goView !== pov.mode) pov.setMode(goView);
-      if (goSound !== audio.enabled) setSound(!audio.enabled);   // Go is the tap audio needs
-      graphics.choose(goQuality);
+      pov.setMode(pov.modes(nextPlayMode().survivor).includes(goView) ? goView : '3rd');   // only Observer has Global
       resolve();
     };
   });
@@ -1166,18 +1157,16 @@ bindStartScreen();
 
 // Every graphics.apply marks the quality in use, so a settings chip change keeps the row in step
 const qualityBtns = [...document.querySelectorAll('#graphicsrow .sizebtn[data-quality]')];
-let goQuality = graphics.level;   // a data-quality key
 function markQuality(level) {
-  goQuality = level;
   for (const b of qualityBtns) {
     const on = b.dataset.quality === level;
     b.classList.toggle('on', on);
     b.setAttribute('aria-checked', String(on));
   }
 }
-for (const b of qualityBtns) b.addEventListener('click', () => { markQuality(b.dataset.quality); b.blur(); });
+for (const b of qualityBtns) b.addEventListener('click', () => { graphics.choose(b.dataset.quality); b.blur(); });
 graphics.onApply = () => markQuality(graphics.level);
-markQuality(goQuality);
+markQuality(graphics.level);
 
 const citySwitchEl = document.querySelector('#more .switch[data-opt="city"]');
 function setMode(m) {
@@ -1189,7 +1178,7 @@ function setMode(m) {
   say('');
 }
 function startWorld() {
-  showCardPage(landingPage);   // a failed load shows Launch again
+  showCardPage(launchPage);   // a failed load shows Launch again
   audio.unlock();   // inside the tap, so iOS lets the audio context start
   if (startMode === 'wilderness') loadWilderness(seedValue());
   else loadPlace(addrEl.value);
@@ -1200,10 +1189,6 @@ citySwitchEl.addEventListener('click', () => {
   citySwitchEl.blur();
 });
 
-seedEl.addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return;
-  startWorld();
-});
 goEl.addEventListener('click', startWorld);
 // Data-place is the preset's query, or 'custom'
 const picksEl = document.getElementById('picks');
@@ -1228,13 +1213,11 @@ randomCityEl.addEventListener('click', () => {
   addrEl.value = otherCities[Math.floor(Math.random() * otherCities.length)];
   randomCityEl.blur();
 });
-addrEl.addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return;
-  startWorld();
-});
 
 setMode('city');
 loadIntroScene();
 graphics.apply();
+drawCardPictures();
+for (const change of ['click', 'input']) playerPickEl.addEventListener(change, () => customFigure.change());   // after the rows' own handlers
 labels.bind();
 vr.bind();
