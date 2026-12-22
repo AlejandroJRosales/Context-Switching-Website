@@ -5,7 +5,7 @@ export function loadChoice(key) {
 export function saveChoice(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage blocked, so the choice lasts this visit */ }
 }
-// Picks are clicked and sliders send input events, so the page's own handlers run. Unknown values are skipped
+// Clicks and input events, so the page's own handlers run. Unknown values are skipped
 export function restoreChoice(picks, sliders, saved) {
   for (const [field, value] of picks) document.querySelector(`button[data-${field}="${value}"]`)?.click();
   for (const k in sliders) {

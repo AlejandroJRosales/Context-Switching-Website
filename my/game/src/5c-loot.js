@@ -1,4 +1,3 @@
-// Items, bodies searched for them and items on the ground, shared by the sim's people and the player
 import {
   SURVIVOR_CONFIG, WEAPONS, FOOD_BOX_HEIGHT, FOOD_BOX_REACH
 } from './1-config.js';
@@ -6,7 +5,7 @@ import {
   tools
 } from './2-core.js';
 
-// `own` overrides its food and water
+// `own` overrides the food and water
 export function makeItem(kind, own = null) {
   const def = SURVIVOR_CONFIG.inventory.items[kind], gun = def.weapon ? WEAPONS[def.weapon] : null;   // null unless a weapon
   return {
@@ -27,7 +26,7 @@ export function rollLoot() {
   return null;
 }
 
-// The first search rolls nothing or one item, on top of what the person had collected. Returns the body's own list
+// The first search rolls nothing or one item, on top of what the person had collected
 export function searchBody(body) {
   if (!body.searched) {
     body.searched = true;
@@ -37,11 +36,10 @@ export function searchBody(body) {
 }
 export const hasLoot = body => !body.searched || body.inventory.length > 0;   // true also for a body not searched yet
 
-// { item, x, y, z, from } each, not drawn, where `from` is the body it fell from or null
+// { item, x, y, z, from } each, where `from` is the body it fell from or null
 export const groundItems = {
   list: [],
   put(item, x, y, z, from = null) { this.list.push({ item, x, y, z, from }); },
-  // FOOD_BOX_REACH across and FOOD_BOX_HEIGHT up or down
   touching(x, y, z, ok) {
     for (const d of this.list) {
       if (Math.abs(d.y - y) > FOOD_BOX_HEIGHT) continue;
@@ -50,7 +48,6 @@ export const groundItems = {
     return null;
   },
   take(drop) { const i = this.list.indexOf(drop); if (i >= 0) this.list.splice(i, 1); },
-  // Null when nothing it dropped is left
   takeFrom(body) {
     const drop = this.list.find(d => d.from === body);
     if (!drop) return null;

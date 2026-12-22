@@ -1,4 +1,3 @@
-// What the world providers build, and the providers themselves
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -49,7 +48,7 @@ export const groundMatch = {
   half: 0
 };
 
-// Mixing per pixel in the shader lets the dry grass run on under a park's outline, which one colour per vertex could not
+// Mixed per pixel, so dry grass runs on under a park's outline, which one colour per vertex could not
 function matchWildGround(g, green) {
   const p = g.attributes.position.array, n = g.attributes.normal.array, c = g.attributes.color.array;
   const r = groundLook.color(WILD_LOOK.colors.rock), half = groundMatch.half || 1;
@@ -90,7 +89,6 @@ function poleSolid(x, z, r, base, top) {
   const pts = [[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]];
   return { pts, ...bounds(pts), base: base - 0.05, top, tags: null };
 }
-
 
 function longestEdgeIndex(pts) {
   let longest = -1, longestM = 0;
@@ -165,7 +163,6 @@ function roofOf(b, o, wallTop, top, shape, c) {
   pushTri(b, D, A, R0, c, [-o.ux, 0, -o.uz]);
 }
 
-
 export function clearLayers() {
   invalidate();
   for (const m of layers) {
@@ -177,7 +174,7 @@ export function clearLayers() {
       if (m.material.map) m.material.map.dispose();
       if (m.material.normalMap) m.material.normalMap.dispose();
       if (m.material.clearcoatNormalMap) m.material.clearcoatNormalMap.dispose();
-      m.material.dispose();   // building chunks share one material, and disposing it again is a no-op
+      m.material.dispose();   // chunks share one material, and disposing it again is a no-op
     }
   }
   layers.length = 0;
@@ -310,7 +307,7 @@ function blockedAt(self, x, z) {
   return false;
 }
 
-// Keeps the doorway clear of the mitred corners
+// Clear of the mitred corners
 function doorSpan(R, i) {
   const e = R.E[i];
   const lo0 = Math.max(e.a0, 0), hi0 = e.L + Math.min(e.a1, 0);
@@ -348,7 +345,7 @@ function pickByRoads(cands, s, roads) {
   return best;
 }
 
-// A run of whole edges { run, first, last } serves when every edge is too short for a door
+// { run, first, last } serves when every edge is too short for a door
 function chooseDoor(s, R, roads, ents) {
   const cands = [];
   for (let i = 0; i < R.pts.length; i++) {
@@ -365,7 +362,6 @@ function chooseDoor(s, R, roads, ents) {
   };
 
   if (pool.length) {
-    // A mapped entrance on or right against a usable wall comes first
     let best = null, bestS = Infinity, bestC = 0;
     const cx0 = Math.floor((s.minX - ENTRANCE_REACH) / ROAD_CELL), cx1 = Math.floor((s.maxX + ENTRANCE_REACH) / ROAD_CELL);
     const cz0 = Math.floor((s.minZ - ENTRANCE_REACH) / ROAD_CELL), cz1 = Math.floor((s.maxZ + ENTRANCE_REACH) / ROAD_CELL);
@@ -418,7 +414,6 @@ function signDoor(s, i) {
   return { edge: i, d0: c - sp.w / 2, d1: c + sp.w / 2 };
 }
 
-
 function insideCorners(R) {
   const n = R.E.length;
   return R.E.map((e, i) => { const p = R.E[(i - 1 + n) % n]; return e.nx * p.ux + e.nz * p.uz > 0.1; });
@@ -446,7 +441,6 @@ function lintelPiece(ctx, o0, o1, i0, i1, doorTop, wallTop, out, inn) {
   pushSolid(ctx.solids, [o0, o1, i1, i0], doorTop, wallTop);
 }
 
-// Outer face and collider only
 function ringPlinth(ctx, R, foot, floor) {
   const n = R.pts.length, inside = insideCorners(R);
   for (let i = 0; i < n; i++) {
@@ -519,9 +513,7 @@ function ringWalls(ctx, R, doors, base, wallTop, doorTop) {
   }
 }
 
-
-
-// Share of upper windows lit, then share of shopfront bays lit
+// Shares of upper windows, then shopfront bays
 export const facadeLit = { value: new THREE.Vector2(0, 0) };
 
 // Procedural in the shader, so windows cost no geometry
@@ -683,7 +675,7 @@ function pushPrism(b, cx, cz, r, y0, y1, sides, c) {
   }
 }
 
-// Visual only, with no colliders
+// No colliders
 function roofDetail(b, s, R, wc) {
   const wallH = s.top - s.base;
   if (wallH < 6) return;
@@ -780,7 +772,7 @@ const smallBuildings = {
       const wallTop = height - spec.pitch;
 
       for (const { x: [x0, x1], z: [z0, z1], y: [y0, y1], color, solid, blocksSight, underside } of spec.parts(hu, hv, wallTop)) {
-        // Parts on the ground reach its lowest point, so none floats on a slope
+        // Ground parts reach the lowest point, so none floats on a slope
         const base = y0 === 0 ? groundLow : groundHigh + y0, top = groundHigh + y1;
         const corners = [at(x0, z0), at(x1, z0), at(x1, z1), at(x0, z1)];
         if (color !== undefined) {
@@ -833,13 +825,12 @@ class FacadeChunks {
   }
 }
 
-// The walls stop at the eaves
 function pitchedRoofOf(outer, foot, tags, base, top) {
   let roofShape = ROOF_SHAPE[tags['roof:shape']] || null;
   let obb = null, wallTop = top;
   if (roofShape) {
     obb = obbOf(outer);
-    // Use the oriented box only when its area is close to the footprint's
+    // Only when the oriented box fits the footprint closely
     if (!obb || foot / obb.area < 0.72) roofShape = null;
   }
   if (roofShape) {
@@ -904,7 +895,7 @@ function collectShells(buildings) {
   return { list, skipped };
 }
 
-// Signs go first, because each one puts a doorway on the wall under it
+// First, because each sign puts a doorway on the wall under it
 function placeSigns(list, pois) {
   const signs = [];
   for (const q of collectSigns(list, pois)) {
@@ -931,12 +922,11 @@ function shellColor(tags) {
   return [0.80 * t, 0.78 * t, 0.74 * t];
 }
 
-// s.throats holds the axes for the NPC occupancy grid
 function placeDoors(s, roads, entrances) {
   const R = s.R;
   const doors = s.signDoors ? [...s.signDoors.values()] : [];
   const main = chooseDoor(s, R, roads, entrances);
-  // One door per wall, so a sign's doorway already serves the main door's wall
+  // A sign's doorway already serves the main door's wall
   if (main.run || !doors.some(d => d.edge === main.edge)) doors.unshift(main);
   s.doors = doors;
   for (const d of doors) {
@@ -1039,20 +1029,19 @@ function buildGround(features, half) {
     if (isPath) ribbon(pathBuf, r.pts, width, LAYER_Y.path, pathC);
     else ribbon(roadBuf, r.pts, width, LAYER_Y.road, roadC);
   }
-  let rg = bufGeom(roadBuf), pg = bufGeom(pathBuf);
+  const rg = bufGeom(roadBuf), pg = bufGeom(pathBuf);
   paving.build(half, roadBuf.pos, pathBuf.pos);
 
-  // With no terrain the flat layers stay as built
   const lay = gs => elevation.active ? gs.map(drape).filter(Boolean) : gs;
   const areas = lay(areaGeoms), greens = lay(greenGeoms);
   for (const g of areas) matchWildGround(g, false);
   for (const g of greens) matchWildGround(g, true);
-  // Ground detail goes on last, over the clips and lamp light
+  // Last, over the clips and lamp light
   const areaMesh = addLayer(areas.concat(greens),
     groundDetail(indoorClip.apply(lampLight.apply(waterClip.apply(groundLook.apply(litMaterial(LAYER_BIAS.area), groundLook.AREA)))), SURFACE.natural));
-  // The wild ground takes shadows, so land cover must too or it reads lighter than the grass around it
+  // The wild ground takes shadows, so land cover without them reads lighter than the grass around it
   if (areaMesh) cellCull(areaMesh, true).receiveShadow = true;
-  // UVs are in metres for the normal maps
+  // In metres for the normal maps
   wildWater.cityMaps = null;
   const waterMesh = addLayer(lay(waterGeoms), wildWater.cityMaterial(LAYER_BIAS.water));
   if (waterMesh) {
@@ -1067,7 +1056,7 @@ function buildGround(features, half) {
   if (pathMesh) cellCull(pathMesh).receiveShadow = true;
 }
 
-// The caller files the returned trunk solids with the obstacle index and cover
+// The caller files the returned trunk solids with collision and cover
 function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { scene.add(obj); layers.push(obj); }) {
   const solids = [];
   if (!trees.length) return solids;
@@ -1075,7 +1064,7 @@ function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { sce
   const trunkG = new THREE.CylinderGeometry(TREE_TRUNK_TOP_R, TREE_TRUNK_BASE_R, 1, 6);
   trunkG.translate(0, 0.5, 0);
   const crownG = new THREE.IcosahedronGeometry(1, 0);
-  // On a unit ball the normals are the positions, and Tinyworld's needles are shaded smooth
+  // Tinyworld's needles are shaded smooth, and on a unit ball the normals are the positions
   crownG.setAttribute('normal', crownG.attributes.position.clone());
   const trunkRise = new Float32Array(trees.length * 2), crownRise = new Float32Array(trees.length * 2);
   const tints = new THREE.InstancedBufferAttribute(new Float32Array(trees.length), 1);
@@ -1129,7 +1118,6 @@ function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { sce
   return solids;
 }
 
-// Each segment is also a thin collision footprint
 function buildBarriers(list) {
   const geoms = [], boxes = [];
 
@@ -1140,7 +1128,7 @@ function buildBarriers(list) {
 
     for (let i = 0; i < b.pts.length - 1; i++) {
       const [ax, az] = b.pts[i], [bx, bz] = b.pts[i + 1];
-      // Long runs step down the slope in pieces of ELEV_STEP * 2
+      // Long runs step down the slope in pieces
       const run = Math.hypot(bx - ax, bz - az);
       const parts = elevation.active ? Math.max(1, Math.ceil(run / (ELEV_STEP * 2))) : 1;
       for (let k = 0; k < parts; k++) {
@@ -1180,12 +1168,11 @@ function facingWalkway(walkways, x, z) {
 
 function buildProps(list, roads) {
   const geoms = [];
-  // Zero width measures to the middle of each path, so a bench standing on one still has a direction to face
+  // Zero width measures to each path's middle, so a bench standing on one still has a direction to face
   const walkways = roadIndex(roads.filter(r => PATH_KINDS.has(r.kind)).map(r => ({ ...r, width: 0 })));
 
   const wood = rgb(0x9b7648), iron = rgb(0x4d5157), hydrant = rgb(0xc0392b);
 
-  // Street lamps are built by streets.build
   for (const p of list) {
     const gy = elevation.at(p.x, p.z);
     if (p.kind === 'bench') {
@@ -1205,8 +1192,7 @@ function buildProps(list, roads) {
   if (props) props.receiveShadow = true;
 }
 
-// Height on a square grid, split along the same diagonal the ground meshes draw.
-// Feet, roads and buildings then sit on the triangle that is seen
+// Split along the ground meshes' diagonal, so everything sits on the triangle that is seen
 function gridHeight(data, columns, rows, fx, fz) {
   const lastX = columns - 1, lastZ = rows - 1;
   fx = Math.max(0, Math.min(lastX, fx));
@@ -1219,7 +1205,6 @@ function gridHeight(data, columns, rows, fx, fz) {
   return far + (below - far) * (1 - tx) + (right - far) * (1 - tz);
 }
 
-// 0 everywhere without terrain
 export const elevation = {
   active: false, half: 0, step: ELEV_STEP, n: 0, data: null, min: 0, max: 0,
 
@@ -1238,7 +1223,7 @@ export const elevation = {
     return gridHeight(this.data, this.n, this.n, (x + this.half) / this.step, (z + this.half) / this.step);
   },
 
-  // Taken across a whole step on each side, so shading flows over the triangles instead of showing each one
+  // Taken across a whole step each side, so shading flows over the triangles instead of showing each one
   normalAt(x, z, out, o) {
     const st = this.step;
     const nx = this.at(x - st, z) - this.at(x + st, z), nz = this.at(x, z - st) - this.at(x, z + st), ny = 2 * st;
@@ -1302,7 +1287,7 @@ function drape(g) {
   for (let t = 0; t < P.length; t += 9) {
     // In grid squares, where the ground's triangle edges are whole u, whole v and whole u + v
     const triangle = [0, 3, 6].map(k => [(P[t + k] + half) / step, (P[t + k + 2] + half) / step]);
-    const us = triangle.map(p => p[0]), vs = triangle.map(p => p[1]);
+    const us = triangle.map(p => p[0]);
     const i0 = Math.max(0, Math.floor(Math.min(...us))), i1 = Math.min(last - 1, Math.floor(Math.max(...us)));
     for (let i = i0; i <= i1; i++) {
       const column = clipPolygon(clipPolygon(triangle, 1, 0, i), -1, 0, -i - 1);
@@ -1311,7 +1296,7 @@ function drape(g) {
       const j0 = Math.max(0, Math.floor(Math.min(...cv))), j1 = Math.min(last - 1, Math.floor(Math.max(...cv)));
       for (let j = j0; j <= j1; j++) {
         const square = clipPolygon(clipPolygon(column, 0, 1, j), 0, -1, -j - 1);
-        // A square this close to flat needs no diagonal cut, which saves triangles on level streets
+        // Close to flat needs no diagonal cut, which saves triangles on level streets
         const k = j * (last + 1) + i, D = elevation.data;
         if (Math.abs(D[k] + D[k + last + 2] - D[k + 1] - D[k + last + 1]) < ELEV_FLAT_M) { emit(square, t); continue; }
         emit(clipPolygon(square, -1, -1, -i - j - 1), t);
@@ -1355,7 +1340,6 @@ export function buildTerrainBase(radius, paint = null) {
   layers.push(mesh);
   invalidate();
 }
-
 
 function edgeOutward(pts, i) {
   const j = (i + 1) % pts.length;
@@ -1461,7 +1445,6 @@ function collectSigns(walls, pois) {
   return names.concat(numbers);
 }
 
-// Measured once at placement
 const signMeasure = document.createElement('canvas').getContext('2d');
 function signMetrics(text, kind) {
   const PAD = 10, maxW = SIGN_CELL_W - PAD * 2;
@@ -1502,7 +1485,7 @@ function fitSign(sg, placed, eaves) {
   return false;
 }
 
-// All labels share one atlas canvas, so a city's signs are one mesh
+// One shared atlas, so a city's signs are one mesh
 function buildSigns(signs) {
   if (!signs.length) return;
 
@@ -1559,7 +1542,7 @@ function buildSigns(signs) {
   invalidate();
 }
 
-// `entry` is the building's doorway, a point NPCs can reach
+// `entry` is the building's doorway, which NPCs can reach
 const places = {
   list: [],
   byKind: {},
@@ -1604,7 +1587,7 @@ function placeFoodBoxes(city) {
     const s = p.building >= 0 ? collision.shells[p.building] : null;
     const t = s ? s.throat : null;
     if (t) {
-      // Just inside the door on alternating sides, so the doorway stays clear
+      // Alternating sides just inside, so the doorway stays clear
       const n0 = perShell.get(p.building) || 0;
       perShell.set(p.building, n0 + FOOD_BOX_SLOTS);
       const dx = t[2] - t[0], dz = t[3] - t[1], L = Math.hypot(dx, dz) || 1;
@@ -1645,7 +1628,7 @@ function addFoodBoxMesh() {
   const g = new THREE.BoxGeometry(FOOD_BOX_SIZE, FOOD_BOX_SIZE, FOOD_BOX_SIZE);
   const m = new THREE.MeshLambertMaterial({ color: 0x7a5230 });
   const mesh = new THREE.InstancedMesh(g, m, foodBoxes.list.length);
-  // Culled per crate by foodBoxView, so three's whole-mesh test is off
+  // foodBoxView culls each crate itself
   mesh.frustumCulled = false;
   mesh.count = 0;
   scene.add(mesh);
@@ -1660,9 +1643,9 @@ function clearFoodBoxes() {
   foodBoxMesh.mesh = null;
 }
 
-// Discards ground over painted water, so it never pokes through the surface
+// So the ground never pokes through painted water
 export const waterClip = {
-  WET_MIN: 2,                    // shore distance in half cells, which keeps the shore cells
+  WET_MIN: 2,                    // half cells, which keeps the shore cells
   dry: null, tex: null,
   uniforms: { uWetMap: { value: null }, uWetRect: { value: new THREE.Vector4(0, 0, 0, 0) } },
 
@@ -1729,7 +1712,7 @@ export const indoorClip = {
     this.uniforms.uIndoorRect.value.set(0, 0, 0, 0);
   },
 
-  // Coarsened if needed to fit the GPU's texture limit
+  // Coarsened to fit the GPU's texture limit
   begin(list) {
     this.reset();
     if (!list.length) return;
@@ -1787,7 +1770,6 @@ export const indoorClip = {
     this.data = null;
   },
 
-  // Keeps any onBeforeCompile the material already has
   apply(mat) {
     if (!this.uniforms.uIndoorMap.value) this.reset();
     const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
@@ -1841,7 +1823,6 @@ export const cityWater = {
     return v ? Math.min(this.MAX_DEPTH, (v * 0.5 - 0.5) * this.SHORE_SLOPE) : 0;
   },
 
-  // Ignores bridges
   bedDepthAt(x, z) {
     if (!this.dist.length) return 0;
     const fx = (x - this.x0) / WATER_CELL - 0.5, fz = (z - this.z0) / WATER_CELL - 0.5;
@@ -1912,9 +1893,9 @@ export const cityWater = {
     }
   },
 
-  // Painted water is flat, so the ground under it is levelled and the banks eased to BANK_SLOPE
+  // Painted water is flat, so the ground under it is levelled and the banks eased
   BANK_SLOPE: 0.5,
-  LEVEL_MARGIN: 1.5,             // metres past a wet cell's centre that must also be level
+  LEVEL_MARGIN: 1.5,             // metres past a wet cell's centre
   levelGround(features, h) {
     if (!elevation.active || !elevation.data) return 0;
     const wm = Object.create(this);
@@ -1944,7 +1925,6 @@ export const cityWater = {
 
     const data = elevation.data = elevation.data.slice();
     const NX = [-1, 1, 0, 0, -1, 1, -1, 1], NZ = [0, 0, -1, 1, -1, -1, 1, 1];
-    // Midway between the body's lowest and highest node
     const queue = [];
     let bodies = 0;
     for (let k0 = 0; k0 < flat.length; k0++) {
@@ -2084,8 +2064,7 @@ export const cityWater = {
   }
 };
 
-// Roads and paths are drawn a little over the ground, so feet and wheels on them must stand that much higher.
-// The map is filled from the same triangles that are drawn
+// Filled from the drawn triangles, so feet and wheels stand on the road surface instead of sinking into it
 export const paving = {
   LIFTS: [0, LAYER_Y.road, LAYER_Y.path],   // metres, by a cell's value
   ROAD: 1,
@@ -2103,7 +2082,6 @@ export const paving = {
     this.stamp(pathTriangles, this.PATH);
   },
 
-  // Marks every cell whose centre is inside a triangle
   stamp(positions, value) {
     const last = this.size - 1, toCell = metres => (metres + this.half) / PAVING_CELL - 0.5;   // whole numbers are cell centres
     for (let t = 0; t < positions.length; t += 9) {
@@ -2187,7 +2165,7 @@ function roadGap(idx, x, z, maxR, skip = -1) {
   return best;
 }
 
-// The sum of every lamp's falloff in one map, scaled by night
+// One map for every lamp, so night only scales it
 export const lampLight = {
   dark: null, tex: null,
   uniforms: {
@@ -2233,7 +2211,6 @@ export const lampLight = {
     this.uniforms.uLampRect.value.set(x0, z0, 1 / (n * cell), 1 / (n * cell));
   },
 
-  // Keeps any onBeforeCompile the material already has
   apply(mat) {
     if (!this.uniforms.uLampMap.value) this.reset();
     const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
@@ -2264,7 +2241,7 @@ function haloTexture() {
   return new THREE.CanvasTexture(radialAlphaCanvas(64, [[0, 1], [0.25, 0.55], [1, 0]]));
 }
 
-// Built once per shape. The body is white so the instance colour paints it
+// The body is white so the instance colour paints it
 const parkedGeoms = new Map();
 function parkedGeometry(shape) {
   if (parkedGeoms.has(shape)) return parkedGeoms.get(shape);
@@ -2307,7 +2284,6 @@ export const streets = {
     this.half = h;
     const vidx = vehicleRoadIndex(roads);
 
-    // Lamps keep clear of doorways
     const doors = new Map();
     const doorKey = (x, z) => cellKey(Math.floor(x / LAMP_DOOR_CLEAR), Math.floor(z / LAMP_DOOR_CLEAR));
     for (const s of collision.shells) for (const t of s.throats) {
@@ -2325,7 +2301,7 @@ export const streets = {
       return false;
     };
 
-    // Mapped lamps go first, and generated ones keep LAMP_NEAR from every lamp
+    // Mapped lamps go first, so generated ones keep LAMP_NEAR from them
     const lamps = [];   // { x, z, ax, az, arm }
     const lampCells = new Map();
     const lampKey = (x, z) => cellKey(Math.floor(x / LAMP_NEAR), Math.floor(z / LAMP_NEAR));
@@ -2360,7 +2336,6 @@ export const streets = {
 
     const parked = [];   // { x, z, yaw, shape }
 
-    // A piece is clear when its edge points are off other roads, buildings and water
     for (let id = 0; id < roads.length; id++) {
       const r = roads[id];
       if (!CURB_KINDS.has(r.kind)) continue;
@@ -2424,7 +2399,7 @@ export const streets = {
     const slots = Math.floor((tB - tA) / L);
     if (slots < 1) return;
     const pad = ((tB - tA) - slots * L) / 2;
-    // Right-side vehicles face the way the road runs, left-side ones face back unless the road is one-way
+    // Right-side vehicles face the way the road runs, left-side ones back unless it is one-way
     const fx = s > 0 || r.oneway ? ux : -ux, fz = s > 0 || r.oneway ? uz : -uz;
     const yaw = Math.atan2(-fx, -fz);
     for (let j = 0; j < slots; j++) {
@@ -2518,7 +2493,6 @@ export const streets = {
     return solids;
   },
 
-  // Stopped where another road crosses
   buildMarkings(roads, vidx) {
     const buf = newBuf();
     const white = rgb(MARK_WHITE), yellow = rgb(MARK_YELLOW);
@@ -2585,10 +2559,10 @@ export const streets = {
   }
 };
 
-// The heights live in a grid, not a formula, because erosion works on the grid
+// A grid, not a formula, because erosion works on the grid
 class WildTerrain {
   constructor() {
-    this.hashSeed = 1337;   // value noise, for the coast wobble and the city blend
+    this.hashSeed = 1337;   // for the coast wobble and the city blend
     this.rnd = Math.random;
     this.noise = null;      // warp, coast, range and forest tables
   }
@@ -2686,7 +2660,7 @@ class WildTerrain {
     return s;
   }
 
-  // Tinyworld's shape(), with constants kept inline as it keeps them. `clear` keeps the range out of a city's square
+  // Tinyworld's shape(), with its constants kept inline. `clear` keeps the range out of a city's square
   shape(u, v, clear) {
     const nz = this.noise, sm = this.smoothstep;
     const x = u + 0.45 * this.fbm(nz.warp, u * 1.2 + 3.1, v * 1.2 - 1.7, 4);
@@ -2702,7 +2676,7 @@ class WildTerrain {
 
   peak(half) { return WILD_LOOK.peakPerHalf * half; }
 
-  // The peak is scaled to 1 before and after erosion
+  // Scaled to a peak of 1 before and after erosion
   island(grid, half, clear = null) {
     const { nx, x0, z0, step, data } = grid, c = clear && [clear[0] / half, (clear[0] + clear[1]) / half];
     for (let j = 0; j < nx; j++) {
@@ -2815,7 +2789,7 @@ function boxBlur(src, n, r) {
   return out;
 }
 
-// Runs in the bake worker from its own source text, so it must stay self-contained, with no outer names or string literals
+// Runs in the bake worker from its own source text, so it can use no outer names or string literals
 function bakeHorizons(H, n, cell, angles, cols, near, bias, none, out) {
   const mid = (n - 1) / 2, R = mid * Math.SQRT2, M = Math.ceil(2 * R) + 2;   // covers the grid at any rotation
   const last = n - 1.001, width = cols * n;
@@ -2844,7 +2818,7 @@ function bakeHorizons(H, n, cell, angles, cols, near, bias, none, out) {
         if (x < 0 || z < 0 || x > n - 1 || z > n - 1) { lineH[q] = NaN; continue; }
         const h = at(x, z);
         lineH[q] = h;
-        // Drop hull points that sit below the line from here to the point after them
+        // Hull points below the line to the point after them can never be the horizon
         while (top >= 1 && (hullH[top] - h) / (hullU[top] - m) <= (hullH[top - 1] - h) / (hullU[top - 1] - m)) top--;
         tanU[q] = top >= 0 ? hullU[top] : NaN;
         tanH[q] = top >= 0 ? hullH[top] : 0;
@@ -2873,7 +2847,7 @@ function bakeHorizons(H, n, cell, angles, cols, near, bias, none, out) {
   }
 }
 
-// Low sun makes a horizon error move shadows most, so bins crowd the sunrise and sunset arcs, weighted 1 / tan(elevation)
+// Low sun makes a horizon error move shadows most, so bins crowd sunrise and sunset, weighted 1 / tan(elevation)
 function sunBins(lat, count) {
   const P = WILD_LOOK.horizon.sunPath, BUCKETS = 1440, weight = new Float64Array(BUCKETS);
   const minTan = Math.tan(P.lowSunDeg * Math.PI / 180), stepMs = P.stepMinutes * 60000, yearStart = Date.UTC(2026, 0, 1);
@@ -2887,7 +2861,7 @@ function sunBins(lat, count) {
       weight[b] += 1 / Math.max(s.up / across, minTan);
     }
   }
-  // Scans twice around to catch an empty run that wraps
+  // Twice around, to catch an empty run that wraps
   let gap = 0, gapEnd = -1, run = 0;
   for (let i = 0; i < 2 * BUCKETS; i++) {
     if (weight[i % BUCKETS] > 0) run = 0;
@@ -2909,7 +2883,7 @@ function sunBins(lat, count) {
   return { start: first / BUCKETS * 2 * Math.PI, offsets, wraps };
 }
 
-// The hills' shadow bakes once per world, so the sun can move with no rebake. It waits for aim() to bring the latitude
+// Baked once per world, so the sun can move with no rebake, but only after aim() brings the latitude
 export const groundBake = {
   uniforms: {
     uBakeMap: { value: null },
@@ -2918,12 +2892,12 @@ export const groundBake = {
   neutral: null,
   tex: null,
   horizon: null,
-  n: 0, dirs: 0, cols: 0, rows: 0,   // grid vertices a side, directions baked, atlas tiles across and down
+  n: 0, dirs: 0, cols: 0, rows: 0,   // vertices a side, directions, and atlas tiles across and down
   job: null,         // waits for the site's latitude
   bins: null,        // { start, offsets, wraps } from sunBins
-  world: 0,          // counts builds, so a bake that finishes after its world is gone is dropped
+  world: 0,          // counts builds, so a bake that lands after its world is gone is dropped
   sunDir: new THREE.Vector3(0, 1, 0),   // kept for a bake that lands later
-  worker: undefined, // undefined is not made yet, null means workers are unavailable
+  worker: undefined, // undefined before it is made, null when workers are unavailable
 
   reset() {
     this.world++;
@@ -2956,12 +2930,11 @@ export const groundBake = {
     tex.minFilter = tex.magFilter = THREE.LinearFilter;
     tex.needsUpdate = true;
     this.tex = tex;
-    // Texel centres sit on the grid's vertices
     const size = n * grid.step;
     this.uniforms.uBakeMap.value = tex;
     this.uniforms.uBakeBox.value.set(grid.x0 - grid.step / 2, grid.z0 - grid.step / 2, 1 / size, 1 / size);
 
-    // As many directions as asked that fit the GPU's largest texture
+    // As many directions as fit the GPU's largest texture
     const Hz = WILD_LOOK.horizon, perSide = Math.floor(renderer.capabilities.maxTextureSize / n);
     this.n = n;
     this.dirs = Math.min(Hz.directions, perSide * perSide);
@@ -3035,7 +3008,7 @@ onmessage = e => {
       d0 = last; d1 = 0;
       blend = (past - offsets[last]) / (2 * Math.PI - offsets[last] + offsets[0]);
     } else if (past >= offsets[last]) {
-      // In the gap the sun never crosses by day, so hold the nearer end of the arc
+      // The sun never crosses the gap by day, so hold the nearer end of the arc
       d0 = d1 = past - offsets[last] < 2 * Math.PI - past ? last : 0;
       blend = 0;
     } else {
@@ -3056,8 +3029,8 @@ onmessage = e => {
 export const groundLook = {
   uniforms: { uLookSea: { value: 0 }, uLookPeak: { value: 1 } },   // metres
   TERRAIN: { palette: true, ao: true },
-  LAYER: { palette: false, ao: true },   // city ground layers draped on the terrain
-  AREA: { palette: false, blend: true, ao: true },   // land cover, mixed toward the palette by aWild
+  LAYER: { palette: false, ao: true },   // for city ground layers
+  AREA: { palette: false, blend: true, ao: true },   // for land cover, mixed toward the palette by aWild
   TREE: { palette: false, ao: false },
 
   // Tinyworld's colours are sRGB
@@ -3221,7 +3194,7 @@ export function clearWildLayers() {
   invalidate();
 }
 
-// Small worlds get a narrower coast
+// Narrower on small worlds
 function coastHeight(x, z, h, b, floor) {
   const k = Math.min(1, Math.min(b.maxX - b.minX, b.maxZ - b.minZ) / 500);
   const d = Math.min(x - b.minX, b.maxX - x, z - b.minZ, b.maxZ - z);
@@ -3327,7 +3300,6 @@ class WildWater {
     this.normalB.needsUpdate = true;
   }
 
-  // Translucent and seen from both sides
   surfaceMaterial(normalA, normalB, offsetFactor, offsetUnits) {
     return new THREE.MeshPhysicalMaterial({
       color: this.COLOR,
@@ -3347,7 +3319,7 @@ class WildWater {
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: offsetFactor,
-      polygonOffsetUnits: offsetUnits,
+      polygonOffsetUnits: offsetUnits
     });
   }
 
@@ -3366,7 +3338,7 @@ class WildWater {
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: this.DEPTH_OFFSET_FACTOR,
-      polygonOffsetUnits: this.DEPTH_OFFSET_UNITS,
+      polygonOffsetUnits: this.DEPTH_OFFSET_UNITS
     });
     const uniforms = { uDepthMap: { value: depthTex }, uDepthBox: { value: box }, uDeepDepth: { value: deep },
       uWaterTime: this.time };
@@ -3409,7 +3381,7 @@ vec2 waterSlope(vec2 p) {
   #ifdef USE_CLEARCOAT
   clearcoatNormal = normal;
   #endif`)
-        // The fog colour follows the hour, so it stands in for the sky
+        // It follows the hour, so it stands in for the sky
         .replace('#include <opaque_fragment>', `#ifdef USE_FOG
   float wFres = 0.02 + 0.98 * pow(1.0 - max(dot(normal, wView), 0.0), 5.0);
   outgoingLight = mix(outgoingLight, fogColor, wFres * ${f(W.skyReflect)});
@@ -3431,7 +3403,7 @@ vec2 waterSlope(vec2 p) {
     return this.surfaceMaterial(a, b, -bias, -bias);
   }
 
-  // The sea runs OCEAN_REACH past the bounds, and `hole` is the city's square
+  // `hole` is the city's square
   createPlane(b, level, hole, grid, floorDepth) {
     this.dispose();
     const piece = (x0, x1, z0, z1, seg) => {
@@ -3508,14 +3480,14 @@ vec2 waterSlope(vec2 p) {
   }
 }
 
-// Cabin units, shared by the drawn cabin and its collision boxes
+// Shared by the drawn cabin and its collision boxes
 const CABIN = {
   W: 80, D: 60, logR: 2.5, wallH: 44, floorY: 2, plinth: 4, doorW: 18, doorH: 42, roofBase: 42, ridgeH: 34, eave: 8,
   chimney: { x: -18, z: -12, size: 11, above: 20 }
 };
 const CABIN_PAINT = {
   log: 0xa0693a, cut: 0xc79a66, chink: 0xb3a88f, trim: 0x6b4226, shingle: 0x4a3828, stone: 0x9a9080,
-  // How far apart neighbouring logs, shingles and stones are in brightness
+  // brightness between neighbours
   vary: { log: 0.16, shingle: 0.24, stone: 0.22 }
 };
 const LOG_SIDES = 8;
@@ -3527,7 +3499,7 @@ function cabinGeometry() {
   const at = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
   const block = (w, h, d, bevel, color, x, y, z, look = {}, hidden = null) => parts.add(softBox(w, h, d, bevel, hidden), color, { matrix: at(x, y, z), grain: [0.3, 0.3, 0.3], ...look });
 
-  // The bark runs along the log, and each cut end pales toward its middle. `cuts` lists the ends in view, -1 for `from` and 1 for `to`
+  // `cuts` lists the ends in view, -1 for `from` and 1 for `to`
   const log = (from, to, radius = R, cuts = [-1, 1]) => {
     const len = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]), tint = vary(K.vary.log), matrix = between(from, to);
     parts.add(new THREE.CylinderGeometry(radius * vary(0.05), radius * vary(0.05), len, LOG_SIDES, 1, true), K.log, { matrix, tint, grain: [0.55, 0.05, 0.55], mottle: 0.45 });
@@ -3541,23 +3513,22 @@ function cabinGeometry() {
 
   block(C.W + 2 * C.plinth, C.floorY, C.D + 2 * C.plinth, 0.5, K.trim, 0, C.floorY / 2, 0, { grain: [0.05, 0.4, 0.4], mottle: 0.4 });
 
-  // The roof's height over x, less the room a log needs under it
+  // Less the room a log needs under the roof
   const roofHalfAt = y => (halfW + C.eave) * (1 - (y + 2 - C.roofBase) / C.ridgeH);
   const doorTop = C.floorY + C.doorH, wallTop = C.floorY + Math.floor(C.wallH / course) * course;
-  const jamb = 2.5;   // the door posts' width, which hides the cut logs
+  const jamb = 2.5;   // wide enough to hide the cut logs
   for (let y = C.floorY + R; roofHalfAt(y + R) > 5; y += course) {
     const half = Math.min(halfW + course, roofHalfAt(y + R));
     log([-half, y, -halfD], [half, y, -halfD]);
     if (y - R < doorTop) for (const s of [-1, 1]) log([s * (halfDoor + 1.2), y, halfD], [s * half, y, halfD], R, [1]);   // the door posts cover the other end
     else log([-half, y, halfD], [half, y, halfD]);
   }
-  // The side logs sit half a course lower, so the corners interlock
+  // Half a course lower, so the corners interlock
   for (let y = C.floorY; y <= wallTop; y += course) {
     const reach = halfD + (y > C.floorY ? course : C.plinth - 0.5);   // the lowest is half sunk, so it ends inside the plinth
     for (const s of [-1, 1]) log([s * halfW, y, -reach], [s * halfW, y, reach]);
   }
 
-  // Clay fills the gaps between the logs, following the gable up
   const clay = (pts, depth, matrix) => {
     const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))), { depth, bevelEnabled: false });
     g.translate(0, 0, -depth / 2);
@@ -3574,7 +3545,7 @@ function cabinGeometry() {
   for (const s of [-1, 1]) block(jamb, C.doorH + 2, 2 * R + 2, 0.5, K.trim, s * (halfDoor + jamb / 2), C.floorY + C.doorH / 2 + 1, halfD, wood);
   block(C.doorW + 2 * jamb + 3, 3, 2 * R + 3, 0.6, K.trim, 0, doorTop + 1.5, halfD, { grain: [0.06, 0.5, 0.5], mottle: 0.4 });
 
-  // Each roof side has its own axes, x up the slope from the eave, y out of the roof and z along the eave
+  // x runs up the slope from the eave, y out of the roof and z along the eave
   const run = halfW + C.eave, slope = Math.hypot(run, C.ridgeH), roofLen = C.D + 2 * C.eave + 4;
   const rows = 6, across = 8, exposed = slope / rows, wide = roofLen / across;
   for (const s of [-1, 1]) {
@@ -3583,7 +3554,6 @@ function cabinGeometry() {
     const put = (g, color, x, y, z, tilt, look) => parts.add(g, color, { matrix: frame.clone().multiply(at(x, y, z)).multiply(new THREE.Matrix4().makeRotationZ(tilt)), ...look });
     put(new THREE.BoxGeometry(slope, 1, roofLen - 1), K.trim, slope / 2, -0.6, 0, 0, { grain: [0.05, 0.4, 0.3], mottle: 0.4 });
     for (let row = 0; row < rows; row++) {
-      // Alternate rows shift by half a shingle, ending in half ones
       const shift = row % 2 ? 0.5 : 0;
       for (let k = 0; k < across + (shift ? 1 : 0); k++) {
         const z0 = Math.max(0, k - shift) * wide, z1 = Math.min(across, k + 1 - shift) * wide;
@@ -3595,7 +3565,7 @@ function cabinGeometry() {
   }
   log([0, C.roofBase + C.ridgeH + 1, -roofLen / 2 - 1], [0, C.roofBase + C.ridgeH + 1, roofLen / 2 + 1], 1.7);
 
-  // Stones in courses, turned a quarter each time so no joint runs up the stack
+  // Turned a quarter each course, so no joint runs up the stack
   const H = C.chimney, top = C.roofBase + C.ridgeH + H.above, stoneH = 8, courses = Math.ceil((top - C.floorY) / stoneH), rise = (top - C.floorY) / courses;
   block(H.size - 1.2, top - C.floorY, H.size - 1.2, 0.2, K.chink, H.x, (top + C.floorY) / 2, H.z, { tint: 0.75 });
   for (let i = 0; i < courses; i++) {
@@ -3621,7 +3591,7 @@ class Cabin extends THREE.Mesh {
   }
 }
 
-// Reset assigns a new list, because rain compares identity
+// A new list each reset, because rain compares identity
 export const shelters = {
   list: [],
   reset() { this.list = []; }
@@ -3660,7 +3630,7 @@ function cabinObstacles(cx, cz, s, rotationY, baseY) {
     { minX: CW / 2 - WALL_THICK, maxX: CW / 2 + WALL_THICK, minY: by + FLOOR_Y, maxY: by + FLOOR_Y + WALL_H, minZ: backLZ - WALL_THICK, maxZ: frontLZ + WALL_THICK },
     { minX: -(CW / 2 + OVH) - WALL_THICK, maxX: 0, minY: by + ROOF_BASE, maxY: by + roofTop + 5 * s, minZ: -(CD / 2 + OVH), maxZ: CD / 2 + OVH },
     { minX: 0, maxX: (CW / 2 + OVH) + WALL_THICK, minY: by + ROOF_BASE, maxY: by + roofTop + 5 * s, minZ: -(CD / 2 + OVH), maxZ: CD / 2 + OVH },
-    { minX: CHX_local - CHW / 2, maxX: CHX_local + CHW / 2, minY: by + FLOOR_Y, maxY: by + chimneyTop + 5 * s, minZ: CHZ_local - CHD / 2, maxZ: CHZ_local + CHD / 2 },
+    { minX: CHX_local - CHW / 2, maxX: CHX_local + CHW / 2, minY: by + FLOOR_Y, maxY: by + chimneyTop + 5 * s, minZ: CHZ_local - CHD / 2, maxZ: CHZ_local + CHD / 2 }
   ];
 
   const cosR = Math.cos(rotationY), sinR = Math.sin(rotationY);
@@ -3713,19 +3683,18 @@ function placeCabins(count, first, firstYaw, pick, heightAt, level) {
   return placed;
 }
 
-// Metres
 class PebbleRenderer {
   constructor() {
     this.MAX_INSTANCES = 4000;
     this.GEOMETRIES = [
       new THREE.SphereGeometry(1, 6, 4),
       new THREE.SphereGeometry(1, 8, 5),
-      new THREE.SphereGeometry(1, 10, 6),
+      new THREE.SphereGeometry(1, 10, 6)
     ];
     this.MATERIALS = [
       new THREE.MeshStandardMaterial({ color: 0x888070, roughness: 0.95, metalness: 0.0 }),
       new THREE.MeshStandardMaterial({ color: 0x706858, roughness: 0.92, metalness: 0.0 }),
-      new THREE.MeshStandardMaterial({ color: 0x5a5248, roughness: 0.90, metalness: 0.05 }),
+      new THREE.MeshStandardMaterial({ color: 0x5a5248, roughness: 0.90, metalness: 0.05 })
     ];
     this.data = [];
     this.meshes = null;
@@ -3801,7 +3770,6 @@ const wildTerrain = new WildTerrain();
 export const wildWater = new WildWater();
 export const pebbles = new PebbleRenderer();
 
-// buildCity makes the geometry, and this adds NPC data and answers queries
 export class CityWorld {
   constructor(features, radius, opts, habitat = null) {
     this.kind = 'city';
@@ -3824,7 +3792,7 @@ export class CityWorld {
 
   build() {
     const f = this.features;
-    // The terrain base reaches past the radius, where the wilderness world walks on
+    // The base reaches past the radius, where the wilderness world walks on
     const h = elevation.active ? Math.min(this.radius + ELEV_MARGIN, elevation.half) : this.radius;
     cityWater.build(f, -h, -h, h, h);
     waterClip.set(cityWater);
@@ -3860,7 +3828,6 @@ export class CityWorld {
 
   // Bridges are roads stamped dry, so they stay at the surface
   heightAt(x, z) { return this.surfaceAt(x, z) - cityWater.depthAt(x, z); }
-  // The top of the water, road, path or bare ground
   surfaceAt(x, z) { return elevation.at(x, z) + (cityWater.wetAt(x, z) ? 0 : paving.liftAt(x, z)); }
   isWater(x, z) { return cityWater.wetAt(x, z); }
 
@@ -3960,7 +3927,6 @@ export class CityWorld {
     return pointInRing(g.pts, x, z) ? [x, z] : null;
   }
 
-  // Never road, indoors or water
   plantSpot() {
     for (let k = 0; k < PLANT_SPOT_TRIES; k++) {
       let x, z;
@@ -4002,7 +3968,7 @@ function pineGeometry(seg = 7) {
 
 // Shared by the wild pines and the city's trees, so both shade alike
 const treeLook = {
-  // Rise is a start and span per tree, placing this piece within the whole tree
+  // `rise` is a start and span per tree, placing this piece within the whole tree
   setAttributes(geometry, part, tints, rise) {
     const parts = typeof part === 'number' ? new Float32Array(geometry.attributes.position.count).fill(part) : part;
     geometry.setAttribute('aPart', new THREE.Float32BufferAttribute(parts, 1));
@@ -4034,7 +4000,6 @@ const treeLook = {
 
 function buildPines(list) {
   const g = pineGeometry();
-  // A pine is one piece, so its rise is the whole of 0 to 1
   treeLook.setAttributes(g, g.attributes.aPart.array, new THREE.InstancedBufferAttribute(new Float32Array(list.map(t => t.tint)), 1),
     new Float32Array(list.flatMap(() => [0, 1])));
   const mesh = new THREE.InstancedMesh(g, treeLook.material(), list.length);
@@ -4058,7 +4023,7 @@ export class WildernessWorld {
     this.h = !city ? 0 : elevation.active ? Math.min(this.R + ELEV_MARGIN, elevation.half) : this.R;
     const ring = Math.min(MIX_RING_MAX, Math.max(MIX_RING_MIN,
       0.6 * Math.max(CONFIG.worldWidth, CONFIG.worldHeight) * NPC_UNIT));
-    // The step divides the measured square's half, so the wild mesh meets the city's on a grid line
+    // Divides the measured square's half, so the wild mesh meets the city's on a grid line
     const fine = (this.h + ring) / ((WILD_LOOK.grid - 1) / 2);
     this.step = this.h > 0 ? this.h / Math.max(1, Math.round(this.h / fine)) : fine;
     const M = this.h + Math.ceil(ring / this.step - 1e-9) * this.step;
@@ -4072,9 +4037,9 @@ export class WildernessWorld {
     this.edgeMean = 0;
     this.peak = 0;           // metres over its sea level
     this.floorDepth = 0;     // metres below the water level
-    this.island = null;      // the eroded island, with sea level at 0
-    this.grid = null;        // the island lifted by offset, blended into the measured ground
-    this.ny = null;          // the normal's y (slope) and forest density per grid vertex
+    this.island = null;      // eroded, with sea level at 0
+    this.grid = null;        // lifted by offset and blended into the measured ground
+    this.ny = null;          // slope and forest density per grid vertex
     this.forest = null;
     this.locations = [];
     this.cabins = [];
@@ -4102,7 +4067,7 @@ export class WildernessWorld {
     return real + (proc - real) * t;
   }
 
-  // Sea level sits just under the city's lowest edge point, so the city's own water meets the sea
+  // Just under the city's lowest edge point, so the city's own water meets the sea
   terrainStep() {
     const b = this.bounds, h = this.h, step = this.step, half = b.maxX;
     wildTerrain.initSeed(this.seed);
@@ -4147,7 +4112,6 @@ export class WildernessWorld {
     providers.version++;
   }
 
-  // Forest and shore fade in past the measured square over MIX_BLEND
   bakeGround() {
     const g = this.grid, n = g.nx, Y = g.data, c2 = 2 * g.step, A = WILD_LOOK.ao, B = WILD_LOOK.biome, sm = wildTerrain.smoothstep;
     const ny = new Float32Array(n * n), ao = new Float32Array(n * n), forest = new Float32Array(n * n);
@@ -4190,7 +4154,7 @@ export class WildernessWorld {
       }
       return [b.maxX - 30, b.maxZ - 30];
     };
-    // The first cabin is the player's, with its door toward the city's centre
+    // The player's, so its door faces the city's centre
     const first = this.cabinSite();
     const firstYaw = first ? Math.atan2(-first[0], -first[1]) : 0;
     this.cabins = placeCabins(count, first, firstYaw, pick, (x, z) => this.heightAt(x, z), this.level);
@@ -4198,7 +4162,6 @@ export class WildernessWorld {
     pebbles.place(() => this.wildAnyPoint(), (x, z) => this.heightAt(x, z));
   }
 
-  // Keeps a tree as often as the forest density says, plus a few scattered ones
   treeStep() {
     const T = WILD_LOOK.trees, g = this.grid, n = g.nx, rnd = wildTerrain.rnd;
     const beach = WILD_LOOK.biome.beach * 2, tl = WILD_LOOK.biome.treeline * this.peak, clear = 44 * CABIN_SCALE * CABIN_M;
@@ -4307,7 +4270,6 @@ export class WildernessWorld {
     return null;
   }
 
-  // Some coyotes and deer start in the city's parks and woods
   wildPoint(type) {
     if ((type === 'coyote' || type === 'deer') && this.city && this.city.greens.length && Math.random() < MIX_PARK_SHARE) return this.city.greenPoint();
     if (type !== 'plant') return this.wildAnyPoint();
@@ -4320,7 +4282,7 @@ export class WildernessWorld {
 }
 // Metres, with the camera at the origin looking down -z
 export const INTRO_SCENE = {
-  eye: { pitch: 0.12 },         // radians, looking slightly up at the facades
+  eye: { pitch: 0.12 },         // radians, slightly up at the facades
   offscreenM: 3,
   walkers: {
     human: { count: 6, z: [[-6.2, -5.0], [-17.2, -16.0]], speed: [0.8, 1.1] },   // the two sidewalks
@@ -4366,7 +4328,6 @@ export class IntroWorld {
     buildCity(features, span);
   }
 
-  // Gives back the sky hour the scene borrowed
   teardown() { if (this.prevHour !== undefined) this.clock.hour = this.prevHour; }
 
   heightAt(x, z) { return paving.liftAt(x, z); }

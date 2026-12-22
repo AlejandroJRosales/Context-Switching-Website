@@ -25,13 +25,13 @@ async function runBlock({ ticks, stepsOnly }) {
   return { sums, tick: ecosystem.ticks };
 }
 
-// Medians, since a busy moment on the machine lands on one block and not its partner
+// A busy moment on the machine lands on one block and not its partner, so medians ignore it
 const median = list => { const sorted = [...list].sort((a, b) => a - b), mid = sorted.length >> 1; return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2; };
 const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
 const spread = list => 2 * Math.sqrt(list.reduce((sum, v) => sum + (v - mean(list)) ** 2, 0) / (list.length - 1) / list.length);   // 2 standard errors
 const shares = {};
 for (let load = 1; load <= loads; load++) {
-  // Which one goes first alternates too, so drift in the machine's speed favours neither
+  // Which one goes first alternates, so drift in the machine's speed favours neither
   const games = [];
   for (const rootDir of [oldRoot, newRoot]) games.push(await openGame({ rootDir, threeDir, mode, city, size: 'medium', fixedRun: true }));
   const runs = [[], []];

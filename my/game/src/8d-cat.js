@@ -43,13 +43,13 @@ class CatCompanion {
     this.FLOAT = 1.5 * NPC_UNIT;
     this.active = false;
     this.inCar = false;
-    this.boarding = null;          // set while walking to the car door
-    this.held = null;              // { x, z, yaw } while petted
+    this.boarding = null;
+    this.held = null;              // { x, z, yaw }
     this._w = new THREE.Vector3();
     this._seat = new THREE.Vector3();
   }
 
-  // x and z only, since footing is the caller's
+  // Footing is the caller's
   blockByWalls() {
     const feet = this.position.y;
     this._w.set(this.position.x, 0, this.position.z);
@@ -118,7 +118,7 @@ class CatCompanion {
       [-3.2, 1, 5],
       [3.2, 1, 5],
       [-3.2, 1, -4],
-      [3.2, 1, -4],
+      [3.2, 1, -4]
     ];
     group.userData.legs = [];
     for (const pos of legPositions) {
@@ -212,7 +212,6 @@ class CatCompanion {
         const tx = tg.x, tz = tg.z;
         const dx = tx - this.position.x, dz = tz - this.position.z, d = Math.hypot(dx, dz);
         const atDoor = lx === CAT_DOOR && lf === 0;
-        // Run while far or the car moves, walk the rest
         if (car.speed !== 0) b.run = true;
         else if (Math.hypot(cx, cf) < CAT_WALK_WITHIN) b.run = false;
         const running = b.run;
@@ -286,7 +285,6 @@ class CatCompanion {
     this.update(0);
   }
 
-  // Stays until release()
   hold(x, z, yaw) { this.held = { x, z, yaw }; }
   release() { this.held = null; }
 
@@ -391,7 +389,7 @@ class CatCompanion {
 
 export const cat = new CatCompanion();
 
-// The player squats and turns so the hand comes over the cat. Moving off, the car, flying or dying ends it
+// The player squats and turns so the hand comes over the cat
 export const petting = {
   t: -1,                       // -1 when not petting
   bendLevel: 0,
@@ -422,7 +420,7 @@ export const petting = {
     if (!best) return;
     [this.bendLevel, this.a1] = best;
     const bend = petBendAt(this.bendLevel), hand = humanPetHand(bend, this.a1, 0, shoulderW);
-    // The sweep angle that reaches sweepM, by bisection
+    // By bisection
     const side = P.sweepM / kp, reachAt = a => hand.x - humanPetHand(bend, this.a1, a, shoulderW).x;
     let lo = 0, hi = P.turnMax;
     if (reachAt(hi) <= side) lo = hi;
@@ -455,7 +453,6 @@ export const petting = {
     if (early) stance.unsquat();
   },
 
-  // The sweep runs left, right, left per stroke
   act() {
     if (!this.on) return 0;
     const P = HUMAN_PET, t = this.t;

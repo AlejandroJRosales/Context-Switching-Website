@@ -1,4 +1,4 @@
-// What makes two runs of the game identical. The first two functions run inside the page before its own code
+// The first two functions run inside the page before its own code
 import zlib from 'node:zlib';
 
 export function fixRandomAndClock() {
@@ -19,7 +19,7 @@ export function fixRandomAndClock() {
   };
 }
 
-// The game's own frame waits for runFrame, while other animation callbacks run as usual
+// Other animation callbacks run as usual
 export function holdFrames() {
   const request = window.requestAnimationFrame.bind(window);
   let held = null;
@@ -42,7 +42,7 @@ function pngChunk(type, data) {
   out.writeUInt32BE((crc ^ 0xFFFFFFFF) >>> 0, body.length + 4);
   return out;
 }
-// Made-up rolling ground in the Terrarium encoding, so a test needs no download and still runs the measured-height code
+// In the Terrarium encoding, so a test needs no download and still runs the measured-height code
 export function heightTile(z, tileX, tileY) {
   const rows = Buffer.alloc(TILE_PX * (TILE_PX * 3 + 1));
   const perPx = 2 ** (14 - z);

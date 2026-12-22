@@ -7,13 +7,12 @@ import {
 } from './2-core.js';
 
 export const foodBoxes = {
-  list: [],                      // { position, kind, spot, slot, i, _k } with a null spot outdoors
-  spots: [],                     // one per place, { kind, slots, used }
-  dirty: false,                  // a crate moved since the last render
-  sight: null,                   // the crates for vision and contact queries (buildSight, per world)
+  list: [],                      // { position, kind, spot, slot, i, _k }, with a null spot outdoors
+  spots: [],                     // { kind, slots, used }
+  dirty: false,
+  sight: null,
   outdoorGround: () => null,     // set by the world that places the boxes
 
-  // `slots` are where crates can stand there
   addPlace(kind, slots) {
     const spot = { kind, slots, used: new Array(slots.length).fill(null) };
     this.spots.push(spot);
@@ -38,7 +37,6 @@ export const foodBoxes = {
     spot.used[slot] = crate;
   },
 
-  // Built once the provider is known
   buildSight(spanX, spanZ) {
     this.sight = new SpatialGrid(spanX, spanZ, WATER_SIGHT_CELL);
     for (const b of this.list) b._k = this.sight.insert(b);
@@ -71,7 +69,7 @@ export const foodBoxes = {
         const k = sp.used.indexOf(null);
         if (k >= 0) { to = sp; slot = k; }
       }
-      // With a single place there is nowhere else to go, so the crate stays put
+      // With a single place there is nowhere else to go
       if (to) {
         if (from) from.used[fromSlot] = null;
         this.put(crate, to, slot);

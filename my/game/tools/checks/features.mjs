@@ -11,7 +11,7 @@ function check(name, ok, detail) {
   results.push({ name, ok });
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ': ' + detail : ''}`);
 }
-// A timed-out or failed test is reported, and the next test still runs
+// The next test still runs after a timed-out or failed one
 async function section(name, fn) {
   console.log(`-- ${name}`);
   try { await fn(); } catch (e) {
@@ -46,7 +46,7 @@ await section('Zombies: the outbreak', async () => {
   const n = await g.page.evaluate(() => F.E.animals.filter(a => a.zombie).length);
   check('Zombies mode starts with zombies', n > 0 && line !== null && line[1] !== '0', `${n} zombies alive; loading line "${line ? line[0] : 'none'}"`);
 });
-// The tests below need no zombies, and health 0 removes them through the sim's own death path
+// Health 0 removes them through the sim's own death path
 await section('clearing the outbreak', async () => {
   await g.page.evaluate(() => { for (const a of F.E.animals) if (a.zombie && a.alive) a.health = 0; });
   const left = await g.until(() => F.E.animals.filter(a => a.alive && (a.zombie || a.turnAt !== Infinity)).length === 0);
@@ -79,7 +79,8 @@ await section('gun loot', async () => {
     const game = F.pg.game, ground = F.pg.groundItems, gun = F.cfg.WEAPONS[F.cfg.RULE_PEOPLE.weapon], counts = new Array(32).fill(0);
     const wasOn = game.on;
     game.on = true;   // guns drop only in Survivor
-    let bad = 0, kinds = new Set();
+    const kinds = new Set();
+    let bad = 0;
     for (let k = 0; k < n; k++) {
       game.inventory.fill(null);
       ground.clear();
@@ -134,7 +135,7 @@ await section('gun rounds merge', async () => {
   const r = await g.page.evaluate(() => {
     const game = F.pg.game, ground = F.pg.groundItems, gun = F.cfg.WEAPONS[F.cfg.RULE_PEOPLE.weapon];
     const wasOn = game.on;
-    game.on = true;   // guns drop only in Survivor
+    game.on = true;
     game.inventory.fill(null);
     ground.clear();
     const carried = game.inventory[0] = game.makeItem('glock', { mag: 5, reserve: 7 });
@@ -155,11 +156,10 @@ await section('gun rounds merge', async () => {
 await section('zombie skin', async () => {
   await g.page.evaluate(async () => {
     F.r = await import('/src/8a-render.js');
-    const av = F.E.avatar, z = F.E.animals.find(a => a.alive && a.type === 'human' && !a.zombie && a.gun === null);
+    const z = F.E.animals.find(a => a.alive && a.type === 'human' && !a.zombie && a.gun === null);
     z.turn(); z.foodNeed = 0;
     F.cur = { z };
   });
-  // The zombie is held 3 m from the player until it is drawn up close
   let r = false;
   for (const end = Date.now() + WAIT_LIMIT_MS; !r && Date.now() < end; await g.page.waitForTimeout(2000)) {
     r = await g.page.evaluate(() => {
@@ -178,7 +178,7 @@ await section('zombie skin', async () => {
 });
 
 await section('aiming at people (Zombies)', async () => {
-  // The player may start in a cabin, whose walls hide it from everyone, so move it to open, dry ground
+  // The player may start in a cabin, whose walls hide it from everyone
   await g.page.evaluate(async () => { F.prov = await import('/src/4-provider.js'); F.col = await import('/src/5-collision.js'); });
   await g.until(() => {
     if (!F.pg.game.sheltered) return true;
@@ -194,10 +194,10 @@ await section('aiming at people (Zombies)', async () => {
     const out = {};
     for (const armed of [true, false]) {
       const p = rule[armed ? 0 : 1];
-      if (!armed) p.gun = null;   // every rule person is armed now, so the unarmed case is set up by taking one gun away
+      if (!armed) p.gun = null;   // every rule person is armed now, so one gun is taken away
       const yaw = Math.random() * Math.PI * 2, x = av.position.x + Math.sin(yaw) * 15, z = av.position.z + Math.cos(yaw) * 15;
       p.position.x = x; p.position.z = z; p.freeX = x; p.freeZ = z; p._fx = x; p._fz = z;
-      p.aimedAtBy(av, now);   // what aimAtPeople calls when the ray finds p
+      p.aimedAtBy(av, now);   // as aimAtPeople does when the ray finds p
       out[armed ? 'armed' : 'unarmed'] = { foe: p.foe === av, avoid: p.avoidAimerUntil > now };
       F.cur[armed ? 'armed' : 'unarmed'] = p;
     }
@@ -218,7 +218,7 @@ await section('outbreak share', async () => {
   const r = await g.page.evaluate(() => {
     const count = () => F.E.animals.filter(a => a.type === 'human' && a.zombie).length, before = count();
     const want = F.E.animals.filter(a => a.seedZombie && !a.zombie).length;   // none are rolled with Zombies off
-    F.E.startOutbreak();   // Zombies mode's start, run directly on this world
+    F.E.startOutbreak();   // as Zombies mode starts
     return { z: count() - before, want };
   });
   check('the zombie slice turns at the start', r.z === r.want, `${r.z} zombies, ${r.want} expected`);

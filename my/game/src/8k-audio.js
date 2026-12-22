@@ -1,4 +1,4 @@
-// Playback only, it reads emitting bodies and never writes them, so sound cannot change the sim
+// Reads emitting bodies and never writes them, so sound cannot change the sim
 import * as THREE from 'three';
 import { SOUND } from './1-config.js';
 import { SOUND_MODELS } from './1b-sound-models.js';
@@ -8,7 +8,7 @@ const _fwd = new THREE.Vector3(), _up = new THREE.Vector3();
 // The sim draws from Math.random, so audio drawing there too would shift every creature's draws
 const rand = seededRandom(SOUND.randomSeed);
 
-// By the PannerNode's own law, so voices are ranked by what the panner will actually play
+// The PannerNode's own law, so voices are ranked by what the panner will actually play
 function distanceGain(dist, refM = SOUND.distance.refM) {
   const D = SOUND.distance;
   const d = Math.min(Math.max(dist, refM), D.maxM);
@@ -17,7 +17,7 @@ function distanceGain(dist, refM = SOUND.distance.refM) {
   return refM / (refM + D.rolloff * (d - refM));
 }
 
-// Resampled once at the model's smallest breakpoint gap, so a sound sets each band with one setValueCurveAtTime
+// Resampled at the smallest breakpoint gap, so one setValueCurveAtTime sets each band
 function curvesOf(model) {
   const bp = model.breakpointsMs, endMs = bp[bp.length - 1];
   let gap = endMs;
@@ -34,10 +34,10 @@ function curvesOf(model) {
     }
     return c;
   });
-  return { model, curves, durS: endMs / 1000, versions: [], nextVersion: 0 };   // versions stay empty until renderVersions finishes
+  return { model, curves, durS: endMs / 1000, versions: [], nextVersion: 0 };   // empty until renderVersions finishes
 }
 
-// White noise through one bandpass and one loudness curve per band, all summed into `into`
+// One bandpass and one loudness curve per band
 function connectBands(ctx, source, played, into, at) {
   const M = played.model;
   for (let i = 0; i < M.bandHz.length; i++) {
@@ -77,7 +77,7 @@ function renderVersions(ctx, noise, played, count, tailS) {
   offline.startRendering();
 }
 
-// Integrated from the node's own frequency response up to 100x its cutoff, where it is below -160 dB
+// Integrated up to 100x its cutoff, where the response is below -160 dB
 function filteredNoiseRms(ctx, filter, cutoffHz) {
   const n = 4096, top = Math.min(ctx.sampleRate / 2, cutoffHz * 100);
   const freqs = new Float32Array(n), mag = new Float32Array(n), phase = new Float32Array(n);
@@ -98,7 +98,7 @@ export const audio = {
   voices: [],          // { endS, priority, out, sources } each
   played: {},          // by bandModel name, built at unlock
   lx: 0, ly: 0, lz: 0, // world metres
-  // idleAtS is when the start sound hands over to the loop (-1 with none pending), lastSeenS the last carEngine report
+  // idleAtS is when the start sound hands over to the loop, -1 with none pending
   engine: { loop: null, idleAtS: -1, fadeInS: 0, lastSeenS: -Infinity },
 
   // Must run in a tap, since iOS starts audio only inside a user gesture
@@ -115,7 +115,7 @@ export const audio = {
       this.master.gain.value = SOUND.volume;
       this.master.connect(comp);
       comp.connect(ctx.destination);
-      // Uniform white noise in [-1, 1], the source every model was fitted against
+      // Uniform in [-1, 1], the source every model was fitted against
       const frames = Math.round(SOUND.noiseS * ctx.sampleRate);
       this.noise = ctx.createBuffer(1, frames, ctx.sampleRate);
       const data = this.noise.getChannelData(0);
@@ -200,7 +200,7 @@ export const audio = {
     E.idleAtS = handover; E.fadeInS = C.startToIdleFadeS;
   },
 
-  // With no loop and no start pending, sound was turned on mid-drive, so the loop starts now
+  // Sound was turned on mid-drive, so the loop starts now
   carEngine(x, y, z, car) {
     const C = SOUND.car, E = this.engine, now = this.ctx.currentTime;
     E.lastSeenS = now;
@@ -233,7 +233,7 @@ export const audio = {
     for (let i = 1; i < V.length; i++) if (V[i].priority < V[q].priority) q = i;
     if (V[q].priority >= priority) return false;
     const v = V[q], g = v.out.gain;
-    if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(now); else g.cancelScheduledValues(now);   // drop its pending release
+    if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(now); else g.cancelScheduledValues(now);   // drops its pending release
     g.setTargetAtTime(0, now, SOUND.stealFadeS / 3);   // about 95% gone after stealFadeS
     for (const s of v.sources) s.stop(now + SOUND.stealFadeS);
     V.splice(q, 1);
@@ -250,7 +250,7 @@ export const audio = {
     return p;
   },
 
-  // The release ramps `out`, not the envelopes, since Chrome can start a curve late and a ramp on that param then throws
+  // The release ramps `out`, since Chrome can start an envelope's curve late and a ramp on it then throws
   playBandModel(played, x, y, z, gain, priority, releaseS, refM = SOUND.distance.refM) {
     if (!this.takeVoice(priority)) return -1;
     const ctx = this.ctx, now = ctx.currentTime;
@@ -282,10 +282,10 @@ export const audio = {
     const ctx = this.ctx, C = SOUND.car, m = SOUND_MODELS[C.idleModel];
     // 1 at idle, and the model's full-gas loudness x drivingGain at revMaxRatio
     const levelExponent = m.levelExponent + Math.log(C.drivingGain) / Math.log(m.revMaxRatio);
-    const fade = ctx.createGain();         // fade in and out
+    const fade = ctx.createGain();
     fade.gain.setValueAtTime(0, when);
     fade.gain.linearRampToValueAtTime(C.outputGain, when + Math.max(fadeInS, 0.005));
-    const level = ctx.createGain();        // loudness against firing rate
+    const level = ctx.createGain();
     level.connect(fade);
     const pan = this.panner(this.lx, this.ly, this.lz);
     fade.connect(pan);
@@ -298,7 +298,7 @@ export const audio = {
     harm.frequency.value = m.idleHz;
     harm.connect(level);
 
-    // Pulsed at the firing rate, gain = 1 + pulseDepth * cos(theta)
+    // Pulsed at the firing rate, with gain 1 + pulseDepth * cos(theta)
     const src = ctx.createBufferSource();
     src.buffer = this.noise; src.loop = true;
     const noiseSum = ctx.createGain();
@@ -343,7 +343,7 @@ export const audio = {
         level.gain.setTargetAtTime(Math.pow(ratio, levelExponent), at, C.gasSmoothS);
       },
       stop(at, fadeS) {
-        // Hold whatever the fade-in has reached at `at`, then ramp to 0
+        // From whatever the fade-in has reached at `at`
         if (fade.gain.cancelAndHoldAtTime) fade.gain.cancelAndHoldAtTime(at);
         else { fade.gain.cancelScheduledValues(at); fade.gain.setValueAtTime(fade.gain.value, at); }
         fade.gain.linearRampToValueAtTime(0, at + fadeS);

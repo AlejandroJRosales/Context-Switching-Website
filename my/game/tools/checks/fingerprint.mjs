@@ -11,7 +11,7 @@ const saveFile = option('--save', null), againstFile = option('--against', null)
 const scenes = ['observer', 'zombies', 'apocalypse'].flatMap(mode => [true, false].map(city => ({ name: `${mode}-${city ? 'city' : 'wild'}`, mode, city })))
   .filter(scene => [scene.name, 'all'].includes(option('--scene', 'all')));
 const against = againstFile ? JSON.parse(fs.readFileSync(againstFile, 'utf8')) : null;
-const CHECKPOINTS = 6;   // hashes along the run, so a difference can be placed in time
+const CHECKPOINTS = 6;   // so a difference can be placed in time
 
 async function runInPage({ ticks, checkpoints }) {
   const NEED_AT_START = 60;
@@ -61,7 +61,7 @@ async function runInPage({ ticks, checkpoints }) {
   const fire = ecosystem.projectiles.fire;
   ecosystem.projectiles.fire = function (...shot) { seen.shots++; return fire.apply(this, shot); };
   const people = new Set(ecosystem.animals), startCount = people.size;
-  // Needs start high and mating is due, so meals, drinks and births fall inside a short run
+  // High needs and a due mating fit meals, drinks and births into a short run
   for (const a of ecosystem.animals) {
     a.foodNeed = Math.random() * NEED_AT_START; a.waterNeed = Math.random() * NEED_AT_START;
     a.lastChildTime = -Infinity;

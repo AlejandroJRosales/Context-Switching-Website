@@ -23,7 +23,7 @@ export const startLowPower = startGraphics === 'low';
 export const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: POWER_PREFERENCE });
 renderer.setPixelRatio(Math.min(devicePixelRatio, startLowPower ? LOW_PIXEL_RATIO : 2));
 renderer.setSize(innerWidth, innerHeight);
-// Skipping three's shader log checks saves about 0.5 s of load, but a shader that fails to compile no longer logs why
+// Saves about 0.5 s of load, but a shader that fails to compile no longer logs why
 renderer.debug.checkShaderErrors = false;
 renderer.xr.enabled = true;
 renderer.shadowMap.enabled = false;          // graphics.apply turns it on
@@ -31,7 +31,7 @@ renderer.shadowMap.enabled = false;          // graphics.apply turns it on
 renderer.shadowMap.type = THREE.PCFShadowMap;
 export const MSAA_SAMPLES = Math.min(MSAA_SAMPLES_WANTED, renderer.capabilities.maxSamples || 4);
 
-// Tinyworld lights in display values and three in linear ones, so its sun is fitted to match flat ground lit and in shadow
+// Tinyworld lights in display values and three in linear ones, so its sun is fitted to match flat ground
 export const lightUnits = (() => {
   const T = TINYWORLD_LIGHT, toLinear = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
   const up = T.sunDir[1] / Math.hypot(...T.sunDir);
@@ -62,7 +62,7 @@ const startFar = startLowPower ? LOW_CAMERA_FAR : HIGH_CAMERA_FAR;
 scene.fog = new THREE.Fog(lightUnits.horizon.clone(), startFar * FOG_EDGE[0], startFar * FOG_EDGE[1]);
 
 export const camera = new THREE.PerspectiveCamera(CAMERA_FOV, innerWidth / innerHeight, CAMERA_NEAR, startFar);
-// VR moves this rig. Out of VR it stays at the origin, so camera.position is the world position
+// Only VR moves this, so elsewhere camera.position is the world position
 export const rig = new THREE.Group();
 rig.add(camera);
 scene.add(rig);
@@ -76,11 +76,10 @@ export const sun = new THREE.DirectionalLight(lightUnits.sunColor, lightUnits.su
 sun.position.set(-0.5, 1, 0.4).multiplyScalar(100);
 scene.add(sun);
 scene.add(sun.target);
-// The box, size, bias and softness are set per Graphics level in setMoverMap
 sun.shadow.camera.near = 1;
 sun.shadow.camera.far = SHADOW_DEPTH;
 sun.shadow.autoUpdate = false;
-// The bias stays in metres because one that grew with coarse texels lifted shadows off their casters
+// Metres, because a bias that grew with coarse texels lifted shadows off their casters
 function shadowBias(depthM) {
   return -SHADOW_BIAS_M / depthM;
 }
@@ -95,7 +94,7 @@ function shadowBias(depthM) {
           ${at}`);
   } else console.warn('Shadow edge fade not applied: three\'s shadow chunk changed');
 }
-// Shadow layers combine by min, so where hills, static and mover shadows overlap it is never darker than the darkest one
+// Combined by min, so overlaps are never darker than the darkest layer
 function staticMap() {
   return {
     target: null, camera: null,
@@ -109,20 +108,20 @@ const staticNear = staticMap(), staticWorld = staticMap();
 
 export const sunShade = {
   uniforms: {
-    uSunShadeSun: { value: new THREE.Vector3(0, 1, 0) },   // the sun's world direction; picks which light is the sun
+    uSunShadeSun: { value: new THREE.Vector3(0, 1, 0) },   // world direction, which also picks the light that is the sun
     uHorizonOn: { value: 0 },                              // 1 once this world's horizons are baked
     uHorizonMap: { value: null },                          // R16F slopes, one tile per direction
     uHorizonGrid: { value: new THREE.Vector4() },          // xy the first vertex, z 1 / step, w the last index
     uHorizonTiles: { value: new THREE.Vector4() },         // texel corners of the two direction tiles the sun sits between
     uHorizonSun: { value: new THREE.Vector4() },           // x blend toward the second tile, y the sun's slope, zw 1 / atlas size
-    uHorizonSoft: { value: WILD_LOOK.shadowSoftness },     // the hills' edge sharpness (SHADOW_BY_LEVEL hillSoftness)
+    uHorizonSoft: { value: WILD_LOOK.shadowSoftness },     // set from hillSoftness in SHADOW_BY_LEVEL
     uStaticNearOn: staticNear.on, uStaticNearMap: staticNear.map,
     uStaticNearMatrix: staticNear.matrix, uStaticNearParams: staticNear.params,
     uStaticWorldOn: staticWorld.on, uStaticWorldMap: staticWorld.map,
     uStaticWorldMatrix: staticWorld.matrix, uStaticWorldParams: staticWorld.params
   },
-  statics: { near: staticNear, world: staticWorld },   // the static maps by name
-  depthBySide: null, // depth materials for the static passes, by the side three's shadow pass would draw
+  statics: { near: staticNear, world: staticWorld },
+  depthBySide: null, // by the side three's shadow pass would draw
 
   setMoverMap(S) {
     const size = Math.min(S.moverMapMax, renderer.capabilities.maxTextureSize), cam = sun.shadow.camera;
@@ -136,7 +135,6 @@ export const sunShade = {
     sun.shadow.radius = S.softness;
   },
 
-  // The box is snapped to whole texels so static edges do not crawl
   drawStatic(name, box) {
     const s = this.statics[name];
     if (s.target && s.target.width !== box.size) { s.target.dispose(); s.target = null; }
@@ -164,7 +162,7 @@ export const sunShade = {
     cam.position.copy(box.target).addScaledVector(box.sunDir, box.distance);
     cam.lookAt(box.target);
     cam.updateMatrixWorld();
-    // Matches three's shadow pass, where front faces draw their backs unless shadowSide says otherwise
+    // As three's shadow pass, where front faces draw their backs unless shadowSide says otherwise
     const flip = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
     const depthFor = m => this.depthBySide[m.shadowSide ?? flip[m.side]];
     const swapped = [];
@@ -179,7 +177,7 @@ export const sunShade = {
     scene.background = null;
     renderer.xr.enabled = false;   // while presenting, render() would swap in the headset camera
     renderer.autoClear = true;
-    renderer.setClearColor(0xffffff, 1);   // as three clears its shadow maps, with nothing in the way
+    renderer.setClearColor(0xffffff, 1);   // as three clears its shadow maps
     renderer.setRenderTarget(s.target);
     renderer.render(scene, cam);
     renderer.setRenderTarget(prevTarget);
@@ -188,14 +186,14 @@ export const sunShade = {
     renderer.xr.enabled = xr;
     scene.background = bg;
     for (let i = 0; i < swapped.length; i += 2) swapped[i].material = swapped[i + 1];
-    // As three's shadow matrix, clip space to 0..1
+    // Clip space to 0..1, as in three's shadow matrix
     s.matrix.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
       .multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
     s.params.value.set(box.size, shadowBias(box.far - box.near), box.softness, 0);
     s.on.value = 1;
   },
 
-  // A layer that is off reads lit and frees its GPU memory
+  // Reads lit and frees its GPU memory
   staticOff(name) {
     for (const s of name ? [this.statics[name]] : Object.values(this.statics)) {
       s.on.value = 0;
@@ -229,7 +227,7 @@ THREE.Material.prototype.onBuild = function (object, sh) {
   if (sh.fragmentShader.includes('#include <fog_fragment>')) sh.uniforms.uHazeOff = hazeOff;
 };
 
-// Hills apply to the light that is the sun, fading in over WILD_LOOK.sunMatchDeg
+// Hills shade only the light that is the sun
 {
   const [m0, m1] = WILD_LOOK.sunMatchDeg.map(d => Math.cos(d * Math.PI / 180).toFixed(5));
   const pars = THREE.ShaderChunk.lights_pars_begin;
@@ -289,7 +287,7 @@ export const ground = new THREE.Mesh(
   new THREE.MeshLambertMaterial({ color: 0x5c5f57 })
 );
 ground.rotation.x = -Math.PI / 2;
-ground.receiveShadow = true;   // the flat city's ground when there is no terrain
+ground.receiveShadow = true;   // the flat city's ground
 scene.add(ground);
 export function resetGroundPlane() { ground.visible = true; ground.position.y = 0; }
 
@@ -302,7 +300,6 @@ export const msaa = {
     const w = Math.max(1, this._size.x), h = Math.max(1, this._size.y);
     if (this.target === null) {
       const ext = renderer.extensions;
-      // A half float target needs both the setting and GPU support
       const half = MSAA_HALF_FLOAT && (ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float'));
       this.target = new THREE.WebGLRenderTarget(w, h, {
         samples: MSAA_SAMPLES, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType
@@ -349,7 +346,7 @@ void main() {
 
 const _col = new THREE.Color();
 
-// OSM colours are free text, so accept hex and CSS names only and Color.setStyle never warns
+// OSM colours are free text, and Color.setStyle warns on anything but hex and CSS names
 export function cssColor(raw) {
   if (raw == null) return null;
   const s = String(raw).trim().toLowerCase().replace(/\s+/g, '');
@@ -423,12 +420,12 @@ function groundDetailMap() {
   return t;
 }
 
-// The values are the shader's uSurface
+// Matches the shader's uSurface
 export const SURFACE = { natural: 0, road: 1, path: 2 };
 const SURFACE_STRENGTH = [DETAIL.ground.natural, DETAIL.ground.road, DETAIL.ground.path];
 let detailMap = null;
 
-// Apply it last, so it works after every patch that sets the colour and its cache key wraps theirs
+// Apply it last, so its cache key wraps every earlier patch
 export function groundDetail(mat, surface) {
   if (!detailMap) detailMap = groundDetailMap();
   const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
@@ -463,7 +460,7 @@ export function groundDetail(mat, surface) {
 }
 groundDetail(ground.material, SURFACE.natural);
 
-// Table hexes are authored as displayed, so convert from sRGB like material colours
+// Table hexes are authored as displayed
 export function rgb(hex) {
   _col.setHex(hex);
   return [_col.r, _col.g, _col.b];
@@ -482,7 +479,7 @@ function cornerOf(b, p, out, o) {
 }
 const _corner = new Float64Array(6);
 
-// Winding is fixed to match `ref`, the direction the face should point
+// Wound to face along `ref`
 export function pushTri(b, p0, p1, p2, c, ref) {
   const ax = p1[0] - p0[0], ay = p1[1] - p0[1], az = p1[2] - p0[2];
   const bx = p2[0] - p0[0], by = p2[1] - p0[1], bz = p2[2] - p0[2];
@@ -491,7 +488,7 @@ export function pushTri(b, p0, p1, p2, c, ref) {
   const q1 = flip ? p2 : p1, q2 = flip ? p1 : p2;
   b.pos.push(p0[0], p0[1], p0[2], q1[0], q1[1], q1[2], q2[0], q2[1], q2[2]);
   b.col.push(c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]);
-  // Every face needs the attribute, so those that are not window walls carry zeros
+  // Every face needs the attribute, so other faces carry zeros
   if (b.win) {
     const wall = c === b.winCol && ref[1] === 0, w = wall ? b.winData : NO_WIN;
     b.win.push(w[0], w[1], w[2], w[0], w[1], w[2], w[0], w[1], w[2]);
@@ -539,7 +536,7 @@ export const UP = [0, 1, 0];
 
 // Without this a bend leaves a gap on its outer side
 function pushBend(b, x, y, z, from, to, h, c) {
-  // wrapAngle gives 0 to a full turn, so the half turn shift makes it -PI to PI, the short way round
+  // The half turn shift makes it -PI to PI, the short way round
   const turn = wrapAngle(to - from + Math.PI) - Math.PI;
   const steps = Math.ceil(Math.abs(turn) / BEND_STEP);
   // Turning one way opens the gap on the other side
@@ -592,7 +589,6 @@ function cellSplitFlat(g, clip, S) {
   let K = 0, po = 0;
   names.forEach((n, a) => { if (n === 'position') po = K; K += size[a]; });
   const P = g.attributes.position.array, nTri = g.attributes.position.count / 3;
-  // A dense grid maps a square to its cell, made on first use
   let gx0 = Infinity, gz0 = Infinity, gx1 = -Infinity, gz1 = -Infinity;
   for (let i = 0; i < P.length; i += 3) {
     if (P[i] < gx0) gx0 = P[i]; if (P[i] > gx1) gx1 = P[i];
@@ -735,7 +731,7 @@ function cellSplitIndexed(g, S) {
 
 const _cellFrustum = new THREE.Frustum(), _cellView = new THREE.Matrix4(), _cellBox = new THREE.Box3();
 
-// `clip` is for flat layers whose overlaps differ in colour, where draw order must hold across cell lines too
+// `clip` keeps draw order across cell lines, for flat layers whose overlaps differ in colour
 export function cellCull(mesh, clip = false, size = GROUND_CELL_M) {
   let g = mesh.geometry, cells;
   if (!g.boundingSphere) g.computeBoundingSphere();
@@ -802,7 +798,7 @@ export const perf = {
   lowPower: startLowPower,
   npcLodDist: startLowPower ? LOW_NPC_LOD_DIST : HIGH_NPC_LOD_DIST,
   farStatDist: startLowPower ? LOW_FAR_STAT_DIST : HIGH_FAR_STAT_DIST,
-  // On low only the changed span is uploaded, merged with ranges still waiting for a draw
+  // Low uploads only the changed span, merged with ranges still waiting for a draw
   instances(mesh, n) {
     mesh.count = n;
     mesh.visible = n > 0;
@@ -871,7 +867,7 @@ export async function geocode(query) {
   };
 }
 
-// A `fatal` error (bad query) ends the search, and `cancel` aborts it when another mirror won
+// `fatal` ends the search, and `cancel` aborts it when another mirror won
 async function overpassTry(url, query, cancel) {
   const host = new URL(url).hostname;
   const ctrl = new AbortController();
@@ -958,7 +954,7 @@ export async function fetchBuildings(lat, lon, ladder, onNote) {
     const bbox = [lat - dLat, lon - dLon, lat + dLat, lon + dLon]
       .map(v => v.toFixed(6)).join(',');
 
-    // One trip for every layer, with `out geom` inlining way and member coordinates
+    // `out geom` inlines coordinates, so one trip fetches every layer
     const q = `[out:json][timeout:${OVERPASS_QUERY_TIMEOUT}];(` +
       `way["building"](${bbox});relation["building"](${bbox});` +
       `way["highway"](${bbox});` +
@@ -1004,7 +1000,7 @@ export function cityFileFor(query) {
   return null;
 }
 
-// Some hosts have the browser unzip .gz files already, so the first bytes decide, not the file name
+// Some hosts have the browser unzip .gz files, so the first bytes decide, not the file name
 function gunzipped(buffer) {
   const [first, second] = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
   const isGzip = first === 0x1f && second === 0x8b;   // false when the browser already unzipped it
@@ -1027,7 +1023,6 @@ export async function fetchCityFile(file) {
 export function parseLength(raw) {
   if (raw == null) return null;
   const s = String(raw).trim();
-  // Feet with an optional inches part, as in 78', 7'4" or 7 ft 4 in
   const imp = s.match(/^([\d.]+)\s*(?:'|ft|feet)\s*(?:([\d.]+)\s*(?:"|''|in|inch(?:es)?)\s*)?$/i);
   if (imp) {
     const v = parseFloat(imp[1]) * 0.3048 + (imp[2] ? parseFloat(imp[2]) * 0.0254 : 0);
@@ -1040,14 +1035,14 @@ export function parseLength(raw) {
 }
 
 export function mappedHeightOf(tags) {
-  // These are ground to top already, so they win. est_height ranks above a levels guess
+  // Ground to top already, so they win, and est_height beats a levels guess
   const direct = parseLength(tags.height)
     ?? parseLength(tags['building:height'])
     ?? parseLength(tags.est_height);
   if (direct) return direct;
   const lv = parseLength(tags['building:levels']);
   if (lv) {
-    // The OSM roof height and levels describe the roof alone, stacked on the walls
+    // OSM roof height and levels cover the roof alone, so they stack on the walls
     const roof = parseLength(tags['roof:height'])
       ?? (parseLength(tags['roof:levels']) ?? 0) * METERS_PER_LVL;
     return lv * METERS_PER_LVL + roof;
@@ -1064,7 +1059,7 @@ export function minHeightOf(tags) {
   return parseLength(tags.min_height) ?? (parseLength(tags['building:min_level']) ?? 0) * METERS_PER_LVL;
 }
 
-// Equirectangular, in metres with y up and -z north
+// Metres, with y up and -z north
 export function makeProjector(lat0, lon0) {
   const kx = 111320 * Math.cos(lat0 * Math.PI / 180);
   const kz = 110540;
@@ -1222,7 +1217,7 @@ export function featuresFrom(json, project) {
     }
   }
 
-  // Big areas first so a pitch inside a park still reads on top of it
+  // Big areas first, so a pitch inside a park stays on top
   f.areas.sort((a, b) => Math.abs(ringArea(b.pts)) - Math.abs(ringArea(a.pts)));
   return f;
 }
@@ -1252,7 +1247,7 @@ export function signLabel(tags) {
   return null;
 }
 
-// Bytes are decoded directly, never through a canvas, so fingerprinting protection (Brave) cannot add noise to the heights
+// Decoded without a canvas, so fingerprinting protection (Brave) cannot add noise to the heights
 export async function fetchTerrain(lat, lon, radius, onNote = () => { }) {
   const half = radius + ELEV_MARGIN;
   const kx = 111320 * Math.cos(lat * Math.PI / 180), kz = 110540;
@@ -1356,7 +1351,7 @@ function squareFilter(src, n, reach, pick) {
 
 // The height tiles hold false towers and walls
 function removeSpikes(data, n, step) {
-  // The height allowed for a real feature grows with its width, so each width is judged alone against the untouched heights
+  // Each width is judged alone, since a wider real feature may stand higher
   const isSpike = new Uint8Array(data.length);
   for (let reach = 1; reach * step <= SPIKE_HALF_WIDTH_M; reach++) {
     const ground = squareFilter(squareFilter(data, n, reach, Math.min), n, reach, Math.max);
@@ -1365,11 +1360,11 @@ function removeSpikes(data, n, step) {
   }
   if (!isSpike.includes(1)) return;
 
-  // One node of skirt goes too, since resampling leaves a part-height ring around each spike
+  // Resampling leaves a part-height ring around each spike
   const bad = [];
   squareFilter(isSpike, n, 1, Math.max).forEach((marked, k) => { if (marked) bad.push(k); });
 
-  // Repeated averaging lets the fill follow the slope around it, starting from the low filter's height
+  // Repeated averaging lets the fill follow the slope around it
   const low = squareFilter(data, n, Math.floor(SPIKE_HALF_WIDTH_M / step), Math.min);
   for (const k of bad) data[k] = low[k];
   for (let sweep = 0, moved = Infinity; moved > SPIKE_FILL_M && sweep < SPIKE_FILL_SWEEPS; sweep++) {
@@ -1397,7 +1392,7 @@ function tileOf(lat, lon, z) {
   };
 }
 
-// Never rejects, and null covers an HTTP error, a timeout or an unreadable PNG
+// Never rejects, with null for an HTTP error, a timeout or an unreadable PNG
 async function fetchTile(url, signal) {
   try {
     const res = await fetch(url, { signal });
@@ -1409,9 +1404,9 @@ async function fetchTile(url, signal) {
   }
 }
 
-// Covers what Terrarium tiles are, 8-bit RGB and RGBA without interlacing, shaped like ImageData
+// Covers only what Terrarium tiles are, 8-bit RGB and RGBA without interlacing
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
-const PNG_BYTES_PER_PIXEL = { 2: 3, 6: 4 };   // bytes per pixel by PNG colour type at bit depth 8 (2 is RGB, 6 is RGBA)
+const PNG_BYTES_PER_PIXEL = { 2: 3, 6: 4 };   // by PNG colour type, where 2 is RGB and 6 is RGBA
 
 async function decodePng(buffer) {
   const bytes = new Uint8Array(buffer);

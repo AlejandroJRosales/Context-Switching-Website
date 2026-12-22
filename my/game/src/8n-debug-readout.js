@@ -27,7 +27,7 @@ const debugErrors = [];
 const debugError = msg => { debugErrors.push(msg); if (debugErrors.length > 5) debugErrors.shift(); };
 const debugReadout = {
   timer: 0,
-  baseRender: null,     // renderer.render as the game set it up, wrapped only while Debug is on
+  baseRender: null,     // as the game set it up, wrapped only while Debug is on
   mainCalls: -1,        // -1 when none are drawn yet
   mainTris: 0,
   linked: new Map(),    // program id to { ok, log }
@@ -37,9 +37,9 @@ const debugReadout = {
   show(on) {
     debugInfoEl.hidden = !on;
     debugCopyEl.hidden = !on;
-    // The perf probe runs while Debug is on, so the readout has timings to show
+    // On with Debug, so the readout has timings to show
     perfProbe.setOn(on || perfProbe.urlOn);
-    // Read once (Chromium only), since its level and charging update live on the object
+    // Read once, since its level and charging update live on the object
     if (on && this.battery === null && navigator.getBattery) {
       this.battery = 'reading';
       navigator.getBattery().then(b => { this.battery = b; }, () => { this.battery = 'unavailable'; });
@@ -64,17 +64,17 @@ const debugReadout = {
     const mb = b => (b / 1048576).toFixed(0);
     const busy = P && P.mean.interval > 0 ? `${Math.round(100 * P.mean.frame / P.mean.interval)}% of each frame in its JS (mean)` :
       'frame share needs a perf window';
-    // Large while the interval sits above one display refresh points at the GPU, otherwise it is idle
+    // Above one display refresh a large wait points at the GPU, otherwise it is idle
     const wait = P ? `interval - JS = ${Math.max(0, P.median.interval - P.median.frame).toFixed(1)} ms (median; GPU, display sync or idle)` :
       'interval - JS needs a perf window';
-    // High draws the scene into the MSAA target, low straight to the canvas
+    // High draws into the MSAA target, low straight to the canvas
     const samples = graphics.highOrUltra ? MSAA_SAMPLES : 1, px = size.x * size.y;
     // 0 while a map is not made
     const side = target => renderer.shadowMap.enabled && target ? target.width : 0;
     const moverSide = side(sun.shadow.map), nearSide = side(sunShade.statics.near.target);
     const worldSide = side(sunShade.statics.world.target);
     const shadowPx = moverSide * moverSide + nearSide * nearSide + worldSide * worldSide;
-    // Two canvas buffers of 4 B, the MSAA target per sample plus its resolved copy, and shadow maps at 8 B per texel
+    // Two canvas buffers of 4 B, the MSAA samples plus their resolved copy, and shadow maps at 8 B a texel
     const colorB = MSAA_HALF_FLOAT ? 8 : 4;
     const fbBytes = px * 8 + (graphics.highOrUltra ? px * samples * (colorB + 4) + px * colorB : 0) + shadowPx * 8;
     const heap = performance.memory ? `JS heap ${mb(performance.memory.usedJSHeapSize)} of ${mb(performance.memory.jsHeapSizeLimit)} MB` :
@@ -102,7 +102,7 @@ const debugReadout = {
     return out.join(' ') || 'none';
   },
 
-  // Read from GL once per program, so the game can keep three's own checks off
+  // Read once per program, so the game can keep three's own checks off
   link(p) {
     let r = this.linked.get(p.id);
     if (!r) {
@@ -204,7 +204,7 @@ const debugReadout = {
   }
 };
 
-// The clipboard API is missing or refused on an http page that is not localhost, so fall back to the copy command
+// The clipboard API is missing or refused on http pages other than localhost, so fall back to the copy command
 const debugCopyLabel = debugCopyEl.textContent;
 let debugCopyTimer = 0;
 function debugCopyDone(ok) {

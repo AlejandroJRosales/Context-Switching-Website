@@ -77,7 +77,6 @@ import {
   drawCardPictures, customFigure
 } from './8p-card-pictures.js';
 
-// wake() schedules loop.frame
 loop.frame = frame;
 // Only a world in play has sound, so the intro scene stays silent
 const playSound = audio.emit.bind(audio), noSound = () => {};
@@ -123,7 +122,7 @@ addEventListener('resize', () => {
 });
 renderer.domElement.addEventListener('webglcontextrestored', repaint);
 const vitalsEl = document.getElementById('vitals');
-const collisionEl = document.getElementById('collision');   // a COLLISION_MODES key, Ragdoll at load
+const collisionEl = document.getElementById('collision');   // Ragdoll at load
 const animalDmgEl = document.getElementById('animaldmg');   // off at load
 const hudBtnEl = document.getElementById('hudbtn');
 const fsEl = document.getElementById('fs');
@@ -141,8 +140,8 @@ function loadIntroScene() {
   const tz = -new Date().getTimezoneOffset();
   simSky.site = { lat: 40, lon: tz / 60 * 15, offset: tz * 60 };
   iw.prevHour = simSky.hour;
-  iw.clock = simSky;   // the clock whose hour teardown gives back
-  simSky.hour = GAME_START_HOUR;   // the hour a new game starts at, so the intro has its sun and shadows
+  iw.clock = simSky;   // gets its hour back at teardown
+  simSky.hour = GAME_START_HOUR;   // so the intro has its sun and shadows
   updateSky();
   player.pos.set(0, EYE_HEIGHT, 0);
   player.vel.set(0, 0, 0);
@@ -150,21 +149,20 @@ function loadIntroScene() {
   graphics.apply();
   wake();
 }
-// The sim's plants report to this renderer
 plantView.add = p => plantRenderer.add(p);
 plantView.remove = p => plantRenderer.remove(p);
 plantView.touch = p => plantRenderer.touch(p);
 
-// Survivor rules run after each tick's contacts. applyCollision adds and removes playerBumps and carHits
+// applyCollision adds playerBumps and carHits to the same list
 ecosystem.afterContacts.push(dt => game.update(dt));
 ecosystem.avatar = game.avatar;
-bindInventory();   // called here to keep the original listener order
+bindInventory();   // the binds sit between other listeners, since listeners run in the order they were added
 document.getElementById('runNew').addEventListener('click', e => {
   e.currentTarget.blur();
   newEcosystem();   // back to the intro's loading view, which hides the summary
 });
 
-bindKeys();   // called here to keep the original listener order
+bindKeys();
 
 renderer.domElement.addEventListener('pointerdown', e => {
   if (e.pointerType !== 'mouse') return;
@@ -179,10 +177,9 @@ document.addEventListener('pointerlockchange', () => {
   if (!play.locked && play.active && !game.dead) setSettingsOpen(true);
   wake();
 });
-bindMouseLook();   // called here to keep the original listener order
+bindMouseLook();
 bindMouseButtons();
 
-// newEcosystem then loads the next one
 function returnToIntro() {
   if (!play.active) return;
   if (play.locked) document.exitPointerLock();
@@ -197,12 +194,12 @@ function returnToIntro() {
 addEventListener('keydown', e => {
   if (e.code === 'Escape' && !e.repeat && !play.locked && play.active) setSettingsOpen(!settingsOpen());
 });
-bindTouch();   // called here to keep the original listener order
+bindTouch();
 
-bindCar(toggleCar);   // called here to keep the original listener order
+bindCar(toggleCar);
 
-// A chip applies when the sheet closes, so passing through Ultra on the way to Low costs nothing
-const drafts = new Set();   // since the sheet opened, last changed last
+// Applied when the sheet closes, so passing through Ultra on the way to Low costs nothing
+const drafts = new Set();   // in the order they were last changed
 function draftSetting(live, show, apply) {
   let drafted;
   const setting = {
@@ -211,7 +208,7 @@ function draftSetting(live, show, apply) {
       show(value);
       if (!settingsOpen()) { apply(value); return; }
       drafted = value;
-      drafts.delete(setting);   // re-added at the end, so drafts apply in the order they were made
+      drafts.delete(setting);   // re-added at the end, to keep that order
       drafts.add(setting);
     },
     commit() { apply(drafted); }
@@ -249,7 +246,7 @@ let timeChoice = 'Game';
 chips(timesEl, TIMES, () => timeChoice, n => { timeChoice = n; if (n !== 'Game') simSky.setHour(presetHour(n)); });
 chips(skiesEl, Object.keys(SKIES), () => skyChoice.sky, n => { skyChoice.sky = n; });
 
-// Survivor's clock and weather always run, so the choices apply only in Observer
+// Survivor's clock and weather always run
 const pauseTimeEl = document.getElementById('pauseTime');
 const pauseSkyEl = document.getElementById('pauseSky');
 const pauseChosen = { clock: false, weather: false };
@@ -282,7 +279,6 @@ for (const id of ['tomenu', 'runIntro']) {
 }
 
 const settingsOpen = () => settingsEl.classList.contains('on');
-// Closing applies the drafts and resumes the paused world
 function setSettingsOpen(open) {
   const wasOpen = settingsOpen();
   settingsEl.classList.toggle('on', open);
@@ -310,7 +306,7 @@ addEventListener('keydown', e => {
 });
 const rays = draftSetting(() => labels.rayVisMode, mode => labels.showRayVis(mode), mode => { labels.setRayVis(mode); invalidate(); });
 bindChip(raysEl, rays, () => nextIn(RAY_VIS_MODES, rays.value));
-// Called from taps only, since iOS starts audio only then, so the chip acts at once rather than as a draft
+// Only from taps, since iOS starts audio only then, so the chip acts at once rather than as a draft
 function setSound(on) {
   audio.setEnabled(on);
   showPressed(soundEl, audio.enabled);
@@ -327,7 +323,7 @@ function setVitals(m) {
 setVitals(vitalsCycle().start);
 const vitals = draftSetting(() => healthBars.mode, showVitals, setVitals);
 bindChip(vitalsEl, vitals, () => nextIn(Object.keys(vitalsCycle().labels), vitals.value));
-// Off and disabled while the collision mode has no hits
+// Disabled while the collision mode has no hits
 function setAnimalDamage(on) {
   game.animalDamage = on;
   showPressed(animalDmgEl, on);
@@ -346,15 +342,14 @@ function setWeaponChoice(on) {
 }
 bindToggle(weaponEl, draftSetting(() => game.weaponChoice, on => showPressed(weaponEl, on), setWeaponChoice));
 
-// Turning the chip off ends Immunity, but a gun already given stays
 const cheatsEl = document.getElementById('cheats');
 const cheatCodeEl = document.getElementById('cheatcode');
-const CHEAT_CODES = {   // lowercase code to what it does
+const CHEAT_CODES = {   // by lowercase code
   // Observer's gun comes from the Weapon chip, so turn it on first
   gun() { if (!game.on && !game.weaponChoice) setWeaponChoice(true); return game.armCheat(); },
-  // Entered again, it turns off
   immunity() { game.immune = !game.immune; return true; }
 };
+// Turning the chip off ends Immunity, but a gun already given stays
 function setCheats(on) {
   cheatsEl.classList.toggle('sel', on);
   cheatsEl.setAttribute('aria-pressed', String(on));
@@ -383,7 +378,7 @@ moreBtnEl.addEventListener('click', () => {
   moreBtnEl.blur();
 });
 
-bindDebugReadout();   // called here to keep the original listener order
+bindDebugReadout();
 
 // The Vitals chip still cycles with the HUD off, and the HUD on restores the vitals it turned off
 let hudOn = true, raysBeforeHud = 'off', vitalsBeforeHud = VITALS_CYCLES.observer.start;
@@ -408,8 +403,8 @@ const COLLISION_MODES = {
   ragdoll: { label: 'Ragdoll', hits: true, ragdolls: true, deathFall: true }
 };
 const COLLISION_ORDER = Object.keys(COLLISION_MODES);
-const SURVIVOR_NO_HITS_MODE = 'ragdoll';   // so Survivor plays Ragdoll when None is chosen
-let collisionChoice = 'ragdoll';   // a COLLISION_MODES key
+const SURVIVOR_NO_HITS_MODE = 'ragdoll';   // in place of None
+let collisionChoice = 'ragdoll';
 function activeCollision() {
   return game.on && !COLLISION_MODES[collisionChoice].hits ? SURVIVOR_NO_HITS_MODE : collisionChoice;
 }
@@ -421,9 +416,9 @@ function applyCollision() {
   const mode = COLLISION_MODES[activeCollision()];
   ecosystem.setRagdolls(mode.ragdolls);
   game.deathFall = mode.deathFall;
-  if (!mode.hits) setAnimalDamage(false);   // and showCollision keeps it from being turned on
+  if (!mode.hits) setAnimalDamage(false);   // showCollision keeps it from being turned on
   for (const hook of [playerBumps, carHits]) {
-    const hooked = ecosystem.afterContacts.indexOf(hook);   // -1 while this hook is not registered
+    const hooked = ecosystem.afterContacts.indexOf(hook);
     if (mode.hits && hooked < 0) ecosystem.afterContacts.push(hook);
     else if (!mode.hits && hooked >= 0) ecosystem.afterContacts.splice(hooked, 1);
   }
@@ -438,7 +433,7 @@ bindChip(collisionEl, collision, () => nextIn(COLLISION_ORDER, collision.value))
 collisionEl.addEventListener('click', () => { if (!COLLISION_MODES[collision.value].hits) animalDamage.choose(false); });
 
 function fullscreenElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
-// Landscape lock needs fullscreen, and is skipped where the device has none
+// Landscape lock needs fullscreen
 const so = screen.orientation;
 const canLock = !!(so && typeof so.lock === 'function' && matchMedia('(pointer: coarse)').matches);   // desktop Chrome has lock() but always rejects it
 fsEl.addEventListener('click', () => {
@@ -465,12 +460,10 @@ const drawnPos = new THREE.Vector3(NaN, NaN, NaN);
 let drawnYaw = NaN, drawnPitch = NaN, drawnCrouch = NaN;
 // A draw wanted inside the frame cap waits for the next allowed frame, and sim ticks are unaffected
 let drawPending = false, drawnAt = -1e9;
-// When the water flow last advanced on Graphics low (LOW_WATER_FPS)
 let waterAt = -1e9;
 let npcAcc = 0;
 let npcElapsed = 0;
 
-// Drawn frames in the current one-second window
 let fpsFrames = 0, fpsAt = 0;
 let shownFps = 0;
 
@@ -489,11 +482,10 @@ function drawEcosystem(dt) {
 }
 
 function frame(now) {
-  // JS time from here to the end of the draw
   const tFrame = perfProbe.t();
   loop.rafId = 0;
   const xr = renderer.xr.isPresenting;
-  // The world is paused with its last picture up, and a change made in the sheet is drawn once it closes
+  // The last picture stays up, and a change made in the sheet is drawn once it closes
   if (!xr && settingsOpen()) {
     loop.last = -1;
     simSky.lastNow = 0;
@@ -511,13 +503,13 @@ function frame(now) {
   // Unclamped, unlike dt, for avgFps and the perf probe
   const sinceLastMs = resumed ? 0 : now - loop.last;
   const dt = resumed ? 0 : Math.min(Math.max(sinceLastMs / 1000, 0), 0.05);
-  // A fresh window after a sleep or pause, so the time asleep is not counted as slow frames
+  // A fresh window, so the time asleep is not counted as slow frames
   if (resumed) { fpsFrames = 0; fpsAt = now; }
   else avgFps.ms += sinceLastMs;
   loop.last = now;
   if (xr) vr.poll(dt);
   playerStep(dt);
-  if (pov.global) pov.stepGlobal();   // the orbit camera over the player's own placement
+  if (pov.global) pov.stepGlobal();
   camera.updateMatrixWorld();
   camera.getWorldPosition(viewPos);
   camera.getWorldQuaternion(viewQuat);
@@ -527,7 +519,7 @@ function frame(now) {
   skyFade.tick(now);
 
   const rainDue = rainTick(dt, now);
-  // False from a world's load until Go, so the simulation starts only once the player has chosen
+  // False until Go, so the simulation starts only once the player has chosen
   const simRuns = play.active || !!(providers.active && providers.active.drive);
   const npcLive = simRuns && ecosystem.ready && ecosystem.animals.length > 0;
   let npcDue = false;
@@ -585,7 +577,6 @@ function frame(now) {
     fpsFrames++;
     avgFps.frames++;
   }
-  // 0 on the first frame after a sleep
   if (perfProbe.on) {
     perfProbe.add('frame', tFrame);
     perfProbe.cur.interval = sinceLastMs;
@@ -649,12 +640,11 @@ let startMode = 'city';
 // The renderers must be ready before the first plant
 function populate(provider) {
   game.reset();
-  // Each spawned world gives the player a new body
   pov.newBody(playerBodyChoice());
   animalRenderer.init();
   plantRenderer.init(provider.bounds);
   ecosystem.initialize(provider);
-  // Write instance data now so compileAsync warms the instance-colour shader
+  // Written now so compileAsync warms the instance-colour shader
   animalRenderer.update(ecosystem.animals, 0);
   blobShadows.update(ecosystem.animals);
   foodBoxView.render();
@@ -742,7 +732,7 @@ async function finishLoad(provider) {
   simSky.start();
   syncSkyset();
   // Every start shows the game's own weather and hour
-  timesEl.children[0].click();                                  // the Game chip, which leaves the clock
+  timesEl.children[0].click();                                  // leaves the clock
   if (skyChoice.sky !== 'Game') skiesEl.children[0].click();
   updateSky();
   panel.classList.add('hidden');
@@ -768,7 +758,7 @@ const peopleText = m =>
   `${fmt(m.human)} people: ${fmt(m.human - m.ruled - m.zombie)} with a two-lobe brain, ${fmt(m.ruled)} without (${fmt(m.armed)} armed), ` +
   `${fmt(m.zombie)} zombies`;
 
-// A failure shows on the step it was on, with failText
+// `failText` shows on the step it failed on
 async function runLoad(stepList, failText, build, onFail = () => {}) {
   setBusy(true);
   say('');
@@ -801,7 +791,6 @@ async function populateWorld(provider, plan, planText, madeText) {
   steps.done('people', madeText(populationMade()));
 }
 
-// The car goes beside the doorway, else on the nearest road
 function startInCabin(world, pitch, roads, withCar) {
   setPlayerInCar(false);
   const st = world.playerStart();
@@ -812,7 +801,6 @@ function startInCabin(world, pitch, roads, withCar) {
   if (withCar && !parkBesideCabin(world.cabins[0], st.yaw)) placeCar(roads, player.pos.x, player.pos.z);
 }
 
-// Open ground when there is no street
 function startOnStreet(roads, withCar) {
   setPlayerInCar(false);
   const [sx, sz] = streetSpawn(roads, 0, 0) ?? outdoorSpawn(0, 0);
@@ -824,7 +812,6 @@ function startOnStreet(roads, withCar) {
   if (withCar) placeCar(roads, player.pos.x, player.pos.z);
 }
 
-// Nothing is downloaded
 async function loadWilderness(seed) {
   if (busy) return;
   const o = { ...loadOpts };
@@ -836,7 +823,7 @@ async function loadWilderness(seed) {
       made => `${peopleText(made)}; ${fmt(made.coyote)} coyotes and ` +
         `${fmt(made.deer)} deer; ${fmt(ecosystem.plants.length)} plants.`);
 
-    // With no place, this device's time zone places the sun
+    // No place is known, so this device's time zone places the sun
     const tz = -new Date().getTimezoneOffset();
     simSky.site = { lat: 40, lon: tz / 60 * 15, offset: tz * 60 };
     updateSky();
@@ -873,7 +860,6 @@ async function buildWilderness(seed, o) {
   return w;
 }
 
-// The wilderness grows around the finished city, before the population
 async function loadPlace(query) {
   if (busy || !query.trim()) return;
   const o = { ...loadOpts };
@@ -881,7 +867,7 @@ async function loadPlace(query) {
   lastQuery = query;
   await runLoad(CITY_STEPS, 'Failed to load.', async ladder => {
     const { place, pick } = await resolvePlace(query);
-    // Terrain for the largest radius, so it covers whichever Overpass settles on
+    // For the largest radius, so it covers whichever Overpass settles on
     const pendingTerrain = startTerrain(place, ladder[0], o.terrain);
     const { features, radius } = await loadFeatures(place, pick, ladder);
     elevation.set(await pendingTerrain);
@@ -890,7 +876,7 @@ async function loadPlace(query) {
     const world = await growWilderness(features, radius, o, seed);
     await populateCity(world);
 
-    // No time zone is fetched, so estimate it from the longitude to match the sun
+    // Estimated from the longitude to match the sun, since no time zone is fetched
     simSky.site = { lat: place.lat, lon: place.lon, offset: Math.round(place.lon / 15) * 3600 };
     updateSky();
     if (world.cabins.length) startInCabin(world, 0, features.roads, o.car);
@@ -927,7 +913,7 @@ async function resolvePlace(query) {
   return { place, pick };
 }
 
-// Runs beside the map's download, and resolves to null for flat ground
+// Resolves to null for flat ground
 function startTerrain(place, radius, wanted) {
   if (!wanted) {
     steps.off('terrain', 'Turned off; the ground stays flat.');
@@ -1016,7 +1002,7 @@ async function fetchMap(place, cityFile, hosted, ladder) {
 // Null when none are mapped there
 async function buildMeasuredCity(features, radius, o) {
   const measuredHalf = elevation.active ? Math.min(radius + ELEV_MARGIN, elevation.half) : radius;
-  // Level the ground under mapped water before anything is draped on it
+  // Before anything is draped on it
   if (elevation.active) cityWater.levelGround(features, measuredHalf);
 
   steps.current = 'build';
@@ -1080,7 +1066,7 @@ async function populateCity(world) {
     ].filter(Boolean).join(', ') + '.');
 }
 
-// The fresh seed is used up when the next world loads
+// The fresh seed is for the next world
 function newEcosystem() {
   if (!providers.active || busy) return;
   const noCity = !providers.active.city;
@@ -1102,9 +1088,8 @@ function setPlayMode(survivor) {
   pov.fitMode();   // Survivor has no Global view
   game.applyWeaponChoice();
   survivorHud.showPanel();
-  // A mode without hits plays as SURVIVOR_NO_HITS_MODE in Survivor
   applyCollision();
-  // The HUD comes back as it was on leaving Survivor
+  // Comes back as it was on leaving Survivor
   if (game.on) { hudBeforeGame = hudOn; setHud(false); }
   else setHud(hudBeforeGame);
   setVitals(vitalsCycle().start);
@@ -1118,7 +1103,6 @@ function setPlayMode(survivor) {
   newEcoEl.textContent = game.on ? 'New game' : 'New ecosystem';
   updateSky();
   refreshMoreInfo();
-  // No flying in Survivor
   if (game.on && player.flying) toggleFly();
   updateCarButton();
   wake();
@@ -1126,14 +1110,13 @@ function setPlayMode(survivor) {
 
 applyCollision();
 
-let goFullscreen = false, goSound = false;   // the marked choices, applied at Go
+let goFullscreen = false, goSound = false;   // applied at Go
 radioRow('fullscreen', v => { goFullscreen = v === 'on'; });
 radioRow('sound', v => { goSound = v === 'on'; });
 const markChoice = (field, value) => document.querySelector(`button[data-${field}="${value}"]`).click();
 const markFullscreen = () => markChoice('fullscreen', fullscreenElement() ? 'on' : 'off');
-let goView = pov.mode;   // a pov.modes key, applied at Go because Global would take over the intro's camera
+let goView = pov.mode;   // applied at Go, because Global would take over the intro's camera
 radioRow('view', mode => { goView = mode; });
-// Shows what is in use, at load and on every return to the intro
 function syncStartSettings() {
   markFullscreen();
   markChoice('sound', audio.enabled ? 'on' : 'off');
@@ -1182,7 +1165,7 @@ function setMode(m) {
   say('');
 }
 function startWorld() {
-  showCardPage(launchPage);   // a failed load shows Launch again
+  showCardPage(launchPage);   // shows Launch again
   audio.unlock();   // inside the tap, so iOS lets the audio context start
   if (startMode === 'wilderness') loadWilderness(seedValue());
   else loadPlace(addrEl.value);

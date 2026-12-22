@@ -13,8 +13,7 @@ const SETTLE_MS = 3000;   // as smoke.mjs's --fast waits
 export const WAIT_LIMIT_MS = 180000;   // past it the test is reported as timed out
 const POLL_MS = 500;
 
-// `mode` is a mode card's data-play, and `switches` maps the world switches in Settings to on or off.
-// `fixedRun` seeds the randomness, fixes the clock, holds the frame loop for the test to drive and stays offline
+// `mode` is a card's data-play, `switches` the world switches by name, and `fixedRun` makes runs repeatable and offline
 export async function openGame({ rootDir, pagePath = 'index.html', threeDir = null, low = true, mode = 'observer', switches = {}, size = 'small', city = false, fixedRun = false }) {
   const server = http.createServer((req, res) => {
     const file = path.join(path.resolve(rootDir), decodeURIComponent(new URL(req.url, 'http://x').pathname));

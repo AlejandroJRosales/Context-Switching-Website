@@ -47,10 +47,10 @@ import {
   updateCarButton
 } from './8g-buttons.js';
 
-// The start sound's length, since its last breakpoint is where the engine loop takes over
+// Its last breakpoint is where the engine loop takes over
 const CAR_START_S = SOUND_MODELS[SOUND.car.startModel].breakpointsMs.at(-1) / 1000;
 
-// One impact at the first touch, whose impulse pushes the animal and slows the car's heading speed and slide by their shares
+// One impact at the first touch, whose impulse pushes the animal and slows the car's speed and slide by their shares
 const _carQ = [], _carHitter = { type: 'car', position: new THREE.Vector3() };   // the car as applyHit's attacker
 export function carHits() {
   if (!car.placed || !ecosystem.ready) return;
@@ -76,13 +76,13 @@ export function carHits() {
       const ox = ecosystem.fitX(cx + nx * touch), oz = ecosystem.fitZ(cz + nz * touch);
       // A falling body is pushed by the car's box in its own physics (Ecosystem.fallBox), not moved out here
       if (!a.fall && !occ.blockedAt(ox, oz)) { a.position.x = ox; a.position.z = oz; }
-      if (!ecosystem.freshContact(a)) break;   // still touching, so moving together with no new impact
-      const closing = vx * nx + vz * nz - a.speedAlong(nx, nz, now);   // m/s, the car's in and the animal's toward it
+      if (!ecosystem.freshContact(a)) break;
+      const closing = vx * nx + vz * nz - a.speedAlong(nx, nz, now);   // m/s toward each other
       if (closing <= 0) break;
       const hit = Ecosystem.impact(carKg, a.bodyMassKg(), closing);
       ecosystem.applyHit(a, _carHitter, hurtsAnimal ? hit.damage : 0, hit.pushN, false);
-      car.speed -= hit.impulseNs * (fx * nx + fz * nz) / carKg;   // the impulse's heading share
-      car.slip -= hit.impulseNs * (rx * nx + rz * nz) / carKg;    // the impulse's sideways share
+      car.speed -= hit.impulseNs * (fx * nx + fz * nz) / carKg;
+      car.slip -= hit.impulseNs * (rx * nx + rz * nz) / carKg;
       if (hurtsCar) car.hurt(Ecosystem.impactDamage(hit.energyJ, CAR_HEALTH_PER_J));
       break;
     }
@@ -96,7 +96,6 @@ export function playerBumps(dt) {
   game.bumpAnimals(player.pos.x, player.pos.z, dt, SURVIVOR_CONFIG.reach);
 }
 
-// No input during a transit
 const _carAt = { x: 0, z: 0 };
 function carPoint(l, f, out) {
   out.x = car.x + Math.cos(car.yaw) * l - Math.sin(car.yaw) * f;
@@ -105,7 +104,6 @@ function carPoint(l, f, out) {
 }
 const carDoor = out => carPoint(CAR_DOOR_SPOTS[0][0] * CAR_SCALE, CAR_DOOR_SPOTS[0][1] * CAR_SCALE, out);
 const carSeat = out => carPoint(CAR_TRANSIT.seat[0], CAR_TRANSIT.seat[1], out);
-// A crouched body's head sits headroomM under the roof
 const seatFeetY = () => car.y + CAR_TOP - CAR_TRANSIT.headroomM - (PLAYER_HEIGHT - CROUCH_DROP);
 
 function stepCarTransit(dt) {
@@ -135,7 +133,7 @@ function stepCarTransit(dt) {
 
 function enterCar() {
   if (player.inCar || car.transit || !carNear()) return;
-  // A gun in hand goes behind the back first, and comes out again on getting out
+  // A gun in hand goes behind the back first
   if (game.weapon !== null) {
     if (gunView.drawDir !== -1) { gunView.carGun = game.weapon; gunView.holster(enterCar); }
     return;
@@ -206,7 +204,6 @@ function driveStep(dt) {
   const starting = car.startLeftS > 0;
   car.startLeftS = Math.max(0, car.startLeftS - dt);
   let throttle = 0, steer = 0;
-  // The Global view has no move input
   const driving = play.active && !starting && !pov.global;
   if (driving) {
     if (held('forward')) throttle += 1;
@@ -228,7 +225,7 @@ function driveStep(dt) {
   chaseCam.step(dt, car.yaw, Math.abs(car.speed) > 1, CAM_PITCH, -1.1, 0.5);
   const yaw = player.yaw, pitch = player.pitch;
 
-  // The boom shortens before walls
+  // Shortened before walls
   const px = car.x, py = car.y + CAM_PIVOT, pz = car.z;
   const bx = Math.sin(yaw) * Math.cos(pitch), by = -Math.sin(pitch), bz = Math.cos(yaw) * Math.cos(pitch);
   let boom = CAM_DIST;
@@ -250,7 +247,7 @@ function driveStep(dt) {
 
 const fwd = new THREE.Vector3();
 const right = new THREE.Vector3();
-// Shares ahead and to the right, then metres
+// Shares, then metres
 const _move = { ahead: 0, right: 0, dx: 0, dy: 0, dz: 0 };
 
 function moveInput(out) {
@@ -265,7 +262,7 @@ function moveInput(out) {
   if (renderer.xr.isPresenting) { out.right += vr.moveX; out.ahead -= vr.moveY; }
 }
 
-// Swimming goes where the view points, up and down too
+// A swimmer goes where the view points, up and down too
 function moveVector(m, speed, dt) {
   m.dx = m.dy = m.dz = 0;
   const len = Math.hypot(m.right, m.ahead);
@@ -314,7 +311,7 @@ function takeJump(canAct) {
   return asked;
 }
 
-// Flying has no collision but the ground
+// No collision but the ground
 function flyStep(m, speed, dt) {
   controls.jumpQueued = false;
   player.pos.x += m.dx;
@@ -355,7 +352,6 @@ function walkStep(m, jumpSpeed, canAct, dt) {
   const fromFeet = player.pos.y - EYE_HEIGHT;
   player.pos.y += player.vel.y * dt;
   if (player.vel.y > 0) {
-    // Indoors a jump stops at the ceiling
     const c = ceilingAt(player.pos.x, player.pos.z,
       fromFeet + EYE_HEIGHT + HEAD_CLEAR, player.pos.y + HEAD_CLEAR);
     if (c < Infinity) { player.pos.y = c - HEAD_CLEAR; player.vel.y = 0; }
@@ -364,7 +360,7 @@ function walkStep(m, jumpSpeed, canAct, dt) {
   // Decided again each frame, so walking off an edge falls
   player.grounded = false;
   if (player.vel.y > 0) return;
-  const lowest = player.pos.y - EYE_HEIGHT - (wasGrounded ? GROUND_SNAP : 0);   // snapping down a little while walking
+  const lowest = player.pos.y - EYE_HEIGHT - (wasGrounded ? GROUND_SNAP : 0);   // snaps down a little while walking
   const floorY = supportAt(player.pos.x, player.pos.z, fromFeet, lowest, stepUp);
   if (lowest > floorY) return;
   if (!wasGrounded) game.land(-player.vel.y);
@@ -396,10 +392,9 @@ export function playerStep(dt) {
   petting.update(dt, game.dead);
   if (player.inCar) { inCarStep(dt); return; }
   if (car.transit) { transitStep(dt); return; }
-  // An empty rolling car brakes to a stop
   if (car.speed !== 0 || car.slip !== 0) carPhysics(dt, 0, 0, true);
 
-  // No moving, turning, jumping or punching until the hold ends
+  // Until the hold ends
   const knockedDown = game.avatar.isDown(ecosystem.time), canAct = play.active && !knockedDown;
   const m = _move;
   moveInput(m);
@@ -412,7 +407,7 @@ export function playerStep(dt) {
   // In flight the run key means down
   const mayRun = play.active && !player.flying && !player.swimming && game.canRun();
   const sprint = stance.sprinting(mayRun && (held('run') || pedal.sprint));
-  // The body's pace scales the speed on foot, while flying keeps FLY_SPEED
+  // The body's pace scales the speed on foot only
   const pace = physique.look ? physique.look.pace : 1;
   const jumpSpeed = bodyJumpSpeed(JUMP_SPEED, pace);
   const footSpeed = player.swimming ? WALK_SPEED * SWIM_SPEED :
@@ -440,7 +435,6 @@ function poseFrame(dt) {
   const crouchTo = stance.low && !player.flying ? CROUCH_DROP : 0;
   player.crouchY = player.crouchY < crouchTo ? Math.min(crouchTo, player.crouchY + CROUCH_RATE * dt)
     : Math.max(crouchTo, player.crouchY - CROUCH_RATE * dt);
-  // In 1st person the eye eases to the ground while knocked down or dead
   const lying = pov.mode === '1st' && !renderer.xr.isPresenting && !player.inCar && game.avatar.isDown(ecosystem.time);
   const downTo = lying ? EYE_HEIGHT - DOWN_VIEW.eyeM : 0;
   player.downY = player.downY < downTo ? Math.min(downTo, player.downY + DOWN_VIEW.rate * dt) : Math.max(downTo, player.downY - DOWN_VIEW.rate * dt);

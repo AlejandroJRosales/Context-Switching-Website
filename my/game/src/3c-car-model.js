@@ -1,4 +1,3 @@
-// The drawn shapes of the 2-door truck, driven and parked, and of the parked sedan
 import * as THREE from 'three';
 import {
   CAR_LEN, CAR_SCALE, CAR_WID, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, CAR_TOP
@@ -13,25 +12,25 @@ export const SEDAN_SHAPE = {
   archGap: 0.09,
   core: 0.46,                 // half width of the underbody
   sill: 0.31,
-  // [z, height] of the hood, waist and boot, then [z, half width] seen from above
+  // [z, height] of the hood, waist and boot, then [z, half width] from above
   top: [[-2.15, 0.72], [-2.08, 0.8], [-1.9, 0.85], [-1.0, 0.92], [-0.7, 0.94], [1.5, 0.95], [1.95, 0.91], [2.09, 0.85], [2.15, 0.75]],
   plan: [[-2.15, 0.76], [-2.08, 0.83], [-1.9, 0.875], [-1.6, 0.89], [1.6, 0.89], [1.95, 0.875], [2.09, 0.83], [2.15, 0.77]],
   // [share of the way up the side, share of the half width]
   side: [[0, 0.985], [0.35, 1], [0.7, 1], [0.93, 0.975]],
   deck: [[0.93, -0.012], [0.5, 0.012], [0, 0.02]],   // [share of the half width, height over the side's top]
-  // Half width, front z, back z and height of the windows' bottom and top
+  // [half width, front z, back z, height] of the windows' bottom and top
   windows: [[0.79, -0.98, 1.45, 0.9], [0.66, -0.42, 1.12, 1.39]],
   midPillar: [0.45, 0.4],     // z at the windows' bottom and top, or null
-  endY: 0.55,                 // height of the middle of the nose and tail
+  endY: 0.55,                 // metres
   doorGaps: [-0.6, 0.45, 0.86],
   handles: { zs: [0.3, 0.74], x: 0.885, y: 0.8 },
   bumperY: 0.42,
-  // [width, height, x, y], with one on each side
+  // [width, height, x, y]
   headlight: [0.32, 0.15, 0.57, 0.655], tailLight: [0.3, 0.13, 0.58, 0.68],
   grille: [0.7, 0.11, 0.65],  // [width, height, y]
   bed: null
 };
-// Same units and fields as SEDAN_SHAPE, with the sizes the driving physics uses. The last door gap is the split between the cab and the bed
+// Same units and fields as SEDAN_SHAPE. The last door gap splits the cab from the bed
 export const TRUCK_SHAPE = {
   len: CAR_LEN / CAR_SCALE, wid: CAR_WID / CAR_SCALE, axles: [-0.5, 0.5].map(k => k * CAR_WHEELBASE / CAR_SCALE), track: CAR_TRACK / CAR_SCALE,
   wheelR: CAR_WHEEL_R / CAR_SCALE, roof: CAR_TOP / CAR_SCALE,
@@ -49,12 +48,11 @@ export const TRUCK_SHAPE = {
   bumperY: 0.54,
   headlight: [0.3, 0.17, 0.64, 0.8], tailLight: [0.13, 0.27, 0.82, 0.9],
   grille: [0.9, 0.17, 0.8],
-  // Its floor clears the wheel wells. `half` is a share of the half width
+  // The floor clears the wheel wells, and `half` is a share of the half width
   bed: { front: 0.52, back: 2.4, half: 0.88, floor: 0.84 }
 };
 export const CAR_PAINT = { body: 0x1d4a2b, glass: 0x2c3843, trim: 0x2a2c30, dark: 0x141517, tyre: 0x1d1e20, hub: 0x9a9da0, head: 0xf2ecd8, tail: 0xb3261e };
-// The driven truck is full and everything parked is light. `tyre` and `hub` are [radius, across] outlines of one side of the wheel,
-// at WHEEL_R and scaled to each shape's own radius
+// `tyre` and `hub` are [radius, across] outlines of one side of the wheel at WHEEL_R
 const WHEEL_R = 0.33;
 export const CAR_DETAIL = {
   full: {
@@ -67,10 +65,9 @@ export const CAR_DETAIL = {
   }
 };
 
-const GAP = { width: 0.014, proud: 0.006 };   // the door gaps' strips, in metres
+const GAP = { width: 0.014, proud: 0.006 };   // metres
 const BED_FLOOR_SHADE = 0.45;   // brightness, so the bed darkens toward its floor
 
-// Linear between [x, value] keys
 function keyed(keys, x) {
   let i = 0;
   while (i < keys.length - 2 && x > keys[i + 1][0]) i++;
@@ -78,7 +75,7 @@ function keyed(keys, x) {
   return a + (b - a) * Math.min(1, Math.max(0, (x - x0) / (x1 - x0)));
 }
 
-// Rows of points joined into one smooth sheet, with an optional middle point closing each end
+// `ends` are optional middle points that close each end
 function sheet(rows, ends = null) {
   const n = rows[0].length, pos = rows.flat(2), idx = [];
   for (let r = 0; r + 1 < rows.length; r++) for (let i = 0; i + 1 < n; i++) {
@@ -97,7 +94,7 @@ function sheet(rows, ends = null) {
   return g;
 }
 
-// `C` is SEDAN_SHAPE or TRUCK_SHAPE, and `paint` the body colour, or white for bodies that take an instance colour
+// `paint` is white for bodies that take an instance colour
 export function carBodyGeometry(C, paint, detail) {
   const K = CAR_PAINT, L = C.len / 2, parts = new PaintedParts();
   const archR = C.wheelR + C.archGap, metal = { grain: [2, 2, 2], mottle: 0.1, takesInstanceColor: true }, plain = { grain: [3, 3, 3], mottle: 0.15 };
@@ -109,7 +106,6 @@ export function carBodyGeometry(C, paint, detail) {
     parts.add(new THREE.BoxGeometry(w, len, d), color, { matrix: between(from, to), ...look });
   };
 
-  // The side's lower edge follows the sill and climbs over each wheel
   const edgeAt = z => {
     const over = C.axles.map(c => archR * archR - (z - c) * (z - c)).find(h => h > 1e-6);
     return over === undefined ? C.sill : Math.max(C.sill, C.wheelR + Math.sqrt(over));
@@ -139,7 +135,6 @@ export function carBodyGeometry(C, paint, detail) {
   const onBedFloor = p => C.bed !== null && p.y === Math.fround(C.bed.floor) && p.z >= Math.fround(C.bed.front) && p.z <= Math.fround(C.bed.back);
   parts.add(sheet(sections.map(section), [[0, C.endY, -L - 0.02], [0, C.endY, L + 0.02]]), paint,
     { ...metal, shade: p => onBedFloor(p) ? BED_FLOOR_SHADE : 0.72 + 0.28 * Math.min(1, Math.max(0, (p.y - C.sill) / 0.3)) });
-  // The floor and wheel wells, from the side's lower edge in to the core and down it
   for (const s of [-1, 1]) {
     const across = stations.map(z => { const y = edgeAt(z); return [[s * 0.98 * keyed(C.plan, z), y, z], [s * C.core, y, z], [s * C.core, C.sill, z]]; });
     parts.add(sheet(s > 0 ? across.reverse() : across), K.dark, plain);   // reversed on the right, so both face outward
@@ -152,7 +147,6 @@ export function carBodyGeometry(C, paint, detail) {
   };
   const [low, high] = C.windows, lowRing = ring(low), highRing = ring(high);
   parts.add(sheet([highRing, lowRing]), K.glass, { grain: [1, 1, 1], mottle: 0.12, shade: p => p.y > 1 ? 1.25 : 0.9 });
-  // Pillars at the four corners, and between the doors of a 4-door
   for (const i of [0, 1, 4, 5]) bar(lowRing[i], highRing[i], 0.07, 0.09, paint, metal);
   if (C.midPillar) for (const s of [-1, 1]) bar([s * low[0], low[3], C.midPillar[0]], [s * high[0], high[3], C.midPillar[1]], 0.05, 0.08, paint, metal);
   const roofLen = high[2] - high[1];
@@ -160,10 +154,9 @@ export function carBodyGeometry(C, paint, detail) {
 
   const lamp = ([w, h, x, y], color, s, z) => trim(w, h, 0.08, color, s * x, y, z);
   for (const s of [-1, 1]) {
-    // The door gaps, laid just proud of the side
     for (const z of C.doorGaps) {
       const edge = dz => C.side.map((_, k) => { const [x, y] = sidePoint(z, k); return [s * (x + GAP.proud), y, z + dz]; });
-      parts.add(sheet([edge(-s * GAP.width / 2), edge(s * GAP.width / 2)]), K.dark, plain);   // the row order makes both sides face outward
+      parts.add(sheet([edge(-s * GAP.width / 2), edge(s * GAP.width / 2)]), K.dark, plain);   // this row order makes both sides face outward
     }
     for (const z of C.handles.zs) trim(0.03, 0.03, 0.13, K.trim, s * C.handles.x, C.handles.y, z);
     block(C.wid + 0.02, 0.17, 0.16, 0.06, K.trim, 0, C.bumperY, s * (L - 0.02));
@@ -181,7 +174,7 @@ export function carWheelGeometry(C, detail) {
   const mirrored = outline => outline.map(([r, y]) => [r, -y]).reverse();
   turned([...detail.tyre, ...mirrored(detail.tyre)], K.tyre);
   for (const outline of [detail.hub, mirrored(detail.hub)]) turned(outline, K.hub);
-  // Dark slots, so the wheel can be seen turning
+  // So the wheel can be seen turning
   if (detail.hubSlots) for (let i = 0; i < 5; i++) for (const s of [-1, 1]) {
     const a = i / 5 * 2 * Math.PI;
     parts.add(new THREE.PlaneGeometry(0.045, 0.045).rotateX(-s * Math.PI / 2), K.dark, { matrix: new THREE.Matrix4().makeTranslation(Math.cos(a) * 0.145, s * 0.086, Math.sin(a) * 0.145), ...look });

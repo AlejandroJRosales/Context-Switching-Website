@@ -32,7 +32,7 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}/`;
 
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-// A small viewport costs software rendering about 7x fewer pixels per frame
+// Software rendering then costs about 7x fewer pixels per frame
 const page = await browser.newPage({ viewport: fast ? { width: 480, height: 300 } : { width: 1280, height: 800 } });
 if (low) await page.addInitScript(() => { try { localStorage.setItem('graphics', 'low'); } catch (e) { } });
 const errors = [];
@@ -73,7 +73,7 @@ async function readout(label) {
 let bad = false;
 await page.goto(base + pagePath);
 await page.waitForTimeout(INTRO_WAIT_MS);
-// Each readout waits on the page's long software-rendered frames, so take only the last
+// Each readout waits on long software-rendered frames, so take only the last
 let r;
 if (!fast || !wild) { r = await readout('intro'); bad ||= r.failed || r.scriptErrors; }
 

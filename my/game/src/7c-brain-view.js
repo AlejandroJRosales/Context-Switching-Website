@@ -1,4 +1,4 @@
-// Only reads a SpikingNetwork, so nothing here changes how people think. Brain space is +z forward and +y up
+// Only reads a SpikingNetwork, so nothing here changes how people think. +z is forward and +y up
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -15,7 +15,7 @@ const MAX_NEURONS = Animal.INPUT_DIMS + 2 * brains.LOBE_SIZE_MAX + SpikingNetwor
 const SPIKES_KEPT = 2;     // a spike can still be travelling when its neuron's next one starts
 const LONG_AGO_S = 1000;   // age of a spike that never happened
 
-// The brain's shape is decided only here, by deforming a unit ball of shares
+// The only place the brain's shape is decided
 const taperAt = shareZ => 1 - BRAIN_LAYOUT.frontTaper * shareZ;
 const heightOf = y => y > 0 ? BRAIN_LAYOUT.dome : BRAIN_LAYOUT.base;
 function toBrainSpace({ x, y, z }) {
@@ -34,7 +34,7 @@ const f = n => n.toFixed(4);
 const SPIKE_AGES_GLSL = `
   uniform vec2 uSpikeAges[${MAX_NEURONS}];   // seconds since each neuron's last two spikes
 `;
-// The range is the shape's half depth along the view, so the whole fade shows from any angle
+// Spans the shape's half depth along the view, so the whole fade shows from any angle
 const DEPTH_FADE_GLSL = `
   float depthFade(float viewZ) {
     vec3 towardViewer = vec3(modelViewMatrix[0][2], modelViewMatrix[1][2], modelViewMatrix[2][2]);
@@ -52,7 +52,7 @@ const SHADE_GLSL = `
   }
 `;
 
-// A ribbon that always faces the camera, shaded as if round
+// Always faces the camera, shaded as if round
 const FIBER_VERTEX = `
   attribute vec3 tangentDir, fiberColor;
   attribute vec2 ribbon;
@@ -84,7 +84,7 @@ const FIBER_VERTEX = `
     #include <fog_vertex>
   }
 `;
-// Worked out per pixel, because axons have too few vertices for a pulse to show between them
+// Per pixel, because axons have too few vertices for a pulse to show between them
 const FIBER_FRAGMENT = `
   varying vec3 vColor, vSide, vFront;
   varying vec2 vSpikeAges;
@@ -144,7 +144,7 @@ const CELL_FRAGMENT = `
   }
 `;
 
-// Fog values are filled in by three, and the haze switch by the game's onBuild (3-gfx-io)
+// Three fills in the fog values, and the game's onBuild (3-gfx-io) the haze switch
 const sharedUniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uViewHeight: { value: 1 } };
 const _viewSize = new THREE.Vector2();
 
@@ -156,9 +156,9 @@ function brainMaterial(uSpikeAges, vertexShader, fragmentShader, side) {
   });
 }
 
-// Seeded per network, so a brain that is built again looks the same
+// Seeded per network, so a rebuilt brain looks the same
 
-const seeds = new WeakMap();   // network to its seed
+const seeds = new WeakMap();
 let nextSeed = 1;
 function seedOf(nn) {
   if (!seeds.has(nn)) seeds.set(nn, nextSeed++);
@@ -263,7 +263,7 @@ class FiberMesh {
 const between = (random, [lo, hi]) => lo + random() * (hi - lo);
 const directionTo = (from, to) => to.clone().sub(from).normalize();
 
-// One trunk per bundle of inputs that lie the same way, and each twig's tip is where that input's axon must land
+// Each twig's tip is where that input's axon must land
 function growDendrites(fibers, neurons, index, incoming, random) {
   const { inputsPerTrunk, trunk, twig, trunkRadius, twigRadius, spread } = BRAIN_DENDRITE;
   const { pos, color } = neurons[index];
@@ -288,14 +288,14 @@ function growDendrites(fibers, neurons, index, incoming, random) {
   return landings;
 }
 
-// toStem true runs through the core and down the brainstem, false arches along the brain's outline
+// toStem true runs down the brainstem, false arches along the brain's outline
 function drawAxon(fibers, neurons, { from, weight }, tip, toStem, random) {
   const { pieces, bend, wrap, startRadius, endRadius } = BRAIN_AXON;
   const start = neurons[from].pos, length = start.distanceTo(tip);
   const jitter = () => randomInSphere(random, length * bend);
   const color = weight >= 0 ? AXON_COLOR.excites : AXON_COLOR.inhibits;
   if (toStem) {
-    // The stem end wanders less, so the axons gather into it
+    // Less wander at the stem end gathers the axons into it
     const curve = new THREE.CubicBezierCurve3(start, CORE.clone().add(jitter()), STEM_TOP.clone().addScaledVector(jitter(), 0.3), tip);
     fibers.add(curve.getPoints(pieces), from, color, startRadius, endRadius);
     return;
@@ -303,7 +303,7 @@ function drawAxon(fibers, neurons, { from, weight }, tip, toStem, random) {
   const control = t => start.clone().lerp(tip, t).add(jitter());
   const curve = new THREE.CubicBezierCurve3(start, control(1 / 3), control(2 / 3), tip);
   const depth = between(random, BRAIN_AXON.depth);
-  // Every point leans to the axon's own side, or one passing the centre would jump across the brain
+  // Leaning to the axon's own side keeps one passing the centre from jumping across the brain
   const outward = toShares(curve.getPoint(0.5)).normalize();
   const points = curve.getPoints(pieces).map((p, i) => {
     const share = toShares(p), lift = wrap * Math.sin(Math.PI * i / pieces);   // 0 at both ends, so it still meets its neurons
@@ -328,7 +328,7 @@ function fiberGeometry(nn, neurons, random) {
   return fibers.geometry();
 }
 
-// The triangles share corners, where three builds them unshared
+// Three builds the triangles unshared
 const CELL_SHAPE = (() => {
   const geo = new THREE.IcosahedronGeometry(1, BRAIN_CELL.detail);
   geo.deleteAttribute('normal');
@@ -336,7 +336,7 @@ const CELL_SHAPE = (() => {
   return mergeVertices(geo);
 })();
 
-// Each brain copies CELL_SHAPE, because disposing one brain frees every buffer its geometry holds
+// Copied per brain, because disposing one brain frees every buffer its geometry holds
 function cellGeometry(neurons, random) {
   const geo = new THREE.InstancedBufferGeometry().copy(CELL_SHAPE);
   const perCell = (size, valuesOf) => new THREE.InstancedBufferAttribute(new Float32Array(neurons.flatMap(valuesOf)), size);
@@ -385,7 +385,7 @@ export class BrainView {
     return i - outputStart === nn.output;
   }
 
-  // One decision is computed at once, so the layers' pulses start in turn for the eye to follow
+  // One decision is computed at once, so the layers start in turn for the eye to follow
   recordSpikes(now) {
     const { lobeAStart, lobeBStart, outputStart, spikeTimes } = this;
     const [inputs, lobeA, lobeB, outputs] = BRAIN_SPIKE.layerDelayS;
@@ -397,7 +397,7 @@ export class BrainView {
     }
   }
 
-  // Ages go to the GPU instead of times, which would lose precision as the sim clock grows
+  // Ages, because times would lose precision on the GPU as the sim clock grows
   update(alive, now) {
     if (this.decisionsSeen !== this.nn.decisions) {
       this.decisionsSeen = this.nn.decisions;

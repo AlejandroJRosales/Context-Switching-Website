@@ -1,6 +1,5 @@
-// Every tunable and derived constant, except the brain tunables in 7a-ml.js
+// Shared tunables and the constants derived from them. The brain's own are in 7a-ml.js
 
-// `scale` sets wilderness extent and populations
 export const MAP_SIZE_SCALES = Array.from({ length: 10 }, (_, i) => 20 + 10 * i);
 export const WORLD_SIZES = {
   small: { mapSize: 4, people: 500 },
@@ -10,24 +9,24 @@ export const WORLD_SIZES = {
 export const CITY_LADDER = [500, 350, 200];
 export const DEFAULT_LEVELS = 3;
 export const METERS_PER_LVL = 3.2;
-export const SMALL_BUILDING_M2 = 40;   // footprints under this are small buildings, and may match SMALL_BUILDINGS
-export const SMALL_BUILDING_LEVELS = 1;   // floors of a small building whose height is not mapped
+export const SMALL_BUILDING_M2 = 40;   // footprints under this may match SMALL_BUILDINGS
+export const SMALL_BUILDING_LEVELS = 1;   // floors when no height is mapped
 export const HEAD_CLEAR = 0.15;
-export const PLAYER_HEIGHT = 1.753;   // metres (5'9"), feet to crown
+export const PLAYER_HEIGHT = 1.753;   // 5'9", feet to crown
 export const EYE_HEIGHT = PLAYER_HEIGHT - HEAD_CLEAR;
 export const PLAYER_RADIUS = 0.35;
 export const WALK_SPEED = 10.0;
 export const RUN_SPEED = 15.0;
 export const JUMP_SPEED = 7.0;
 export const CROUCH_SPEED = 4.0;
-export const FOOT_TURN_RATE = 10;    // rad/s body turn toward the move
+export const FOOT_TURN_RATE = 10;    // rad/s
 export const LOOK_PITCH_MAX = Math.PI / 2 - 0.01;
 export const FLY_SPEED = 2 * WALK_SPEED;
-export const CROUCH_RATE = 3.0;     // m/s the eye moves into or out of a crouch
-export const DOWN_VIEW = { eyeM: 0.3, rate: 3.0 };   // metres above the feet, and m/s the eye moves
+export const CROUCH_RATE = 3.0;     // m/s
+export const DOWN_VIEW = { eyeM: 0.3, rate: 3.0 };   // metres above the feet, and m/s
 export const GRAVITY = 22.0;
 export const GRID_CELL = 24;
-export const NEAR_WALL_CELL = 2;   // metres, for the lists of walls near a creature
+export const NEAR_WALL_CELL = 2;   // metres
 export const LAND_EPS = 0.01;
 export const SUBSTEP = 0.25;
 
@@ -54,10 +53,10 @@ export const ENTRANCE_REACH = 1.2;
 export const ROAD_NEAR = 35;
 export const ROAD_FAR = 300;
 export const ROAD_CELL = 32;
-export const FEATURES_VERSION = 5;     // bump when featuresFrom changes shape; drops stale caches
+export const FEATURES_VERSION = 5;     // bump when featuresFrom changes shape, to drop stale caches
 export const OVERPASS_TIMEOUT_MS = 50000;
 export const OVERPASS_QUERY_TIMEOUT = 45;
-export const OVERPASS_HEDGE_MS = 15000;     // a mirror this slow gets the next mirror asked too
+export const OVERPASS_HEDGE_MS = 15000;     // past this the next mirror is asked too
 export const OVERPASS_MAX_PARALLEL = 2;
 export const OVERPASS_MIRRORS = [
   'https://overpass-api.de/api/interpreter',
@@ -72,15 +71,15 @@ export const TERRAIN_MIN_Z = 12;
 export const TERRAIN_TILE_PX = 256;
 export const TERRAIN_MAX_TILES = 16;
 export const TERRAIN_TIMEOUT_MS = 10000;
-export const ELEV_STEP = 5;       // metres between height samples and mesh vertices
-export const ELEV_FLAT_M = 0.02;    // most a ground square may bend and still count as flat; layers sink at most half of this
+export const ELEV_STEP = 5;       // metres
+export const ELEV_FLAT_M = 0.02;    // most a ground square may bend and still count as flat, and layers sink up to half of it
 export const ELEV_MARGIN = 100;
-// Ground that stands above both of its sides more steeply than SPIKE_SLOPE is taken as an error in the height tiles
-export const SPIKE_SLOPE = 0.67;       // rise over run, about 34 degrees, near the steepest that loose soil holds
-export const SPIKE_HALF_WIDTH_M = 30;  // wider features are kept whatever their slope, since they can be real hills
-export const SPIKE_FILL_M = 0.002;     // the fill under a removed spike has settled once no node moves more than this
-export const SPIKE_FILL_SWEEPS = 1000; // limit on the fill's passes
-export const STEP_UP = 0.45;    // highest ledge walked onto without a jump
+// Ground this steep above both its sides is taken as an error in the height tiles
+export const SPIKE_SLOPE = 0.67;       // about 34 degrees, near the steepest that loose soil holds
+export const SPIKE_HALF_WIDTH_M = 30;  // wider features can be real hills, so they stay
+export const SPIKE_FILL_M = 0.002;     // the fill has settled once no node moves more than this
+export const SPIKE_FILL_SWEEPS = 1000;
+export const STEP_UP = 0.45;    // metres, climbed without a jump
 export const GROUND_SNAP = 0.5;
 
 export const LAYER_BIAS = { area: 2, water: 3, road: 4, mark: 4.5, path: 5 };
@@ -93,7 +92,7 @@ export const ROAD_WIDTH = {
   residential: 7, unclassified: 6.5, living_street: 6, service: 4.5, road: 6.5,
   pedestrian: 6, track: 3.5, footway: 2, path: 1.8, cycleway: 2.2, steps: 1.6, bridleway: 2
 };
-export const BEND_STEP = Math.PI / 12;   // roundness of road and path bends, one straight edge per this much turn
+export const BEND_STEP = Math.PI / 12;   // one straight edge per this much turn
 export const PATH_KINDS = new Set(['pedestrian', 'track', 'footway', 'path', 'cycleway', 'steps', 'bridleway']);
 export const ROAD_COLOR = 0x3f4247;
 export const PATH_COLOR = 0x8c8578;
@@ -147,7 +146,6 @@ export const ROOF_SHAPE = {
   skillion: 'skillion', 'lean_to': 'skillion', monopitch: 'skillion'
 };
 
-// A building uses the first type whose `match` fits by OSM key and value, and each part is x along, y up, z to the front
 const SMALL_WALL_T = 0.12;
 const SMALL_DOOR = { halfWidth: 0.55, height: 2.2 };
 const SMALL_ROOF_T = 0.12;
@@ -168,10 +166,11 @@ const smallRoof = (w, d, h, color, over) => ({
   x: [-w - over, w + over], z: [-d - over, d + over], y: [h - SMALL_ROOF_T, h], color, solid: true, underside: true
 });
 
+// The first fitting `match` wins, and parts run x along, y up, z to the front
 export const SMALL_BUILDINGS = {
   newsstand: {
     match: { shop: ['newsagent', 'kiosk'], building: ['kiosk'] },
-    // height in metres when the map gives none, pitch the gabled roof's share of it in metres
+    // `height` is for buildings the map gives none, and `pitch` is how much of it is gabled roof, in metres
     height: 2.8, pitch: 0, doorway: false,
     parts(w, d, h) {
       const green = 0x35564a, steel = 0xaeb4b8, dark = 0x23282b, under = h - SMALL_ROOF_T;
@@ -253,7 +252,7 @@ export const PLACE_KINDS = {
   police: { amenity: ['police'] },
   fire_station: { amenity: ['fire_station'] }
 };
-export const AREA_KEYS = ['leisure', 'landuse', 'natural', 'amenity'];   // the tags that colour a ground area, first match wins
+export const AREA_KEYS = ['leisure', 'landuse', 'natural', 'amenity'];   // first match wins
 export const PLACE_KEYS = ['healthcare', 'amenity', 'shop'];
 export const PLACE_OF = {};
 export const PLACE_RE = { healthcare: [], amenity: [], shop: [] };
@@ -280,18 +279,17 @@ export const WILDERNESS_STEPS = [
   ['people', 'Populating', 'Spawning people, coyotes, deer and plants and wiring the brains.'],
   ['scene', 'Preparing the scene', 'Compiling shaders and uploading textures so the first frame does not stall.']
 ];
-export const LOAD_STEPS_SHOWN = 3;   // rows the loading card shows at once, round the step under way
+export const LOAD_STEPS_SHOWN = 3;
 
 export const LOW_PIXEL_RATIO = 1.5;
-// The context is made once before the start card, so 'low-power' would stay in force after a later High pick
+// The context outlives a later High pick, so 'low-power' here would stay in force
 export const POWER_PREFERENCE = 'default';
 export const LOW_RENDER_FPS = 60;
-// The ramp to full fog ends at the far plane so nothing pops there
 export const FOG_DENSITY = 0.00035;
-// Shares of the far plane
+// Shares of the far plane, ending at it so nothing pops there
 export const FOG_EDGE = [0.75, 1.0];
 export const HIGH_CAMERA_FAR = 2000, LOW_CAMERA_FAR = 600;
-// The near plane sits inside PLAYER_RADIUS, and 0.1 would starve depth precision for the ground layers
+// Near sits inside PLAYER_RADIUS, and 0.1 would starve the ground layers of depth precision
 export const CAMERA_FOV = 72, CAMERA_NEAR = 0.25;
 export const LOW_NPC_LOD_DIST = 70;
 export const LOW_FAR_STAT_DIST = 120;
@@ -299,7 +297,7 @@ export const HIGH_LABEL_TICKS = 2, LOW_LABEL_TICKS = 4;
 export const HIGH_MORE_INFO_TICKS = 60, LOW_MORE_INFO_TICKS = 120;
 export const LOW_WATER_FPS = 15;
 export const MSAA_SAMPLES_WANTED = 4;
-// RGBA8 takes half the bytes per sample, and with no tone mapping both clip at 1, so the image matches
+// RGBA8 halves the bytes per sample, and without tone mapping the image is the same
 export const MSAA_HALF_FLOAT = false;
 export const GRAPHICS_KEY = 'graphics';
 export const GRAPHICS_LEVELS = ['low', 'high', 'ultra'];
@@ -307,7 +305,7 @@ export const PERF_PROBE_PARAM = 'perf';
 export const PERF_PROBE_WINDOW = 300;
 export const DEBUG_COPY_FEEDBACK_MS = 1500;
 
-// Display values as Tinyworld writes them, turned into three's linear units by lightUnits
+// Display values from Tinyworld, which lightUnits turns into three's linear units
 export const TINYWORLD_LIGHT = {
   sun: [1.25, 1.15, 0.98], sunDir: [0.55, 0.42, 0.3], ambient: [0.35, 0.42, 0.55], horizon: [0.72, 0.80, 0.88]
 };
@@ -317,12 +315,12 @@ export const SHADOW_BOX_HALF = 120;   // ~190 m ahead, ~6 cm per texel at 4096
 export const SHADOW_AHEAD = 70;
 export const SHADOW_EDGE_FADE = 0.15;
 export const SHADOW_MAP_MAX = 4096;
-export const SHADOW_DEPTH = 800;             // metres the box reaches along the light
-export const SHADOW_BIAS_M = 0.25;           // depth bias, metres
+export const SHADOW_DEPTH = 800;             // metres along the light
+export const SHADOW_BIAS_M = 0.25;           // metres
 export const BUILDING_CHUNK_M = 150;
 export const GROUND_CELL_M = 150;
 export const TERRAIN_CELL_M = 300;
-export const SHADOW_SOFTNESS = 2.5;   // filter radius in texels, smooths shadow edges
+export const SHADOW_SOFTNESS = 2.5;   // texels
 export const MOON_BLEND_DEG = 5;
 
 export const CITY_FILE_DIR = 'maps/';
@@ -353,7 +351,7 @@ export const TREE_TRUNK_BASE_R = 0.2;
 export const TREE_TRUNK_SOLID_R = TREE_TRUNK_BASE_R * 0.9;
 export const SIGN_FONT = '"Iowan Old Style", Palatino, Georgia, serif';
 
-export const SHELL_CELL = 0.5;    // metres; finer cells shrink the AMBIG band
+export const SHELL_CELL = 0.5;    // metres, where finer cells shrink the AMBIG band
 export const SHELL_MAX_CELLS = 4_000_000;
 export const SHELL_OUT = -1;
 export const SHELL_AMBIG = -2;
@@ -372,7 +370,7 @@ export const PLANT_SIGHT_CELL = 15;
 export const NPC_CONTACT_CELL = 1.5;
 export const DEER_CRUISE = 0.3;
 export const DEER_THINK_TICKS = 20;
-// The flee can start up to DEER_THINK_TICKS later, since rule AI acts on its next think
+// The flee can start up to DEER_THINK_TICKS later, on the next think
 export const NPC_REACT_S = 0.5;
 export const DEER_SPRINT_DIST = 10;
 export const DEER_SPRINT_OVER = 1;
@@ -386,21 +384,20 @@ export const NPC_ATTACK_COOLDOWN_S = 0.5;
 export const NPC_ATTACK_DAMAGE_PER_S = 0.2;
 export const NPC_BITE_COOLDOWN_S = 0.5;
 export const NPC_HIT_NO_EAT_S = 2;
-export const PLANT_MAX_HEALTH = 10;           // a plant's bites when whole
-export const PLANT_BITE_NUTRITION = 5;        // a bite's nutrition per point of the plant's max health
+export const PLANT_MAX_HEALTH = 10;           // bites
+export const PLANT_BITE_NUTRITION = 5;        // per point of the plant's max health
 export const NPC_FIGHT_DAMAGE_PER_S = 24;
-// A push past the hold knocks the body down, both being fighting mass x acceleration x condition
+// A push over the hold knocks a body down, both scaled by fighting mass and condition
 export const NPC_HIT_ACCEL_MS2 = 10;
 export const NPC_HOLD_ACCEL_MS2 = 15;
 export const NPC_DOWN_MIN_S = 1;
 export const NPC_DOWN_S_PER_EXCESS = 1;
 export const NPC_DOWN_MAX_S = 6;
 export const NPC_NEED_FULL = 100;
-// Health refills only while food and water are both at least REGEN_MIN_SHARE full, and costs both bars
+// Health refills only while food and water are both this full, and costs both
 export const REGEN_MIN_SHARE = 0.75;
 export const REGEN_COST_SHARE = 0.5;
 export const NPC_BUMP_CONTACT_S = 0.25;
-// Only a contact's first touching tick is an impact, and both bodies get the same impulse by Newton's third law
 export const BUMP_RESTITUTION = 0;
 export const BUMP_SAFE_J = 400;
 export const BUMP_HEALTH_PER_J = 0.02;
@@ -408,8 +405,8 @@ export const CORPSE_S = 60;
 export const CORPSE_MAX = 256;
 export const NPC_FALL_S = 0.35;
 export const NPC_GETUP_S = 0.6;
-// Key t is a share of moveS, and anchor is the leg joint a box rig tips about
 export const NPC_FIGHT_HOLD_PAD_S = 0.1;
+// Key `t` is a share of moveS, and `anchor` is the leg joint a box rig tips about
 export const NPC_FIGHT_MOVES = {
   human: { moveS: 0.4, peak: 0.35, guardEaseS: 0.12, guardShoulder: -0.4, guardElbow: -2.35, punchShoulder: -1.55, punchElbow: -0.05, punchLean: 0.18 },
   coyote: {
@@ -451,7 +448,9 @@ export const POUNCE_LAND_SHORT = 0.5;
 export const FIGHT_KEY_FIELDS = ['rise', 'lunge', 'pitch', 'head', 'front', 'back'];
 export const NPC_AGE_DEPLETION_RATE = 0;
 export const DEER_REPRO_SHARE = 0.4;
-const WILDLIFE_GRACE = 3;   // how many times longer than people deer and coyotes wait between young (SPECIES grace)
+// Times the base wait between young, with zombies counted as people
+const PEOPLE_GRACE = 3;
+const WILDLIFE_GRACE = 3;
 export const MATE_TIME_MULT = 4;
 export const REPRO_NEED_MAX = 100;
 const NPC_DAY_TICKS = Math.round(DAY_S / NPC_TICK_S);
@@ -473,7 +472,7 @@ export const NPC_RIG_TOP = { human: 38.55, deer: 34.5, coyote: 23 };
 export const NPC_UNIT = 0.045;    // metres per Arena unit
 export const NPC_RADIUS = 0.3;      // under PLAYER_RADIUS so every doorway fits
 export const NPC_BUMP_DIST = 2 * NPC_RADIUS;
-export const NPC_COLLIDE_H = 1.35;     // column height; under the lowest lintel
+export const NPC_COLLIDE_H = 1.35;     // under the lowest lintel
 export const NPC_SPAWN_GAP = 8;
 export const PLAYER_HS = PLAYER_HEIGHT / (NPC_RIG_TOP.human * NPC_UNIT);
 export const NPC_SIZE = {
@@ -485,7 +484,7 @@ export const NPC_SIZE_Z_MAX = 4;
 export const NPC_SIZE_HERITABILITY = 0.8;
 export const NPC_REF_BMI = { male: 24, female: 22 };
 
-// Heath-Carter ratings set lean mass per height squared, fitted to US adults (CDC NHANES 2021 to 2023)
+// Lean mass per height squared by Heath-Carter rating, fitted to US adults (CDC NHANES 2021 to 2023)
 export const NPC_SOMATOTYPES = [
   { name: 'ectomorph', weight: 0.13, ratings: { endo: 2.0, meso: 2.5, ecto: 5.5 }, bodyFat: { male: [0.14, 0.030], female: [0.24, 0.035] } },
   { name: 'balanced', weight: 0.29, ratings: { endo: 3.5, meso: 3.5, ecto: 3.5 }, bodyFat: { male: [0.236, 0.040], female: [0.35, 0.040] } },
@@ -547,9 +546,9 @@ export const NPC_REF_MASS_KG = {
 // Arena units per second
 const HUMAN_SPEED = 17.5;
 const DEER_SPEED_PER_HUMAN = 2;
-// Arena units, and relation fields such as hunts and carrion name kinds
+// Arena units, and relation fields such as `hunts` name kinds
 export const SPECIES = {
-  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, shootsOnSight: { zombie: true }, armedStands: { zombie: true, coyote: true }, food: null, grazes: true, crates: true, speed: HUMAN_SPEED, health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: 1, childDrop: 20 },
+  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, shootsOnSight: { zombie: true }, armedStands: { zombie: true, coyote: true }, food: null, grazes: true, crates: true, speed: HUMAN_SPEED, health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: PEOPLE_GRACE, childDrop: 20 },
   coyote: { brain: false, hunts: { deer: true, human: true }, carrion: { deer: true, human: true }, nightPrey: { human: true }, pack: true, food: 'deer', grazes: false, speed: 25, health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 6.5, lift: 11.5, grace: WILDLIFE_GRACE, childDrop: 10 },
   deer: { brain: false, hunts: {}, food: 'plant', grazes: true, speed: HUMAN_SPEED * DEER_SPEED_PER_HUMAN, health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 }
 };
@@ -558,42 +557,42 @@ export const NPC_TYPES = Object.keys(SPECIES);
 export const ZOMBIES = {
   peopleCountScale: 5,
   nearestPrey: true,
-  infectChance: 0.25,                    // per zombie contact hit on a living person or the Survivor player
-  turnS: 10,                             // sim seconds from infection to turning; the infected act and look normal till then
+  infectChance: 0.25,                    // per contact hit
+  turnS: 10,                             // sim seconds, acting and looking normal until then
   hunts: { human: true },
   carrion: { human: true, zombie: true },
   food: 'human',
   grazes: false, crates: false,
-  skin: { rgb: 0x7fa05a, share: 0.6 }    // render only, a zombie's skin blends this share of the way to rgb (sRGB)
+  skin: { rgb: 0x7fa05a, share: 0.6 }    // drawing only, blended this share toward rgb
 };
-// Species kinds keep their type ids, so kind id equals type id for non-zombies
+// Species go first, so their kind ids equal their type ids
 export const NPC_KIND_SPECS = { ...SPECIES, zombie: ZOMBIES };
 export const NPC_KINDS = Object.keys(NPC_KIND_SPECS);
 export const NPC_GENE_START = { strength: 1, toughness: 1 };
 export const NPC_FOOD_PER_HEALTH_TICK = 0.000003;
 export const BROKEN_BONE = { sureDamageShare: 0.5, chanceBelowSure: 0.05 };
-// Brainless people run the deer and coyote rules, and one roll per person splits zombies, armed brainless and the rest
+// One roll per person splits zombies, armed brainless people and the rest
 export const RULE_PEOPLE = {
   armedShare: 0.05,
   zombieShare: 0.50,
   food: 'deer',
   weapon: 'glock19',
-  rangeM: 40,           // a target in sight within this is shot at
+  rangeM: 40,
   pairShare: 0.4,
   pairGapS: [0.12, 0.6],
   restS: [0.6, 1.4],
   aimHoldS: 1.5,
   huntHungerShare: 0.5,
-  // Minutes of angle from a hunter's to an average shooter's (about 60 MOA with a pistol at 10 m), both approximations
+  // Estimated minutes of angle, from a hunter to an average shooter with a pistol at 10 m
   groupMOA: [6, 60],
   fireConeRad: 0.15,
-  foeS: 30,             // seconds an attacker or an aiming player stays its target or threat
+  foeS: 30,             // seconds an attacker or aiming player stays its target or threat
   looterShare: 0.5,
   lootStandM: 0.8,
-  lootS: 1,             // seconds to search a body, as long as the player's squat
+  lootS: 1,             // matches the player's squat
   lootRounds: { max: 30, nextShare: 0.95 }
 };
-// Armed people shoot the people they see and loot them. Zombies mode's living people and guns, with the zombies left out
+// Zombies mode's living people and guns, with the zombies left out
 export const APOCALYPSE = {
   peopleCountScale: ZOMBIES.peopleCountScale * (1 - RULE_PEOPLE.zombieShare),
   armedShare: RULE_PEOPLE.armedShare / (1 - RULE_PEOPLE.zombieShare)
@@ -629,13 +628,13 @@ export const SHOOTS_ON_SIGHT_MASK = kindMask('shootsOnSight');
 export const ARMED_STANDS_MASK = kindMask('armedStands');
 export const HUNTS_LIST = NPC_KINDS.map(h => Object.keys(NPC_KIND_SPECS[h].hunts).filter(t => t in NPC_KIND_IDS).map(t => NPC_KIND_IDS[t]));
 export const WATER_SIGHT_CELL = 20;
-export const HIGH_NPC_LOD_DIST = 120;      // metres to billboard on high (perf.npcLodDist)
+export const HIGH_NPC_LOD_DIST = 120;      // metres
 export const HIGH_FAR_STAT_DIST = 240;
-export const NPC_BODY_R = 1.2;     // metres round a body's centre
+export const NPC_BODY_R = 1.2;     // metres
 export const NPC_STATS_R = 0.7;
 export const NPC_STATS_UP = 0.55;
 export const WATER_CELL = 1;
-export const PAVING_CELL = 0.5;   // metres, so a narrow path still has a full height middle
+export const PAVING_CELL = 0.5;   // small enough that a narrow path keeps a full-height middle
 export const OCC_CELL = 0.25;
 export const OCC_INV = 1 / OCC_CELL;
 export const OCC_CARVE_KEEP = 0.2;
@@ -650,7 +649,7 @@ export const HUMAN_STRIDE_BASE = 0.95;
 export const HUMAN_STRIDE_PER_V = 0.48;
 export const HUMAN_STRIDE_MAX = 4.6;
 export const HUMAN_CADENCE_MAX = 2.6;
-export const HUMAN_RUN_FROM = 2.6;   // leg lengths per second at which the run pose starts; it is full at twice this
+export const HUMAN_RUN_FROM = 2.6;   // leg lengths per second, with the full run pose at twice this
 export const HUMAN_SWING_MAX = 0.62;
 export const HUMAN_IDLE_SPEED = 0.45;
 export const HUMAN_GAIT_EASE = 0.15;
@@ -699,22 +698,15 @@ export const BB_STAND_SWING = BB_HUMAN_SWING / 2;
 export const BB_PHASE_K = BB_PHASES / (2 * Math.PI);
 export const BB_MIP_BIAS = -1.5;
 
-// Deer and coyote bodies, in rig units. A spine ring is [y, z, tilt in degrees, half width, back, belly, side widths], where
-// the optional side widths are shares of the half width at the upper, middle and lower points of an eight-sided ring. A limb point
-// is [x, y, z, half width, half depth], where the first and last points are only the tips. `cup` scales a limb's front, so a negative one makes it hollow, and `facing`
-// is where that front points. A `mirrored` spine is painted with its inner side toward the body on both the left and right legs.
-// The first `skullRings` rings of a head are the skull for headshots, and the rest are neck. `drawn` lists the rings that are
-// drawn, while hits and paint use all of them, and `open` leaves off an end cap that sits inside the body.
-// `girth` is the ring whose outline spaces the paint around a spine, or the middle drawn one when left out, and `flatEnd` closes the
-// end with no centre point. `joints` holds the head's joint and the right legs' hips from the body's centre. Sexes that share a part share its mesh
-export const QUADRUPED_BODY_HALF = { deer: [4.3, 5.2, 10.5], coyote: [3.5, 3.5, 9] };   // the ragdoll's half width, height and length
-export const QUADRUPED_FOOT_R = { deer: 0.75, coyote: 0.9 };   // also the ragdoll's foot radius
+export const QUADRUPED_BODY_HALF = { deer: [4.3, 5.2, 10.5], coyote: [3.5, 3.5, 9] };   // half width, height and length, for the ragdoll
+export const QUADRUPED_FOOT_R = { deer: 0.75, coyote: 0.9 };   // shared with the ragdoll
 export const QUADRUPED_TILE = [256, 256];
 export const QUADRUPED_RECTS = {
   // The deer's face gets more texels, for the eye's outline
   deer: { body: [0, 0, 128, 96], head: [0, 96, 160, 160], tail: [128, 0, 32, 96], leg: [160, 0, 96, 96], ear: [160, 96, 96, 96], antler: [160, 192, 96, 64] },
   coyote: { body: [0, 0, 128, 128], head: [128, 0, 128, 128], tail: [0, 128, 64, 128], leg: [64, 128, 64, 128], ear: [128, 128, 128, 128] }
 };
+// Spine rings are [y, z, tilt deg, half width, back, belly, side shares], limb points [x, y, z, half width, half depth]
 const DEER_TAIL = { paint: 'tail', sides: 4, open: 'start', start: [3, -9.4], end: [-3.4, -11.6], rings: [
   [2.6, -10, 60, 0.8, 0.5, 0.6], [0.6, -11.1, 74, 1.1, 0.55, 0.6], [-1.8, -11.6, 82, 0.85, 0.4, 0.45]] };
 // Barrel to rump, the same on both sexes
@@ -724,10 +716,11 @@ const DEER_REAR_RINGS = [
   [1.43, -8.95, 0.8, 3.1, 3.17, 3.73],
   [1.44, -10.2, 0, 1.7, 1.67, 2.04]
 ];
+// `open` leaves off an end cap that sits inside the body
 const deerBody = (start, frontRings) => ({
   spines: [{ paint: 'body', sides: 8, girth: 4, open: 'start', start, end: [1.1, -10.7], rings: [...frontRings, ...DEER_REAR_RINGS] }, DEER_TAIL]
 });
-// The front leg's top ring is hidden in the shoulder, so it is only for hits and a point closes the leg
+// The front leg's top ring is hidden in the shoulder, so it is only for hits
 const DEER_LEGS = {
   legF: {
     spines: [{ paint: 'leg', sides: 5, girth: 3, drawn: [1, 2, 3, 4, 5], mirrored: true, flatEnd: true, start: [11, 0], end: [-6.5, 0.2], rings: [
@@ -747,10 +740,11 @@ const deerTine = (beamPoint, tip, r) => {
   const [x, y, z] = DEER_BEAM[beamPoint];
   return { paint: 'antler', sides: 3, open: 'start', path: [[x, y - 0.5, z], [x, y, z, r, r], tip] };
 };
-// Rings 1 and 3 barely bend the muzzle, so they only place its paint and hits. Ring 7 shortens the neck's first hit capsule, so
-// its round end stays off the face
+// Undrawn rings 1, 3 and 7 still place paint and hits, and 7 keeps the neck's hit capsule off the face
 const DEER_HEAD_DRAWN = [0, 2, 4, 5, 6, 8, 9];
+// A negative `cup` hollows the front, which points along `facing`
 const DEER_EAR = { paint: 'ear', sides: 4, open: 'end', cup: -0.45, facing: [0.55, 0, 0.83] };
+// The first `skullRings` head rings count as headshots, and the rest are neck
 const COYOTE = {
   joints: { head: [0, 2, 8.5], legF: [2.2, -1.5, 6.5], legB: [2.2, -1.5, -6.5] },
   body: {
@@ -781,7 +775,7 @@ const COYOTE = {
   }
 };
 export const QUADRUPED_SHAPE = {
-  // The head carries the upper neck and the body the lower. They share one ring at the seam, and each runs on just inside the other
+  // Head and body share one neck ring, and each runs on just inside the other
   deer: {
     male: {
       ...DEER_LEGS,
@@ -843,13 +837,11 @@ export const QUADRUPED_SHAPE = {
   },
   coyote: { male: COYOTE, female: COYOTE }
 };
-// Paint over the coat, which takes each animal's own colour. `saddle` is how dark the back gets, `legPale`, `innerLegPale`, `rumpPale`
-// and `tailPale` are shares of `pale`, and `tailTip` and `hoof` are [darkness, v where it starts]. `shadeAt`, `saddleAt` and `bellyAt`
-// are body rings, `eye` is [head ring, u, half size in u, half size in v], and a null iris leaves a coyote's eye all dark. In `face`,
-// `greyTo`, `band` and `throat` are the head rings each one fades between, and `pad` and `chinTo` are the rings the nose and chin reach
+// Fields ending in `Pale` are shares of `pale`, `tailTip` and `hoof` are [darkness, start v], and `At` fields body rings
 const DEER_LOOK = {
   pale: 0xe9dfcd, saddle: 0.22, bellyTo: 0.2, rumpPale: 0.9, legPale: 0, innerLegPale: 0.75, tailPale: 0.95, tailTip: [0, 1],
   shadeAt: [3.6, 6.6], saddleAt: [1.5, 4], bellyAt: [3.4, 4.2],
+  // In `face`, `greyTo`, `pad`, `band`, `chinTo` and `throat` are head rings
   face: { grey: 0x6a5c4d, greyShare: 0.8, jawPale: 0.35, eyePale: 0.3, greyTo: [2.5, 6], pad: 0.5, band: [0.75, 1.3], chinTo: 2.4, throat: [5.3, 7.3] },
   hoof: [0.8, 0.94], earInner: 0xd9c4ae, antler: 0xb99a70
 };
@@ -859,18 +851,19 @@ const COYOTE_LOOK = {
   muzzle: { paleRing: 2.4, paleTo: 0.6, noseRing: 0.3 }, eye: [3.45, 0.19, 0.036, 0.02], iris: 0x8a6420,
   hoof: [0.6, 0.97], earInner: 0xcdb596
 };
+// `eye` is [head ring, u, half size in u, half size in v]
 export const QUADRUPED_LOOK = {
   deer: { male: { ...DEER_LOOK, eye: [4, 0.2, 0.022, 0.042] }, female: { ...DEER_LOOK, eye: [4, 0.2, 0.024, 0.044], face: { ...DEER_LOOK.face, grey: 0x7c6957, greyShare: 0.7, greyTo: [1.6, 4.6] } } },
   coyote: { male: COYOTE_LOOK, female: COYOTE_LOOK }
 };
 
 export const PLANT_GRID = 3;
-// Arena units, with colours from Tinyverse's shader values read as sRGB
+// Arena units, with Tinyverse's shader colours read as sRGB
 export const PLANT_LOOK = {
   halfWidth: 4, height: 11,
   base: [0.18, 0.32, 0.10], top: [0.40, 0.65, 0.22],
   sway: 1.6, swayRate: 1.5,
-  scale: 0.5                    // size against Tinyverse's
+  scale: 0.5                    // relative to Tinyverse
 };
 
 export const FOOD_BOX_KINDS = { food: true, grocery: true };
@@ -902,8 +895,8 @@ export const PARKING_KINDS = new Set(['secondary', 'tertiary', 'residential', 'u
 export const PARK_MIN_HALF = 3.4;
 export const PARK_GAP = 1.6;
 export const PARK_CURB_GAP = 0.2;
-export const PARK_P = 0.1375;             // chance that a parking space is taken
-export const PARK_TRUCK_SHARE = 0.2;      // share of the parked vehicles that are 2-door trucks
+export const PARK_P = 0.1375;             // chance a parking space is taken
+export const PARK_TRUCK_SHARE = 0.2;      // of parked vehicles
 export const PARK_CLEAR = 8;
 export const PARKED_COLORS = [0x1c1f24, 0xe4e4e2, 0x9ea3a8, 0x5a5f66, 0x7a1f1f, 0x1f3a6b, 0x2f4a3a, 0xb8a98a, 0x3a3f46, 0xc9c9c4];
 
@@ -936,7 +929,7 @@ class WorldConfig {
   constructor(scale = 20) {
     this.BASE = {
       worldWidth: 850,
-      worldHeight: 600,
+      worldHeight: 600
     };
     this.initialDeer = 400;
     this.initialCoyotes = Math.round(this.initialDeer * YELLOWSTONE_COYOTES / YELLOWSTONE_DEER);
@@ -989,7 +982,7 @@ export const TPP_UP = 18 * NPC_UNIT * PLAYER_HS;
 
 // Angles in radians and distances as shares of the world's half diagonal
 export const GLOBAL_VIEW = {
-  // Near is far enough out for depth precision across the whole world
+  // Far enough out for depth precision across the whole world
   fov: 40, near: 2, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5,
   distShare: 1.9, minShare: 0.005, maxShare: 5,
   // Radians per pointer pixel, and the wheel's exponent per deltaY pixel
@@ -998,30 +991,30 @@ export const GLOBAL_VIEW = {
 
 export const PLAYER_JOG_ANIM = 0.5;
 
-// The static casters have their own map so moving animals do not force a redraw of the whole city
+// Apart from the movers' map, so moving animals never redraw the whole city
 export const STATIC_SHADOW_LAYER = 6;
 export const SHADOW_FOLLOW_STEP = 20;
 const SHADOW_SUN_STEP_DEG = 0.5;
 const SHADOW_ANIMAL_HZ = 15;
 const SHADOW_ANIMAL_DIST = 60;
-export const SUN_DIST = 300;                // movers' map, box centre to light, inside SHADOW_DEPTH
+export const SUN_DIST = 300;                // metres from the movers' box centre, inside SHADOW_DEPTH
 export const SHADOWS_ENABLED = true;
 
 export const WILD_LOOK = {
   grid: 512,
-  peakPerHalf: 520 / 1277.5,    // Tinyworld's 520 m peak over a 1277.5 m half width
+  peakPerHalf: 520 / 1277.5,    // Tinyworld's peak over its half width
   oceanFloor: -0.25,
   erosion: { dropsPerCell: 0.8, radius: 2, inertia: 0.05, capacity: 4, minCapacity: 0.01,
              erode: 0.3, deposit: 0.3, evaporate: 0.01, gravity: 4, lifetime: 30 },
   shadowSoftness: 8,
-  // More directions give truer low-sun shadows but a slower bake and n x n more half floats each
+  // More directions make low-sun shadows truer but the bake slower and larger
   horizon: { directions: 64, near: 2, bias: 1, openSky: -10, sunPath: { stepDays: 5, stepMinutes: 10, lowSunDeg: 2 } },
   ao: { radius: 6, strength: 0.012, min: 0.45 },
   biome: { treeline: 0.42, snowline: 0.55, beach: 4 },
   trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01 },
-  // The least and the spread of the mottling, and the sky light left at a tree's foot
+  // Least and spread of the mottling, and the sky light left at a tree's foot
   treeShade: { mottle: [0.75, 0.5], foot: 0.45 },
-  sunMatchDeg: [10, 8],         // a directional light this close to the sun (fade from the first to the second) gets the hill shadow
+  sunMatchDeg: [10, 8],         // degrees from the sun over which a light's share of the hill shadow fades
   colors: {
     grass: [0.36, 0.50, 0.20], dry: [0.56, 0.55, 0.31], forest: [0.15, 0.28, 0.11], sand: [0.78, 0.71, 0.52],
     seabed: [0.45, 0.42, 0.32], rock: [0.42, 0.39, 0.36], snow: [0.95, 0.96, 1.0],
@@ -1041,8 +1034,8 @@ export const WILD_LOOK = {
   }
 };
 
-// Map sizes are texels a side and shrink to the GPU's limit, where 8192 costs about 512 MB and 4096 about 128 MB
-const SHADOW_STATIC_HEIGHT_M = 600;   // metres above and below a static map's centre its casters may sit
+const SHADOW_STATIC_HEIGHT_M = 600;   // metres above and below a static map's centre
+// Sizes are texels a side, capped by the GPU, where 8192 costs about 512 MB and 4096 about 128 MB
 export const SHADOW_BY_LEVEL = {
   low: { maps: false, hillSoftness: WILD_LOOK.shadowSoftness },
   high: {
@@ -1058,7 +1051,7 @@ export const SHADOW_BY_LEVEL = {
   }
 };
 
-// A null far reaches the loaded world's far corners plus farMargin
+// A null far reaches the loaded world's corners plus farMargin
 export const VIEW_BY_LEVEL = {
   low: { far: LOW_CAMERA_FAR, haze: true },
   high: { far: HIGH_CAMERA_FAR, haze: true },
@@ -1079,7 +1072,7 @@ export const BLOB_FULL_SUN = 0.84;
 export const BLOB_LIFT = 0.04;
 export const BLOB_SPREAD = 1.25;
 
-// Lengths in metres
+// Metres
 export const DETAIL = {
   on: { ultra: true, high: true, low: true },
   prelit: {
@@ -1105,7 +1098,7 @@ export const DETAIL = {
   people: { rings: 1, atlas: 2 }
 };
 
-// currentColor lets a lit button invert its icon, and an item icon may also be plain emoji text
+// currentColor lets a lit button invert its icon
 export const ICON_STYLE = {
   buttonPx: 24,
   firePx: 26,
@@ -1164,24 +1157,24 @@ export const KEY_BINDINGS = {
 export const SURVIVOR_CONFIG = {
   maxHealth: 100,
   needs: {
-    foodPerS: 100 / (20 * 60),    // fed to starving in 20 min
-    waterPerS: 100 / (10 * 60),   // watered to parched in 10 min
+    foodPerS: 100 / (20 * 60),    // empty in 20 min
+    waterPerS: 100 / (10 * 60),   // empty in 10 min
     drinkPerS: 10,
     sprintCost: 2,
     starvingPerS: 0.5,
     parchedPerS: 1
   },
-  reach: { radius: PLAYER_RADIUS + 0.45, height: 1.5 },   // contact with animals, plants and crates, metres
+  reach: { radius: PLAYER_RADIUS + 0.45, height: 1.5 },   // metres
   squatS: 1,
-  punch: { reachM: 1.1, coneCos: 0.5 },   // reach in metres, and the cosine of the cone's half angle
-  fall: { safeM: 3, damagePerM: 10 },                    // harmless to safeM, then damagePerM, so about 13 m is lethal
+  punch: { reachM: 1.1, coneCos: 0.5 },   // coneCos is the cosine of the half angle
+  fall: { safeM: 3, damagePerM: 10 },                    // about 13 m is lethal
   plantShare: 0.01,
   meatDeerShare: 0.1,
   flash: { minDamage: 0.5, maxOpacity: 0.3, fullAtDamage: 20, fadeS: 0.9 },
   bodyEmptyShare: 0.3,
-  // A full magazine plus spareMags in reserve
+  // The magazine starts full, with spareMags in reserve
   startGun: { item: 'glock', spareMags: 2 },
-  // `ground` items stay where they were dropped for pickup, and others are gone
+  // `ground` items can be picked up again after a drop
   inventory: {
     keys: ['Digit1', 'Digit2', 'Digit3'],
     menuKeys: { use: 'Digit1', drop: 'Digit2', close: 'Digit3' },
@@ -1194,7 +1187,7 @@ export const SURVIVOR_CONFIG = {
       glock: { icon: ICONS.gun, label: 'Glock 19', action: 'equip', weapon: 'glock19', loot: 2, ground: true }
     }
   },
-  // A hit of at least sureDamageShare of maxHealth always injures, and a smaller one by chanceBelowSure
+  // At least sureDamageShare of maxHealth always injures, and less than that by chanceBelowSure
   injuries: {
     brokenBone: { icon: '\u{1F9B4}', label: 'Broken bone', ...BROKEN_BONE, noRun: true }
   },
@@ -1209,7 +1202,7 @@ export const SURVIVOR_CONFIG = {
     coyote: 'Killed by a coyote',
     starving: 'Starved',
     parched: 'Died of thirst',
-    human: 'Shot by a person',  // armed people without brains (RULE_PEOPLE) are the only living people who hurt the player
+    human: 'Shot by a person',  // the only living people who hurt the player
     zombie: 'Killed by a zombie',
     turned: 'Turned into a zombie'
   }
@@ -1239,23 +1232,23 @@ export const BAR_ROW_GAP = 8;
 export const BAR_SPRITE_CANVAS_H = BAR_CANVAS_H + BAR_ROW_H;
 export const BAR_W_M = BAR_CANVAS_W * BAR_PX;
 export const BAR_H_M = BAR_SPRITE_CANVAS_H * BAR_PX;
-export const LOBE_RADIUS = 0.35;   // far view's lobe balls, in brain units
+export const LOBE_RADIUS = 0.35;   // brain units
 export const LOBE_COLS = [0x00e5ff, 0xaaff00];
 
-// Lengths are brain units of BRAIN_SCALE metres
+// Metres per brain unit
 export const BRAIN_SCALE = 0.165;
 export const BRAIN_HALF_H = 1.45;
 export const BRAIN_ABOVE = 0.06;
-export const BRAIN_DIM = 0.3;   // a still far lobe ball's brightness
+export const BRAIN_DIM = 0.3;   // brightness of a still lobe ball
 export const BRAIN_IN_GROUPS = [4, 4, 4, 4, 3];
 
-// The start cards' photos, taken on the intro's near sidewalk. Lengths in metres, angles in radians
+// Taken on the intro's near sidewalk, in metres and radians
 export const MODE_PORTRAIT = {
   x: 0, z: -5.6,
   fov: 30,              // degrees, narrow so the face is not stretched
   brainFacing: 0.9,     // turned so both lobes and the stem show
-  decisions: 2,         // made just before the photo, so enough neurons are lit to see at card size
-  spikeAgeS: 0.12,      // how long ago the last one was
+  decisions: 2,         // just before the photo, so enough neurons are lit to see at card size
+  spikeAgeS: 0.12,      // since the last decision
   // `viewM` is the height the photo spans, and `aboveHeadM` the room over the head inside it
   shots: {
     observer: { viewM: 1.35, aboveHeadM: 0.57, facing: 0.35 },
@@ -1264,48 +1257,48 @@ export const MODE_PORTRAIT = {
   }
 };
 
-// The player cards' figures, on a plain backdrop. One fixed frame for every body, so a taller person looks taller
+// One fixed frame for every body, so a taller person looks taller
 export const PLAYER_FIGURE = { viewM: 2.4, underFeetM: 0.1, facing: 0.35, backdrop: 0x6f7f88 };
 
-// Comp is the body composition row
+// `comp` is the body composition row
 export const VITALS_MODES = {
   off: { on: false, panel: false, comp: false },
   neural: { on: true, panel: false, comp: false },
   stats: { on: true, panel: true, comp: false },
   comp: { on: true, panel: true, comp: true }
 };
-// Nobody has a brain in Zombies or Apocalypse, which play as Survivor, so its labels leave Neural out
+// Nobody has a brain in the Survivor modes, so their labels leave Neural out
 export const VITALS_CYCLES = {
   observer: { start: 'neural', labels: { off: 'Off', neural: 'Neural', stats: 'Neural+Stats', comp: 'Neural+Stats+Comp' } },
   survivor: { start: 'off', labels: { off: 'Off', stats: 'Stats', comp: 'Stats+Comp' } }
 };
 export const BRAIN_GROUP_COLS = [0xe67e22, 0x3498db, 0xe74c3c, 0x9b59b6, 0x2ecc71];
 export const BRAIN_OUT_COL = 0x00ff88;
-export const BRAIN_AXON_COLS = { excites: 0x50a0ff, inhibits: 0xff5050 };   // by the sign of the synapse's weight
-// Points are shares of the half sizes, x right, y up, z forward. A drawing choice only, the network has no such regions
+export const BRAIN_AXON_COLS = { excites: 0x50a0ff, inhibits: 0xff5050 };   // by the sign of the weight
+// Shares of the half sizes, x right, y up, z forward. Chosen for looks, since the network has no such regions
 export const BRAIN_LAYOUT = {
   halfWidth: 1.20, dome: 1.25, base: 0.75, halfLength: 1.60,   // brain units
-  frontTaper: 0.10,                  // share the front end narrows by, and the back end widens by
-  centerY: -0.10,                    // the middle height of cerebrum and stem, which stands over the head
+  frontTaper: 0.10,                  // the front narrows and the back widens by this share
+  centerY: -0.10,                    // middle height of cerebrum and stem
   inputs: { anchor: [0, 0.02, -0.92], spread: 0.55 },   // occipital
-  lobes: [                                              // cortex regions of lobes A and B, in that order
+  lobes: [                                              // lobes A and B, in that order
     { anchor: [0, 0.30, 0.85], spread: 0.65 },          // prefrontal
     { anchor: [0, 0.85, -0.25], spread: 0.55 }          // parietal
   ],
   cortex: [0.85, 1], fissure: 0.12,
-  stem: { top: [0, -1.25, -0.18], bottom: [0, -1.90, -0.30], ring: 0.17, levels: 2 },   // outputs, in rings down the brainstem
-  tries: 12                          // spots tried per neuron, the roomiest kept
+  stem: { top: [0, -1.25, -0.18], bottom: [0, -1.90, -0.30], ring: 0.17, levels: 2 },   // outputs, in rings
+  tries: 12                          // spots per neuron, keeping the roomiest
 };
-// MAT's cell bodies and fibers are about 4 times thicker here, since a whole brain is under a metre long
-export const BRAIN_CELL = { radius: [0.07, 0.10], stretch: [0.1, 0.55], detail: 1 };   // detail 0 is 20 triangles, 1 is 80, 2 is 180
+// About 4 times MAT's thickness, since a whole brain is under a metre long
+export const BRAIN_CELL = { radius: [0.07, 0.10], stretch: [0.1, 0.55], detail: 1 };   // detail 1 is 80 triangles
 export const BRAIN_DENDRITE = { inputsPerTrunk: 3, trunk: 0.20, twig: 0.16, trunkRadius: 0.032, twigRadius: 0.018, spread: 0.3 };
-// Lifting an axon's middle by `wrap` toward `depth` (1 is the surface) arches it along the brain's outline
+// `wrap` lifts an axon's middle toward `depth`, so it arches along the brain's outline
 export const BRAIN_AXON = { pieces: 7, bend: 0.16, wrap: 0.85, depth: [0.55, 1], startRadius: 0.022, endRadius: 0.009 };
 // A person decides about once a second, so one decision's wave ends before the next
 export const BRAIN_SPIKE = { speed: 5, tail: 0.3, cellFadeS: 0.3, layerDelayS: [0, 0.3, 0.45, 0.75] };
 // rimAlpha keeps resting glass visible against a bright sky, and backFade thins it at the brain's far side
 export const BRAIN_LIGHT = { restAlpha: 0.2, rimAlpha: 0.6, backFade: 0.8, whiten: 0.75, minCoverage: 0.35, edgeStart: 0.55 };
-export const BRAIN_BUILDS_PER_TICK = 1;   // new brains built per sim tick, so meeting a crowd does not stall a frame
+export const BRAIN_BUILDS_PER_TICK = 1;   // so meeting a crowd does not stall a frame
 
 export const STICK_RADIUS = 55;
 export const FLICK_RADIUS = 10;
@@ -1318,7 +1311,7 @@ export const TAP_BUTTONS = '#fly, #car, #gear, #settings button';
 export const HOLD_SAFE = '#fly, #car, #use, .pedal, #aim, #draw, #climb button, #gear';
 
 export const CAR_SCALE = 0.75;
-// The player's vehicle, a 2-door truck. TRUCK_SHAPE draws it, and the parked trucks, from these sizes
+// The player's truck, whose sizes TRUCK_SHAPE also draws for parked trucks
 export const CAR_LEN = 5 * CAR_SCALE;
 export const CAR_WID = 1.92 * CAR_SCALE;
 export const CAR_TOP = 1.76 * CAR_SCALE;
@@ -1326,34 +1319,33 @@ export const CAR_WHEELBASE = 3.05 * CAR_SCALE;
 export const CAR_TRACK = 1.62 * CAR_SCALE;
 export const CAR_WHEEL_R = 0.37 * CAR_SCALE;
 export const CAR_R = CAR_WID / 2;
-export const CAR_CIRCLES = [-1, -1 / 3, 1 / 3, 1].map(k => k * (CAR_LEN / 2 - CAR_R));   // evenly spaced from bumper to bumper
+export const CAR_CIRCLES = [-1, -1 / 3, 1 / 3, 1].map(k => k * (CAR_LEN / 2 - CAR_R));   // evenly spaced
 export const CAR_STEP_UP = 0.25;
 export const CAR_SUBSTEP = 0.25;    // under CAR_R, so a fast car cannot skip a fence
 export const CAR_ACCEL_MAX = 4.5;
-export const CAR_POWER = 60;      // W/kg, a = P / v
+export const CAR_POWER = 60;      // W/kg
 export const CAR_BRAKE = 9.0;
 export const CAR_HANDBRAKE = 6.0;
 export const CAR_REV_MAX = 6.0;
 export const CAR_REV_ACCEL = 3.0;
 export const CAR_ROLL = 0.15;
 export const CAR_ENGINE_BRK = 0.35;
-// About a 700 kg kei car plus the driver
-export const CAR_MASS_KG = 700;      // curb kg (Suzuki Kei 710, Cappuccino 700 to 725)
+export const CAR_MASS_KG = 700;      // about a kei car's curb weight
 export const CAR_MAX_HEALTH = 100;
-export const CAR_HEALTH_PER_J = 0.0015;   // placeholder, not measured
+export const CAR_HEALTH_PER_J = 0.0015;   // not measured
 const AIR_DENSITY = 1.225;
 const CAR_CD = 0.35;
 const CAR_FRONTAL_FILL = 0.83;
 const CAR_CDA = CAR_CD * CAR_FRONTAL_FILL * CAR_WID * CAR_TOP;
 export const carDragPerM = massKg => 0.5 * AIR_DENSITY * CAR_CDA / massKg;
 export const CAR_GRIP = 8.8;
-// The body may turn faster than the tyres bend its path, and past maxSlideDeg the slide scrubs off so it cannot spin out
+// The body may turn faster than its path bends, and maxSlideDeg keeps it from spinning out
 export const CAR_DRIFT = { yawGrip: 14, grip: 3.2, handbrakeGrip: 1.4, maxSlideDeg: 40 };
 export const CAR_STEER_MAX = 0.6;
 export const CAR_STEER_FALL = 12;
 export const CAR_STEER_RATE = 2.5;
 export const CAR_G = 9.81;
-// Every fall is simulated at any distance, but only this many people are drawn from their body at once
+// Drawing only, since every fall is simulated at any distance
 export const HUMAN_RAG_DRAWN = 16;
 export const HUMAN_RAG_ROWS = HUMAN_RAG_DRAWN + 1;
 export const RAGDOLL_G = CAR_G;
@@ -1361,7 +1353,7 @@ export const RAGDOLL_DAMP = 0.98;
 export const RAGDOLL_ITERS = 4;
 export const RAGDOLL_FRICTION = 0.4;
 export const RAGDOLL_STATIC_MS = 0.1;
-export const PLAYER_RAGDOLL_ANCHOR_PER_S = 1.5;   // share per second of drift taken back, for the player's ragdoll only
+export const PLAYER_RAGDOLL_ANCHOR_PER_S = 1.5;   // share of the drift taken back per second
 export const RAGDOLL_MAX_DV = 4;             // m/s
 export const RAGDOLL_TOP_SHARE = 1;
 export const RAGDOLL_BASE_SHARE = 0.3;
@@ -1371,7 +1363,7 @@ export const RAGDOLL_NEUTRAL_DAMPING = 0.8;
 export const RAGDOLL_ARM_SWING = 0.6;
 export const RAGDOLL_LEG_SWING = 0.3;
 export const RAGDOLL_SWING_SPREAD = 0.4;
-// A bullet gives all its momentum to the particle it hits. People after de Leva's segment masses, box rigs are estimates
+// People follow de Leva's segment masses, and box rigs are estimates
 export const RAGDOLL_MASS_SHARES = {
   human: [0.15, 0.2, 0.069, 0.0385, 0.0385, 0.0215, 0.0215, 0.014, 0.014, 0.0885, 0.0885, 0.0925, 0.0925, 0.0355, 0.0355],
   box: [0.25, 0.3, 0.15, 0.04, 0.04, 0.04, 0.04, 0.035, 0.035, 0.035, 0.035]
@@ -1383,13 +1375,13 @@ export const CAR_ALIGN = 0.3;
 export const CAR_REACH = 3.55 * CAR_SCALE;
 export const CAM_DIST = 7.2 * CAR_SCALE;
 export const CAM_PIVOT = 1.7 * CAR_SCALE;
-export const CAM_PITCH = -0.2;   // radians, where the view settles in the car and on foot
+export const CAM_PITCH = -0.2;   // radians
 export const CAM_FOLLOW = 5;
-export const CAM_LOOK_HOLD = 1500;   // ms after the last look before the view turns by itself, in the car and on foot
-export const CAM_SETTLE_RATE = 2;   // share of the way back per second, easing out
-export const FOOT_CAM_TURN_RATE = 1.2;   // rad/s the 3rd person view turns while moving straight sideways
+export const CAM_LOOK_HOLD = 1500;   // ms after the last look before the view turns by itself
+export const CAM_SETTLE_RATE = 2;   // share of the way back per second
+export const FOOT_CAM_TURN_RATE = 1.2;   // rad/s while moving straight sideways
 
-// [right, ahead] of the middle, in full-size metres. The two doors, then past the front and back
+// [right, ahead] of the middle, in metres before CAR_SCALE
 export const CAR_DOOR_SPOTS = [[-1.66, 0.34], [1.66, 0.34], [0, 3.25], [0, -3.25]];
 export const CAR_TRANSIT = { walkMaxS: 1.5, slideS: 0.5, seat: [-0.3, 0.05], headroomM: 0.1 };
 export const CABIN_CAR_GAP = 1.5;
@@ -1409,15 +1401,17 @@ export const WEAPONS = {
   }
 };
 export const BULLET_G = CAR_G;
-// 1/m, 0.5 x air density x Cd x area / mass
+// 1/m
 export const bulletDragPerM = w => 0.5 * AIR_DENSITY * w.cd * Math.PI * (w.diameterM / 2) ** 2 / w.bulletKg;
+// A real 9 mm moves a person about 0.04 m/s, too little to see, so NPCs take its momentum this many times over
+export const BULLET_PUSH_SCALE = 50;
+export const STAGGER_STOP_MS2 = 6;         // how fast the feet of someone still standing stop the slide
 export const BULLET_MAX = 64;               // the oldest is dropped past this
 export const BULLET_GROUND_STEP_M = 0.5;
 export const BULLET_DOWN_HIT_M = 0.35;
-// Share of full health
+// Shares of full health
 export const HIT_DAMAGE = { head: 1, body: 1 / 3, limb: 1 / 5 };
-// Shares of body height and rig units, and a shot at head height past the head misses
-// Animals are hit on their drawn shape, and only the leg below limbBelow is a limb
+// Shares of body height and rig units, where a shot at head height past the head misses
 export const HIT_ZONES = {
   human: { limbBelow: 0.53, headAbove: 0.864, headR: 1.8, torsoR: 3.75 },
   deer: { limbBelow: 0.5 },
@@ -1428,18 +1422,18 @@ export const TRACER_M = 1.5;
 export const TRACER_COLOR = 0xffe9a0;
 export const OBSERVER_WEAPON = { item: 'glock', reserve: Infinity };
 export const CHEAT_GUN = { item: 'glock', reserve: Infinity };
-export const HIT_POSE_ROOM = 12;           // rig units a leap or kick can carry a part past its standing reach
+export const HIT_POSE_ROOM = 12;           // rig units a leap or kick adds to the standing reach
 // Radians, and gripAt is the grip's height up the rig
 export const GUN_POSE = {
   arm: -1, holdShoulder: -0.4, holdElbow: -0.9, gripAt: 0.44, gripInward: 0.15,
-  aimS: 0.2,      // seconds to raise or lower the gun fully
+  aimS: 0.2,      // seconds
   zoom: 1.6,
   twoHand: { gun: 0.3, support: 0.6 }
 };
 export const GUN_WAIST = { side: 0.3, up: 0.5, back: 2.35 };
-// Solved so the hand meets the grip behind the back and the arm never passes through the torso
+// Solved so the hand meets the grip behind the back without passing through the torso
 export const GUN_DRAW = { drawS: 0.7, grabAt: 0.45, reach: { shoulder: -0.5, elbow: 1.8, abduct: 0.35, turn: -1.65 } };
-// Keys are solved so the hand meets the belt, then the magazine well. The shader draws the same keys (gunReloadPose)
+// Solved so the hand meets the belt, then the magazine well
 export const GUN_RELOAD = {
   gun: [
     [0, GUN_POSE.holdShoulder, GUN_POSE.holdElbow, 0],
@@ -1468,10 +1462,10 @@ export const GUN_RELOAD = {
 // Metres in camera space with -z ahead, aimed so the sights sit on the crosshair
 export const GUN_VIEW = { hold: [0.17, -0.17, -0.38], aim: [0, -0.084, -0.32], holdPitch: -0.12, drawFrom: [0.25, -0.5, -0.3] };
 export const GUN_RECOIL = { kick: 0.06, recoverS: 0.12, backM: 0.03 };
-// Metres, with the origin at the grip's centre, the barrel along +z and the right side at -x
+// Metres from the grip's centre, with the barrel along +z and the right side at -x
 export const GUN_MODEL = {
   slideColor: 0x2e3136, frameColor: 0x1c1d1f, panelColor: 0x26282b, steelColor: 0x6f7276, darkColor: 0x0b0b0c, dotColor: 0xe8e4dc,
-  // [w, h, d, x, y, z, rake], and the magazine seats in the grip
+  // [w, h, d, x, y, z, rake]
   grip: [0.028, 0.095, 0.045, 0, 0, 0, 0.35],
   slide: [0.026, 0.032, 0.187, 0, 0.062, 0.053, 0],
   frame: [0.024, 0.018, 0.165, 0, 0.037, 0.0475, 0],
@@ -1495,7 +1489,6 @@ export const TIMES = ['Game', 'Dawn', 'Morning', 'Noon', 'Afternoon', 'Sunset', 
 export const FALLBACK_HOURS = {
   Dawn: 6, Morning: 9, Noon: 12, Afternoon: 15, Sunset: 18.5, Night: 0
 };
-// The Morning chip's hour
 export const GAME_START_HOUR = FALLBACK_HOURS.Morning;
 export const GAME_START_SKY = 'Clear';
 
@@ -1521,7 +1514,7 @@ export const SWIM_DRAG = 4;
 export const NPC_DRINK_SECONDS = 10;
 export const NPC_TICK_SLACK = 0.004;
 
-// Null colours are Tinyworld's, so the day matches it and the dusk is the game's own
+// Null colours are Tinyworld's, so the day matches it
 export const SKY = [
   [-12, 0x05070f, 0x2a3a5c, 0.00],
   [-6, 0x101a2e, 0x46587c, 0.00],
@@ -1559,7 +1552,6 @@ export const PICKS = [
   ['The Loop', 'Millennium Park, Chicago, IL'],
   ['Ohio University', '1 Park Place, Athens, OH']
 ];
-// The Custom city page's Random map button picks its address from these
 export const RANDOM_CITIES = [
   'New York, NY', 'Los Angeles, CA', 'Chicago, IL', 'Houston, TX', 'Phoenix, AZ',
   'Philadelphia, PA', 'San Antonio, TX', 'San Diego, CA', 'Dallas, TX', 'Austin, TX',
@@ -1573,23 +1565,23 @@ export const RANDOM_CITIES = [
   'Cincinnati, OH', 'St. Louis, MO', 'Orlando, FL', 'Salt Lake City, UT', 'Honolulu, HI'
 ];
 
-// Playback only, so nothing here may change what a creature does, its update rate or its precision
+// Playback only, so nothing here may change what a creature does
 export const SOUND = {
   onAtLoad: false,
   volume: 0.8,
   compressor: { thresholdDb: -12, kneeDb: 6, ratio: 4, attackS: 0.003, releaseS: 0.25 },
   noiseS: 2,
   curveMinStepMs: 1,
-  // Takes of each sound rendered at load and played in turn, so repeats still vary
+  // Rendered at load and played in turn, so repeats still vary
   readyVersions: { footstepWalk: 12, gunshot: 12, carStart: 2, carShutdown: 2 },
   voices: { high: 16, low: 8 },    // past this the quietest is stolen
   panning: { high: 'HRTF', low: 'equalpower' },
   distance: { model: 'inverse', refM: 1, rolloff: 1, maxM: 1000 },
   cullGain: 0.03,
   stealFadeS: 0.01,
-  randomSeed: 1,                   // audio has its own generator so it never draws from the sim's Math.random
+  randomSeed: 1,                   // so audio never draws from the sim's Math.random
   footstep: { model: 'footstepWalk', massRangeKg: [10, 150], gainAtMinMass: 0.5, gainAtMaxMass: 1.0, outputGain: 1.0125, releaseS: 0.03 },
-  // A larger refM than SOUND.distance.refM carries gunshots to about 330 m, against 33 m for other sounds
+  // Carries about 330 m, against 33 m for other sounds
   gun: { model: 'gunshot', outputGain: 1.0, releaseS: 0.05, refM: 10 },
   car: {
     startModel: 'carStart', idleModel: 'carIdle', shutdownModel: 'carShutdown',

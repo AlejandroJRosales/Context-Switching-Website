@@ -43,17 +43,15 @@ const vrEl = document.getElementById('vr');
 const vrOverlayEl = document.getElementById('vr-overlay');
 const vrStatsEl = document.getElementById('vr-stats');
 
-// In cycle order for the chip and the V key, with Global for Observer only
+// In cycle order
 const POV_LABELS = { '3rd': '3rd person', '1st': '1st person', global: 'Global' };
 
 export const pov = {
   mode: '3rd',
-  // Radians, and shares of the world's half diagonal
   orbit: { yaw: GLOBAL_VIEW.yaw, elev: GLOBAL_VIEW.elev, share: GLOBAL_VIEW.distShare },
   get global() { return this.mode === 'global'; },
   gait: { x: NaN, z: NaN, speed: 0, phase: 0, swing: 0, run: 0 },
 
-  // One instance of the people rig, posed by its own transform
   build() {
     const H = animalRenderer.human;
     const g = new THREE.InstancedBufferGeometry();
@@ -84,12 +82,11 @@ export const pov = {
     iLook.needsUpdate = iShape.needsUpdate = true;
   },
 
-  // Off a sprint the legs animate at PLAYER_JOG_ANIM
   stepGait(dt, kp) {
     const G = this.gait, phaseBefore = G.phase;
-    const ease = 1 - Math.pow(1 - HUMAN_GAIT_EASE, dt / NPC_TICK_S);   // the NPC ease per sim tick, over this frame
+    const ease = 1 - Math.pow(1 - HUMAN_GAIT_EASE, dt / NPC_TICK_S);   // per frame, matching the NPC ease per sim tick
     stepGait(G, player.pos.x, player.pos.z, dt, HUMAN_LEG * kp, ease, player.running ? 1 : PLAYER_JOG_ANIM);
-    // Playback only, and not while swimming or mid-jump
+    // Playback only
     if (player.grounded && !player.swimming && footfallBetween(phaseBefore, G.phase)) {
       sound.emit('footstep', player.pos.x, player.pos.y - EYE_HEIGHT, player.pos.z, game.avatar);
     }
@@ -99,7 +96,7 @@ export const pov = {
   setMode(mode) {
     this.mode = mode;
     this.showMode(mode);
-    graphics.applyView();   // the Global view has its own planes and no haze
+    graphics.applyView();
   },
   showMode(mode) { povEl.textContent = POV_LABELS[mode]; },
   // A mode the play mode lacks (Global in Survivor) plays as 3rd person
@@ -139,7 +136,7 @@ export const pov = {
     blobShadows.hidePlayer();
   },
 
-  // The gait steps in either view, since its footfalls make the footstep sounds
+  // Stepped in either view, since its footfalls make the footstep sounds
   apply(dt) {
     if (!physique.mesh) this.build();
     const onFoot = !player.inCar && play.active;
@@ -147,7 +144,6 @@ export const pov = {
     const kp = NPC_UNIT * physique.heightScale;
     const G = this.gait;
     if (onFoot) {
-      // Flying keeps the standing pose
       if (player.flying) { G.x = player.pos.x; G.z = player.pos.z; G.speed = G.swing = G.run = 0; }
       else this.stepGait(dt, kp);
     }
@@ -291,21 +287,21 @@ export const vr = {
   }
 };
 
-// In 1st person the gun is a view model before the camera, otherwise it is on the body
+// A view model before the camera in 1st person, otherwise on the body
 export const gunView = {
   hand: null, waist: null, view: null,
   magHand: null, magView: null,
-  reload: -1,            // In GUN_PACK's move steps, -1 with none or the gun not all the way in hand
+  reload: -1,            // in GUN_PACK's move steps, -1 with none or the gun not all the way in hand
   drawP: 0,
   drawDir: 0,            // +1 drawing, -1 holstering, 0 still
-  afterHolster: null,    // run once a holster ends
-  carGun: null,          // holstered to get in the car, drawn again on getting out
+  afterHolster: null,
+  carGun: null,          // put back in hand on getting out of the car
   shares: { hold: 0, reach: 1, inHand: false },
   aim: 0,                // 0 low ready to 1 aimed
-  inHand: false,         // true when the gun arm is in its gun pose, so never while petting
+  inHand: false,         // false while petting
   aimOn: false,          // off whenever the gun leaves the hand
-  aiming: false,         // true when Aim is on with the gun drawn and the body free to aim
-  recoil: 0,             // radians not yet settled back
+  aiming: false,         // also needs the gun drawn and the body free to aim
+  recoil: 0,             // radians
   _terms: {}, _at: {}, _atGrab: {}, _w: {}, _sup: {}, _v: new THREE.Vector3(), _p: new THREE.Vector3(), _q: new THREE.Quaternion(), _hq: new THREE.Quaternion(),
   _roll: new THREE.Quaternion(), _rv: [0, 0, 0, 0, 0],
   _flip: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI),
@@ -319,7 +315,6 @@ export const gunView = {
     scene.add(this.view);
   },
 
-  // Only a gun drawn all the way and still may aim and fire
   get ready() { return game.weapon !== null && this.drawP === 1 && this.drawDir === 0; },
 
   // No animation, as game.equip needs
@@ -331,7 +326,7 @@ export const gunView = {
     wake();
   },
 
-  // `then` runs once it is there, or now with none in hand
+  // `then` runs at once with none in hand
   holster(then = null) {
     if (game.weapon === null) { if (then) then(); return; }
     this.drawDir = -1; this.afterHolster = then; this.aimOn = false;
@@ -350,7 +345,6 @@ export const gunView = {
 
   baseFov() { return pov.global ? pov.globalFov() : CAMERA_FOV; },
 
-  // The body and its guns hide with pov.hideBody
   stow() {
     this.aimOn = this.aiming = false; this.aim = 0; this.recoil = 0;
     if (this.view) this.view.visible = false;
@@ -386,7 +380,7 @@ export const gunView = {
     }
     const to = this.aiming ? 1 : 0, rate = dt / GUN_POSE.aimS;
     this.aim = this.aim < to ? Math.min(to, this.aim + rate) : Math.max(to, this.aim - rate);
-    if (this.aiming && !renderer.xr.isPresenting) player.heading = player.yaw;   // the body faces the view to aim
+    if (this.aiming && !renderer.xr.isPresenting) player.heading = player.yaw;
     const fov = this.baseFov() / (1 + (GUN_POSE.zoom - 1) * this.aim);
     if (fov !== camera.fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   },
@@ -425,7 +419,6 @@ export const gunView = {
       this.waist.position.set(waist.x * kp, waist.y * kp, waist.z * kp);
       this.waist.quaternion.copy(waist.q);
     }
-    // A draw brings it up from drawFrom, and a reload moves it by GUN_RELOAD.view
     const firstPerson = pov.mode === '1st' && handShown && play.active && !player.inCar && !renderer.xr.isPresenting;
     this.view.visible = firstPerson;
     if (firstPerson) {
@@ -435,7 +428,7 @@ export const gunView = {
       const at = i => H[i] + (A[i] - H[i]) * k, from = i => at(i) + (F[i] - at(i)) * r + rv[i];
       this.view.position.set(from(0), from(1), from(2) + GUN_RECOIL.backM * kicked).applyQuaternion(camera.quaternion).add(camera.position);
       this._q.setFromAxisAngle(this._v.set(1, 0, 0), -(GUN_VIEW.holdPitch * (1 - k) + this.recoil + rv[3]));   // +x turns a +z barrel down, so the sign flips
-      this._roll.setFromAxisAngle(this._v.set(0, 0, 1), rv[4]);   // the reload's cant about the barrel
+      this._roll.setFromAxisAngle(this._v.set(0, 0, 1), rv[4]);
       this.view.quaternion.copy(camera.quaternion).multiply(this._flip).multiply(this._q).multiply(this._roll);   // barrel ahead of the camera
       this.magView.visible = gunMagShown(this.reload);
       if (this.magView.visible) {
@@ -449,13 +442,13 @@ export const gunView = {
 
 gamePorts.gun = gunView;
 
-// The dot in 3rd person shows where shots go in Survivor, while other views keep the stylesheet's rule
+// In 3rd person it shows where shots go in Survivor, while other views keep the stylesheet's rule
 let dotForced = false;
 export function syncDot() {
   const force = game.on && pov.mode === '3rd' && play.active && !player.inCar && dotEl.classList.contains('on');
   if (force === dotForced) return;
   dotForced = force;
-  // Marked important so a stylesheet rule that hides it cannot win, and cleared to give the stylesheet back
+  // Important so a stylesheet rule that hides it cannot win
   for (const [k, v] of [['display', 'block'], ['visibility', 'visible'], ['opacity', '1']]) {
     if (force) dotEl.style.setProperty(k, v, 'important');
     else dotEl.style.removeProperty(k);

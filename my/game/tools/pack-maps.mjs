@@ -1,4 +1,4 @@
-// Keeps only what the game reads. The OSM ODbL attribution always stays, as the map data's licence asks
+// The OSM ODbL attribution always stays, as the map data's licence asks
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';

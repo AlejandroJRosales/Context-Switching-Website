@@ -6,7 +6,7 @@ import {
 export const cardEl = document.getElementById('card');
 const stepsEl = document.getElementById('steps');
 
-// Minutes, tens of seconds, seconds and tenths, each as its digit count and the seconds one digit lasts
+// Each place is its digit count and the seconds one digit lasts
 const CLOCK_PLACES = [{ digits: 10, digitS: 60 }, ':', { digits: 6, digitS: 10 }, { digits: 10, digitS: 1 }, '.', { digits: 10, digitS: 0.1 }];
 
 // Transform animations run off the main thread, so the time keeps counting while a step's own work blocks it
@@ -41,16 +41,16 @@ function startStopwatch(host) {
 
 export const steps = {
   rows: {},
-  stopwatches: {},  // by step id, for the steps that have started
+  stopwatches: {},  // by step id
   started: [],      // in the order they started
-  lastChanged: '',  // its state changed last
+  lastChanged: '',
   current: '',      // marked failed when a load throws
 
   reset(list) {
     stepsEl.textContent = '';
     this.rows = {}; this.stopwatches = {};
     this.started = [];
-    this.lastChanged = list.length ? list[0][0] : '';   // the first step shows until one starts
+    this.lastChanged = list.length ? list[0][0] : '';   // shown until one starts
     for (const [id, name, what] of list) {
       const li = document.createElement('li');
       li.className = 'wait';
@@ -79,7 +79,7 @@ export const steps = {
     this.showWindow();
   },
 
-  // A failed step is the focus, then the latest active one, then the last to change, so a finished step stays until the next starts
+  // A failed step first, then the latest active, then the last to change, so a finished one stays until the next starts
   showWindow() {
     let focus = null;
     for (const id of this.started) if (this.rows[id].className === 'active') focus = id;

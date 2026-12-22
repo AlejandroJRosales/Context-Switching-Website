@@ -40,4 +40,3 @@ export function declNames(node) {
   else if (node.type === 'ImportDeclaration') node.specifiers.forEach(s => out.push(s.local.name));
   return out;
 }
-

@@ -1,4 +1,4 @@
-// Reads the player and game only through renderInputs, so it never imports 8b to 8o
+// Reads the player and game only through renderInputs, so it never imports 8b or later
 import * as THREE from 'three';
 import {
   EYE_HEIGHT, GRID_CELL, LOW_PIXEL_RATIO, CAMERA_NEAR, GLOBAL_VIEW, BAR_TEXT_WIDTHS_MAX, FOG_EDGE, SHADOW_BY_LEVEL, VIEW_BY_LEVEL,
@@ -15,7 +15,7 @@ import {
   SUN_DIST, SHADOWS_ENABLED, BLOB_DIST, BLOB_MAX, BLOB_OPACITY, BLOB_FULL_SUN,
   BLOB_LIFT, BLOB_SPREAD, DETAIL, BAR_STEPS, BAR_RELEASE_TICKS, ARROW_STEPS, BAR_W_M, BAR_ABOVE, BAR_COLORS, BAR_ICONS,
   EMOJI_FONT, FAR_STAT_MAX, FAR_PANEL_SCALE, FAR_PAGE_PX, FAR_CELL_GUTTER, FAR_REDRAW_MAX, BAR_CANVAS_W, BAR_CANVAS_H, BAR_ROW_H, BAR_TEXT_FONT, BAR_ROW_GAP, BAR_SPRITE_CANVAS_H,
-  BAR_PX, BAR_H_M, LOBE_RADIUS, LOBE_COLS, BRAIN_SCALE, BRAIN_HALF_H, BRAIN_ABOVE, VITALS_MODES, VITALS_CYCLES, BRAIN_DIM,
+  BAR_H_M, LOBE_RADIUS, LOBE_COLS, BRAIN_SCALE, BRAIN_HALF_H, BRAIN_ABOVE, VITALS_MODES, VITALS_CYCLES, BRAIN_DIM,
   BRAIN_BUILDS_PER_TICK, SKIES, SKY, SKY_DIST, SKY_FAR_FRACTION, SKY_BODY_DEG, SKY_TEX, SKY_FADE_S,
   RAIN_SPAN, RAIN_HEIGHT, RAIN_FPS_IDLE, RAIN_FADE_S, RAIN_TIME_WRAP, ROOF_MAP_N, ROOF_MAP_SIZE, ROOF_MAP_SNAP,
   RAIN_BY_CODE, SPECIES, NPC_FALL_S, NPC_GETUP_S, HUMAN_RAG_DRAWN, PLAYER_RAGDOLL_ANCHOR_PER_S, HUMAN_RAG_ROWS,
@@ -55,9 +55,9 @@ import {
   BrainView, LOBE_CENTERS
 } from './7c-brain-view.js';
 
-// Filled by 8j-player-step.js at load, with defaults that cover before then
+// Filled by 8j-player-step.js at load
 export const renderInputs = {
-  player: null,              // pos and yaw place the shadow box and rain
+  player: null,
   casters: () => [],         // non-animal meshes whose moves redraw shadows
   survivor: () => false,     // true makes the sky ignore Observer presets
   pointerTaken: id => false, // true when the touch stick or look owns this pointer
@@ -103,7 +103,6 @@ export function humanPetPack(share, bendLevel, shoulder, turn) {
     65536 * petQuant(turn, -P.turnMax, P.turnMax, 255);
 }
 const rigTurnYZ = (y, z, cy, a) => { const c = Math.cos(a), s = Math.sin(a), v = y - cy; return [cy + v * c - z * s, v * s + z * c]; };
-// At full crouch and reach
 export function humanPetHand(bend, a1, turn, shoulderW) {
   const R = HUMAN_RIG, P = HUMAN_PET, y0 = R.at(P.handAt), turnYZ = rigTurnYZ;
   let [y, z] = turnYZ(y0, 0, R.elbow, P.elbow);
@@ -116,7 +115,7 @@ export function humanPetHand(bend, a1, turn, shoulderW) {
   return { x, y: y - HUMAN_CROUCH_DROP, z };
 }
 
-// Packed negative so it never reads as a pet, in 24 bits, which a float still holds exactly
+// Negative so it never reads as a pet, and 24 bits, which a float still holds exactly
 export const GUN_PACK = { aim: [1, 31], pitch: [32, 127], move: [4096, 63], hold: [262144, 31], reloading: [8388608, 1] };   // [place, steps]
 // Reload and reach share the move field, so pass a reload only with the gun all the way in hand
 export function humanGunPack(aim, pitch, reach, hold, reload) {
@@ -158,19 +157,18 @@ export function humanGaitTerms(gait, act, out) {
   out.drop = HUMAN_LEG * (1 - Math.cos(sw * Math.sin(gait[1]))) * HUMAN_BOB + HUMAN_CROUCH_DROP * crouch;
   return out;
 }
-// Straight along the view pitch, less the upper body's lean
 const gunAimShoulder = (pitch, lean) => -Math.PI / 2 - pitch - lean;
 // Must match the shader's gun block
 const gunArm = (aim, pitch, lean, ready) => [ready[0] + (gunAimShoulder(pitch, lean) - ready[0]) * aim, ready[1] * (1 - aim)];
 // Must match the shader's gunHandTurn. It fades out where a steep aim leaves too little forward reach
 function gunHandTurn(side, aimA1, shoulderW, target) {
   const R = HUMAN_RIG, y0 = R.at(GUN_POSE.gripAt), L = R.shoulder - y0;
-  const dx = side * L * HUMAN_ARM_FLARE * shoulderW, dz = -L * Math.sin(aimA1);   // grip axis from the shoulder pivot
+  const dx = side * L * HUMAN_ARM_FLARE * shoulderW, dz = -L * Math.sin(aimA1);
   const w = side * (target - R.shoulderX * shoulderW), rho = Math.hypot(dx, dz);
   const valid = Math.min(1, Math.max(0, (rho - Math.abs(w)) / 2));
   return valid * (Math.acos(Math.min(1, Math.max(-1, w / rho))) - Math.atan2(dz, dx));
 }
-// Poses in the shader's order, elbow, shoulder, raise, turn, then lean and drop. Side s is +1 left, -1 right
+// In the shader's order, elbow, shoulder, raise, turn, then lean and drop
 function armPoint(s, y0, inward, a1, a2, abduct, turn, terms, shoulderW, out) {
   const R = HUMAN_RIG;
   let [y, z] = rigTurnYZ(y0, 0, R.elbow, a2);
@@ -186,7 +184,7 @@ function armPoint(s, y0, inward, a1, a2, abduct, turn, terms, shoulderW, out) {
   return out;
 }
 const _reloadPose = {};
-// Aiming, the arm turns in for two hands and the wrist keeps the barrel along the view
+// The arm turns in for two hands, and the wrist keeps the barrel along the view
 export function humanGunHand(aim, pitch, reach, reload, terms, shoulderW, out) {
   const s = GUN_POSE.arm, D = GUN_DRAW.reach;
   const [k1, k2, inward] = gunReloadPose(Math.max(reload, 0), _reloadPose).gun;   // low ready off a reload
@@ -199,7 +197,6 @@ export function humanGunHand(aim, pitch, reach, reload, terms, shoulderW, out) {
   out.angle = a1 + a2 + terms.upperLean;
   return out;
 }
-// The arm is all key while gunMagShown
 export function humanSupportHand(reload, terms, shoulderW, out) {
   const s = -GUN_POSE.arm, [a1, a2, inward] = gunReloadPose(reload, _reloadPose).support;
   return armPoint(s, HUMAN_RIG.at(GUN_POSE.gripAt), 0, a1, a2, 0, s * inward, terms, shoulderW, out);
@@ -225,7 +222,6 @@ function writeHumanDown(a, now, half, out, o) {
   out[o + 2] = share > 0 ? Math.sin(share * Math.PI / 2) * (Math.abs(Math.cos(angle)) * half.depth + Math.abs(Math.sin(angle)) * half.width) : 0;
   out[o + 3] = 0;
 }
-// Render only
 export function zombieSkinRGB(L) {
   const { rgb, share } = ZOMBIES.skin, mix = sh => Math.round(((L.skinRGB >> sh) & 255) * (1 - share) + ((rgb >> sh) & 255) * share);
   return mix(16) * 65536 + mix(8) * 256 + mix(0);
@@ -238,16 +234,14 @@ export function writeHumanLook(L, look, shape, o, skin = L.skinRGB) {
 // Cards widen by build alone
 const humanCardWidth = L => L.build / NPC_BUILD_BASE_MEAN[L.female ? 'female' : 'male'];
 
-// Lofts rings into one geometry with tile-local uv, for people and animals. `detail` adds sides without changing parts or uvs
+// `detail` adds sides without changing parts or uvs
 function ringLoft(detail = 1) {
   const pos = [], nrm = [], uv = [], idx = [];
-  // Points run from the back centre toward +x, the front (index n / 2), then -x
   const oval = (n, cx, y, cz, rx, rz) => Array.from({ length: n * detail }, (_, i) => {
     const a = Math.PI - i * 2 * Math.PI / (n * detail);
     return [cx + rx * Math.sin(a), y, cz + rz * Math.cos(a)];
   });
-  // `onVertex` gets each vertex's ring index, for attributes the caller keeps. The `girth` ring spaces u around every ring, and a
-  // `capEnd` of 'flat' closes the end with its own points
+  // The `girth` ring spaces u around every ring, and a `capEnd` of 'flat' closes the end with its own points
   const part = ({ rings, vs, rect, tile, mirrorU = false, girth = rings[rings.length >> 1], capStart, capEnd, onVertex = () => { } }) => {
     const n = rings[0].length, base = pos.length / 3, idx0 = idx.length, us = [0];
     for (let i = 1; i <= n; i++) {
@@ -302,7 +296,7 @@ function ringLoft(detail = 1) {
 function buildHumanGeometry(rings = 1) {
   const R = HUMAN_RIG, at = R.at, W = R.widthAt;
   const rig = [], piv = [], loft = ringLoft(rings), oval = loft.oval;
-  // A Catmull-Rom curve through the original points
+  // Catmull-Rom, so it passes through the original points
   const rounder = pts => {
     if (rings === 1) return pts;
     const n = pts.length, out = [];
@@ -319,15 +313,13 @@ function buildHumanGeometry(rings = 1) {
   };
   const boxy = (y, cz, rx, rz) => rounder([[0, -rz], [0.62 * rx, -rz], [rx, -0.58 * rz], [rx, 0.58 * rz], [0.62 * rx, rz], [0, rz],
     [-0.62 * rx, rz], [-rx, 0.58 * rz], [-rx, -0.58 * rz], [-0.62 * rx, -rz]].map(([x, z]) => [x, y, cz + z]));
-  // `ringDepth` holds per-ring overrides for seam rings, and right limbs mirror so u 0.25 is the outer side
+  // `ringDepth` overrides depth for seam rings, and right limbs mirror so u 0.25 is the outer side
   const part = ({ id, limb = 0, side = 0, depth = 0, ringDepth = {}, pivot = [0, 0, 0], ...shape }) => loft.part({
     ...shape, mirrorU: side < 0,
     onVertex: r => { rig.push(id, limb, side, ringDepth[r] ?? depth); piv.push(pivot[0], pivot[1], pivot[2]); }
   });
   const F = HUMAN_FACE_TILE, B = HUMAN_BODY_TILE, arm = [R.shoulder, R.elbow, 0], leg = [R.hip, R.knee, R.ankle];
-  // v runs with height
   const chin = at(0.864), hv = y => (R.crown - y) / (R.crown - chin);
-  // The neighbours move by less
   const headRing = (f, k, nose, fwd) => {
     const r = oval(8, 0, at(f), fwd - 0.15, 1.72 * k, 2.1 * k), front = r.length / 2;
     for (let d = 1 - rings; d < rings; d++) r[front + d][2] += nose * (1 - Math.abs(d) / rings);
@@ -336,7 +328,7 @@ function buildHumanGeometry(rings = 1) {
   const head = [headRing(0.985, 0.62, 0, 0), headRing(0.945, 1, 0, 0), headRing(0.905, 0.97, 0.32, 0.05), headRing(0.875, 0.78, 0.25, 0.2)];
   part({ rings: head, vs: head.map(r => hv(r[0][1])), rect: [0, 0, 128, 48], tile: F, id: 0, capStart: [0, R.crown, -0.1, 0], capEnd: [0, chin, 0.3, 1] });
   part({ rings: [oval(6, 0, at(0.885), -0.25, 1.36, 1.3), oval(6, 0, at(0.825), -0.25, 1.36, 1.3)], vs: [0, 1], rect: [0, 48, 128, 16], tile: F, id: 1 });
-  // A seam ring takes HUMAN_JOINT_BLEND of the bend so joints stay closed
+  // A seam ring takes part of the bend so joints stay closed
   const seamDepth = 1 + HUMAN_JOINT_BLEND;
   const waistRing = boxy(W.waist, 0, 3.0, 2.05);
   part({ rings: [boxy(at(0.842), -0.2, 1.2, 1.1), boxy(W.shoulder, -0.15, 4.4, 2.2), boxy(W.chest, 0.1, 3.75, 2.55), waistRing],
@@ -345,7 +337,7 @@ function buildHumanGeometry(rings = 1) {
     vs: [0, 0.45, 1], rect: [0, 60, 128, 28], tile: B, id: 3, ringDepth: { 0: seamDepth }, capEnd: [0, at(0.468), 0, 1] });
   for (const s of [1, -1]) {
     const L = s > 0 ? 0 : 1, ax = y => s * (R.shoulderX + (R.shoulder - y) * HUMAN_ARM_FLARE), lx = y => s * (R.legX - (R.hip - y) * R.legSplay);
-    // Inward offsets the ring's centre toward the body, for the hand's curl
+    // `inward` shifts the ring toward the body, for the hand's curl
     const armRingAt = (y, r, rz, inward = 0) => oval(6, ax(y) - s * inward, y, 0, r, rz);
     const armRing = (f, r, rz = r * 1.05, inward = 0) => armRingAt(at(f), r, rz, inward);
     const elbowRing = armRingAt(R.elbow, 0.85, 0.85 * 1.05);
@@ -353,7 +345,7 @@ function buildHumanGeometry(rings = 1) {
       id: 4 + L, limb: 1, side: s, depth: 1, ringDepth: { 2: seamDepth }, pivot: arm, capStart: [ax(at(0.822)), at(0.822), 0, 0] });
     part({ rings: [elbowRing, armRing(0.58, 0.9, 0.95), armRing(0.49, 0.6, 0.66)], vs: [0, 0.3, 1], rect: [128, 36, 48, 32], tile: B,
       id: 6 + L, limb: 1, side: s, depth: 2, ringDepth: { 0: seamDepth }, pivot: arm });
-    // Vs puts the knuckles at v 0.48
+    // These vs put the knuckles at v 0.48
     part({ rings: [armRing(0.495, 0.4, 0.52), armRing(0.447, 0.36, 0.8, 0.03),
       armRing(0.418, 0.3, 0.7, 0.12), armRing(0.393, 0.2, 0.5, 0.24)], vs: [0, 0.48, 0.75, 0.95], rect: [128, 68, 48, 20], tile: B,
       id: 12 + L, limb: 1, side: s, depth: 2, pivot: arm, capEnd: [ax(at(0.385)) - s * 0.3, at(0.385), 0, 1] });
@@ -369,7 +361,7 @@ function buildHumanGeometry(rings = 1) {
       id: 8 + L, limb: 2, side: s, depth: 1, ringDepth: { 2: seamDepth }, pivot: leg });
     part({ rings: [kneeRing, legRing(0.2, 1.22, 1.32, -0.18), legRing(0.05, 0.7, 0.74)], vs: [0, 0.42, 1], rect: [176, 40, 80, 48], tile: B,
       id: 10 + L, limb: 2, side: s, depth: 2, ringDepth: { 0: seamDepth }, pivot: leg });
-    // Toes turn out slightly
+    // Turned out slightly
     const cx = lx(R.ankle), turn = s * 0.1, ct = Math.cos(turn), st = Math.sin(turn);
     const toWorld = (x, y, z) => [cx + x * ct + z * st, y, z * ct - x * st];
     const shoe = (z, w, top) => [[0, 0], [w, 0], [0.78 * w, top], [-0.78 * w, top], [-w, 0]].map(([x, y]) => toWorld(x, R.foot + y, z));
@@ -382,20 +374,18 @@ function buildHumanGeometry(rings = 1) {
   return g;
 }
 
-// Where each ring lies along a loft, 0 to 1, with the caps at the two ends
 const lengthShares = path => {
   const at = [0];
   for (let i = 1; i < path.length; i++) at.push(at[i - 1] + Math.hypot(...path[i].map((c, k) => c - path[i - 1][k])));
   return at.map(d => d / at[at.length - 1]);
 };
 const spinePath = ({ start, rings, end }) => [start, ...rings.map(([y, z]) => [y, z]), end];
-// Ring indices of a spine part as v, so paint follows the shape in QUADRUPED_SHAPE
+// Ring indices as v, so paint follows the shape in QUADRUPED_SHAPE
 const ringMarks = spine => {
   const vs = lengthShares(spinePath(spine)).slice(1, -1);
   return i => { const k = Math.min(vs.length - 2, Math.floor(i)); return vs[k] + (vs[k + 1] - vs[k]) * (i - k); };
 };
 
-// One rigid part of a deer or coyote. Spines are symmetric about x 0, and limbs are mirrored pairs such as ears and antler tines.
 // `left` flips the paint of a `mirrored` spine, so the inner side of both legs gets the same paint
 function buildQuadrupedPart({ spines = [], limbs = [] }, rects, left = false) {
   const loft = ringLoft();
@@ -405,7 +395,7 @@ function buildQuadrupedPart({ spines = [], limbs = [] }, rects, left = false) {
     const drawn = spine.drawn ?? spine.rings.map((_, i) => i);
     // A six-sided ring has no point at its widest, so it is stretched to reach the half width the hits use
     const widest = Math.max(...loft.oval(spine.sides, 0, 0, 0, 1, 1).map(([x]) => x));
-    // u 0 is the back and u 0.5 the belly, and a tilt of 90 degrees travels straight down with the belly forward
+    // u 0 is the back and u 0.5 the belly, and a 90 degree tilt travels straight down with the belly forward
     const ringAt = i => {
       const [y, z, tiltDeg, rx, back, belly, sideWidths] = spine.rings[i];
       const c = Math.cos(tiltDeg * Math.PI / 180), s = Math.sin(tiltDeg * Math.PI / 180);
@@ -422,7 +412,7 @@ function buildQuadrupedPart({ spines = [], limbs = [] }, rects, left = false) {
   for (const limb of limbs) for (const side of [1, -1]) {
     const path = limb.path.map(([x, y, z]) => [side * x, y, z]), last = path.length - 1, vs = lengthShares(path);
     const [facingX, facingY, facingZ] = limb.facing ?? [0, 0, 1], cup = limb.cup ?? 1;
-    // The end points are the caps, and every ring between them faces along the path
+    // The end points are only caps
     const rings = path.slice(1, last).map((c, k) => {
       const [, , , width, depth] = limb.path[k + 1], a = path[k], b = path[k + 2];
       t.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
@@ -436,7 +426,6 @@ function buildQuadrupedPart({ spines = [], limbs = [] }, rects, left = false) {
   return loft.geometry();
 }
 
-// The same value for the same (x, y) every time
 const texelHash = (x, y) => {
   let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -462,12 +451,12 @@ const over = (hex, a = 1, k = 1) => {
   texel.r += (((hex >> 16) & 255) / 255 * k - texel.r) * a; texel.g += (((hex >> 8) & 255) / 255 * k - texel.g) * a; texel.b += ((hex & 255) / 255 * k - texel.b) * a;
   texel.s *= 1 - a; texel.t *= 1 - a; texel.p *= 1 - a; texel.h *= 1 - a;
 };
-// Coverage goes in mask alpha, read only by the billboard bake
+// Mask alpha is read only by the billboard bake
 const overHair = (hex, a = 1, k = 1) => { over(hex, a, k); texel.h += a; };
 const shade = k => { texel.r *= k; texel.g *= k; texel.b *= k; };
 
 const IRIS = [0x2a1c12, 0x3b2a1b, 0x41606e, 0x4a3a20];
-// u runs around the head with 0.5 the face, hv from crown to chin
+// 0.5 is the face in u, and hv runs from crown to chin
 const paintHead = (u, hv, fem, v4, hair) => {
   const th = (u - 0.5) * 2 * Math.PI, a = Math.abs(th);
   tint(0.86 + 0.05 * ss(0.5, 0, a) - 0.12 * ss(1.0, 2.2, a)
@@ -617,7 +606,7 @@ const paintShoe = (u, v, k) => {
   if ((k === 0 || k === 4) && Math.abs(f - 0.22) < 0.02 && v > 0.25 && v < 0.6) over(0x7a7d85, 0.8);
 };
 
-// Fills atlas regions with the same grain and mottling on people and animals. `alphaOf` picks what the paint's alpha holds
+// `alphaOf` picks what the paint's alpha holds
 function atlasPainter(size, scale = 1, alphaOf = () => 1) {
   const S = size * scale, paint = new Uint8ClampedArray(S * S * 4), mask = new Uint8ClampedArray(S * S * 4);
   let seed = 7;
@@ -646,7 +635,7 @@ function atlasPainter(size, scale = 1, alphaOf = () => 1) {
   return { region, paint: () => texture(paint, true), mask: () => texture(mask, false) };
 }
 
-// Grey paint, tinted per person by the mask (r skin, g shirt, b pants)
+// Grey, so the mask can tint each person (r skin, g shirt, b pants)
 function paintHumanAtlas(scale = 1) {
   const atlas = atlasPainter(HUMAN_ATLAS, scale), region = atlas.region;
   for (let f = 0; f < HUMAN_FACE_VARIANTS * 2; f++) {
@@ -668,7 +657,7 @@ function paintHumanAtlas(scale = 1) {
   return { paint: atlas.paint(), mask: atlas.mask() };
 }
 
-// Each species' face, with `back` 1 along the spine and 0 along the belly, and `at` a ring index as v
+// `back` is 1 along the spine and 0 along the belly, and `at` turns a ring index into v
 const QUADRUPED_FACES = {
   deer: look => (u, v, at) => {
     const back = Math.abs(u - 0.5) * 2, around = Math.min(u, 1 - u), F = look.face;
@@ -676,16 +665,14 @@ const QUADRUPED_FACES = {
     const grey = F.greyShare * ss(at(F.greyTo[1]), at(F.greyTo[0]), v);
     over(F.grey, grey);
     shade(1 - 0.76 * grey * (1 - grey));   // a half-covered texel is only half tinted by the coat, so it comes out too bright
-    // The jaw is paler than the cheek, and the throat patch is white
     over(look.pale, F.jawPale * ss(0.45, 0.15, back) * ss(at(F.greyTo[1]), at(F.greyTo[0]), v), 0.9);
     over(look.pale, 0.95 * ss(0.32, 0.16, back) * ss(at(F.throat[0]), at(F.throat[0] + 0.4), v) * ss(at(F.throat[1]), at(F.throat[1] - 0.6), v), 0.98);
-    // The band thins out before the bridge, so it has no edge there
+    // It thins out before the bridge, so it has no edge there
     over(look.pale, 0.9 * ss(at(F.band[0] - 0.4), at(F.band[0]), v) * ss(at(F.band[1]), at(F.band[1] - 0.4), v) * ss(0.92, 0.62, back), 0.98);
     over(look.pale, 0.95 * ss(0.36, 0.2, back) * ss(at(F.chinTo), at(F.chinTo - 0.7), v), 0.98);
     shade(1 - 0.5 * tent(back - 0.36, 0.06) * ss(at(1.7), at(1.2), v));
-    // The nose's front face is all pad, and only its upper part reaches back
     shade(1 - 0.92 * Math.max(ss(at(0.3), at(0.12), v), ss(at(F.pad), at(F.pad - 0.3), v) * ss(0.34, 0.46, back)));
-    // Almond eye, tapering to its two corners, with the front corner lower
+    // Tapers to its two corners, with the front corner lower
     const [ring, eyeU, h, l] = look.eye, dv = (v - at(ring)) / l, du = (around - eyeU) / h + 0.3 * dv;
     over(look.pale, F.eyePale * ss(2.2, 1.2, Math.hypot(du, dv)), 0.95);
     if (Math.abs(dv) < 1) shade(1 - 0.92 * ss(1.15, 0.75, Math.abs(du) / (1 - dv * dv)));
@@ -697,7 +684,6 @@ const QUADRUPED_FACES = {
     shade(1 - look.saddle * ss(0.6, 0.95, back) * ss(at(3), at(4.5), v) * ss(at(7), at(5.5), v));
     over(look.pale, 0.8 * ss(M.paleTo, M.paleTo - 0.2, back) * ss(at(M.paleRing + 1), at(M.paleRing), v), 0.93);
     over(look.pale, 0.85 * ss(0.4, 0.15, back) * ss(at(4.8), at(5.6), v) * ss(at(6.3), at(5.4), v), 0.9);
-    // The pale eye ring, then the eye and its glint
     const [ring, eyeU, w, h] = look.eye, du = (around - eyeU) / w, dv = (v - at(ring)) / h, d = Math.hypot(du, dv);
     over(look.pale, 0.2 * ss(1.7, 1.2, d), 0.9);
     if (d < 1) shade(0.12);
@@ -707,7 +693,6 @@ const QUADRUPED_FACES = {
     shade(1 - 0.88 * ss(at(M.noseRing + 0.25), at(M.noseRing), v) * ss(0.3, 0.45, back));
   }
 };
-// Painters for one species' parts, with `back` 1 along the spine and 0 along the belly, and `at` a ring index as v
 const quadrupedPainters = (type, look) => ({
   body: (u, v, at) => {
     const back = Math.abs(u - 0.5) * 2, belly = ss(look.bellyTo, look.bellyTo - 0.2, back);
@@ -715,7 +700,7 @@ const quadrupedPainters = (type, look) => ({
     // The neck stays plain coat, so the two parts meet in one colour
     shade(1 - look.saddle * ss(0.55, 0.95, back + 0.12 * (blotch(u * 128, v * 128) - 0.5)) * ss(at(look.saddleAt[0]), at(look.saddleAt[1]), v));
     over(look.pale, 0.85 * belly * ss(at(look.bellyAt[0]), at(look.bellyAt[1]), v), 0.86);
-    over(look.pale, look.rumpPale * ss(0.95, 0.98, v) * ss(0.65, 0.4, back), 0.95);   // only under the tail
+    over(look.pale, look.rumpPale * ss(0.95, 0.98, v) * ss(0.65, 0.4, back), 0.95);
   },
   head: QUADRUPED_FACES[type](look),
   tail: (u, v) => {
@@ -742,8 +727,7 @@ const quadrupedPainters = (type, look) => ({
     over(look.antler, 1, 0.78 + 0.3 * v);
   }
 });
-// Alpha is the coat's share, the part of a texel that takes the body's own colour. Darkening uses `shade`, not a dark `over`,
-// because a mip that averages a dark fixed colour with bright coat comes out pale
+// Darkening uses `shade`, because mips of a dark `over` and bright coat come out pale. Alpha is the coat's share
 function paintQuadrupedAtlas(type, sex) {
   const atlas = atlasPainter(QUADRUPED_TILE[0], 1, t => t.s), painters = quadrupedPainters(type, QUADRUPED_LOOK[type][sex]);
   for (const [name, rect] of Object.entries(QUADRUPED_RECTS[type])) {
@@ -752,7 +736,6 @@ function paintQuadrupedAtlas(type, sex) {
   }
   return atlas.paint();
 }
-// Lambert like people, terrain and trees
 function coatMaterial(map) {
   const m = new THREE.MeshLambertMaterial({ map });
   m.onBeforeCompile = sh => {
@@ -771,7 +754,6 @@ const HUMAN_TORSO_WIDTH = NPC_TORSO_REGIONS.slice(1).reduce((expr, k, i) => {
 const HUMAN_RAG_BONES = [[0, 1], [1, 2], [3, 5], [4, 6], [5, 7], [6, 8], [9, 11], [10, 12], [11, 13], [12, 14]];
 const HUMAN_RAG_TEXELS = HUMAN_RAG_BONES.length * 2;   // rotation then translation per bone
 
-// Shared by the lit and shadow materials
 const HUMAN_VERTEX_PARS = /* glsl */`
       attribute vec4 rig;
       attribute vec3 pivot;
@@ -822,7 +804,6 @@ const HUMAN_VERTEX_PARS = /* glsl */`
       }
       float humanTorsoWidth(float y) { return ${HUMAN_TORSO_WIDTH}; }
       vec2 humanTurn(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c - p.y * s, p.x * s + p.y * c); }
-      // Joints turn about x
       void humanPose(inout vec3 p, inout vec3 n) {
         // Limbs thicken about their own axis, and the head and shoes keep their size
         float limbGirth = ${NPC_WIDTH_LIMITS[0].toFixed(3)} + floor(iLook.w / 64.0) / ${NPC_GIRTH_STEPS.toFixed(1)};
@@ -943,7 +924,6 @@ const HUMAN_VERTEX_PARS = /* glsl */`
           vec2 lyn = humanTurn(n.yz, tip); n.y = lyn.x; n.z = lyn.y;
           p.xz = humanTurn(p.xz, -iDown.y); n.xz = humanTurn(n.xz, -iDown.y);
         }
-        // Blended into the standing pose by the rise share
         if (iDown.w > 0.5) {
           vec3 rp, rn;
           humanRagdollPose(restP, restN, rp, rn);
@@ -1057,7 +1037,7 @@ function billboardMaterials(atlases, grid) {
     sh.uniforms.bbAtlas1 = { value: atlases[1] };
     sh.uniforms.bbAtlas2 = { value: atlases[2] };
     sh.uniforms.bbGrid = { value: grid };
-    // Shadows are looked up on the centre line, so the card doesn't shadow itself
+    // Looked up on the centre line, so the card doesn't shadow itself
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', BB_VERTEX_PARS + '\n#include <common>')
       .replace('#include <beginnormal_vertex>', BB_VERTEX_MAIN + '\nvec3 objectNormal = bbToward;')
@@ -1093,7 +1073,7 @@ function billboardMaterials(atlases, grid) {
   return { lit, depth };
 }
 
-// A rising body blends back over the hold's last NPC_GETUP_S
+// Over the hold's last NPC_GETUP_S
 const ragdollRise = (a, now) => fightEase(fightClamp01(1 - (a.downUntil - now) / NPC_GETUP_S));
 
 class BoxRagdollPose {
@@ -1113,7 +1093,6 @@ class BoxRagdollPose {
     this._x.crossVectors(y, z);
   }
 
-  // `toStand` blends toward the standing pose
   pose(fall, rig, im, torsoSlot, legSlot, legNames, toStand) {
     const body = fall.body, kp = body.kp;
     this.frame(body);
@@ -1134,7 +1113,6 @@ class BoxRagdollPose {
     if (toStand > 0) {
       mesh.getMatrixAt(i, m);
       m.decompose(this._sp, this._sq, this._ss);
-      // The standing transform moves toward the ragdoll's by the rise left
       p = this._sp.lerp(p, 1 - toStand);
       q = this._sq.slerp(q, 1 - toStand);
     }
@@ -1189,7 +1167,7 @@ export function stepGait(gait, x, z, stepS, legM, ease, animShare = 1) {
   gait.x = x; gait.z = z;
   if (!stepS) return;
   const moved = Math.sqrt(dx * dx + dz * dz);
-  if (!(moved < HUMAN_GAIT_JUMP)) return;   // first sight or a teleport, so hold the pose
+  if (!(moved < HUMAN_GAIT_JUMP)) return;   // first sight or a teleport
   const d = moved * animShare;
   if (d === 0 && gait.speed < 1e-3) { gait.speed = gait.swing = gait.run = 0; return; }
   gait.speed += (d / stepS - gait.speed) * ease;
@@ -1212,7 +1190,7 @@ class AnimalRenderer {
 
     this.TORSO_NAMES = ['body', 'head'];
     this.LIMB_HALF = { deer: 6.5, coyote: 5 };
-    // By type then sex, in rig units with the origin at the body's centre and the head at +z. Sexes with one shape share every entry
+    // Rig units from the body's centre, with the head at +z. Sexes with one shape share every entry
     this.GEOMETRIES = {};
     this.MATERIALS = {};
     this.PART_OFFSETS = {};
@@ -1228,7 +1206,7 @@ class AnimalRenderer {
     this.WALK = { deer: 0.45, coyote: 0.55 };   // radians
     this.LEG_LEN = { deer: 13, coyote: 10 };
 
-    this.meshes = {};   // by type, then sex
+    this.meshes = {};
 
     this._mat4 = new THREE.Matrix4();
     this._local = new THREE.Vector3();
@@ -1254,29 +1232,27 @@ class AnimalRenderer {
     this._rowOf = new Map();       // person to { row, pass }
     this._ragdollRows = Array.from({ length: HUMAN_RAG_DRAWN }, (_, i) => i);   // free rows
     this._bodyFall = new HumanFall();   // stepped here, not in the sim
-    this._bodyTicks = 0;      // last stepped to
+    this._bodyTicks = 0;
     this._pass = 0;
     this._lists = [null, null];
-    // One update's state, shared by the methods that write bodies
     this._draw = {
       deltaTime: 0, now: 0, inVr: false,
       planes: new Float64Array(24),   // x, y, z and constant for each of six planes
       people: 0, guns: 0, cards: 0,
       looksFrom: 0, cardsFrom: 0,     // the first slot whose looks or card colours changed
-      ragdollBones: false             // true once a person's ragdoll wrote bones
+      ragdollBones: false
     };
 
     this.passById = NPC_TYPES.map(type => ({
       type, offsets: this.PART_OFFSETS[type], pivots: this.PIVOT_OFFSETS[type], colors: this.SEX_COLORS[type],   // offsets and pivots by sex
       legLen: this.LEG_LEN[type], limbHalf: this.LIMB_HALF[type],
       cardFrame: BB_FRAME[type], cardLooks: null, cardTints: null,
-      // Also the sim's rigs for falls and bullet hits, by sex. People lie down in their own shader
+      // The sim also uses these for falls and bullet hits. People lie down in their own shader
       rigs: type === 'human' ? null : registerRigs(type, this.bySex(type, sex => this.simRig(type, sex))),
       im: null, legs: null, torsos: null,
       billboarded: 0, full: false
     }));
 
-    // Nearer than perf.npcLodDist
     const ragdoll = new THREE.DataTexture(new Float32Array(HUMAN_RAG_TEXELS * HUMAN_RAG_ROWS * 4), HUMAN_RAG_TEXELS, HUMAN_RAG_ROWS,
       THREE.RGBAFormat, THREE.FloatType);
     ragdoll.minFilter = ragdoll.magFilter = THREE.NearestFilter;
@@ -1303,7 +1279,7 @@ class AnimalRenderer {
     mesh.visible = false;
     this.human = {
       rest, geometry, mesh,
-      // The detailed version is built on first use
+      // Built on first use
       detail: { on: false, plain: { rest, paint: atlas.paint, mask: atlas.mask }, detailed: null, paintU, maskU, bodies: [geometry] },
       pose: perInstance('iPose'),   // rig origin and facing
       gait: perInstance('iGait'),   // kp, phase, swing, run share
@@ -1312,14 +1288,14 @@ class AnimalRenderer {
       shape: perInstance('iShape'), // girth is in iLook
       down: perInstance('iDown'),   // knockdown pose, or ragdoll row and rise
       ragdoll,
-      // A lying body is raised by these, so it rests on the ground
+      // So a lying body rests on the ground
       lieHalf: (() => {
         if (!rest.boundingBox) rest.computeBoundingBox();
         const b = rest.boundingBox;
         return { depth: Math.max(b.max.z, -b.min.z), width: Math.max(b.max.x, -b.min.x) };
       })(),
       lookOwner: new Array(this.MAX_INSTANCES).fill(null),
-      lookZombie: new Uint8Array(this.MAX_INSTANCES)        // 1 for a zombie, since turning redraws the skin
+      lookZombie: new Uint8Array(this.MAX_INSTANCES)        // turning redraws the skin
     };
 
     const gun = buildGunMesh(false);
@@ -1328,7 +1304,7 @@ class AnimalRenderer {
     this.npcGuns.castShadow = true;
     this.npcGuns.frustumCulled = false;
     this.npcGuns.count = 0;
-    this._gun = {   // scratch
+    this._gun = {
       gait: new Float32Array(4), act: new Float32Array(4), terms: {}, hand: {},
       m: new THREE.Matrix4(), q: new THREE.Quaternion(), barrel: new THREE.Quaternion(),
       p: new THREE.Vector3(), one: new THREE.Vector3(1, 1, 1)
@@ -1345,7 +1321,7 @@ class AnimalRenderer {
     const grid = new THREE.Vector2(Math.floor(2048 / BB_CELL), 0);
     grid.y = Math.ceil(looks.length * BB_BLOCK / grid.x);
     const atlases = this.bakeBillboards(looks, grid, rest, atlas.paint, atlas.mask);
-    // A restored WebGL context has empty targets, so redraw the frames
+    // A restored WebGL context has empty targets
     renderer.domElement.addEventListener('webglcontextrestored', () => this.bakeBillboards(looks, grid, rest, atlas.paint, atlas.mask, atlases));
     const cardMats = billboardMaterials(atlases.map(t => t.texture), grid);
     const cards = new THREE.InstancedBufferGeometry();
@@ -1371,11 +1347,10 @@ class AnimalRenderer {
       tint: perCard('bTint'),
       width: perCard('bWidth', 1),
       cardOwner: new Array(cardMax).fill(null),
-      cardZombie: new Uint8Array(cardMax)        // 1 for a zombie, since turning redraws the skin
+      cardZombie: new Uint8Array(cardMax)
     };
   }
 
-  // Drawn with the real rigs
   bakeBillboards(looks, grid, rest, paint, mask, atlases = null) {
     const W = grid.x * BB_CELL, H = grid.y * BB_CELL;
     const bakeScene = new THREE.Scene(), cam = new THREE.OrthographicCamera(0, grid.x, grid.y, 0, -10, 10);
@@ -1507,7 +1482,7 @@ class AnimalRenderer {
     return atlases;
   }
 
-  // `legSwing` is in radians, and `move` is a fight move's tip, lift and lunge
+  // `legSwing` is in radians
   poseBoxRig(p, sex, im, torsoSlot, legSlot, kp, legSwing, move = null) {
     const offsets = p.offsets[sex], pivots = p.pivots[sex];
     this._scale.set(kp, kp, kp);
@@ -1574,7 +1549,6 @@ class AnimalRenderer {
     D.bodies.push(g);
   }
 
-  // `make` runs once when the sexes share one shape, so both keys hold the same thing
   bySex(type, make) {
     const { male, female } = QUADRUPED_SHAPE[type], made = make('male');
     return { male: made, female: male === female ? made : make('female') };
@@ -1582,7 +1556,6 @@ class AnimalRenderer {
 
   buildSexes(type) {
     const rects = QUADRUPED_RECTS[type], built = new Map(), half = this.LIMB_HALF[type];
-    // A part both sexes list, such as a leg, is built once
     const geometryOf = (part, left) => {
       const key = left && part.spines?.some(s => s.mirrored) ? 'left' : 'right';
       const sides = built.get(part) ?? built.set(part, {}).get(part);
@@ -1637,7 +1610,7 @@ class AnimalRenderer {
     attr.needsUpdate = true;
   }
 
-  // Uses the gait drawn this pass, and is placed as the shader places the rig
+  // Must place the gun as the shader places the rig
   placeNpcGun(a, n, aim, kp, originY, gait, act, o) {
     const S = this._gun;
     for (let i = 0; i < 4; i++) { S.gait[i] = gait[o + i]; S.act[i] = act[o + i]; }
@@ -1672,7 +1645,7 @@ class AnimalRenderer {
       };
       const group = named => ({ meshes: Object.fromEntries(named), used: 0, colKeys: [], colorsDirty: false });
       const p = this.passById[NPC_TYPE_IDS[type]];
-      // Both sexes' legs are one set of meshes, so only the torso and head cost a draw call per sex
+      // Both sexes share the leg meshes, so only the torso and head cost a draw call per sex
       p.legs = group(this.LIMB_NAMES.map(name => [name, partMesh('male', name)]));
       p.torsos = this.bySex(type, sex => group(this.TORSO_NAMES.map(name => [name, partMesh(sex, name)])));
       this.meshes[type] = this.bySex(type, sex => ({ ...p.torsos[sex].meshes, ...p.legs.meshes }));
@@ -1693,7 +1666,7 @@ class AnimalRenderer {
     const hips = this.LIMB_NAMES.map(n => pivots[n]);
     const feet = hips.map(h => new THREE.Vector3(h.x, h.y - 2 * limbHalf, h.z));
     return {
-      // The order must match BoxFall's, rear, front, top, hips, feet
+      // Must match BoxFall's order, rear, front, top, hips, feet
       points: [new THREE.Vector3(0, 0, -halfZ), new THREE.Vector3(0, 0, halfZ), new THREE.Vector3(0, halfY, 0), ...hips, ...feet],
       head: this.PART_OFFSETS[type][sex].head, limbHalf,
       bodyR: Math.min(halfX, halfY), footR: QUADRUPED_FOOT_R[type],
@@ -1703,12 +1676,12 @@ class AnimalRenderer {
     };
   }
 
-  // One capsule between each two neighbouring rings of the drawn torso, head and legs. Ears, antlers and tails can't be hit
+  // Ears, antlers and tails can't be hit
   hitCapsules(type, sex) {
     const shape = QUADRUPED_SHAPE[type][sex], limbTop = HIT_ZONES[type].limbBelow * NPC_SIZE[type].rig - SPECIES[type].lift;
     const chain = (spine, at, joint, zoneOf) => {
       const beads = spine.rings.map(([y, z, tiltDeg, rx, back, belly]) => {
-        // The ring's middle, since its back and belly reach differ
+        // Its back and belly reach differ
         const tilt = tiltDeg * Math.PI / 180, mid = (belly - back) / 2;
         return { p: [at.x, at.y + y - mid * Math.cos(tilt), at.z + z + mid * Math.sin(tilt)], r: (rx + (back + belly) / 2) / 2 };
       });
@@ -1726,11 +1699,11 @@ class AnimalRenderer {
     ];
   }
 
-  // -1 when every row is taken, and rows free up at the end of update
+  // -1 when every row is taken
   rowFor(a) {
     let e = this._rowOf.get(a);
     if (!e) {
-      if (this._ragdollRows.length === 0) return -1;   // no row left, so use the lying pose
+      if (this._ragdollRows.length === 0) return -1;
       e = { row: this._ragdollRows.pop(), pass: 0 };
       this._rowOf.set(a, e);
     }
@@ -1750,7 +1723,6 @@ class AnimalRenderer {
       this._bodyTicks = ecosystem.ticks;
     }
     if (!f.owner) { writeHumanDown(a, now, this.human.lieHalf, out, 0); return; }
-    // One step per tick since the last frame, until the rise
     const box = ecosystem.fallBox();
     for (; this._bodyTicks < ecosystem.ticks; this._bodyTicks++) if (now < a.downUntil - NPC_GETUP_S) {
       f.body.step(box);
@@ -1785,7 +1757,7 @@ class AnimalRenderer {
       if (!far) {
         if (human) this.writePerson(a, corpse, kp, originY);
         else this.writeBoxRig(a, p, kp, originY);
-      } else if (!corpse) this.writeBillboard(a, p, human, kp, originY);   // billboards have no lying frame
+      } else if (!corpse) this.writeBillboard(a, p, human, kp, originY);
     }
     this.finishPeople();
     this.finishBillboards();
@@ -1822,7 +1794,6 @@ class AnimalRenderer {
     return !p.full;
   }
 
-  // Render only
   advanceGait(a, p, human, corpse, kp) {
     const { deltaTime, now } = this._draw;
     const phaseBefore = human ? a.gait.phase : a.animTime;
@@ -1834,13 +1805,11 @@ class AnimalRenderer {
       a.animTime += deltaTime * hz * 2 * Math.PI;
     }
     const phase = human ? a.gait.phase : a.animTime;
-    // Only a live, upright body makes footsteps
     if (!corpse && footfallBetween(phaseBefore, phase) && !a.isDown(now)) {
       sound.emit('footstep', a.position.x, a.position.y, a.position.z, a);
     }
   }
 
-  // A falling body uses its own bounds
   isCulled(a) {
     const planes = this._draw.planes, body = a.fall ? a.fall.body : null;
     const x = body ? body.boundX : a.position.x, y = body ? body.boundY : a.position.y, z = body ? body.boundZ : a.position.z;
@@ -1864,7 +1833,7 @@ class AnimalRenderer {
       frame[o + 3] = a.moving ? 1 + ((Math.round(a.animTime * BB_PHASE_K) % BB_PHASES) + BB_PHASES) % BB_PHASES : 0;
     }
     p.billboarded++;
-    if (B.cardOwner[n] === a && B.cardZombie[n] === +a.zombie) return;   // its colours are already in this slot
+    if (B.cardOwner[n] === a && B.cardZombie[n] === +a.zombie) return;
     B.cardOwner[n] = a; B.cardZombie[n] = +a.zombie;
     if (human) {
       tint[o] = skinOf(a); tint[o + 1] = L.shirt; tint[o + 2] = L.pants; tint[o + 3] = HUMAN_HAIR[+L.female][L.variant];
@@ -1894,7 +1863,7 @@ class AnimalRenderer {
       this._humanPose.pose(a.fall, row, H.ragdoll.image.data, a.position.x, originY, a.position.z, a.facingAngle);
       d.ragdollBones = true;
     } else writeHumanDown(a, now, H.lieHalf, down, o);
-    if (H.lookOwner[n] === a && H.lookZombie[n] === +a.zombie) return;   // its look is already in this slot
+    if (H.lookOwner[n] === a && H.lookZombie[n] === +a.zombie) return;
     H.lookOwner[n] = a; H.lookZombie[n] = +a.zombie;
     writeHumanLook(a.look, H.look.array, H.shape.array, o, skinOf(a));
     d.looksFrom = Math.min(d.looksFrom, n);
@@ -1924,7 +1893,7 @@ class AnimalRenderer {
       this._world.y -= pose.sink * kp;
     }
     this.poseBoxRig(p, sex, im, torsoSlot, legSlot, kp, pose.legSwing, pose.move);
-    // A ragdoll overwrites the standing pose, blending back over the rise
+    // Overwrites the standing pose, blending back over the rise
     if (a.fall) this._boxPose.pose(a.fall, rig, im, torsoSlot, legSlot, this.LIMB_NAMES, ragdollRise(a, now));
   }
 
@@ -1971,7 +1940,7 @@ function plantGeometry() {
   const base = new THREE.Color().setRGB(...L.base, THREE.SRGBColorSpace);
   const top = new THREE.Color().setRGB(...L.top, THREE.SRGBColorSpace);
   const pos = [], nrm = [], v = [], col = [], idx = [];
-  for (const [ox, oz] of [[0, w], [w, 0]]) {   // one quad along z, one along x
+  for (const [ox, oz] of [[0, w], [w, 0]]) {
     const k = pos.length / 3;
     for (const [s, up] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) {
       pos.push(s * ox, up * h, s * oz);
@@ -1991,7 +1960,7 @@ function plantGeometry() {
   return g;
 }
 
-// The phase is hashed from the plant's position, where Tinyverse draws a random one
+// Hashed from the plant's position, where Tinyverse draws a random phase
 function plantSway(material, time) {
   const L = PLANT_LOOK;
   material.onBeforeCompile = sh => {
@@ -2013,7 +1982,6 @@ class PlantRenderer {
     this.GEOMETRY = plantGeometry();
     this.time = { value: 0 };     // sim seconds
     this.MATERIAL = plantSway(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.time);
-    // Each cell holds its plant slots and one instanced mesh, grown as it fills
     this.cells = null;
     this.grid = null;
     this.count = 0;
@@ -2086,7 +2054,6 @@ class PlantRenderer {
     if (p._slot >= 0) this.markDirty(p._cell, p._slot);
   }
 
-  // Slots past the mesh need no mark
   markDirty(c, slot) {
     if (slot >= c.cap || c.dirtyFlag[slot]) return;
     c.dirtyFlag[slot] = 1;
@@ -2213,7 +2180,6 @@ class PlantRenderer {
   }
 }
 
-// foodBoxes keeps the data and foodBoxMesh the mesh
 export const foodBoxView = {
   _now: [], _m: new THREE.Matrix4(),
 
@@ -2237,7 +2203,7 @@ export const foodBoxView = {
     mesh.instanceMatrix.needsUpdate = true;
     foodBoxes.dirty = false;
     invalidate();
-  },
+  }
 };
 export const raysEl = document.getElementById('rays');
 export const gfxEl = document.getElementById('gfx');
@@ -2334,7 +2300,7 @@ class VisionRaySystem {
       vertexColors: true,
       transparent: true,
       opacity: 0.55,
-      depthTest: true,
+      depthTest: true
     });
 
     this.lines = new THREE.LineSegments(this.geo, this.mat);
@@ -2368,7 +2334,7 @@ class VisionRaySystem {
       transparent: true,
       opacity: 0.05,
       side: THREE.DoubleSide,
-      depthWrite: false,
+      depthWrite: false
     });
 
     this.fill = new THREE.Mesh(this.fillGeo, this.fillMat);
@@ -2493,21 +2459,20 @@ class VisionRaySystem {
 }
 
 export const graphics = {
-  level: savedGraphics() ?? 'high',   // High unless the player last chose another
-  // Ultra keeps the whole High path
+  level: savedGraphics() ?? 'high',
   get highOrUltra() { return this.level !== 'low'; },
-  sunStepCos: 1,       // the sun turns past it before the maps redraw
-  _nearBox: { target: new THREE.Vector3() },    // filled by nearBox
-  _worldBox: { target: new THREE.Vector3() },   // filled by worldBox
+  sunStepCos: 1,       // cosine of the turn before the maps redraw
+  _nearBox: { target: new THREE.Vector3() },
+  _worldBox: { target: new THREE.Vector3() },
   staticCentreY: 0,    // the player's ground when it was taken
-  staticCentreVersion: -1,   // providers.version when staticCentreY was taken
+  staticCentreVersion: -1,   // providers.version at that time
   anchor: new THREE.Vector3(Infinity, 0, Infinity),
   sunDir: new THREE.Vector3(-0.5, 1, 0.4).normalize(),
-  staticSunDir: new THREE.Vector3(),   // at the last sun or world redraw of every static map
+  staticSunDir: new THREE.Vector3(),   // at the last redraw of every static map
   lastRefresh: -1e9,
   force: true,
-  staticVersion: -1,   // providers.version when the static map was last drawn
-  // What the last map saw of the moving casters
+  staticVersion: -1,
+  // At the last map drawn
   nearAnimals: -1,
   _casterSnaps: [],   // one per renderInputs.casters entry, compared exactly
   _aim: new THREE.Vector3(),
@@ -2521,7 +2486,6 @@ export const graphics = {
   apply() {
     const on = this.shadowsOn(), high = this.highOrUltra, S = SHADOW_BY_LEVEL[this.level];
     this.showLevel(this.level);
-    // The shaders read detailOn, and the people rig swaps geometry and atlas
     const detail = DETAIL.on[this.level];
     detailOn.value = detail ? 1 : 0;
     animalRenderer.humanDetail(detail);
@@ -2550,7 +2514,7 @@ export const graphics = {
     if (this.onApply) this.onApply();
   },
 
-  // A null far reaches the loaded world's corners, and the Global view has its own planes and no haze
+  // The Global view has its own planes and no haze
   applyView() {
     const V = VIEW_BY_LEVEL[this.level], global = renderInputs.globalView();
     const b = providers.active && providers.active.bounds;
@@ -2566,7 +2530,6 @@ export const graphics = {
     invalidate();
   },
 
-  // Does not save, unlike choose
   set(level) {
     if (level === this.level) return;
     this.level = level;
@@ -2592,14 +2555,14 @@ export const graphics = {
     if (this.sunDir.dot(this.staticSunDir) < this.sunStepCos) this.force = true;
   },
 
-  // At this distance the camera holds every caster that can shade its box, at any sun direction
+  // Holds every caster that can shade its box, at any sun direction
   staticReach(centre, S) {
     const b = providers.active.bounds;
     const farX = Math.max(centre.x - b.minX, b.maxX - centre.x), farZ = Math.max(centre.z - b.minZ, b.maxZ - centre.z);
     return Math.hypot(farX, farZ, S.staticHeightM);
   },
 
-  // It reaches toward the sun as far as the world map's, so ridge trees up-sun shade the box too
+  // Reaches as far toward the sun as the world map's, so ridge trees up-sun shade the box too
   nearBox(S) {
     const box = this._nearBox;
     box.sunDir = this.sunDir;
@@ -2607,7 +2570,7 @@ export const graphics = {
     box.softness = S.softness;
     box.target.copy(this.anchor);
     box.half = S.boxHalf;
-    const depthPastCentre = sun.shadow.camera.far - SUN_DIST;   // movers' map depth beyond its box centre
+    const depthPastCentre = sun.shadow.camera.far - SUN_DIST;
     box.distance = this.staticReach(box.target, S) + 1;
     box.near = 1;
     box.far = box.distance + depthPastCentre;
@@ -2633,7 +2596,6 @@ export const graphics = {
     return box;
   },
 
-  // `record` stores the count
   animalsChanged(record) {
     const player = renderInputs.player;
     const moverDist = SHADOW_BY_LEVEL[this.level].moverDist;
@@ -2651,7 +2613,6 @@ export const graphics = {
     return changed;
   },
 
-  // `record` stores their positions
   castersChanged(record) {
     let changed = false;
     const movers = renderInputs.casters();
@@ -2672,7 +2633,6 @@ export const graphics = {
     if (!renderer.shadowMap.enabled) return;
     // No shadows with the sun down, and a redraw when it returns
     if (sun.intensity <= 0) { this.force = true; return; }
-    // SHADOW_AHEAD in front, at the feet
     const player = renderInputs.player;
     const aim = this._aim.set(player.pos.x - Math.sin(player.yaw) * SHADOW_AHEAD, player.pos.y - EYE_HEIGHT,
       player.pos.z - Math.cos(player.yaw) * SHADOW_AHEAD);
@@ -2682,7 +2642,6 @@ export const graphics = {
     // Static maps redraw only when the sun turns, the world changes or the near box moves
     const sunOrWorld = this.force || providers.version !== this.staticVersion;
     const nearDue = sunOrWorld || moved, worldDue = sunOrWorld && S.worldMapMax > 0;
-    // Crowd animals redraw it at most moverHz a second
     const due = nearDue || this.castersChanged(false) ||
       (now - this.lastRefresh >= 1000 / S.moverHz && this.animalsChanged(false));
     if (!due) return;
@@ -2700,7 +2659,7 @@ export const graphics = {
     this.staticVersion = providers.version;
     this.animalsChanged(true);
     this.castersChanged(true);
-    // Only a redraw of every static map resets the sun's turn, or frequent small redraws would keep the world map behind the sun
+    // Frequent small redraws would otherwise keep the world map behind the sun
     if (sunOrWorld) this.staticSunDir.copy(this.sunDir);
     this.lastRefresh = now;
     this.force = false;
@@ -2758,7 +2717,7 @@ class BlobShadows {
     this.playerMesh.visible = false;
     this.playerMesh.frustumCulled = false;
     scene.add(this.playerMesh);
-    // x across, z along, by type then sex
+    // x across, z along
     this.foot = {};
     for (const type of NPC_TYPES) {
       const footOf = sex => { const bb = animalRenderer.restBox(type, sex); return { x: bb.max.x - bb.min.x, z: bb.max.z - bb.min.z }; };
@@ -2788,7 +2747,6 @@ class BlobShadows {
     return light;
   }
 
-  // Shared by the crowd and the player
   compose(x, feetY, z, facing, foot, kp) {
     const k = kp * BLOB_SPREAD;
     this._p.set(x, feetY + BLOB_LIFT, z);
@@ -2826,7 +2784,7 @@ class BlobShadows {
   }
 }
 export const blobShadows = new BlobShadows();
-const STAT_LABEL_MAX = 100;   // top of each stat's scale
+const STAT_LABEL_MAX = 100;
 const BAR_PAD = 4;            // px
 const PERSON_ROWS = 3;        // one fewer without the composition row
 const STAT_PART_GAP = 0.15;   // share of font px
@@ -2847,7 +2805,7 @@ class HealthBars {
     this.pageCols = Math.floor(FAR_PAGE_PX / (this.cellW + 2 * FAR_CELL_GUTTER));
     this.pageCells = this.pageCols * Math.floor(FAR_PAGE_PX / (this.cellH + 2 * FAR_CELL_GUTTER));
     this.farPanelGeo = new THREE.PlaneGeometry(BAR_W_M, BAR_H_M);
-    this.farPanelGeo.translate(0, BAR_H_M / 2, 0);   // anchored bottom centre
+    this.farPanelGeo.translate(0, BAR_H_M / 2, 0);
     this.pages = [];
     this.farCells = new Map();   // far person to atlas cell
     this.freeCells = [];
@@ -2872,15 +2830,14 @@ class HealthBars {
     this.mode = VITALS_CYCLES.observer.start;   // a VITALS_MODES key
     this.view = VITALS_MODES[this.mode];
     this.enabled = this.view.on;
-    this.textWidths = new Map();   // font + '
-    // ' + text to px
+    this.textWidths = new Map();   // font + '\n' + text to px
 
     // Hidden stand-ins so compileAsync builds the sprite and brain shaders
     this.warmBar = this.makeBar();
     this.warmBrain = new BrainView(new SpikingNetwork(Animal.INPUT_DIMS));
   }
 
-  // A mode change repaints every panel, since its rows differ
+  // Its rows differ, so every panel repaints
   setMode(m) {
     this.mode = m;
     this.view = VITALS_MODES[m];
@@ -2950,7 +2907,6 @@ class HealthBars {
     return page;
   }
 
-  // A freed cell first, else the next, with a new page when full
   takeCell() {
     if (this.freeCells.length) return this.freeCells.pop();
     let page = this.pages[this.pages.length - 1];
@@ -3020,14 +2976,14 @@ class HealthBars {
     return hasBrain ? barY + 2 * BRAIN_ABOVE + 2 * BRAIN_HALF_H * BRAIN_SCALE : barY;
   }
 
-  // A corpse has no health and no headings, since it senses nothing
+  // A corpse has no headings, since it senses nothing
   readStats(a, now, vals, arrows) {
     const q = v => Math.floor(Math.max(0, Math.min(1, v)) * BAR_STEPS);
     const alive = a.alive;
     vals[0] = alive ? q(a.health / a.maxHealth) : 0;
     vals[1] = q(1 - Math.min(a.foodNeed, 100) / 100);
     vals[2] = q(1 - Math.min(a.waterNeed, 100) / 100);
-    vals[3] = q(a.mateFill(alive ? now : a.diedAt));   // a corpse's stops at death
+    vals[3] = q(a.mateFill(alive ? now : a.diedAt));
     arrows[1] = alive ? this.heading(a, a.targets.food) : -1;
     arrows[2] = alive ? this.heading(a, a.targets.water) : -1;
     arrows[3] = alive ? this.heading(a, a.targets.mate) : -1;
@@ -3061,7 +3017,7 @@ class HealthBars {
     return this.panelBottom(info) - this.panelRows(info) * BAR_ROW_H - 2 * BAR_PAD;
   }
 
-  // A width depends only on font and text, so it is cached by both, and the cache starts over when full
+  // A width depends only on font and text, and the cache starts over when full
   textWidth(ctx, font, text) {
     const key = font + '\n' + text, cache = this.textWidths;
     let w = cache.get(key);
@@ -3141,7 +3097,6 @@ class HealthBars {
     ctx.setTransform(slot.scale, 0, 0, slot.scale, slot.x, slot.y);
     const body = info && this.view.comp ? this.bodyFields(a, info) : null;
     const details = info ? this.infoFields(a, info) : null;
-    // One font px for the whole panel
     let px = this.fitPx(this.statWidths(ctx, BAR_TEXT_FONT));
     if (body) px = Math.min(px, this.fitPx(this.fieldWidths(ctx, body, BAR_TEXT_FONT)));
     if (details) px = Math.min(px, this.fitPx(this.fieldWidths(ctx, details, BAR_TEXT_FONT)));
@@ -3198,7 +3153,6 @@ class HealthBars {
 
       // The panel stands where the body is, which a falling body moves
       const px = a.position.x, pz = a.position.z;
-      // Distance, then frustum
       const ex = px - cam.x, ey = a.position.y - cam.y, ez = pz - cam.z;
       const d2 = ex * ex + ey * ey + ez * ez;
       if (d2 > farMax2) continue;
@@ -3217,7 +3171,7 @@ class HealthBars {
           if (redraws < FAR_REDRAW_MAX && this.draw(cell, vals, arrows, a)) redraws++;
           if (cell.key !== -1) {   // an unpainted cell waits for spare redraws
             const page = cell.page, k = page.n++, o = k * 16, arr = page.mesh.instanceMatrix.array;
-            // Face the viewer like the near sprite
+            // Faces the viewer like the near sprite
             arr[o] = r0; arr[o + 1] = r1; arr[o + 2] = r2; arr[o + 3] = 0;
             arr[o + 4] = r4; arr[o + 5] = r5; arr[o + 6] = r6; arr[o + 7] = 0;
             arr[o + 8] = r8; arr[o + 9] = r9; arr[o + 10] = r10; arr[o + 11] = 0;
@@ -3325,7 +3279,7 @@ export const avgFps = {
   }
 };
 
-// Read it with getUTC methods. The offset comes from the site's longitude
+// Read it with getUTC methods, since the offset comes from the site's longitude
 function zoneOffset() {
   return (simSky.site && simSky.site.offset) || 0;
 }
@@ -3435,7 +3389,7 @@ function sampleSky(alt) {
 }
 
 export const skyFade = {
-  cloud: 0, fog: 0,                  // the sky's current values
+  cloud: 0, fog: 0,
   c0: 0, f0: 0, c1: 0, f1: 0,        // fade start and end
   t0: 0, fading: false, set: false, drawn: 0,
 
@@ -3476,7 +3430,6 @@ export function updateSky() {
   simSky.sunAltDeg = s.altDeg;
   let power = sampleSky(s.altDeg);
 
-  // Cloud and fog fade through twilight
   const day = Math.min(Math.max((s.altDeg + 6) / 12, 0), 1);
   const c = conditions();
   skyFade.aim(c ? c.cloud / 100 : 0, c && c.kind === 'fog' ? 1 : 0);
@@ -3501,7 +3454,6 @@ export function updateSky() {
   hemi.groundColor.copy(NIGHT_GROUND).lerp(NO_LIGHT, day);
   hemi.intensity = HEMI_NIGHT.intensity + (lightUnits.ambientPower - HEMI_NIGHT.intensity) * day;
 
-  // Thinning after 22 h
   const hour = simSky.hour;
   const late = hour >= 22 ? 1 - 0.3 * (hour - 22) : hour < 5 ? 0.25 : hour < 7 ? 0.25 + 0.3 * (hour - 5) : 1;
   // A quarter stay on by day
@@ -3642,7 +3594,6 @@ export function disposeRain() {
 
 function syncRain(daylight) {
   const st = rainState();
-  // Stopping fades out, then disposes
   if (!st) { if (rain) rain.target = 0; return; }
   if (!rain) rain = makeRain();
   rain.target = 1;
@@ -3652,7 +3603,6 @@ function syncRain(daylight) {
   const count = Math.round(RAIN_MAX * (0.15 + 0.85 * i));
   rain.mesh.geometry.setDrawRange(0, count * 2);
 
-  // Drizzle falls slow and short, rain at 6 to 9 m/s
   const fall = st.drizzle ? 3 + 1.5 * i : 6.5 + 2.5 * i;
   u.uVel.value.set(0, -fall, 0);
   u.uLen.value = st.drizzle ? 0.05 : 0.08 + 0.03 * i;

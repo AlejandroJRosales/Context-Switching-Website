@@ -44,8 +44,8 @@ export const car = {
   wrecked() { return this.health <= 0; },   // no throttle or steering, so it coasts to a stop
   x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0,
   speed: 0,        // m/s, negative in reverse
-  slip: 0,         // m/s sideways along carRight, bleeding to 0 at the tyres' grip
-  gasShare: 0,     // for the engine sound only, 0 idle to 1 on the gas
+  slip: 0,         // m/s along carRight, bleeding to 0 at the tyres' grip
+  gasShare: 0,     // for the engine sound only
   steer: 0,        // radians, + left
   spin: 0,
   mesh: null, front: [], wheels: []
@@ -108,7 +108,6 @@ function carFits(x, z, yaw, margin = 0.2) {
   return true;
 }
 
-// On the right of the nearest street, off the player
 export function placeCar(roads, x, z) {
   const cands = [];
   for (const r of roads || []) {
@@ -202,7 +201,6 @@ function moveCar(dx, dz) {
 }
 
 export function carMassKg() { return CAR_MASS_KG + (player.inCar ? physique.massKg() : 0); }
-// car.slip runs along it
 export function carRight(yaw) { return [Math.cos(yaw), -Math.sin(yaw)]; }
 
 // Throttle and steer are in [-1, 1], + left
@@ -236,7 +234,7 @@ export function carPhysics(dt, throttle, steer, handbrake) {
   if (nv < -CAR_REV_MAX) nv = -CAR_REV_MAX;
   car.speed = nv;
 
-  const drifting = pedal.drift;   // true while the Drift button is held
+  const drifting = pedal.drift;
   // Capped at tyre slide, with a higher cap in a drift so the body can turn faster than its path
   let yawRate = car.speed * Math.tan(car.steer) / CAR_WHEELBASE;
   const s = Math.abs(car.speed);
@@ -244,7 +242,7 @@ export function carPhysics(dt, throttle, steer, handbrake) {
     const cap = (drifting ? CAR_DRIFT.yawGrip : CAR_GRIP) / s;
     yawRate = Math.max(-cap, Math.min(cap, yawRate));
   }
-  // In a drift the velocity keeps its world direction through the turn, otherwise it turns with the car
+  // In a drift the velocity keeps its world direction through the turn
   const [rx0, rz0] = carRight(car.yaw);
   const wx = -Math.sin(car.yaw) * car.speed + rx0 * car.slip, wz = -Math.cos(car.yaw) * car.speed + rz0 * car.slip;
   car.yaw += yawRate * dt;
@@ -253,7 +251,6 @@ export function carPhysics(dt, throttle, steer, handbrake) {
     car.speed = -wx * Math.sin(car.yaw) - wz * Math.cos(car.yaw);
     car.slip = wx * rx1 + wz * rz1;
   }
-  // Full grip outside drift mode, less drifting, least on the handbrake
   const grip = (drifting ? (handbrake ? CAR_DRIFT.handbrakeGrip : CAR_DRIFT.grip) : CAR_GRIP) * dt;
   car.slip = car.slip > 0 ? Math.max(0, car.slip - grip) : Math.min(0, car.slip + grip);
   const slipMax = Math.abs(car.speed) * Math.tan(CAR_DRIFT.maxSlideDeg * Math.PI / 180);
@@ -272,7 +269,6 @@ export function carPhysics(dt, throttle, steer, handbrake) {
         if (car.speed * dot < 0) car.speed *= 1 - dot * dot;
         const sdot = rx * nx + rz * nz;   // the slide into the wall stops the same way
         if (car.slip * sdot < 0) car.slip *= 1 - sdot * sdot;
-        // A glancing hit turns along the wall
         if (Math.abs(dot) < CAR_GLANCE) {
           let tx = -nz, tz = nx;
           if (tx * fx + tz * fz < 0) { tx = -tx; tz = -tz; }

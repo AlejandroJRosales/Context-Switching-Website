@@ -1,4 +1,4 @@
-// Checks the split's structural rules on src/N-name.js, with the rules listed in tools/README.md
+// The rules are listed in tools/README.md
 import path from 'node:path';
 import * as eslintScope from 'eslint-scope';
 import { loadModules, unwrap, declNames } from './lib/source.mjs';
@@ -10,7 +10,7 @@ const byName = new Map(mods.map(m => [m.name, m]));
 const errors = [], notes = [];
 const BARE_OK = /^three(\/|$)/;   // three stays external through the importmap
 
-// Any other unresolved name is taken as a missing import, so add a name here when the code starts using a new global
+// Any other unresolved name counts as a missing import, so add new globals here
 const KNOWN_GLOBALS = new Set([
   'AbortController', 'Array', 'Boolean', 'Date', 'Element', 'Error', 'Float32Array', 'Float64Array', 'Image',
   'Infinity', 'Int16Array', 'Int32Array', 'Int8Array', 'JSON', 'Map', 'Math', 'NaN', 'Number', 'Object', 'Promise',

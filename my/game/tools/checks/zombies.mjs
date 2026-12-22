@@ -100,7 +100,6 @@ async function instrument(page) {
       }
       return false;
     };
-    // Keeps the same zombie while it lives
     Z.zombie = () => { if (!Z.cur.z || !Z.cur.z.alive) Z.cur.z = Z.zombies()[0] ?? null; return Z.cur.z; };
     Z.free = a => a.alive && !a.isDown(E.time) && a.fall === null;
     Z.zombies = () => E.animals.filter(a => a.zombie && Z.free(a));
@@ -127,7 +126,6 @@ async function infectAndTurn(g, sex) {
       return true;
     }, sex);
     if (!ok) { console.log('  (no zombie or victim free this moment; waiting for the next tick)'); await g.page.waitForTimeout(500); continue; }
-    // The zombie is held at the victim until a hit infects or kills it
     const out = await g.until(() => {
       const v = Z.cur.v, z = Z.zombie();
       if (!v.alive) return 'died';
@@ -139,7 +137,7 @@ async function infectAndTurn(g, sex) {
       return false;
     });
     if (out !== 'infected') { console.log(`  attempt ${attempt}: victim ${out} before infection`); continue; }
-    // The zombies leave, so the victim's 10 s are its own
+    // So the victim's 10 s are its own
     await g.page.evaluate(() => { const { v } = Z.cur; Z.clear(v.position.x, v.position.z, 40); Z.cur.infectedSample = { kind: v.kindId, zombie: v.zombie, brain: v.brain !== null }; });
     const end = await g.until(() => { const { v } = Z.cur; return v.zombie ? 'turned' : !v.alive ? 'died' : false; });
     if (end !== 'turned') { console.log(`  attempt ${attempt}: infected victim died before turning`); continue; }
@@ -152,7 +150,7 @@ async function infectAndTurn(g, sex) {
   }
 }
 
-// A timed-out or failed test is reported, and the next test still runs
+// The next test still runs after a timed-out or failed one
 async function section(name, fn) {
   console.log(`-- ${name}`);
   try { await fn(); } catch (e) {
@@ -353,7 +351,7 @@ async function observer(g) {
     const rate = await g.page.evaluate(() => { const R = Z.L.hits.filter(h => h.rolled && !h.av); return { n: R.length, k: R.filter(h => h.infected).length }; });
     const p = rate.k / rate.n, sd = Math.sqrt(0.25 * 0.75 / rate.n);
     check('infection chance per hit is ZOMBIES.infectChance', Math.abs(p - 0.25) < 3 * sd, `${rate.k} of ${rate.n} rolls (${(p * 100).toFixed(1)}%; 3 sd = ${(3 * sd * 100).toFixed(1)} points)`);
-    // An observation, not a check, of how many infected people lived to turn
+    // An observation, not a check
     const fate = await g.until(() => {
       const v = [...new Set(Z.L.hits.slice(Z.rateFrom).filter(h => h.infected && !h.av).map(h => h.b))];
       if (v.some(a => a.alive && !a.zombie)) return false;
@@ -381,7 +379,7 @@ async function survivorDeath(g, want) {
   await instrument(g.page);
   const alive = await g.page.evaluate(() => Z.E.avatar.alive && Z.game.on);
   if (!alive) { check(`Survivor ${want}: avatar in play`, false); return; }
-  // The player may start in a cabin, where nothing hurts it, so move it to open, dry ground
+  // The player may start in a cabin, where nothing hurts it
   await g.page.evaluate(async () => { Z.prov = await import('/src/4-provider.js'); Z.EYE = Z.cfg.EYE_HEIGHT; });
   await g.until(() => {
     if (!Z.game.sheltered) return true;
@@ -393,7 +391,6 @@ async function survivorDeath(g, want) {
     const av = Z.E.avatar;
     Z.clear(av.position.x, av.position.z, 60);
     Z.cur = { z: null, sawPrey: false, gap: want === 'turned' ? 0.4 : 8 };
-    // A new one is sent from the gap away if the last one died
     Z.hunter = () => {
       const was = Z.cur.z, z = Z.zombie();
       if (z && z !== was) {
@@ -417,11 +414,11 @@ async function survivorDeath(g, want) {
     await g.page.evaluate(() => { const av = Z.E.avatar; Z.clear(av.position.x, av.position.z, 400); Z.cur.infectedAt = Z.game.turnAt - Z.cfg.ZOMBIES.turnS; });
   }
   const end = await g.until(() => {
-    if (Z.cur.infectedAt === undefined) {   // in the killed part the zombie is held at the player
+    if (Z.cur.infectedAt === undefined) {   // the killed part holds the zombie at the player
       const z = Z.hunter(), av = Z.E.avatar;
       if (z && Math.hypot(z.position.x - av.position.x, z.position.z - av.position.z) > 0.6) { const s = Z.spotNear(av.position.x, av.position.z, 0.4); if (s) Z.place(z, s[0], s[1]); }
     }
-    else { const av = Z.E.avatar; Z.clear(av.position.x, av.position.z, 40); }   // in the turned part zombies are kept away every poll
+    else { const av = Z.E.avatar; Z.clear(av.position.x, av.position.z, 40); }   // the turned part keeps zombies away every poll
     return Z.game.dead ? { cause: Z.L.death.cause, text: document.getElementById('runCause').textContent, t: Z.L.death.t, infectedAt: Z.cur.infectedAt ?? null, sawPrey: Z.cur.sawPrey } : false;
   });
   const hits = await g.page.evaluate(() => Z.L.hits.filter(h => h.av && h.a.zombie).length);

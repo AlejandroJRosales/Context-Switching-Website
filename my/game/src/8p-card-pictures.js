@@ -1,4 +1,4 @@
-// The start cards' pictures, photographed with the intro scene's renderer so they show the game's own people
+// Photographed with the intro scene's renderer, so the cards show the game's own people
 import * as THREE from 'three';
 import {
   MODE_PORTRAIT, PLAYER_FIGURE, BRAIN_SCALE, BRAIN_HALF_H, BRAIN_ABOVE, NPC_UNIT, NPC_FIGHT_MOVES, RULE_PEOPLE, WEAPONS
@@ -25,7 +25,7 @@ import {
   customBody
 } from './8o-start-screen.js';
 
-// What each mode's person carries or is, keyed by data-portrait. Returns a prop to dispose of, or null
+// By data-portrait. Returns a prop to dispose of, or null
 const DRESS = {
   observer(person) {
     const nn = person.brain, view = new BrainView(nn), P = MODE_PORTRAIT;
@@ -60,7 +60,7 @@ function personAt(facing) {
   return person;
 }
 
-// Runs `shoot` through the pictures' camera, then leaves the scene and camera as the next frame expects them
+// Leaves the scene and camera as the next frame expects them
 const _eye = new THREE.Vector3(), _turn = new THREE.Quaternion(), _view = new THREE.Vector3();
 function withPhotoCamera(shoot) {
   const { fov } = camera;
@@ -76,10 +76,10 @@ function withPhotoCamera(shoot) {
   blobShadows.update(ecosystem.animals);
 }
 
-// The frame spans viewM of height round aimY. `beforeDraw` runs once the person and camera are in place
+// `beforeDraw` runs once the person and camera are in place
 function photograph(canvas, person, viewM, aimY, beforeDraw = () => {}) {
   const P = MODE_PORTRAIT, source = renderer.domElement;
-  // The largest crop of the card's shape at the middle of the frame, and the distance that fits viewM into it
+  // The card's shape cropped from the middle of the frame, and the distance that fits viewM into it
   const cropW = Math.min(source.width, source.height * canvas.width / canvas.height), cropH = cropW * canvas.height / canvas.width;
   const dist = viewM / (2 * Math.tan(P.fov * Math.PI / 360) * cropH / source.height);
   camera.position.set(P.x, aimY, P.z + dist);
@@ -112,7 +112,7 @@ function photographMode(canvas) {
 const LIGHTS = [sun, moon, hemi];
 const figureCanvas = body => document.querySelector(`#playercards [data-player="${body}"] canvas`);
 const backdrop = new THREE.Color(PLAYER_FIGURE.backdrop);
-// Everything but the person is hidden, and with the lights out the person is a black silhouette
+// With the lights out the person is a black silhouette
 function photographFigure(canvas, body, silhouette) {
   const F = PLAYER_FIGURE, person = Object.assign(personAt(F.facing), body);
   const hidden = scene.children.filter(o => o.visible && !o.isLight && o !== rig && o !== animalRenderer.human.mesh);
@@ -140,7 +140,7 @@ export function drawCardPictures() {
   graphics.force = true;
 }
 
-// Many changes between two frames cost one picture. It is drawn just before the frame's own draw, which covers it
+// Many changes between two frames cost one picture. The frame's own draw covers it
 export const customFigure = {
   due: false,
   change() { this.due = true; invalidate(); },

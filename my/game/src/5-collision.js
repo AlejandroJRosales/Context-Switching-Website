@@ -1,4 +1,3 @@
-// Walls, shells, occupancy, cover and spawn checks over what the providers built
 import {
   HEAD_CLEAR, EYE_HEIGHT, PLAYER_RADIUS, GRID_CELL, NEAR_WALL_CELL, LAND_EPS, SUBSTEP, STEP_UP, PATH_KINDS, SHELL_CELL,
   SHELL_MAX_CELLS, SHELL_OUT, SHELL_AMBIG, SHELL_EPS, NPC_RADIUS, NPC_COLLIDE_H, OCC_CELL, OCC_INV, OCC_CARVE_KEEP,
@@ -25,10 +24,10 @@ export const collision = {
   shellGrid: new Map(),
   shells: [],   // shellGrid buckets index into it
   solidStamp: new Uint32Array(0),
-  // A flat copy of each solid's bounds and heights, so resolveCollisions rejects one without loading the object
+  // A flat copy, so resolveCollisions rejects a solid without loading its object
   wallBox: new Float64Array(0),
   stampNo: 0,   // marks solids already visited this query
-  obstacleThroats: [],   // doorways the occupancy grid carves open
+  obstacleThroats: [],   // doorways for the occupancy grid
   openBounds: { minX: 0, maxX: 0, minZ: 0, maxZ: 0 }   // the ecosystem's bounds, for isOpen
 };
 const shellRas = { cells: null, x0: 0, z0: 0, cols: 0, rows: 0, cell: SHELL_CELL, inv: 1 / SHELL_CELL };
@@ -50,8 +49,6 @@ export function buildGrid(solids) {
   collision.stampNo = 0;
   fileWallBoxes();
 }
-
-// One grid serves collisions and the NPC occupancy grid
 
 export function resetObstacles() {
   collision.obstacleThroats = [];
@@ -90,11 +87,11 @@ const bitCount = v => {
   return Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 };
 
-// The walls a circle of NPC_RADIUS centred in each cell could touch. Most creatures are in the open, so one bit clears them
+// Most creatures are in the open, so one bit per cell clears them
 const nearWalls = {
   stale: true, x0: 0, z0: 0, cols: 0, rows: 0,
   bits: new Int32Array(0),    // one per cell, set where the cell has a list
-  rank: new Int32Array(1),    // lists before each word of bits, which numbers the lists without storing empty cells
+  rank: new Int32Array(1),    // lists before each word of bits, so empty cells store nothing
   start: new Int32Array(1),   // list n is walls[start[n]] to walls[start[n + 1]]
   walls: new Int32Array(0),
 
@@ -111,7 +108,7 @@ const nearWalls = {
     this.x0 = Math.floor((box.minX - reach) / cell); this.z0 = Math.floor((box.minZ - reach) / cell);
     this.cols = Math.floor((box.maxX + reach) / cell) - this.x0 + 1; this.rows = Math.floor((box.maxZ + reach) / cell) - this.z0 + 1;
 
-    const cellOf = [], wallOf = [];   // one entry per wall and cell it is near
+    const cellOf = [], wallOf = [];
     collision.gridWalls.forEach((w, i) => {
       const cx1 = Math.floor((w.maxX + reach) / cell), cz1 = Math.floor((w.maxZ + reach) / cell);
       for (let cz = Math.floor((w.minZ - reach) / cell); cz <= cz1; cz++) {
@@ -149,13 +146,13 @@ const nearWalls = {
   }
 };
 
-// The piece's closest point to a circle that touches it, else null. Below solidFrom a body steps onto a piece instead
+// Null without a touch. Below solidFrom a body steps onto the piece instead
 function wallContact(idx, x, z, r, solidFrom, headY) {
   const box = collision.wallBox, o = idx * WALL_BOX_STRIDE;
   if (solidFrom >= box[o + 5] - LAND_EPS || headY <= box[o + 4]) return null;
   if (x < box[o] - r || x > box[o + 1] + r || z < box[o + 2] - r || z > box[o + 3] + r) return null;
   const w = collision.gridWalls[idx];
-  // Most hits are decided by distance, so the crossing test only runs inside the piece's box
+  // Most hits are decided by distance, so the crossing test only runs inside the box
   const inside = x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ && pointInRing(w.pts, x, z);
   const c = closestOnRing(w.pts, x, z);
   c.inside = inside;
@@ -171,7 +168,7 @@ export function resolveCollisions(pos, r = PLAYER_RADIUS,
   for (let pass = 0; pass < 4; pass++) {
     if (r <= NPC_RADIUS && !nearWalls.touch(pos.x, pos.z, r, solidFrom, headY)) break;   // clears most creatures at once
     let moved = false;
-    // Solids are filed under every cell they touch, so only the circle's own cells (1 to 4) matter
+    // Solids are filed under every cell they touch, so only the circle's own cells matter
     const cx0 = Math.floor((pos.x - r) / GRID_CELL), cx1 = Math.floor((pos.x + r) / GRID_CELL);
     const cz0 = Math.floor((pos.z - r) / GRID_CELL), cz1 = Math.floor((pos.z + r) / GRID_CELL);
     const oneCell = cx0 === cx1 && cz0 === cz1;   // true means no solid can come up twice, so none is stamped
@@ -189,7 +186,6 @@ export function resolveCollisions(pos, r = PLAYER_RADIUS,
           }
           const c = wallContact(idx, pos.x, pos.z, r, solidFrom, headY);
           if (c === null) continue;
-          // Out through the nearest edge from inside the piece, or straight away from that edge
           const dx = c.inside ? c.x - pos.x : pos.x - c.x, dz = c.inside ? c.z - pos.z : pos.z - c.z;
           const len = Math.hypot(dx, dz) || 1;
           pos.x = c.x + (dx / len) * r;
@@ -204,7 +200,6 @@ export function resolveCollisions(pos, r = PLAYER_RADIUS,
   return pushed;
 }
 
-// Steps of at most SUBSTEP keep thin walls from being skipped
 export function moveAndCollide(pos, dx, dz, stepUp = 0) {
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / SUBSTEP));
   for (let k = 0; k < n; k++) {
@@ -288,7 +283,6 @@ export function ceilingAt(x, z, fromHead, toHead) {
   return best;
 }
 
-
 export function clipSpanY(t0, t1, ay, dy, lo, hi) {
   if (dy === 0) return ay >= lo && ay <= hi && t0 <= t1 ? t0 : Infinity;
   const u = (lo - ay) / dy, v = (hi - ay) / dy;
@@ -318,7 +312,7 @@ function firstInside(ts, in0, ay, dy, lo, hi) {
 }
 
 // Amanatides-Woo. Use cx and cz first, then advance until false
-const CELL_WALK_MAX = 1024;   // cells per walk, so a bad segment cannot loop forever
+const CELL_WALK_MAX = 1024;   // so a bad segment cannot loop forever
 class CellWalk {
   constructor() {
     this.cx = 0; this.cz = 0; this.endX = 0; this.endZ = 0; this.stepX = 0; this.stepZ = 0;
@@ -400,11 +394,10 @@ export function segmentHit(ax, ay, az, bx, by, bz) {
 // Doorways are gaps between wall pieces, so NPCs see through open doors
 export const cover = {
   items: [], grid: new Map(), stamp: new Uint32Array(0), no: 0,
-  // Per piece its base, its top, then each edge's outward normal x and z and offset c, where a point is inside when n . p <= c for every edge.
-  // One array, so blocks() reads two cache lines a piece instead of chasing the piece and its lists
+  // Flat per piece, so blocks() stays in cache. Base, top, then per edge n.x, n.z and c, with inside where n . p <= c
   pieces: new Float64Array(0),
   pieceStart: new Int32Array(1),   // piece k is pieces[pieceStart[k]] to pieces[pieceStart[k + 1]]
-  // Laid out flat so blocks() indexes an array instead of hashing a key per cell
+  // Flat, so blocks() indexes an array instead of hashing a key per cell
   flat: [], fx0: 0, fz0: 0, fw: 0, fh: 0,
 
   reset() { this.clear(); },
@@ -555,7 +548,7 @@ export const occ = {
 
   build() {
     this.clear();
-    if (nearWalls.stale) nearWalls.build();   // now, while loading, or the first tick would stall on it
+    if (nearWalls.stale) nearWalls.build();   // while loading, or the first tick would stall on it
     for (const w of collision.gridWalls) {
       if (w.walkable) continue;
       const gp = groundAt((w.minX + w.maxX) / 2, (w.minZ + w.maxZ) / 2);
@@ -651,7 +644,6 @@ export const occ = {
   }
 };
 
-
 export function solidOverlap(x, z, r, feetY, headY) {
   const cx0 = Math.floor((x - r) / GRID_CELL), cx1 = Math.floor((x + r) / GRID_CELL);
   const cz0 = Math.floor((z - r) / GRID_CELL), cz1 = Math.floor((z + r) / GRID_CELL);
@@ -684,7 +676,7 @@ export function shellAt(x, z) {
   return -1;
 }
 
-// One centre test per run of cells is enough once edge cells are marked AMBIG
+// Once edge cells are marked AMBIG, one centre test per run of cells is enough
 export function buildShellRaster(list) {
   const R = shellRas;
   R.cells = null; R.cols = 0; R.rows = 0;
@@ -706,7 +698,6 @@ export function buildShellRaster(list) {
   const cells = new (list.length < 32767 ? Int16Array : Int32Array)(cols * rows).fill(SHELL_OUT);
   const E = SHELL_EPS;
 
-  // Tested against slightly grown cells
   const markEdge = (ax, az, bx, bz) => {
     const c0 = Math.max(0, Math.floor((Math.min(ax, bx) - E - x0) * inv));
     const c1 = Math.min(cols - 1, Math.floor((Math.max(ax, bx) + E - x0) * inv));
@@ -832,4 +823,4 @@ export function isOpen(x, z) {
   if (occ.blockedAt(x, z)) return false;
   const g = groundAt(x, z);
   return !solidOverlap(x, z, NPC_RADIUS + 0.15, g, g + NPC_COLLIDE_H);
-}
+}

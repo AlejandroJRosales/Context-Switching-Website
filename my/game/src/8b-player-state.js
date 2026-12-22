@@ -1,4 +1,4 @@
-// Owns no DOM and draws nothing, and the other player files read and write it
+// Owns no DOM and draws nothing, so the other player files can share it
 import * as THREE from 'three';
 import {
   PLAYER_HS, NPC_ADULT_AGE, NPC_SIZE, NPC_SIZE_Z_MAX, NPC_UNIT, NPC_START_AGE, NPC_TICKS_PER_YEAR, EYE_HEIGHT,
@@ -11,7 +11,7 @@ import {
   humanLook, customizeHumanLook, ecosystem, humanMassKg, humanFightMassKg, personInfoKey
 } from './7b-sim.js';
 
-// Null for Random, or Custom with only its choices drawn. The look is a copy, so a later change to the choices leaves this body as it is
+// The look is a copy, so a later change to the choices leaves this body as it is
 export function playerBodyOf(custom) {
   const sex = custom ? custom.sex : (Math.random() < 0.5 ? 'male' : 'female');
   const look = custom ? structuredClone(custom.look) : humanLook(sex);
@@ -55,15 +55,15 @@ export const player = {
   inCar: false,      // the cat has its own cat.inCar
   flying: false,
   swimming: false,
-  crouchY: 0,        // metres the eye has dropped into a crouch
-  downY: 0           // metres the 1st-person eye has dropped while knocked down or dead
+  crouchY: 0,        // metres the eye has dropped
+  downY: 0           // metres the 1st-person eye has dropped
 };
 export const controls = {
-  jumpQueued: false,      // a tap to jump, used by the next step
-  attackQueued: false,    // a tap to punch or shoot, used by the next step
+  jumpQueued: false,      // used by the next step
+  attackQueued: false,    // used by the next step
   climb: 0,               // 1 up, -1 down, 0 none
-  stickId: null,          // the pointer on the move stick, or null
-  lookId: null,           // the pointer turning the view, or null
+  stickId: null,          // or null
+  lookId: null,           // or null
   pointerType: 'mouse'    // so a tap load skips pointer lock
 };
 export const keys = new Set();   // by KeyboardEvent.code
@@ -75,7 +75,7 @@ export const play = {
 
 export const touchMove = { x: 0, z: 0 };
 
-// Crouch and sprint exclude each other, and the latest wins
+// They exclude each other, and the latest wins
 export const stance = {
   crouched: false,
   squatLeft: 0,
@@ -101,14 +101,14 @@ export const stance = {
     return held && !this.sprintBlocked;
   }
 };
-// Px, drawn once per frame
+// Px
 export const touchKnob = {
   dx: 0,
   dy: 0,
   dirty: false
 };
 
-// Turns the view the way the car or the walking body goes, once CAM_LOOK_HOLD has passed since the last look
+// Holds off for CAM_LOOK_HOLD after the last look
 export const chaseCam = {
   camYaw: 0, lookYaw: 0, lookPitch: 0, lookAt: 0, shownYaw: 0, shownPitch: 0, settling: false,
 
@@ -126,8 +126,7 @@ export const chaseCam = {
     return now - this.lookAt > CAM_LOOK_HOLD;
   },
 
-  // Called every frame on foot. `sideways` is the move's share to the right, -1 to 1, so straight back gives 0 and never spins the view.
-  // `levels` eases the up and down angle to CAM_PITCH
+  // `sideways` is the move's share to the right, so straight back gives 0 and never spins the view
   stepOnFoot(dt, sideways, levels) {
     if (this.lookIdle()) {
       player.yaw -= sideways * FOOT_CAM_TURN_RATE * dt;

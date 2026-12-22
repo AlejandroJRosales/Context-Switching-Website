@@ -19,9 +19,9 @@ class BrainFactory {
     this.LOBE_SIZE_MIN = 4;
     this.LOBE_SIZE_MAX = 10;
     this.LOBE_SPARSITY = 0.20;
-    // Scaled by the child's mutationMulti, where 0.5 gives these rates
-    this.LOBE_RESIZE_P = 0.1;      // chance per lobe of gaining or losing one neuron
-    this.SYNAPSE_FLIP_P = 0.01;    // chance per possible synapse of being added or removed
+    // The rates at a mutationMulti of 0.5
+    this.LOBE_RESIZE_P = 0.1;      // per lobe, of gaining or losing one neuron
+    this.SYNAPSE_FLIP_P = 0.01;    // per possible synapse, of being added or removed
   }
 
   // Entries for new neurons are drawn at LOBE_SPARSITY
@@ -66,7 +66,7 @@ class BrainFactory {
       maskAB: this.resizeMask(m.maskAB, NA, NB, nA, nB),
       maskBA: this.resizeMask(m.maskBA, NB, NA, nB, nA),
       maskAO: this.resizeMask(m.maskAO, NA, O, nA, O),
-      maskBO: this.resizeMask(m.maskBO, NB, O, nB, O),
+      maskBO: this.resizeMask(m.maskBO, NB, O, nB, O)
     };
     let changed = nA !== NA || nB !== NB;
     for (const k of ['maskIA', 'maskIB', 'maskAB', 'maskBA', 'maskAO', 'maskBO']) {
@@ -104,9 +104,7 @@ class BrainFactory {
 
 }
 
-// Masks never change after creation and children share their parent's, so one cached list per mask is enough.
-// `idx` holds the set entries in ascending order, as the dense loops visited them.
-// colStart, colPre and colK hold them per post neuron, the order propagate sums in.
+// Masks never change and children share their parent's, so one cached list per mask is enough
 const _maskLists = new WeakMap();
 function maskLists(mask, nPre, nPost) {
   let L = _maskLists.get(mask);
@@ -116,6 +114,7 @@ function maskLists(mask, nPre, nPost) {
   const idx = new Int32Array(n), pre = new Int32Array(n), post = new Int32Array(n);
   n = 0;
   for (let k = 0; k < mask.length; k++) if (mask[k]) { idx[n] = k; pre[n] = (k / nPost) | 0; post[n] = k - pre[n] * nPost; n++; }
+  // Grouped by post neuron, the order propagate sums in
   const colStart = new Int32Array(nPost + 1), colPre = new Int32Array(n), colK = new Int32Array(n);
   for (let m = 0; m < n; m++) colStart[post[m] + 1]++;
   for (let i = 0; i < nPost; i++) colStart[i + 1] += colStart[i];
@@ -136,7 +135,7 @@ export class SpikingNetwork {
     this.weightDecay = weightDecay;
     this.output = null;
     this.turnAngle = 0;
-    this.decisions = 0;   // the brain view starts its pulses when this moves
+    this.decisions = 0;   // moves when the brain view should start its pulses
     this.input = new Float32Array(inputDims);   // kept for the brain view
 
     const I = inputDims;
@@ -225,7 +224,7 @@ export class SpikingNetwork {
       lobeSizeA: this.lobeSizeA, lobeSizeB: this.lobeSizeB,
       maskIA: this.maskIA, maskIB: this.maskIB,
       maskAB: this.maskAB, maskBA: this.maskBA,
-      maskAO: this.maskAO, maskBO: this.maskBO,
+      maskAO: this.maskAO, maskBO: this.maskBO
     };
   }
 
@@ -248,7 +247,7 @@ export class SpikingNetwork {
       SpikingNetwork.lifStep(this.hA, actA, i, net);
     }
 
-    // A's spikes here are from this step, unlike the lagged ones A reads from B
+    // This step's spikes, unlike the lagged ones A reads from B
     for (let i = 0; i < NB; i++) {
       let net = this.biasB[i];
       for (let m = lIB.colStart[i], mEnd = lIB.colStart[i + 1]; m < mEnd; m++) net += wIB[lIB.colK[m]] * inp[lIB.colPre[m]];
@@ -271,8 +270,7 @@ export class SpikingNetwork {
     return actO;
   }
 
-  // Returns radians relative to facing.
-  // Adding the forward direction means a flat ring keeps going straight, and a confident one turns up to nearly 90 degrees.
+  // Radians from facing. The forward direction keeps a flat ring straight and limits a confident one to nearly 90 degrees
   think(inputs) {
     this.decisions++;
     this.input.set(inputs);
@@ -283,7 +281,7 @@ export class SpikingNetwork {
     let vx = 0, vz = 0;
     for (let i = 0; i < O; i++) { vx += values[i] * this.prefSin[i]; vz += values[i] * this.prefCos[i]; }
     let turn = Math.atan2(vx, 1 + vz);
-    // Exploration, where the tags credit the turn taken and not the one chosen
+    // The tags credit the turn taken and not the one chosen, so exploring can be learned from
     turn += (Math.random() * 2 - 1) * HEADING_JITTER;
     const TWO_PI = Math.PI * 2;
     turn = ((turn % TWO_PI) + TWO_PI) % TWO_PI;
@@ -293,8 +291,7 @@ export class SpikingNetwork {
     return turn;
   }
 
-  // Each decaying tag adds pre activity x (post activity - its recent average).
-  // Outputs count as active by how well their turn matches the one taken, so reward credits the ones that pulled that way.
+  // Outputs count as active by how well their turn matches the one taken, so reward credits those that pulled that way
   tagSynapses(inp, turn) {
     const NA = this.lobeSizeA, NB = this.lobeSizeB, O = this.outputDims;
     const d = TAG_DECAY, g = 1 - d;
@@ -331,7 +328,7 @@ export class SpikingNetwork {
     for (let i = 0; i < O; i++) this.eBiasO[i] = this.eBiasO[i] * d + g * fO[i];
   }
 
-  // Ascending order matches propagate, and only the mask's synapses are visited
+  // Ascending order matches propagate
   _tag(e, L, pre, post, d, g) {
     const idx = L.idx, pr = L.pre, po = L.post;
     for (let m = 0; m < idx.length; m++) {

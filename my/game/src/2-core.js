@@ -1,4 +1,4 @@
-// Math and spatial helpers every layer shares, plus the frame loop's state. No three and no DOM building
+// Shared by every layer, so it uses no three and builds no DOM
 import {
   MITER_MAX, PERF_PROBE_PARAM, PERF_PROBE_WINDOW
 } from './1-config.js';
@@ -71,7 +71,6 @@ export function offsetRing(pts, t) {
   return { pts, inner, E, t, ok };
 }
 
-
 export function gridOf(items, cell) {
   const g = new Map();
   for (let i = 0; i < items.length; i++) {
@@ -133,7 +132,7 @@ export function rowCrossings(pts, z, out) {
   return out;
 }
 
-const near = { x: 0, z: 0, d: 0, inside: false };   // inside is filled by wallContact in 5-collision
+const near = { x: 0, z: 0, d: 0, inside: false };   // `inside` is filled by wallContact in 5-collision
 export function closestOnRing(pts, x, z) {
   let best = Infinity, bx = x, bz = z;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
@@ -168,7 +167,6 @@ export function turnToward(from, to, maxStep) {
   return wrapAngle(from + d);
 }
 
-
 class MathTools {
   distSq(x1, y1, x2, y2) {
     return (x2 - x1) ** 2 + (y2 - y1) ** 2;
@@ -193,7 +191,7 @@ class MathTools {
   }
 }
 
-// Tie keys order entries by cell, then by place in the bucket, so this must exceed the fullest bucket's length
+// Must exceed the fullest bucket's length, since keys order entries by cell, then by place in the bucket
 const BUCKET_KEY_SPAN = 1048576;
 const GRID_BLOCK_BITS = 6, GRID_BLOCK = 1 << GRID_BLOCK_BITS;
 
@@ -202,16 +200,14 @@ export class SpatialGrid {
     this.cellSize = cellSize;
     this.cols = Math.ceil(worldW / cellSize);
     this.rows = Math.ceil(worldH / cellSize);
-    // Buckets in blocks of GRID_BLOCK cells, made on first use, since a fine grid over a whole world is nearly all empty.
-    // A bucket is only ever emptied, so moves allocate nothing
+    // Blocks are made on first use, since a fine grid over a whole world is nearly all empty
     this.blocks = null;
-    // One bit per cell, set while its bucket holds anything, so a search opens no empty cell
+    // One bit per cell, so a search opens no empty cell
     this.filled = null;
     this.rb = { cx0: 0, cx1: 0, cy0: 0, cy1: 0, ccx: 0, ccy: 0, K: 0, edge: 0, W: 0, nested: false };
-    // Reused by every ringInto call
+    // Reused, so searches allocate nothing
     this.ringBuckets = [];
     this.ringKeys = [];
-    // Filled by gatherRings
     this.ringHead = [];
     this.ringTail = [];
     this.ringNext = [];
@@ -240,7 +236,7 @@ export class SpatialGrid {
     return k;
   }
 
-  // For a grid kept up to date by moves, where the caller already knows k
+  // For callers that already know k
   place(entity, k) {
     if (this.blocks === null) this._alloc();
     const block = this.blocks[k >>> GRID_BLOCK_BITS] ??= new Array(GRID_BLOCK).fill(null);
@@ -294,8 +290,7 @@ export class SpatialGrid {
     return n;
   }
 
-  // Every filled bucket of the ring box in one pass over its rows, chained per ring in ringInto's order.
-  // Walk ring k from ringHead[k] by ringNext until -1. Cheaper than ringInto when most rings get visited
+  // Cheaper than ringInto when most rings get visited. Ring k is chained from ringHead[k] by ringNext until -1
   gatherRings() {
     const cols = this.cols, rows = this.rows, filled = this.filled;
     const { cx0, cx1, cy0, cy1, ccx, ccy, K, W } = this.rb;
@@ -308,7 +303,6 @@ export class SpatialGrid {
       let c = c0;
       for (let i = cx0; i <= cx1;) {
         const k0 = row + c, run = Math.min(32 - (k0 & 31), cols - c, cx1 - i + 1);
-        // The word's bits from this cell on, cut to the run
         let word = filled[k0 >>> 5] >>> (k0 & 31);
         if (run < 32) word &= (1 << run) - 1;
         while (word !== 0) {
@@ -353,7 +347,6 @@ export class SpatialGrid {
     return best;
   }
 
-  // False when every cell within r is empty
   holdsAny(x, z, r) {
     if (this.blocks === null) return false;
     const cs = this.cellSize, cols = this.cols, rows = this.rows;
@@ -375,7 +368,7 @@ export class SpatialGrid {
     const cy0 = Math.floor((z - r) / cs), cy1 = Math.floor((z + r) / cs);
     for (let cy = cy0; cy <= cy1; cy++) {
       const row = (((cy % rows) + rows) % rows) * cols;
-      // Cells sharing one bitset word are walked together, so a word of empty cells is skipped with one read
+      // A word of empty cells is skipped with one read
       let c = ((cx0 % cols) + cols) % cols;
       for (let left = cx1 - cx0 + 1; left > 0;) {
         const k0 = row + c;
@@ -395,8 +388,7 @@ export class SpatialGrid {
   }
 }
 
-// Cells share slots, which only adds candidates from hundreds of metres away.
-// Neighbours along x take neighbouring slots, so a row of cells is one run of `items`
+// Cells share slots, which only adds candidates from hundreds of metres away
 export class ContactGrid {
   constructor(cellSize, bits = 16, rowBits = 8) {
     this.cellSize = cellSize;
@@ -407,7 +399,7 @@ export class ContactGrid {
     this.cursor = new Int32Array(this.mask + 1);
     this.cellOf = new Int32Array(1024);
     this.items = [];
-    // Runs of `items`, filled by runsFor
+    // Filled by runsFor
     this.runStart = [];
     this.runEnd = [];
   }
@@ -436,7 +428,7 @@ export class ContactGrid {
     }
   }
 
-  // Lists the runs of `items` that hold everything filed within r, and returns how many
+  // Returns how many runs of `items` hold everything filed within r
   runsFor(x, z, r) {
     const inv = this.inv, slots = this.mask + 1;
     const cx0 = Math.floor((x - r) * inv), wide = Math.floor((x + r) * inv) - cx0 + 1;
@@ -445,7 +437,7 @@ export class ContactGrid {
     for (let cz = cz0; cz <= cz1; cz++) {
       const first = this.slot(cx0, cz), end = first + wide;
       n = this.addRun(n, first, Math.min(end, slots));
-      if (end > slots) n = this.addRun(n, 0, end - slots);   // the row passes the last slot and goes on from the first
+      if (end > slots) n = this.addRun(n, 0, end - slots);   // the row wraps past the last slot
     }
     return n;
   }
@@ -460,10 +452,10 @@ export class ContactGrid {
 
 export const tools = new MathTools();
 
-// Sound events pass through one port, a no-op until main attaches the backend. Playback only, it must never affect the sim
+// Playback only, so it must never affect the sim. A no-op until main attaches the backend
 export const sound = { emit(type, x, y, z, body) {} };
 
-// A foot lands where the leg swing peaks, at phase pi/2 + k*pi. A p1 below p0 is a phase that wrapped at 2 pi
+// The leg swing peaks at pi/2 + k*pi, and a p1 below p0 has wrapped at 2 pi
 export function footfallBetween(p0, p1) {
   if (p1 < p0) p1 += TWO_PI;
   return Math.floor((p1 - Math.PI / 2) / Math.PI) !== Math.floor((p0 - Math.PI / 2) / Math.PI);
@@ -471,15 +463,14 @@ export function footfallBetween(p0, p1) {
 
 export const loop = { last: -1, rafId: 0, sceneDirty: true, frame: null };
 
-// ?perf in the page URL runs the probe for the whole session
 const PERF_URL_ON = typeof location !== 'undefined' && new URLSearchParams(location.search).has(PERF_PROBE_PARAM);
 export const perfProbe = {
   urlOn: PERF_URL_ON,
   on: PERF_URL_ON,
   cur: {},       // this frame's sums by bucket
-  rows: [],      // finished frames' sums
+  rows: [],      // finished frames
   last: null,
-  // The last full window stays in `last` until the next completes
+  // `last` holds the last full window until the next completes
   setOn(on) {
     if (on && !this.on) { this.rows.length = 0; this.cur = {}; }
     this.on = on;
@@ -534,7 +525,6 @@ export function invalidate() {
   loop.sceneDirty = true;
   wake();
 }
-
 
 // NOAA low precision, about 0.1 degree, from the true UTC instant
 export function solarVector(lat, lon, date) {
@@ -594,4 +584,4 @@ export function moonVector(lat, lon, date) {
   east = east / h * ch; north = north / h * ch; up = Math.sin(alt);
 
   return { east, north, up, altDeg: alt / R };
-}
+}

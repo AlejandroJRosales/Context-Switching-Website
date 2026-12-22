@@ -24,7 +24,7 @@ export const flyEl = document.getElementById('fly');
 const sizeIcon = (svg, px) => Object.assign(svg.style, {
   display: 'block', width: px + 'px', height: px + 'px', margin: '0 auto', pointerEvents: 'none'
 });
-// ICONS markup goes in as markup, anything else as text. Icons come only from 1-config.js, so this is safe
+// Icons come only from 1-config.js, so setting them as markup is safe
 export function showIcon(el, icon, px) {
   if (!icon.startsWith('<svg')) { el.textContent = icon; return; }
   el.innerHTML = icon;
@@ -35,13 +35,12 @@ const carEl = document.getElementById('car');
 const driftEl = document.getElementById('drift');
 const useEl = document.getElementById('use');
 
-// Brake reverses once stopped
 const gasEl = document.getElementById('gas');
 const brakeEl = document.getElementById('brake');
 const sprintEl = document.getElementById('sprint');
 const jumpEl = document.getElementById('jump');
 const attackEl = document.getElementById('attack');
-// A `label` is its accessible name, and `face` is what it shows
+// `label` is the accessible name
 function setButtonFace(b, { label, face }) { b.setAttribute('aria-label', label); showIcon(b, face, ICON_STYLE.buttonPx); }
 function gunButton(id, face) {
   const b = document.createElement('button');
@@ -57,7 +56,7 @@ const DRAW_FACES = { true: { label: 'Holster', face: ICONS.holster }, false: { l
 const aimEl = gunButton('aim', { label: 'Aim', face: ICONS.aim });
 const drawEl = gunButton('draw', DRAW_FACES[false]);
 const fistHtml = attackEl.innerHTML, fistLabel = attackEl.getAttribute('aria-label');
-// Built once and swapped in for the fist. Inline styles, since the stylesheet's `#attack svg` size is the fist's
+// Inline styles, since the stylesheet's `#attack svg` size is the fist's
 const gunFace = (() => {
   const F = GUN_BUTTON_FACE, c = F.ringPx / 2, r = (F.ringPx - F.ringStrokePx) / 2;
   const host = document.createElement('span');
@@ -68,7 +67,7 @@ const gunFace = (() => {
   sizeIcon(fire, ICON_STYLE.firePx);
   Object.assign(ring.style, {
     position: 'absolute', left: '50%', top: '50%', width: F.ringPx + 'px', height: F.ringPx + 'px',
-    margin: `${-c}px 0 0 ${-c}px`, transform: 'rotate(-90deg)', display: 'none'   // rotated so it fills from the top
+    margin: `${-c}px 0 0 ${-c}px`, transform: 'rotate(-90deg)', display: 'none'   // so it fills from the top
   });
   const ammo = document.createElement('span');
   Object.assign(ammo.style, {
@@ -119,7 +118,6 @@ export function bindCar(toggleCar) {
     updateCarButton();
   });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) useEl.addEventListener(ev, () => game.releaseField());
-  // The car wins when its button shows, else the action
   addEventListener('keydown', e => {
     if (e.code !== 'KeyE' || e.repeat || !play.active) return;
     if (carBtnState !== '') toggleCar();
@@ -136,7 +134,7 @@ function updateSprintButton() {
     footTouch = foot;
     document.body.classList.toggle('foot-touch', foot);
   }
-  // An injury that stops running disables the button, so no presses reach it
+  // Disabled so no presses reach it
   const runBlocked = !game.canRun();
   if (sprintEl.disabled !== runBlocked) {
     sprintEl.disabled = runBlocked;
@@ -160,11 +158,9 @@ function updateSprintButton() {
 }
 
 let aimShown = false, drawShown = false, gunFaceShown = false, aimLit = false, holsterShown = false;
-// As last drawn, with -1 for no reload, and NaN redraws both
+// NaN redraws both, and -1 is no reload
 let shownReloadStep = NaN, shownMag = NaN;
-// A gun in hand, not already going back
 const gunHolsters = () => game.weapon !== null && gunView.drawDir >= 0;
-// Sized as the attack button, AIM_BUTTON_GAP_PX apart
 function placeGunButtons() {
   const r = attackEl.getBoundingClientRect(), left = r.left - r.width - AIM_BUTTON_GAP_PX;
   [[drawEl, r.top], [aimEl, r.top - r.height - AIM_BUTTON_GAP_PX]].forEach(([el, top]) => {
@@ -221,7 +217,6 @@ function updateFlyButton(carState) {
   flyEl.classList.toggle('on', show);
 }
 
-// The car takes its slot when in reach
 let useShown = '';
 function updateUseButton(carState) {
   const a = carState === '' ? game.fieldAction() : null;
@@ -248,7 +243,7 @@ export function updateCarButton() {
   carEl.classList.toggle('on', state !== '');
   if (state !== '') setButtonFace(carEl, CAR_FACES[state]);
   driftEl.classList.toggle('on', state === 'exit');
-  if (state !== 'exit') { pedal.drift = false; driftEl.classList.remove('held'); }   // out of the car, so no drift is held
+  if (state !== 'exit') { pedal.drift = false; driftEl.classList.remove('held'); }
   const pedals = state === 'exit' && touchUi();
   for (const el of [gasEl, brakeEl]) {
     el.classList.toggle('on', pedals);

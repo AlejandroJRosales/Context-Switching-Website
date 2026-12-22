@@ -1,11 +1,10 @@
-// Soft-edged, painted building blocks for the cabins and the car, so they match the people, animals and terrain
+// Soft-edged, painted building blocks, so cabins and the car match the people, animals and terrain
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const _color = new THREE.Color(), _p = new THREE.Vector3(), _n = new THREE.Vector3(), _q = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0), _mid = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
 
-// A box with cut edges. Each face keeps its own flat normal, so the shading rolls smoothly across the edges.
 // `hidden` is [axis, side 1 or -1] of a face against something else, left out along with its edges
 export function softBox(w, h, d, bevel, hidden = null) {
   const half = [w / 2, h / 2, d / 2], cut = Math.min(bevel, ...half), pos = [], nrm = [], idx = [];
@@ -26,7 +25,6 @@ export function softBox(w, h, d, bevel, hidden = null) {
   for (let axis = 0; axis < 3; axis++) {
     const u = 1 << (axis + 1) % 3, v = 1 << (axis + 2) % 3, far = 1 << axis;
     for (const side of [0, far]) quad(at(axis, side), at(axis, side | u), at(axis, side | u | v), at(axis, side | v));
-    // The four edges that run along this axis
     const a = (axis + 1) % 3, b = (axis + 2) % 3;
     for (const c of [0, u, v, u | v]) quad(at(a, c), at(a, c | far), at(b, c | far), at(b, c));
   }
@@ -38,14 +36,14 @@ export function softBox(w, h, d, bevel, hidden = null) {
   return g;
 }
 
-// `soft` false gives the 12-triangle version, for small or many parts
+// The 12-triangle version is for small or many parts
 export const edgedBox = (soft, w, h, d, bevel) => soft ? softBox(w, h, d, bevel) : new THREE.BoxGeometry(w, h, d);
 
-// A roof shingle lying along x with its lower end at -x. It has no underside or upper end, since the roof and the next row cover them
+// No underside or upper end, since the roof and the next row cover them
 export function shingle(w, h, d, bevel) {
   const x = w / 2, y = h / 2, z = d / 2, pos = [], nrm = [], idx = [];
   const point = (px, py, pz, nx, ny, nz) => { pos.push(px, py, pz); nrm.push(nx, ny, nz); };
-  // Across the lower end and over the top, where the cut edge blends the two normals
+  // The cut edge blends the two normals
   for (const side of [-z, z]) {
     point(-x, -y, side, -1, 0, 0); point(-x, y - bevel, side, -1, 0, 0);
     point(-x + bevel, y, side, 0, 1, 0); point(x, y, side, 0, 1, 0);
@@ -63,7 +61,6 @@ export function shingle(w, h, d, bevel) {
   return g;
 }
 
-// Places a part built along y so it runs from one point to another
 export function between(from, to) {
   const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to);
   _q.setFromUnitVectors(_up, _n.subVectors(b, a).normalize());
@@ -72,12 +69,11 @@ export function between(from, to) {
 
 const UNDERSIDE = 0.3;   // how much darker a face gets as it turns to the ground
 
-// Gathers painted parts into one geometry, so a whole cabin or car body is one draw
+// One geometry per cabin or car body, so each is one draw
 export class PaintedParts {
   constructor() { this.parts = []; }
 
-  // `grain` is noise cells per unit along the part's own axes, `mottle` how strong the noise is, and `shade` maps
-  // a vertex's own position and normal to a brightness. `takesInstanceColor` parts are recoloured per instance
+  // `grain` is noise cells per unit, and `shade` maps a vertex's position and normal to a brightness
   add(g, color, { matrix = null, grain = [1, 1, 1], mottle = 0.3, shade = null, tint = 1, takesInstanceColor = false } = {}) {
     const P = g.attributes.position, N = g.attributes.normal, n = P.count;
     const col = new Float32Array(n * 3), noise = new Float32Array(n * 4), offset = this.parts.length * 7.31;
@@ -109,7 +105,7 @@ export class PaintedParts {
   }
 }
 
-// Lambert like the people, animals, terrain and trees. The noise is fixed to the part, so it moves with the car
+// The noise is fixed to the part, so it moves with the car
 export function paintedMaterial() {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true });
   m.onBeforeCompile = sh => {

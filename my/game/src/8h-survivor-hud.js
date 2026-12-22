@@ -43,7 +43,6 @@ function slotButton(key, craft) {
 const slotEls = SURVIVOR_CONFIG.inventory.keys.map(key => slotButton(key, false));
 const craftEl = slotButton(SURVIVOR_CONFIG.craft.key, true);
 document.getElementById('slots').prepend(...slotEls, craftEl);   // before the injuries badge
-// Each choice shows its menu key
 function menuButton(key) {
   const b = document.createElement('button'), kbd = document.createElement('kbd');
   kbd.textContent = slotKeyLabel(key);
@@ -116,7 +115,7 @@ export const survivorHud = {
       craftEl.disabled = !made;
       craftEl.setAttribute('aria-label', made ? `Craft ${made.label.toLowerCase()}` : 'Nothing to craft');
     }
-    if (game.menuSlot >= 0 && !game.inventory[game.menuSlot]) game.menuSlot = -1;   // its item is gone, so the menu closes
+    if (game.menuSlot >= 0 && !game.inventory[game.menuSlot]) game.menuSlot = -1;   // its item is gone
     const menu = game.menuSlot < 0 ? '' : `${game.menuSlot}|${slots}`;
     if (menu !== this._shownMenu) {
       this._shownMenu = menu;
@@ -134,7 +133,6 @@ export const survivorHud = {
     }
   },
 
-  // Observer shows the panel's item slots alone, and only while it has a gun
   showPanel(inPlay = play.active) {
     const itemsOnly = !game.on && game.carriedGun() !== null;   // true in Observer with a gun
     needsEl.classList.toggle('on', inPlay && (game.on || itemsOnly));

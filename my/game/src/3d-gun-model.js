@@ -1,4 +1,3 @@
-// The Glock and its magazine as drawn, for the player and for armed people
 import * as THREE from 'three';
 import {
   GUN_MODEL, GUN_MAG
@@ -18,7 +17,7 @@ function paintedMesh(parts) {
   return mesh;
 }
 
-// Where the magazine's base sits when seated, and the way it drops
+// `at` is where the magazine's base sits when seated, and `down` the way it drops
 export const gunMagWell = (() => {
   const [, h, , x, y, z, rake] = GUN_MODEL.grip, turn = new THREE.Euler(rake, 0, 0);
   return {
@@ -27,7 +26,7 @@ export const gunMagWell = (() => {
   };
 })();
 
-// `full` true is the player's gun, seen up close, and false is the light one that armed people hold
+// `full` true is the player's gun, seen up close, and false the light one that armed people hold
 export function buildGunMesh(full = true) {
   const M = GUN_MODEL, parts = new PaintedParts();
   const block = ([w, h, d, x, y, z, rake], bevel, color, look = GRAIN) => parts.add(edgedBox(full, w, h, d, bevel), color, { matrix: placed(x, y, z, rake), ...look });
@@ -45,7 +44,6 @@ export function buildGunMesh(full = true) {
   small(M.frontSight, M.darkColor);
   for (const post of M.rearSights) small(post, M.darkColor);
 
-  // The barrel's mouth, set in the slide's front
   const [slideW, slideH, slideD, , slideY, slideZ] = M.slide, front = slideZ + slideD / 2;
   const mouth = (radius, y, reach, color) => {
     const g = new THREE.CylinderGeometry(radius, radius, 0.006, full ? 12 : 6);
@@ -58,16 +56,14 @@ export function buildGunMesh(full = true) {
 
   mouth(0.0035, slideY - 0.0095, 0.0004, M.darkColor);
   strip(M.trigger, 0.007, 0.0045, M.panelColor);
-  // Grip panels and the magazine's base, turned with the grip
   const [gripW, gripH, gripD, , , , rake] = M.grip;
   const onGrip = (w, h, d, y, z, bevel, color, look) => parts.add(edgedBox(true, w, h, d, bevel), color, { matrix: placed(0, 0, 0, rake).multiply(placed(0, y, z)), ...GRAIN, ...look });
   onGrip(gripW + 0.0012, gripH * 0.6, gripD * 0.62, -0.006, 0, 0.004, M.panelColor, { grain: [600, 600, 600], mottle: 0.45 });
   onGrip(...GUN_MAG.base, -gripH / 2 - 0.002, 0, 0.003, M.panelColor);
-  // Grooves at the back of the slide, the chamber in its port, and the slide lock
   for (let i = 0; i < 6; i++) small([slideW + 0.0006, slideH * 0.68, 0.0016, 0, slideY - 0.001, slideZ - slideD / 2 + 0.01 + i * 0.0045], M.darkColor);
   small([0.0135, 0.0125, 0.031, -0.0067, slideY + 0.0102, 0.052], M.steelColor);
   small([slideW + 0.001, 0.003, 0.02, 0, M.frame[4] + 0.005, 0.02], M.panelColor);
-  // White dots on the faces toward the shooter
+  // On the faces toward the shooter
   const dot = ([, , d, x, y, z], size) => small([size, size, 0.0004, x, y, z - d / 2], M.dotColor);
   dot(M.frontSight, 0.0022);
   for (const post of M.rearSights) dot(post, 0.002);

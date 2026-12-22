@@ -20,7 +20,7 @@ import {
   BUMP_HEALTH_PER_J, CORPSE_S, CORPSE_MAX, GAME_START_HOUR, GAME_START_SKY, HUMAN_RIG, HUMAN_ARM_FLARE, RAGDOLL_G, RAGDOLL_DAMP, RAGDOLL_ITERS,
   RAGDOLL_FRICTION, RAGDOLL_STATIC_MS, RAGDOLL_MAX_DV, RAGDOLL_TOP_SHARE, RAGDOLL_BASE_SHARE, FALL_SETTLE_MS, FALL_SETTLE_S,
   RAGDOLL_SOFT_DEG, RAGDOLL_NEUTRAL_K, RAGDOLL_NEUTRAL_DAMPING, RAGDOLL_ARM_SWING, RAGDOLL_LEG_SWING, RAGDOLL_SWING_SPREAD,
-  RAGDOLL_MASS_SHARES, BULLET_G, bulletDragPerM, BULLET_MAX, BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, CARRION_MASK,
+  RAGDOLL_MASS_SHARES, BULLET_G, bulletDragPerM, BULLET_PUSH_SCALE, STAGGER_STOP_MS2, BULLET_MAX, BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, CARRION_MASK,
   RULE_PEOPLE, APOCALYPSE, WEAPONS, PLAYER_HEIGHT, PLAYER_RADIUS, ZOMBIES, NPC_KIND_SPECS, NPC_KINDS, NPC_KIND_IDS, NPC_KIND_COUNT,
   HUMAN_KIND_ID, ZOMBIE_KIND_ID, SHOOTS_ON_SIGHT_MASK, ARMED_STANDS_MASK, NPC_GENE_START, NPC_FOOD_PER_HEALTH_TICK, BROKEN_BONE
 } from './1-config.js';
@@ -62,7 +62,7 @@ export function conditionShare(health, maxHealth, foodNeed, waterNeed) {
   const energyShare = 1 - fightClamp01(Math.max(foodNeed, waterNeed) / NPC_NEED_FULL);
   return healthShare * energyShare;
 }
-// One rule for any body with health, foodNeed and waterNeed. Needs run from 0 (full) to needFull (empty)
+// Needs run from 0 (full) to needFull (empty)
 export function regenStep(body, maxHealth, needFull, fillSharePerS, dt) {
   const maxNeed = needFull * (1 - REGEN_MIN_SHARE);
   if (body.foodNeed > maxNeed || body.waterNeed > maxNeed) return;
@@ -78,7 +78,6 @@ export function downShare(a, now) {
   if (now >= a.downUntil) return 0;
   return fightEase(fightClamp01((now - a.downAt) / NPC_FALL_S)) * fightEase(fightClamp01((a.downUntil - now) / NPC_GETUP_S));
 }
-// The animal is where its simulated body is, so the drawn body, the stats panel and the sim agree
 const RAGDOLL_SOFT_RAD = RAGDOLL_SOFT_DEG * Math.PI / 180;
 function softShare(angle, spin, lo, hi) {
   if (spin > 0 && angle > hi - RAGDOLL_SOFT_RAD) return Math.min(1, (angle - hi + RAGDOLL_SOFT_RAD) / RAGDOLL_SOFT_RAD);
@@ -86,7 +85,7 @@ function softShare(angle, spin, lo, hi) {
   return 0;
 }
 class VerletBody {
-  // Links [a, b, aShare, bShare], with radii in rig units, and anchors are the particles whose centre is the animal's place
+  // `links` are [a, b, aShare, bShare], and the centre of the `anchors` particles is the animal's place
   constructor(n, links, radii, anchors, hinges = [], cones = [], frame = null) {
     this.n = n; this.radii = radii; this.anchors = anchors;
     this.nLinks = links.length;
@@ -102,16 +101,16 @@ class VerletBody {
     this.hAxisTo = Int32Array.from(hinges, h => h[4] * 3);
     this.hMin = Float64Array.from(hinges, h => h[5]);
     this.hMax = Float64Array.from(hinges, h => h[6]);
-    this.hAxis = new Float64Array(hinges.length * 3);   // kept as a fallback while a limb is nearly straight
+    this.hAxis = new Float64Array(hinges.length * 3);   // fallback while a limb is nearly straight
     this.hNeutral = Float64Array.from(hinges, h => h[7] ?? 0);
     this.hLast = new Float64Array(hinges.length);       // at the last muscles pass
     this.nCones = cones.length;
     this.cJoint = Int32Array.from(cones, c => c[0] * 3);
     this.cChild = Int32Array.from(cones, c => c[1] * 3);
     this.cCarry = Int32Array.from(cones, c => c[2] < 0 ? -1 : c[2] * 3);   // turned with the child, or -1
-    this.cDir = Float64Array.from(cones.flatMap(c => [c[3], c[4], c[5]]));  // neutral direction as side, up, forward in the torso frame
+    this.cDir = Float64Array.from(cones.flatMap(c => [c[3], c[4], c[5]]));  // side, up, forward in the torso frame
     this.cMax = Float64Array.from(cones, c => c[6]);
-    this.cLast = new Float64Array(cones.length);        // at the last muscles pass
+    this.cLast = new Float64Array(cones.length);
     this.cCosClear = this.cMax.map(max => Math.cos(max) + 1e-9);   // a cosine above it is surely inside the cone
     this.frame = frame ? Int32Array.from(frame, i => i * 3) : null;
     this.frameDirs = new Float64Array(9);   // the torso's side, up and forward, or NaN when it has no length
@@ -119,12 +118,12 @@ class VerletBody {
     this._n = new Float64Array(3); this._d = new Float64Array(3);
     this._vl = 0;
     this.pos = new Float64Array(n * 3);
-    this.prev = new Float64Array(n * 3);   // last step's particles, which is what holds the velocity
+    this.prev = new Float64Array(n * 3);   // holds the velocity, as Verlet does
     this.len = new Float64Array(links.length);   // as placed
     this.floor = new Float64Array(n);      // lowest height per particle
     this.grounded = new Uint8Array(n);     // 1 for a particle the ground held in any pass this step
     this.kp = 0; this.ground = 0;
-    this.boundX = 0; this.boundY = 0; this.boundZ = 0; this.boundR = 0;   // bounding sphere
+    this.boundX = 0; this.boundY = 0; this.boundZ = 0; this.boundR = 0;
     this.cx = 0; this.cz = 0;
     this.hitPart = -1;
   }
@@ -202,7 +201,7 @@ class VerletBody {
       }
       if (box) for (let i = 0; i < this.n; i++) this.outOfBox(i, box);
     }
-    // Applied to every particle the ground held in any pass, or one resting on the floor would slide unchecked
+    // For every particle the ground held in any pass, or one resting on the floor would slide unchecked
     const stickSq = (RAGDOLL_STATIC_MS * h) * (RAGDOLL_STATIC_MS * h);
     for (let i = 0, o = 0; i < this.n; i++, o += 3) {
       if (!grounded[i]) continue;
@@ -222,7 +221,7 @@ class VerletBody {
     this.fitBounds();
   }
 
-  // Springs are weaker than gravity, and spin toward a hard limit is taken away over the last RAGDOLL_SOFT_DEG
+  // Springs are weaker than gravity, and spin toward a hard limit fades over the last RAGDOLL_SOFT_DEG
   muscles() {
     const h = NPC_TICK_S, pull = RAGDOLL_NEUTRAL_K * h * h, damp = 2 * RAGDOLL_NEUTRAL_DAMPING * Math.sqrt(RAGDOLL_NEUTRAL_K) * h;
     const pos = this.pos, n3 = this.n * 3;
@@ -250,7 +249,7 @@ class VerletBody {
     for (let o = 0; o < n3; o += 3) { pos[o] += sx; pos[o + 1] += sy; pos[o + 2] += sz; }
   }
 
-  // NaN when a segment has no length. Near-parallel segments give no axis, so the last good one is kept
+  // NaN when a segment has no length. Near-parallel segments give no axis, so the last good one stays
   hingeAngle(k) {
     const pos = this.pos, p = this.hParent[k], j = this.hJoint[k], c = this.hChild[k], h3 = k * 3, last = this.hAxis;
     let ux = pos[j] - pos[p], uy = pos[j + 1] - pos[p + 1], uz = pos[j + 2] - pos[p + 2];
@@ -295,7 +294,7 @@ class VerletBody {
     if (!Number.isNaN(angle)) this.setHinge(k, Math.min(this.hMax[k], Math.max(this.hMin[k], angle)));
   }
 
-  // Once per pass over the cones, since they turn limbs and never the torso
+  // Once per pass, since cones turn limbs and never the torso
   aimFrame() {
     const pos = this.pos, f = this.frame, out = this.frameDirs;
     let ux = pos[f[1]] - pos[f[0]], uy = pos[f[1] + 1] - pos[f[0] + 1], uz = pos[f[1] + 2] - pos[f[0] + 2];
@@ -313,7 +312,7 @@ class VerletBody {
     out[6] = sy * uz - sz * uy; out[7] = sz * ux - sx * uz; out[8] = sx * uy - sy * ux;
   }
 
-  // Of the angle from the cone's neutral line, or NaN when a segment has no length. aimFrame runs first
+  // NaN when a segment has no length. aimFrame runs first
   coneCos(k) {
     const pos = this.pos, n = this._n, d = this._d, t = this.frameDirs;
     const sx = t[0], sy = t[1], sz = t[2], ux = t[3], uy = t[4], uz = t[5], fx = t[6], fy = t[7], fz = t[8];
@@ -332,14 +331,14 @@ class VerletBody {
     const n = this._n, d = this._d;
     let ax = d[1] * n[2] - d[2] * n[1], ay = d[2] * n[0] - d[0] * n[2], az = d[0] * n[1] - d[1] * n[0];
     const al = Math.sqrt(ax * ax + ay * ay + az * az);
-    if (al < 1e-9) return;   // on the neutral line or straight away from it, so no single way to turn
+    if (al < 1e-9) return;   // on the neutral line, so no single way to turn
     ax /= al; ay /= al; az /= al;
     const cos = Math.cos(turn), sin = Math.sin(turn), j = this.cJoint[k];
     this.rotateAbout(j, this.cChild[k], ax, ay, az, cos, sin);
     if (this.cCarry[k] >= 0) this.rotateAbout(j, this.cCarry[k], ax, ay, az, cos, sin);
   }
 
-  // Rodrigues' rotation, with the angle given as (cos, sin)
+  // Rodrigues' rotation
   rotateAbout(j, i, ax, ay, az, cos, sin) {
     const pos = this.pos, x = pos[i] - pos[j], y = pos[i + 1] - pos[j + 1], z = pos[i + 2] - pos[j + 2];
     const k = (ax * x + ay * y + az * z) * (1 - cos);
@@ -367,7 +366,6 @@ class VerletBody {
     else { const k = Math.sign(w) * penW; pos[o] += box.sx * k; pos[o + 2] += box.sz * k; }
   }
 
-  // Wakes a sleeping body
   nearBox(box) {
     const dx = this.boundX - box.cx, dz = this.boundZ - box.cz, r = this.boundR;
     return Math.abs(dx * box.fx + dz * box.fz) < box.halfLen + r && Math.abs(dx * box.sx + dz * box.sz) < box.halfWid + r &&
@@ -416,8 +414,6 @@ class VerletBody {
     this.prev[o] -= dvx * h; this.prev[o + 1] -= dvy * h; this.prev[o + 2] -= dvz * h;
   }
 
-  still() { this.prev.set(this.pos); }
-
   nearest(x, y, z) {
     const pos = this.pos;
     let best = 0, bestSq = Infinity;
@@ -428,7 +424,7 @@ class VerletBody {
     return best;
   }
 
-  // Infinity on a miss, with the bounding sphere tested first
+  // Infinity on a miss
   segmentHit(ax, ay, az, dx, dy, dz) {
     if (sphereHit(ax, ay, az, dx, dy, dz, this.boundX, this.boundY, this.boundZ, this.boundR) === Infinity) return Infinity;
     const pos = this.pos, kp = this.kp;
@@ -441,7 +437,6 @@ class VerletBody {
   }
 }
 
-// Capped at RAGDOLL_MAX_DV, per step
 function fallLaunch(a) {
   const dv = Math.min(a.downDV, RAGDOLL_MAX_DV) * NPC_TICK_S;
   return [Math.sin(a.downYaw) * dv, Math.cos(a.downYaw) * dv];
@@ -455,10 +450,10 @@ function placeFromRest(body, rest, shares, world, quat, a, v) {
   }
 }
 
-// The renderer registers each animal's rigs here, by type then sex, for its fall and its bullet hits
+// Filled by the renderer, by type then sex, for falls and bullet hits
 const fallRigs = {};
 const fallRigOf = a => fallRigs[a.type]?.[a.sex];
-let hitReachM = NPC_RADIUS;   // the farthest any body can be hit from its centre
+let hitReachM = NPC_RADIUS;
 export function registerRigs(type, rigs) {
   fallRigs[type] = rigs;
   const S = NPC_SIZE[type], tallest = Math.max(...[S.male, S.female].map(([mean, sd]) => mean + NPC_SIZE_Z_MAX * sd));
@@ -474,7 +469,6 @@ const BOX_RAG_LINKS = (() => {
   return links;
 })();
 const BOX_RAG_SHARES = [RAGDOLL_BASE_SHARE, RAGDOLL_BASE_SHARE, RAGDOLL_TOP_SHARE, ...Array(4).fill(RAGDOLL_BASE_SHARE), ...Array(4).fill(0)];
-// massShares are what a bullet's momentum is divided by
 class Fall {
   constructor(body, massShares) {
     this.body = body; this.massShares = massShares;
@@ -482,10 +476,16 @@ class Fall {
     this._v = new THREE.Vector3();
   }
 
-  // The bullet stops in the body, so the particle takes all its momentum. A sleeping body wakes
+  // The bullet stops in the body, so the particle takes all its momentum
   shot(i, kg, vx, vy, vz, bodyKg) {
     const perKg = kg / (this.massShares[i] * bodyKg);
     this.body.kick(i, vx * perKg, vy * perKg, vz * perKg);
+    this.asleep = false; this.stillS = 0;
+  }
+
+  // Every particle gets the same push, so the body moves whole
+  push(dvx, dvy, dvz) {
+    for (let i = 0; i < this.body.n; i++) this.body.kick(i, dvx, dvy, dvz);
     this.asleep = false; this.stillS = 0;
   }
 }
@@ -502,7 +502,7 @@ class BoxFall extends Fall {
   }
 }
 
-// Torso and head are rigid, and limbs bend on one-way hinges
+// Rigid, while limbs bend on one-way hinges
 const HUMAN_RAG_CORE = [0, 1, 2, 3, 4, 9, 10];
 const HUMAN_RAG_LINKS = (() => {
   const links = [];
@@ -511,7 +511,7 @@ const HUMAN_RAG_LINKS = (() => {
   for (const s of [0, 1]) links.push([3 + s, 5 + s, 0.2, 0.8], [5 + s, 7 + s, 0.5, 0.5], [9 + s, 11 + s, 0.3, 0.7], [11 + s, 13 + s, 0.5, 0.5]);
   return links;
 })();
-// Neutral angles loosely follow NASA's neutral body posture, and are estimates to tune rather than measured values
+// Loosely NASA's neutral body posture, as estimates to tune rather than measured values
 const HUMAN_RAG_JOINTS = {
   elbow: { flexDeg: 145, flexDir: -1, neutralDeg: 80 },
   knee: { flexDeg: 150, flexDir: 1, neutralDeg: 50 },
@@ -573,7 +573,7 @@ export class HumanFall extends Fall {
   constructor() {
     super(new VerletBody(15, HUMAN_RAG_LINKS, HUMAN_RAG_RADII, [0, 1], HUMAN_RAG_HINGES, HUMAN_RAG_CONES, HUMAN_RAG_FRAME), RAGDOLL_MASS_SHARES.human);
     this.rest = null;
-    this.lieReach = 0;   // metres, for bodyDown's pull
+    this.lieReach = 0;
     this.shares = new Float64Array(HUMAN_RAG_SHARES.length);
   }
 
@@ -595,13 +595,12 @@ export function sampleFightKeys(keys, u, out) {
   return out;
 }
 export const legSwingOf = (a, rig) => a.runs() ? GAIT_GALLOP_SWING : rig.walkSwing;   // a run gallops, with a wider swing
-// An animal's roll, move and leg swing now, shared by the drawn rig and the bullet test so both agree
+// Shared by the drawn rig and the bullet test, so both agree
 export function boxRigPose(a, now, rig, out) {
   // With no sim fall, roll it onto the pushed side
   const down = a.fall ? 0 : downShare(a, now), knocked = !!a.fall || down > 0;   // true means lying or ragdoll, so no move or walk
   out.roll = (Math.sin(a.downYaw - a.facingAngle) < 0 ? 1 : -1) * down * Math.PI / 2;
   out.sink = down * rig.lieDrop;
-  // A playing move takes over the legs
   const played = a.playing ?? NPC_FIGHT_MOVES[a.type], u = (now - a.moveAt) / played.moveS;
   out.move = !knocked && u >= 0 && u < 1 ? sampleFightKeys(played.keys, u, out.keys) : null;
   if (out.move) {
@@ -613,14 +612,12 @@ export function boxRigPose(a, now, rig, out) {
   out.legSwing = !out.move && !knocked && a.moving ? Math.sin(a.animTime) * legSwingOf(a, rig) : 0;   // radians at the hip
   return out;
 }
-// Falls back to the sex's reference with no look
 function humanBmi(sex, look) {
   return look ? look.bmi : NPC_REF_BMI[sex];
 }
 export function humanMassKg(sex, look, heightM) {
   return humanBmi(sex, look) * heightM * heightM;
 }
-// Fat counts only at NPC_FAT_STRENGTH_SHARE
 export function humanFightMassKg(sex, look, heightM) {
   return humanMassKg(sex, look, heightM) * fightMassShare(look ? look.bodyFat : NPC_REF_BODY_FAT[sex]);
 }
@@ -630,7 +627,7 @@ export function personInfoKey(age, sex, look, heightM) {
   return ((age + 2) * 1000 + inches) * 10000 + lb;
 }
 const personInfoLb = key => key % 10000;
-// The readout shows lean mass at this share as muscle
+// As shown in the readout
 const MUSCLE_SHARE_OF_LEAN = 0.5;
 const BODY_TYPE_NAMES = { meso: 'Meso', endo: 'Endo', ecto: 'Ecto' };
 function humanBodyType(look) {
@@ -651,7 +648,6 @@ export function personInfoFields(key, sex) {
   return [`Age ${age < 0 ? '<' + NPC_ADULT_AGE : age}`, sex === 'male' ? 'M' : 'F', feetInches(inches), `${lb} lb`];
 }
 
-
 class Entity {
   constructor(position, type) {
     this.position = new THREE.Vector3(...position);
@@ -665,31 +661,28 @@ class Entity {
   remove() { }
 }
 
-// Picked after the scan, once pack sums are known
+// Prey is picked after the scan, once pack sums are known
 const _preyObj = [], _preyD2 = [], _preyKey = [], _preySight = [];
 let _nPrey = 0;
 function addPrey(obj, d2, key, sight) {
   _preyObj[_nPrey] = obj; _preyD2[_nPrey] = d2; _preyKey[_nPrey] = key; _preySight[_nPrey] = sight; _nPrey++;
 }
 
-// The mean of its sexes' reference bodies at mean height
 const REF_ADULT_KG = Object.fromEntries(Object.keys(SPECIES).map(t => {
   const sexes = ['male', 'female'], hOf = sex => NPC_SIZE[t][sex][0];
   const kg = sex => t === 'human' ? NPC_REF_BMI[sex] * hOf(sex) * hOf(sex) : NPC_REF_MASS_KG[t][sex];
   return [t, sexes.reduce((sum, sex) => sum + kg(sex), 0) / sexes.length];
 }));
 
-// The spot stays remembered after the thing is lost from sight
 class SenseTarget {
   constructor() {
     this.known = false;   // false once lost, though the last spot is kept
     this.x = 0; this.y = 0; this.z = 0;
     this.sin = 0; this.cos = 0; this.elev = 0;
-    this.dist = 1;        // No target reads as sight's edge, never 0, which would mean touching
+    this.dist = 1;        // no target reads as sight's edge, never 0, which would mean touching
     this.nearestD2 = Infinity;
   }
 
-  // Sensed at `spot`, in direction (sin, cos, elev) at `dist`
   see(spot, sin, cos, elev, dist) {
     this.known = true;
     this.x = spot.x; this.y = spot.y; this.z = spot.z;
@@ -700,7 +693,7 @@ class SenseTarget {
 
   forget() { this.known = false; this.aim(0, 0, 0, 1); }
 }
-const SENSES = ['food', 'water', 'predator', 'mate'];   // The brain reads its targets in this order, so reordering breaks its inputs
+const SENSES = ['food', 'water', 'predator', 'mate'];   // the brain reads its targets in this order, so reordering breaks its inputs
 
 // Of equals the later grid key wins
 class NearestSeen {
@@ -736,8 +729,8 @@ export class Animal extends Entity {
     this.zombie = false;          // never undone
     this.turnAt = Infinity;       // Infinity while uninfected
     this.brokenBone = false;      // for life
-    this.speed = spec.speed;   // setBodyRates must follow any write
-    this.strength = NPC_GENE_START.strength;   // setBodyRates must follow any write
+    this.speed = spec.speed;   // setBodyRates must follow any write to speed or strength
+    this.strength = NPC_GENE_START.strength;
     this.WATER_SPEED_FACTOR = 0.45;
     this.submerged = false;
     this.startHealth = spec.health;   // also sets meal size, bite and bullet damage and brain reward scale
@@ -758,11 +751,10 @@ export class Animal extends Entity {
 
     this.sex = Math.random() < 0.5 ? 'male' : 'female';
     this.setSizeZ(tools.gauss());
-    this.look = type === 'human' ? humanLook(this.sex) : null;   // render only
+    this.look = type === 'human' ? humanLook(this.sex) : null;
     this.waterIncrement = this.startHealth * 0.000001;
     this.ageDepl = this.startHealth * NPC_AGE_DEPLETION_RATE;
     this.setBodyRates();
-    // Undefined for species that do not pounce
     this.pounceSpec = NPC_POUNCES[type];
     this.mutationMulti = 0.5;
     this.lastChildTime = ecosystem.time;
@@ -770,7 +762,7 @@ export class Animal extends Entity {
     this.lookForMate = false;
 
     this.targets = { food: new SenseTarget(), water: new SenseTarget(), predator: new SenseTarget(), mate: new SenseTarget() };
-    this.priority = null;          // a goal name such as 'predator' or 'food', or null when exploring
+    this.priority = null;          // a goal such as 'predator' or 'food', or null when exploring
     this.speedScale = 1;
     this.sprinting = false;
     this.nextAttackAt = 0;
@@ -778,12 +770,12 @@ export class Animal extends Entity {
     this.noEatUntil = 0;
     // No steps while ecosystem.time < fightUntil
     this.moveAt = -Infinity; this.playing = null; this.moveSide = 1; this.fightFrom = 0; this.fightUntil = 0;
-    // downYaw and downDV are for render
+    // downYaw and downDV are drawing only
     this.downAt = -Infinity; this.downUntil = 0; this.downYaw = 0; this.downDV = 0;
     this.contactTick = -Infinity;   // last tick the player or the car touched it
     this.fall = null;               // null unless knocked down or dead with ragdolls on
     this.corpseUntil = 0;
-    this.diedAt = 0;                // its readouts stop here
+    this.diedAt = 0;
     this.quarry = null;      // an animal or the avatar
     // Summed over the pack in sight
     this.packMassKg = 0; this.packHeightM = 0;
@@ -803,30 +795,29 @@ export class Animal extends Entity {
     this.brain = spec.brain && !ruled ? new SpikingNetwork(Animal.INPUT_DIMS) : null;
     this.ACTION_HOLD = this.brain ? 60 : DEER_THINK_TICKS;
     this.gun = armed ? WEAPONS[RULE_PEOPLE.weapon] : null;   // RULE_PEOPLE gives endless rounds
-    // Rad/s, where Infinity turns at once
+    // Radians per second, where Infinity turns at once
     this.turnRate = TURN_RATES[type] ?? (this.brain ? HUMAN_TURN_RATE : Infinity);
-    // Radians each way, half the group size, 0 unarmed
+    // Radians each way, half the group size
     const [hunterMOA, averageMOA] = RULE_PEOPLE.groupMOA;
     this.aimErrorRad = armed ? (hunterMOA + Math.random() * (averageMOA - hunterMOA)) / 2 * Math.PI / (180 * 60) : 0;
     this.looter = armed && Math.random() < RULE_PEOPLE.looterShare;   // true means it shoots a Survivor player, then stands over the body
-    this.lootMark = null;                               // the player it has shot at, whose body is the loot
-    this.killsToLoot = [];                              // people it shot dead in Apocalypse, oldest first
-    this.lootDoneAt = Infinity;                         // when the search under way ends, Infinity with none
-    this.inventory = [];                                // items it has collected, with no limit
-    this.searched = false;                              // true once its body has been looted
+    this.lootMark = null;                               // the player it has shot at, whose body it then loots
+    this.killsToLoot = [];                              // in Apocalypse, oldest first
+    this.lootDoneAt = Infinity;                         // Infinity with no search under way
+    this.inventory = [];
+    this.searched = false;
     this.setFood(ruled ? RULE_PEOPLE.food : spec.food);
-    this.prey = null;                                   // the food in sight, or null
-    this.onSight = null;                                // the nearest body of a kind it shoots on sight, or null
-    this.foe = null; this.foeUntil = 0;                 // the last attacker, and until when it is a target
-    this.aimer = null;                                  // the player or armed person last seen aiming at it
-    this.avoidAimerFrom = 0;                            // set after the reaction delay
+    this.prey = null;
+    this.onSight = null;
+    this.foe = null; this.foeUntil = 0;                 // an attacker stays a target only until foeUntil
+    this.aimer = null;
+    this.avoidAimerFrom = 0;
     this.avoidAimerUntil = 0;
     this.playerNoticedAt = NaN;                         // NaN while out of sight
     this.lastShotAt = -Infinity;
     this.nextShotAt = 0;
-    this.pairShotDue = false;                           // true while the second shot of a pair is pending
+    this.pairShotDue = false;
     this.actionTimer = Math.floor(Math.random() * this.ACTION_HOLD);
-    // Radians
     this.heading = Math.random() * Animal.TWO_PI;
     this.targetHeading = this.heading;
     // A memo of sin and cos, where NaN means none yet
@@ -840,12 +831,11 @@ export class Animal extends Entity {
 
     this.isAdult = true;
     this.birthTick = 0;
-    // In years
     this.ageBaseTick = ecosystem.ticks;
     this.ageBase = NPC_START_AGE[0] + Math.random() * (NPC_START_AGE[1] - NPC_START_AGE[0]);
 
     this.animTime = Math.random() * Math.PI * 2;
-    // Render only
+    // Drawing only
     this.gait = { x: NaN, z: NaN, speed: 0, phase: Math.random() * Animal.TWO_PI, swing: 0, run: 0 };
 
     this.focusX = this.position.x;
@@ -869,7 +859,6 @@ export class Animal extends Entity {
     this.tanFovV = Math.tan(this.fovV);
   }
 
-  // Arena units
   footLift() {
     const hs = this.heightScale;
     return this.spec.lift * hs;
@@ -879,7 +868,7 @@ export class Animal extends Entity {
     return this.position.y + this.eyeOffset * this.heightScale * NPC_UNIT;
   }
 
-  // The one cone test, for senseIfCloser and inFov
+  // The one cone test, shared by senseIfCloser and inFov
   static inCone(dx, dy, dz, h, ax, az, cosH, tanV) {
     return dx * ax + dz * az >= cosH * h && Math.abs(dy) <= tanV * h;
   }
@@ -979,7 +968,6 @@ export class Animal extends Entity {
     }
   }
 
-  // Recomputed only when the heading changed
   headingDir() {
     const h = this.heading;
     // Math.sin keeps the sign of zero, so the memo must tell 0 from -0
@@ -1014,7 +1002,7 @@ export class Animal extends Entity {
     this.moving = true;
   }
 
-  // Thinking picks the top need now and then, while steering runs every tick
+  // Thinking runs now and then, while steering runs every tick
   thinkDeer(grid) {
     if (Math.random() <= 1 - Math.pow(1 - DEER_EXPLORE_P, DEER_THINK_TICKS)) this.newExploreCoords();
     this.searchDeer(grid);
@@ -1027,7 +1015,7 @@ export class Animal extends Entity {
     if (food.known && this.foodNeed > bestV) { best = 'food'; bestV = this.foodNeed; }
     if (water.known && this.waterNeed > bestV) { best = 'water'; bestV = this.waterNeed; }
     if (mate.known && this.reproductionNeed > bestV) { best = 'mate'; bestV = this.reproductionNeed; }
-    // Once someone it shot lies dead, the body comes before everything but fleeing
+    // The body of someone it shot comes before everything but fleeing
     const lootBody = this.bodyToLoot();
     if (best !== 'predator' && lootBody !== null) best = 'loot';
     // A fight comes before all but fleeing, while prey is shot within the food goal instead
@@ -1064,7 +1052,6 @@ export class Animal extends Entity {
     if (this.turnRate === Infinity) this.heading = angle;
   }
 
-  // With no target left it decides again next tick
   steerFight() {
     const t = this.fightTarget(ecosystem.time);
     if (t === null) { this.priority = null; this.actionTimer = 0; return; }
@@ -1072,7 +1059,6 @@ export class Animal extends Entity {
   }
 
   steerDeer() {
-    // Sprinting burns DEER_SPRINT_ENERGY x walking energy
     if (this.runs()) this.foodNeed += this.foodIncrement * (DEER_SPRINT_ENERGY - 1);
 
     if (this.priority === 'hunt') { this.steerHunt(); return; }
@@ -1088,9 +1074,9 @@ export class Animal extends Entity {
     }
   }
 
-  get corpse() { return !this.alive && ecosystem.time < this.corpseUntil; }   // a body still lying there, for looters
+  get corpse() { return !this.alive && ecosystem.time < this.corpseUntil; }   // for looters
 
-  // Its own kills first, then the player's body, or null. Kills gone or already searched are let go
+  // Its own kills first, then the player's body
   bodyToLoot() {
     const kills = this.killsToLoot;
     while (kills.length > 0 && (!kills[0].corpse || kills[0].searched)) kills.shift();
@@ -1098,7 +1084,7 @@ export class Animal extends Entity {
     return this.lootMark !== null && this.lootMark.corpse ? this.lootMark : null;
   }
 
-  // A body gone (eaten, expired or a new run) ends it. It searches a person's body, and only stands over the player's
+  // It searches a person's body, but only stands over the player's
   steerLoot() {
     const body = this.bodyToLoot(), now = ecosystem.time;
     if (body === null) { this.priority = null; this.sprinting = false; this.actionTimer = 0; this.lootDoneAt = Infinity; return; }
@@ -1113,13 +1099,12 @@ export class Animal extends Entity {
     if (now >= this.lootDoneAt) { this.lootPerson(body); this.lootDoneAt = Infinity; this.actionTimer = 0; }
   }
 
-  // It takes everything, the dropped gun too
   lootPerson(body) {
     for (const item of searchBody(body).splice(0)) this.takeItem(item);
     const gun = groundItems.takeFrom(body);
     if (gun !== null) this.takeItem(gun);
   }
-  // Food and water are used up at once, needed or not, and the rest is kept
+  // Food and water are used up at once, needed or not
   takeItem(item) {
     if (item.food > 0) this.eatFood(item.food);
     if (item.water > 0) this.waterNeed = Math.max(0, this.waterNeed - item.water);
@@ -1131,7 +1116,6 @@ export class Animal extends Entity {
     return q === ecosystem.avatar ? q.isPreyFor(this.kindId) : (NIGHT_PREY_MASK[this.kindId] & (1 << q.kindId)) !== 0;
   }
 
-  // A pack attacks only when its summed mass or height beats the prey's
   mayAttack(q) {
     if (this.kindSpec.pack !== true) return true;
     return this.packMassKg >= q.bodyMassKg() || this.packHeightM >= q.bodyHeightM();
@@ -1141,7 +1125,7 @@ export class Animal extends Entity {
     const q = this.quarry, now = ecosystem.time;
     if (!this.canHunt(q)) {
       this.quarry = null; this.priority = null; this.sprinting = false;
-      this.actionTimer = 0;   // decide again next tick
+      this.actionTimer = 0;
       return;
     }
     if (this.pouncing(now)) return;
@@ -1166,7 +1150,6 @@ export class Animal extends Entity {
   leapSpeed(P) { return P.leapOver * this.sprintSpeed(); }
   leapLength(P) { return this.leapSpeed(P) * P.moveS * (1 - P.leapAt); }
 
-  // -1 when not pouncing, and 0 while crouched
   pounceStep() {
     const now = ecosystem.time;
     if (!this.pouncing(now)) return -1;
@@ -1203,7 +1186,7 @@ export class Animal extends Entity {
     this.packMassKg = _scan.packKg; this.packHeightM = _scan.packM;
     this.choosePrey(quarryMask);
     this.findPlantAndWater();
-    for (const best of [predator, mate, packHunter, shootOnSight]) best.clear();   // let go of the references
+    for (const best of [predator, mate, packHunter, shootOnSight]) best.clear();   // lets go of the references
   }
 
   groundD2(spot) {
@@ -1211,14 +1194,13 @@ export class Animal extends Entity {
     return dx * dx + dz * dz;
   }
 
-  // Nearest rings first, so the scan can stop early
   scanNeighbours(grid, quarryMask) {
     const x = this.position.x, z = this.position.z, r = this.visionDistance, vd = this.visionDistSq;
     const food = this.food, foodId = this.foodId, kind = this.kindId, sex = this.sex;
     // An armed animal stands against some kinds it would otherwise flee
     const armed = this.gun !== null, sightMask = armed ? SHOOTS_ON_SIGHT_MASK[kind] | ecosystem.peopleShotMask : 0, standMask = armed ? ARMED_STANDS_MASK[kind] : 0;
     const huntedBy = HUNTED_BY_MASK[kind] & ~quarryMask & ~standMask;
-    const pack = this.kindSpec.pack === true;   // packmates in sight are summed, so no early stop
+    const pack = this.kindSpec.pack === true;   // true means packmates are summed, so no early stop
     const joins = quarryMask !== 0 && pack;     // true means it looks for packmates' hunts to join
     // No early stop, as smaller prey may lie farther
     const wantsPrey = (food !== null && food !== 'plant') || quarryMask !== 0;
@@ -1237,7 +1219,7 @@ export class Animal extends Entity {
     const drift = Math.sqrt(ecosystem.drift2);
     for (let k = 0; k <= K; k++) {
       if (k > 0 && nested) {
-        const floorM = grid.ringFloor(k) - drift;   // everything in this ring is at least this far
+        const floorM = grid.ringFloor(k) - drift;   // nothing in this ring is nearer than this
         if (floorM > r || (floorM > 0 && settled(floorM * floorM))) break;
       }
       for (let q = grid.ringHead[k]; q >= 0; q = grid.ringNext[q]) {
@@ -1268,7 +1250,7 @@ export class Animal extends Entity {
     if (best.yieldsTo(d2, key) && this.inSight(other.position.x, other.position.y, other.position.z)) best.take(other, d2, key);
   }
 
-  // A predator by kind, or prey by night (isPreyFor) or always (isFoodFor, zombies)
+  // By kind as a predator, or as prey by night (isPreyFor) or always (isFoodFor, zombies)
   assessPlayer(predatorD2) {
     const player = ecosystem.avatar, now = ecosystem.time;
     const isPrey = player.isPreyFor(this.kindId) || player.isFoodFor(this.foodId);
@@ -1280,7 +1262,7 @@ export class Animal extends Entity {
       if (inRange) addPrey(player, d2, -1, 1);   // the avatar never wins a tie
       return;
     }
-    // A reaction delay, then it flees for as long as the threat stays in sight
+    // After a reaction delay it flees for as long as the threat stays in sight
     const visible = inRange && this.inSight(at.x, at.y, at.z);
     if (!visible) this.playerNoticedAt = NaN;
     else if (Number.isNaN(this.playerNoticedAt) && this.inFov(at.x, at.y, at.z)) this.playerNoticedAt = now;
@@ -1288,7 +1270,7 @@ export class Animal extends Entity {
     if (visible && reacted && d2 <= predatorD2) { this.seen(this.targets.predator, at); this.avoidNeed = Infinity; }
   }
 
-  // Aiming alone makes the player or an armed person a threat, once the reaction delay has passed
+  // Aiming alone makes the player or an armed person a threat, after the reaction delay
   assessAimer(predatorD2) {
     const aimer = this.aimer, now = ecosystem.time;
     if (aimer === null || !aimer.alive || now < this.avoidAimerFrom || now >= this.avoidAimerUntil) return;
@@ -1298,13 +1280,13 @@ export class Animal extends Entity {
     this.avoidNeed = Infinity;
   }
 
-  // Night prey is hunted, food only chased when hunger leads
+  // Night prey is hunted, while food is only chased when hunger leads
   choosePrey(quarryMask) {
     let bestSize = Infinity, bestD2 = Infinity, bestKey = -1, best = null;
     const bySize = this.kindSpec.nearestPrey !== true;   // true means smallest then nearest (coyotes), false means nearest only (zombies)
     for (let i = 0; i < _nPrey; i++) {
       const prey = _preyObj[i], d2 = _preyD2[i], key = _preyKey[i];
-      _preyObj[i] = null;   // let go of the reference
+      _preyObj[i] = null;
       if (!this.mayAttack(prey)) continue;
       const size = bySize ? Animal.preySize(prey) : 0;
       if (!(Animal.preyAhead(size, d2, bestSize, bestD2) || (size === bestSize && d2 === bestD2 && key > bestKey))) continue;
@@ -1339,7 +1321,7 @@ export class Animal extends Entity {
 
   sprintSpeed() { return DEER_SPRINT_OVER * Math.max(RUN_SPEED, ecosystem.fastestHunterMSById[this.kindId]); }
 
-  // Deer slide along walls like the car
+  // Slides along walls like the car
   moveDeer(step) {
     const p = this.position, w = Animal._wallPos;
     const feet = this._b ?? baseAt(p.x, p.z);
@@ -1371,14 +1353,12 @@ export class Animal extends Entity {
     }
   }
 
-  // The distance is across the ground
   seen(target, spot) {
     const dx = spot.x - this.position.x, dy = spot.y - this.eyeY(), dz = spot.z - this.position.z;
     const h = Math.hypot(dx, dz) || 1;
     target.see(spot, dx / h, dz / h, dy / Math.hypot(h, dy), Math.min(1, h / this.visionDistance));
   }
 
-  // Up to 10 draws for an open outdoor spot
   newExploreCoords() {
     for (let k = 0; k < 10; k++) {
       this.focusX = ecosystem.minX + Math.random() * (ecosystem.maxX - ecosystem.minX);
@@ -1414,7 +1394,6 @@ export class Animal extends Entity {
         this.position.x = ecosystem.fitX(this.position.x + sx);
         this.position.z = ecosystem.fitZ(this.position.z + sz);
       } else {
-        // A sprinting step goes in sub-steps, refused or slid at blocked cells
         let x = this.position.x, z = this.position.z;
         for (let k = 0; k < n; k++) {
           const nx = ecosystem.fitX(x + sx / n);
@@ -1427,7 +1406,6 @@ export class Animal extends Entity {
         this.position.x = x; this.position.z = z;
       }
     }
-    // The ground, floor or water surface plus the dip, floating past the float depth
     const g = surfaceFor(this, this.position.x, this.position.z);
     const floatY = -this._fd;
     this.floating = g < floatY;
@@ -1444,7 +1422,6 @@ export class Animal extends Entity {
       this.ageBaseTick = ecosystem.ticks;
     }
     this.lookForMate = this.mateReady(now);
-    // People and deer reach mating need by different rules
     const rn = this.reproductionNeed;
     this.reproductionNeed = !this.lookForMate ? 0
       : this.brain ? Math.min(rn + rn, REPRO_NEED_MAX) : rn + this.reproductionIncrement;
@@ -1474,7 +1451,7 @@ export class Animal extends Entity {
     if (this.gun !== null) this.shootStep(now);
   }
 
-  // Prey is shot only past huntHungerShare, so a fed shooter stops until hungry again
+  // A fed shooter stops hunting until hungry again
   shootTarget(now) {
     const fight = this.fightTarget(now);
     if (fight !== null) return fight;
@@ -1482,7 +1459,7 @@ export class Animal extends Entity {
     if (hungry && this.priority === 'food' && this.canShoot(this.prey)) return this.prey;
     return null;
   }
-  // The last attacker first, then a looter's player, then kinds it shoots on sight once its kills are looted
+  // The last attacker, a looter's player, then kinds it shoots on sight once its kills are looted
   fightTarget(now) {
     if (now < this.foeUntil && this.canShoot(this.foe)) return this.foe;
     if (this.looter && this.canShoot(ecosystem.avatar)) return ecosystem.avatar;   // alive only in Survivor play
@@ -1504,7 +1481,6 @@ export class Animal extends Entity {
     const dx = t.position.x - ex, dy = Projectiles.centreY(t) - ey, dz = t.position.z - ez, len = Math.hypot(dx, dy, dz);
     if (len < 1e-6) return;
     const S = this.aimErrorRad;
-    // It fires only once facing the target within fireConeRad
     const bearing = Math.atan2(dx, dz), off = bearing - this.facingAngle;
     this.headToward(t.position.x, t.position.z, 1);
     if (t.type === 'human') t.aimedAtBy(this, now);
@@ -1525,7 +1501,7 @@ export class Animal extends Entity {
     this.nextShotAt = now + lo + Math.random() * (hi - lo);
   }
 
-  // The mean of health, food and water gained, clipped to [-1, 1]
+  // The mean of health, food and water gained
   learnFromLastDecision() {
     const gained = (this.health - this.prevHealth)
       + (this.prevFoodNeed - this.foodNeed)
@@ -1552,7 +1528,6 @@ export class Animal extends Entity {
     startFightMove(this, NPC_FIGHT_MOVES[this.type], ecosystem.time);
   }
 
-  // Once per fleeS
   answerHit(attacker) {
     const move = NPC_FIGHT_MOVES[this.type], now = ecosystem.time;
     if (this.gun !== null && attacker !== this) {   // a car hit came from its driver, the player
@@ -1579,7 +1554,7 @@ export class Animal extends Entity {
     this.actionTimer = this.ACTION_HOLD;
   }
 
-  // `aimer` is the player or an armed person. The armed shoot back, and the unarmed flee one in their field of view
+  // The armed shoot back, and the unarmed flee an aimer in their field of view
   aimedAtBy(aimer, now) {
     if (this.brain !== null || this.zombie) return;
     if (this.gun !== null) { this.foe = aimer; this.foeUntil = now + RULE_PEOPLE.foeS; return; }
@@ -1622,7 +1597,6 @@ export class Animal extends Entity {
     return this.ageBase + (ecosystem.ticks - this.ageBaseTick) / NPC_TICKS_PER_YEAR;
   }
 
-  // GROWTH_MIN_SCALE at birth to 1 at maturity
   growthScale() {
     const growth = this.isAdult ? 1 : Math.min(1, (ecosystem.ticks - this.birthTick) / NPC_MATURITY_TICKS);
     return GROWTH_MIN_SCALE + (1 - GROWTH_MIN_SCALE) * growth;
@@ -1639,12 +1613,11 @@ export class Animal extends Entity {
   setBodyRates() {
     this.paceShare = this.look ? this.look.pace : 1;
     this.moveSpeedPerS = this.speed * this.paceShare;
-    // Each factor is taken over its species reference
+    // Each factor is relative to its species reference
     this.foodIncrement = this.startHealth * NPC_FOOD_PER_HEALTH_TICK * (this.speed / this.spec.speed) * this.strength *
       this.toughness * (this.massAtHeightKg(this.adultHeightM()) / REF_ADULT_KG[this.type]);
     this.reproductionIncrement = this.foodIncrement * DEER_REPRO_SHARE;
   }
-  // A new body starts full
   setToughness(t) {
     this.toughness = t;
     this.maxHealth = this.health = this.startHealth * t;
@@ -1654,11 +1627,9 @@ export class Animal extends Entity {
     this.food = food;
     this.foodId = NPC_KIND_IDS[food] ?? -1;
   }
-  // A zombie or an already infected person is left as it is
   infect(now) {
     if (!this.zombie && this.turnAt === Infinity) this.turnAt = now + ZOMBIES.turnS;
   }
-  // The rule AI from now on, with no brain or gun
   turn() {
     this.zombie = true;
     this.turnAt = Infinity;
@@ -1666,7 +1637,7 @@ export class Animal extends Entity {
     this.kindSpec = ZOMBIES;
     this.brain = null;
     this.ACTION_HOLD = DEER_THINK_TICKS;
-    this.actionTimer = 0;   // decide as a zombie next tick
+    this.actionTimer = 0;
     this.gun = null; this.foe = null; this.foeUntil = 0; this.onSight = null;
     this.setFood(ZOMBIES.food);
     this.prey = null; this.quarry = null; this.priority = null;
@@ -1693,7 +1664,6 @@ export class Animal extends Entity {
   heldUntil() { return Math.max(this.fightUntil, this.downUntil); }
   // It neither attacks nor mates, though the brain still thinks
   isDown(now) { return now < this.downUntil; }
-  // 0 while held
   groundSpeed(now) { return this.moving && now >= this.heldUntil() ? this.stepLength() / NPC_TICK_S : 0; }
   speedAlong(nx, nz, now) { return (Math.sin(this.heading) * nx + Math.cos(this.heading) * nz) * this.groundSpeed(now); }
   knockable() { return this.alive; }
@@ -1715,7 +1685,6 @@ export class Animal extends Entity {
     this.heightScale = (mean + std * this.sizeZ) / (sz.rig * NPC_UNIT);
   }
 
-  // Only an adult with a full bar mates
   mateFill(now) {
     return this.isAdult ? (now - this.lastChildTime) / this.childGracePeriod : 0;
   }
@@ -1739,8 +1708,8 @@ export class Animal extends Entity {
     child.birthTick = ecosystem.ticks;
     child.home = mother.home;
 
-    child.speed = ((this.speed + partner.speed) / 2) * rand();   // setBodyRates runs below
-    child.strength = ((this.strength + partner.strength) / 2) * rand();   // setBodyRates runs below
+    child.speed = ((this.speed + partner.speed) / 2) * rand();
+    child.strength = ((this.strength + partner.strength) / 2) * rand();
     child.setToughness(((this.toughness + partner.toughness) / 2) * rand());
     child.visionDistance = ((this.visionDistance + partner.visionDistance) / 2) * rand();
     child.visionDistSq = child.visionDistance * child.visionDistance;
@@ -1752,7 +1721,7 @@ export class Animal extends Entity {
     child.mutationMulti = ((this.mutationMulti + partner.mutationMulti) / 2)
       * (0.9 + Math.random() * 0.2);
 
-    // Mid-parent plus noise sized to keep the population's variance at 1
+    // Mid-parent, plus noise sized to keep the population's variance at 1
     const midZ = (this.sizeZ + partner.sizeZ) / 2, h = NPC_SIZE_HERITABILITY;
     child.setSizeZ(h * midZ + Math.sqrt(1 - h * h / 2) * tools.gauss());
     if (child.look) inheritHumanLook(child.look, this.look, partner.look);
@@ -1799,7 +1768,7 @@ export class Animal extends Entity {
     this.foodNeed = 0;
   }
 
-  static DRINK_SHARE_PER_S = 1 / NPC_DRINK_SECONDS;   // share of the water bar per second, also the regen rate
+  static DRINK_SHARE_PER_S = 1 / NPC_DRINK_SECONDS;   // share of the water bar, also the regen rate
   drinkWater() {
     this.waterNeed = Math.max(0, Math.min(this.waterNeed, 100) - 100 * Animal.DRINK_SHARE_PER_S * NPC_TICK_S);
   }
@@ -1857,7 +1826,6 @@ function setHumanBody(L) {
   const sex = L.female ? 'female' : 'male';
   const leanIndex = NPC_LEAN_INDEX_BASE[sex] + NPC_LEAN_PER_MESO * (L.meso - NPC_LEAN_REF_RATING) + NPC_LEAN_PER_ECTO * (L.ecto - NPC_LEAN_REF_RATING);
   L.bmi = leanIndex / (1 - L.bodyFat);                   // lean mass / (1 - fat), per m^2
-  // A larger lean share than the reference's moves faster
   L.pace = clampTo(((1 - L.bodyFat) / (1 - NPC_REF_BODY_FAT[sex])) ** NPC_PACE_LEAN_EXP, NPC_PACE_LIMITS);
   setHumanShape(L);
 }
@@ -1881,7 +1849,7 @@ function setHumanShape(L) {
   L.shape.limb = clampTo(L.build * share('limb') * rel.limb, NPC_WIDTH_LIMITS);
 }
 
-// For baking the billboards
+// For the billboards
 export function averageHumanLook(female, outfit, variant) {
   const sex = female ? 'female' : 'male';
   const L = {
@@ -1894,7 +1862,7 @@ export function averageHumanLook(female, outfit, variant) {
   return L;
 }
 
-// The code is face + outfit * 8 + girth * 64
+// face + outfit * 8 + girth * 64
 function packHumanLook(L) {
   const t = L.tone * (HUMAN_SKIN.length - 1), i = Math.min(HUMAN_SKIN.length - 2, Math.floor(t)), f = t - i;
   const mix = sh => Math.round(((HUMAN_SKIN[i] >> sh) & 255) * (1 - f) + ((HUMAN_SKIN[i + 1] >> sh) & 255) * f);
@@ -1907,7 +1875,6 @@ function inheritHumanLook(L, a, b) {
   L.tone = Math.max(0, Math.min(1, (a.tone + b.tone) / 2 + (Math.random() - 0.5) * 0.12));
   L.variant = (Math.random() < 0.5 ? a : b).variant;
   L.bodyType = Math.random() < NPC_BODY_TYPE_HERITABILITY ? (Math.random() < 0.5 ? a : b).bodyType : pickBodyType();
-  // Mid-parent x heritability plus noise
   const zOf = (P, k) => { const [mean, sd] = typeCurve(P.bodyType, k, P.female); return (P[k] - mean) / sd; };
   for (const k of NPC_BODY_TRAITS) {
     const h = NPC_BODY_HERITABILITY[k], midZ = (zOf(a, k) + zOf(b, k)) / 2;
@@ -1917,8 +1884,7 @@ function inheritHumanLook(L, a, b) {
   packHumanLook(L);
 }
 
-
-// Hooks the plant renderer fills, so the sim needs no renderer
+// Filled by the plant renderer, so the sim needs none
 export const plantView = { add: null, remove: null, touch: null, pending: false };
 
 class Plant extends Entity {
@@ -1926,7 +1892,6 @@ class Plant extends Entity {
     super(position, 'plant');
     this.health = PLANT_MAX_HEALTH;
     this.maxHealth = PLANT_MAX_HEALTH;
-    // Sunk 3 Arena units
     const x = this.position.x, z = this.position.z;
     this.position.y = surfaceY(x, z) - 3 * NPC_UNIT;
     this._slot = -1;
@@ -1967,7 +1932,6 @@ function sphereHit(ax, ay, az, dx, dy, dz, cx, cy, cz, r) {
   return t <= 1 ? t : Infinity;
 }
 
-// `p` and `q` are [x, y, z] ends
 function capsuleHit(ax, ay, az, dx, dy, dz, p, q, r) {
   const ex = q[0] - p[0], ey = q[1] - p[1], ez = q[2] - p[2], fx = ax - p[0], fy = ay - p[1], fz = az - p[2];
   const ee = ex * ex + ey * ey + ez * ez, ed = ex * dx + ey * dy + ez * dz, ef = ex * fx + ey * fy + ez * fz;
@@ -1981,7 +1945,6 @@ function capsuleHit(ax, ay, az, dx, dy, dz, p, q, r) {
   return Math.min(sphereHit(ax, ay, az, dx, dy, dz, p[0], p[1], p[2], r), sphereHit(ax, ay, az, dx, dy, dz, q[0], q[1], q[2], r));
 }
 
-// Turns `p` about the x axis through (y0, z0)
 function turnAboutX(p, y0, z0, angle) {
   if (angle === 0) return;
   const c = Math.cos(angle), s = Math.sin(angle), y = p[1] - y0, z = p[2] - z0;
@@ -1990,7 +1953,7 @@ function turnAboutX(p, y0, z0, angle) {
 
 const _hitPose = { keys: {} }, _hitP = [0, 0, 0], _hitQ = [0, 0, 0];
 const _rigHit = { t: Infinity, zone: null };
-// The bullet's path is brought into the animal's rig units, then tested on capsules posed as the body is drawn
+// In the animal's rig units, so the capsules are posed as the body is drawn
 function animalHit(a, now, ax, ay, az, dx, dy, dz, out = _rigHit) {
   const rig = fallRigOf(a), pose = boxRigPose(a, now, rig, _hitPose), move = pose.move, k = 1 / a.rigScale();
   const cy = Math.cos(a.facingAngle) * k, sy = Math.sin(a.facingAngle) * k, cr = Math.cos(pose.roll), sr = Math.sin(pose.roll);
@@ -2030,11 +1993,11 @@ function boxHit(ax, ay, az, dx, dy, dz, b) {
   return clipSpanY(t0, t1, ay, dy, b.y, b.y + b.top);
 }
 
-// Stepped once per sim tick after contacts, and the first thing on a tick's segment stops a bullet
+// Stepped after contacts, and the first thing on a tick's segment stops a bullet
 class Projectiles {
   constructor(eco) {
     this.eco = eco;
-    this.list = [];   // oldest first
+    this.list = [];
     this._q = [];
     // t is Infinity when clear, and part is -1 when the body was not in a fall
     this._hit = { t: Infinity, body: null, zone: null, part: -1 };
@@ -2042,7 +2005,7 @@ class Projectiles {
 
   clear() { this.list.length = 0; }
 
-  // The player harvests instead of being fed by a kill. A bullet never hits its shooter
+  // The player harvests instead of being fed by a kill
   fire(shooter, x, y, z, dx, dy, dz, gun, hurts, feeds = false) {
     if (this.list.length >= BULLET_MAX) this.list.shift();
     const v = gun.muzzleMS;
@@ -2052,12 +2015,11 @@ class Projectiles {
   // The avatar's position is already its body centre
   static centreY(t) {
     if (t === ecosystem.avatar) return t.position.y;
-    // An animal's half height is under its belly, so aim at the torso, lower while it lies
+    // Half height is under an animal's belly, so aim at the torso, lower while it lies
     if (t.type !== 'human') return t.originY() - downShare(t, ecosystem.time) * fallRigOf(t).lieDrop * t.rigScale();
     return t.position.y - t.footLift() * NPC_UNIT + t.bodyHeightM() / 2;
   }
 
-  // -Infinity with no world
   surfaceAt(x, z) {
     if (!providers.active) return -Infinity;
     providers.active.surface(x, z, _surf);
@@ -2100,13 +2062,12 @@ class Projectiles {
         if (z !== null) { best = t; body = a; zone = z; }
       }
     }
-    // A lying body has no zones and counts as all body
     for (const f of eco.falls) {
       if (f.owner === skip) continue;
       const t = f.body.segmentHit(ax, ay, az, dx, dy, dz);
       if (t < best) { best = t; body = f.owner; zone = 'body'; part = f.body.hitPart; }
     }
-    // A PLAYER_RADIUS column about its body centre, zoned by height as a person's
+    // Zoned by height, as a person is
     const av = eco.avatar;
     if (av && av.alive && av !== skip) {
       const feet = av.position.y - PLAYER_HEIGHT / 2;
@@ -2120,7 +2081,7 @@ class Projectiles {
     return out;
   }
 
-  // People only. Null for a miss past the head
+  // For people only, with null for a miss past the head
   zoneOf(a, ax, ay, az, dx, dy, dz, t, feet, now) {
     if (a.isDown(now)) return 'body';
     const Z = HIT_ZONES.human, share = (ay + dy * t - feet) / a.bodyHeightM();   // height share up the body
@@ -2154,20 +2115,30 @@ class Projectiles {
     }
   }
 
-  // Damage is a share of base health, so toughness's extra max health takes more shots
+  // A share of base health, so toughness's extra max health takes more shots
   strike(b, hit, px, py, pz) {
     const body = hit.body, zone = hit.zone, struckPart = hit.part;   // read before applyHit, as `hit` is shared scratch
     const hadFall = !!body.fall;   // true means the body was already in a fall when struck
+    const isNpc = body instanceof Animal;   // true means an animal or person, false the player, who takes the real momentum
+    const bodyKg = body.bodyMassKg(), speedMS = Math.hypot(b.vx, b.vy, b.vz), pushScale = isNpc ? BULLET_PUSH_SCALE : 1;
     if (body.alive) {
-      const push = Ecosystem.impact(b.gun.bulletKg, body.bodyMassKg(), Math.hypot(b.vx, b.vy, b.vz));
-      this.eco.applyHit(body, b.shooter, b.hurts ? HIT_DAMAGE[zone] * body.startHealth : 0, push.pushN, b.feeds);
+      const pushN = Ecosystem.impact(b.gun.bulletKg, bodyKg, speedMS).pushN * pushScale;
+      this.eco.applyHit(body, b.shooter, b.hurts ? HIT_DAMAGE[zone] * body.startHealth : 0, pushN, b.feeds);
     }
+    // The body's speed gain per m/s of bullet, capped as a fall's launch is
+    const gain = Math.min(pushScale * b.gun.bulletKg / bodyKg, RAGDOLL_MAX_DV / speedMS);
     const f = body.fall;
-    if (!f) return;
-    if (!hadFall) f.body.still();
+    if (!f) {
+      if (isNpc && body.alive && !body.isDown(this.eco.time)) this.eco.stagger(body, b.vx * gain, b.vz * gain);
+      return;
+    }
+    // startFall launches a new fall with only what beat the hold, so the rest is added here
+    const launchedMS = hadFall ? 0 : Math.min(body.downDV, RAGDOLL_MAX_DV);
+    const rest = Math.max(0, gain - launchedMS / speedMS);
+    f.push(b.vx * rest, b.vy * rest, b.vz * rest);
     // A fall this hit started has no struck particle yet, so take the nearest
     const part = hadFall ? struckPart : f.body.nearest(px, py, pz);
-    f.shot(part, b.gun.bulletKg, b.vx, b.vy, b.vz, body.bodyMassKg());
+    f.shot(part, b.gun.bulletKg, b.vx, b.vy, b.vz, bodyKg);
   }
 }
 
@@ -2176,12 +2147,12 @@ export class Ecosystem {
   static CONTACT_DIST = Math.sqrt(200) * NPC_UNIT;
   // Grown by a part in 1e9, so rounding never drops a plant the CONTACT_DIST_SQ test would accept
   static PLANT_REACH_QUERY_R = this.CONTACT_DIST * (1 + 1e-9);
-  static BUMP_DIST_SQ = NPC_BUMP_DIST * NPC_BUMP_DIST;   // squared
+  static BUMP_DIST_SQ = NPC_BUMP_DIST * NPC_BUMP_DIST;
 
   constructor() {
     this.animals = [];
-    this.corpses = [];   // oldest first
-    this.falls = [];     // living and dead
+    this.corpses = [];
+    this.falls = [];
     this.ragdolls = false;      // set from main's applyCollision
     this.fallBox = () => null;  // the car's box this tick, or null, filled by 8j-player-step.js
     this.onCorpse = () => {};   // filled by 8e-survivor.js, where an armed person's gun drops
@@ -2205,10 +2176,10 @@ export class Ecosystem {
     this.night = false;   // true once the sun is below NIGHT_SUN_ALT_DEG
     this.afterContacts = [];   // fn(dt) after each tick's contacts
     this.avatar = null;        // registered by the game
-    this.brainlessOn = false;  // true in Zombies and Apocalypse, where nobody has a brain
-    this.armedShare = 0;       // of people, at spawn and birth, and 0 where the mode arms nobody
+    this.brainlessOn = false;  // Zombies and Apocalypse, where nobody has a brain
+    this.armedShare = 0;
     this.apocalypse = false;   // true in Apocalypse mode, where armed people loot the people they kill
-    this.peopleShotMask = 0;   // the living people's kind bit in Apocalypse, which armed people shoot on sight, else 0
+    this.peopleShotMask = 0;   // the living people's kind bit in Apocalypse, else 0
     this.seedingZombies = false; // true only while the world's first people spawn in Zombies mode
 
     this._qPlant = [];
@@ -2218,14 +2189,15 @@ export class Ecosystem {
     this._qSeenPlants = [];
     this._plantAdds = [];
     this._plantDrops = [];
-    this._animalGridDrops = [];    // removed animals still in the grid
+    this._animalGridDrops = [];
     this._dead = [];
-    this.plantsDied = false;       // true means removal has work to do
+    this.plantsDied = false;
     this.drift2 = 0;
     this.contact = null;
     this._contactR = Ecosystem.CONTACT_DIST;
     this._bumpVel = { x: 0, z: 0 };
     this.projectiles = new Projectiles(this);
+    this.staggers = [];   // { body, vx, vz } in m/s, for those shot but still standing
   }
 
   // Counts ticks, so it pauses with the sim
@@ -2246,6 +2218,7 @@ export class Ecosystem {
     this.corpses.length = 0;
     this.dropFalls();
     this.projectiles.clear();
+    this.staggers.length = 0;
     this.plants.length = 0;
     this._plantAdds.length = 0;
     this._plantDrops.length = 0;
@@ -2253,7 +2226,6 @@ export class Ecosystem {
     this.ready = false;
   }
 
-  // Marks dirty once per population change
   populationChanged() {
     if (this.animals.length === this.shownPop) return false;
     this.shownPop = this.animals.length;
@@ -2270,6 +2242,7 @@ export class Ecosystem {
     this.plantsDied = false;
     this.ticks = 0;
     this.projectiles.clear();
+    this.staggers.length = 0;
     this._animalGridDrops.length = 0;
     const b = provider.bounds;
     this.minX = b.minX; this.maxX = b.maxX;
@@ -2289,7 +2262,7 @@ export class Ecosystem {
     this.apocalypse = provider.opts?.apocalypse === true;
     this.peopleShotMask = this.apocalypse ? 1 << HUMAN_KIND_ID : 0;
     const modeArmedShare = this.apocalypse ? APOCALYPSE.armedShare : RULE_PEOPLE.armedShare;
-    this.armedShare = provider.opts?.armed === true ? modeArmedShare : 0;   // read by Animal's constructor, at spawn and birth
+    this.armedShare = provider.opts?.armed === true ? modeArmedShare : 0;
     const outbreak = !provider.drive && provider.opts?.zombies === true;   // the intro drives its own walkers, so it has no outbreak
 
     occ.build();
@@ -2410,7 +2383,7 @@ export class Ecosystem {
       const down = a.isDown(now);
       // Armed people attack only by shooting, so they strike nothing on contact
       const hunts = !down && a.gun === null && this.canHuntById[a.kindId] ? HUNTS_MASK[a.kindId] : 0;
-      // Taken on first use, since most animals neither strike nor bump and can skip groundSpeed
+      // Taken on first use, since most animals neither strike nor bump
       const vel = this._bumpVel;
       let velocityTaken = false;
       const runs = cg.runsFor(px, pz, this._contactR);
@@ -2419,11 +2392,9 @@ export class Ecosystem {
         if (other === a || !other.alive) continue;
         const dx = other.position.x - px, dz = other.position.z - pz, d2 = dx * dx + dz * dz;
         if ((hunts & (1 << other.kindId)) !== 0 && d2 < Ecosystem.CONTACT_DIST_SQ) {
-          // Strike only what the pack can take
           if (a.nextAttackAt <= now && a.mayAttack(other)) {
             // Taken before the strike, which turns a and holds it
             if (!velocityTaken) { this.takeBumpVelocity(a, now, vel); velocityTaken = true; }
-            // One hit per cooldown, on the first prey in reach
             this.contactHit(a, other);
           }
           if (!a.alive) break near;
@@ -2437,14 +2408,13 @@ export class Ecosystem {
       if (!down && a.lookForMate) this.tryMate(a, px, pz);
 
       const canEat = a.noEatUntil <= now;
-      // The coarse sight grid holds every plant in the fine grid, and its few cells answer most of these from cache
+      // The coarse sight grid's few cells answer most of these from cache
       const bites = canEat && a.kindSpec.grazes && a.nextBiteAt <= now && this.plantSight.holdsAny(px, pz, Ecosystem.PLANT_REACH_QUERY_R);
       const nPlant = bites ? this.plantGrid.queryInto(this._qPlant, px, pz, Ecosystem.PLANT_REACH_QUERY_R) : 0;
       for (let i = 0; i < nPlant; i++) {
         const plant = this._qPlant[i];
         if (plant.alive &&
           tools.distSq(px, pz, plant.position.x, plant.position.z) < Ecosystem.CONTACT_DIST_SQ) {
-          // One bite per cooldown
           a.eatPlant(plant);
           a.nextBiteAt = now + NPC_BITE_COOLDOWN_S;
           break;
@@ -2485,11 +2455,11 @@ export class Ecosystem {
   // This is a's side of the pair, so b moves half the overlap
   bump(a, b, dx, dz, d2, vx, vz) {
     const d = Math.sqrt(d2);
-    if (d < 1e-6) return;   // same spot, so no direction
+    if (d < 1e-6) return;
     const nx = dx / d, nz = dz / d, half = (NPC_BUMP_DIST - d) / 2;
     const bx = this.fitX(b.position.x + nx * half), bz = this.fitZ(b.position.z + nz * half);
     if (!occ.blockedAt(bx, bz)) this.shove(b, bx, bz);
-    const closing = vx * nx + vz * nz;   // m/s a moves toward b
+    const closing = vx * nx + vz * nz;
     if (closing > 0) this.applyHit(b, a, 0, Ecosystem.bumpForceN(a.bodyMassKg(), closing));
   }
   // Newtons, the momentum stopped over NPC_BUMP_CONTACT_S
@@ -2501,7 +2471,6 @@ export class Ecosystem {
     body.contactTick = this.ticks;
     return fresh;
   }
-  // impulseNs is the same on both bodies by Newton's third law
   static impact(massAKg, massBKg, closingMS, out = Ecosystem._impact) {
     const reducedKg = massAKg * massBKg / (massAKg + massBKg);
     out.impulseNs = reducedKg * closingMS * (1 + BUMP_RESTITUTION);
@@ -2513,12 +2482,12 @@ export class Ecosystem {
   static _impact = { impulseNs: 0, pushN: 0, energyJ: 0, damage: 0 };
   static impactDamage(energyJ, healthPerJ) { return Math.max(0, energyJ - BUMP_SAFE_J) * healthPerJ; }
 
-  // Every hit and bump comes here. Damage goes first, then the push against the hold
+  // Damage goes first, then the push against the hold
   applyHit(target, attacker, damage, pushN = Ecosystem.hitForceN(attacker), feeds = true) {
     if (damage > 0) target.takeHit(attacker, damage, feeds);
     // A killed animal has no hold, so it falls from the hit and addCorpse keeps it down
     if (target instanceof Animal && !target.alive) { if (!target.isDown(this.time)) this.startFall(target, attacker, true, pushN, 0); return; }
-    if (!target.knockable()) return;   // dead, or the player out of play or sheltered
+    if (!target.knockable()) return;
     const bracedHoldN = Ecosystem.holdForceN(target);        // as if the feet were planted
     const braced = target.braced();   // true means feet planted, false means airborne with no hold and legs swept
     const holdN = braced ? bracedHoldN : 0;
@@ -2529,7 +2498,7 @@ export class Ecosystem {
     if (!target.isDown(now)) this.startFall(target, attacker, braced, pushN, holdN);
     target.downUntil = Math.max(target.downUntil, now + downS);
   }
-  // Braced it topples away from the attacker, airborne it pitches over toward the attacker
+  // Braced it topples away from the attacker, airborne it pitches over toward it
   startFall(target, attacker, braced, pushN, holdN) {
     target.downAt = this.time;
     const away = braced ? 1 : -1;
@@ -2543,16 +2512,15 @@ export class Ecosystem {
   addCorpse(a) {
     const now = this.time;
     if (!a.isDown(now)) { a.downAt = now; a.downYaw = a.facingAngle; a.downDV = 0; this.beginFall(a); }
-    a.downUntil = Infinity;   // never rises
+    a.downUntil = Infinity;
     a.moving = false; a.playing = null;
     a.diedAt = now;
     a.corpseUntil = now + CORPSE_S;
     this.corpses.push(a);
     this.onCorpse(a);
-    // The oldest is no longer shown, so expire it now or its fall keeps stepping undrawn
+    // No longer shown, so expire it now or its fall keeps stepping undrawn
     if (this.corpses.length > CORPSE_MAX) this.corpses.shift().corpseUntil = now;
   }
-  // The first hungry, standing animal touching a body eats it whole
   eatCorpses() {
     const c = this.corpses, cg = this.contact, items = cg.items, now = this.time;
     for (let i = c.length - 1; i >= 0; i--) {
@@ -2589,6 +2557,25 @@ export class Ecosystem {
     b.position.x = x; b.position.z = z;
   }
 
+  // Shots landing during a stagger add up
+  stagger(body, dvx, dvz) {
+    let s = this.staggers.find(s => s.body === body);
+    if (!s) { s = { body, vx: 0, vz: 0 }; this.staggers.push(s); }
+    s.vx += dvx; s.vz += dvz;
+  }
+
+  // The slide ends once the feet stop it, a wall blocks it or the body goes down
+  stepStaggers() {
+    const L = this.staggers, now = this.time;
+    for (let i = L.length - 1; i >= 0; i--) {
+      const s = L[i], b = s.body, speed = Math.hypot(s.vx, s.vz), left = speed - STAGGER_STOP_MS2 * NPC_TICK_S;
+      const x = this.fitX(b.position.x + s.vx * NPC_TICK_S), z = this.fitZ(b.position.z + s.vz * NPC_TICK_S);
+      if (left <= 0 || !b.alive || b.isDown(now) || occ.blockedAt(x, z)) { L.splice(i, 1); continue; }
+      this.shove(b, x, z);
+      s.vx *= left / speed; s.vz *= left / speed;
+    }
+  }
+
   setRagdolls(on) {
     this.ragdolls = on;
     if (!on) this.dropFalls();
@@ -2599,7 +2586,6 @@ export class Ecosystem {
     return pools.get(rig) ?? pools.set(rig, []).get(rig);
   }
 
-  // With no ragdolls or no fall rig the animal keeps the lying pose
   beginFall(a) {
     if (!this.ragdolls || !(a instanceof Animal) || a.fall) return;
     const human = a.type === 'human';   // true means a HumanFall, false a BoxFall from the type's registered rig
@@ -2640,7 +2626,7 @@ export class Ecosystem {
     }
   }
 
-  // The wrap or clamp moves the body whole, and a blocked axis is undone so it slides along walls
+  // A blocked axis is undone, so it slides along walls
   keepFallIn(b, fromX, fromZ) {
     b.anchorCentre();
     let cx = b.cx, cz = b.cz;
@@ -2653,7 +2639,7 @@ export class Ecosystem {
     b.fitBounds();
   }
 
-  // Its height is the lift over the body's lowest point, which may be the car's roof
+  // The lowest point may rest on the car's roof
   placeOnFall(a, b) {
     b.anchorCentre();
     a.position.x = b.cx; a.position.z = b.cz;
@@ -2718,7 +2704,6 @@ export class Ecosystem {
 
     const alive = this.aliveById, fastest = this.fastestHunterMSById;
     alive.fill(0); fastest.fill(0);
-    // The whole per-animal loop, with the bookkeeping beside it
     const tAnimals = perfProbe.t();
     for (let ai = 0; ai < this.animals.length; ai++) {
       const a = this.animals[ai];
@@ -2742,7 +2727,6 @@ export class Ecosystem {
     }
     perfProbe.add('animals', tAnimals);
 
-    // Skip the retry pass when nothing waits
     if (plantView.pending) {
       plantView.pending = false;
       for (const p of this.plants) {
@@ -2755,6 +2739,7 @@ export class Ecosystem {
     perfProbe.add('collisions', tCollisions);
     for (const f of this.afterContacts) f(dt);
     this.projectiles.step();   // before deaths are counted, so a shot kill leaves its corpse this tick
+    this.stepStaggers();
     this.eatCorpses();
 
     this.expireCorpses();
@@ -2809,19 +2794,19 @@ export const simSky = {
   STEP_S: 0.25,
   KINDS: ['Clear', 'Cloudy', 'Overcast', 'Fog', 'Rain', 'Snow', 'Storm'],
   hour: 15, day: 0, kind: 'Rain', timer: 0, acc: 0, lastNow: 0, shownMinute: -1,
-  // Observer only, and people, animals and plants always go on
+  // Observer only, while people, animals and plants go on
   clockPaused: false,     // the hour holds, and so does the sun
-  weatherPaused: false,   // no change when the weather's span runs out
+  weatherPaused: false,
 
   site: null,   // { lat, lon, offset }
-  sunAltDeg: 90,   // degrees
-  onSkyStep: null, onMinute: null,   // hooks for the sky redraw and More's minute
+  sunAltDeg: 90,
+  onSkyStep: null, onMinute: null,   // for the sky redraw and More's minute
   get on() { return this.running; },
 
   start() {
     this.running = true;
     this.hour = GAME_START_HOUR;
-    this.day = 0;   // midnights since load
+    this.day = 0;
     this.startWeather(GAME_START_SKY);
     this.acc = 0;
     this.lastNow = 0;
@@ -2836,7 +2821,6 @@ export const simSky = {
   randomizeWeather() {
     this.startWeather(this.KINDS[Math.floor(Math.random() * this.KINDS.length)]);
   },
-  // It keeps running from there unless clockPaused
   setHour(hour) {
     this.hour = hour;
     this.shownMinute = -1;
