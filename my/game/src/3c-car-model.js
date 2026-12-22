@@ -4,7 +4,7 @@ import {
   CAR_LEN, CAR_SCALE, CAR_WID, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, CAR_TOP
 } from './1-config.js';
 import {
-  PaintedParts, softBox, between
+  PaintedParts, softBox, edgedBox, between
 } from './3b-painted-parts.js';
 
 // Full-size metres, scaled by CAR_SCALE. The front is at -z, and the bumpers and wheels keep the sizes the physics uses
@@ -65,7 +65,7 @@ export function carBodyGeometry(paint, detail) {
   const archR = C.wheelR + C.archGap, metal = { grain: [2, 2, 2], mottle: 0.1, takesInstanceColor: true }, plain = { grain: [3, 3, 3], mottle: 0.15 };
   const at = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
   const block = (w, h, d, bevel, color, x, y, z, look = plain) => parts.add(softBox(w, h, d, bevel), color, { matrix: at(x, y, z), ...look });
-  const trimBox = (w, h, d, bevel) => detail.softTrim ? softBox(w, h, d, bevel) : new THREE.BoxGeometry(w, h, d);
+  const trimBox = (w, h, d, bevel) => edgedBox(detail.softTrim, w, h, d, bevel);
   const trim = (w, h, d, bevel, color, x, y, z) => parts.add(trimBox(w, h, d, bevel), color, { matrix: at(x, y, z), ...plain });
   const bar = (from, to, w, d, color, look = plain) => {
     const len = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);

@@ -10,6 +10,9 @@ import {
   scene, camera, renderer, rig, perf
 } from './3-gfx-io.js';
 import {
+  buildGunMesh, buildMagMesh, gunMagWell
+} from './3d-gun-model.js';
+import {
   providers, groundAt
 } from './4-provider.js';
 import {
@@ -20,8 +23,8 @@ import {
 } from './7b-sim.js';
 import {
   animalRenderer, HUMAN_INSTANCE_ATTRS, writeHumanLook, stepGait, graphics, blobShadows, humanGunPack, populationText,
-  buildGunMesh, buildMagMesh, gunDrawShares, GUN_PACK, humanGaitTerms, humanGunWaist, humanGunHand, gunMagShown,
-  humanSupportHand, keyAt, gunMagWell
+  gunDrawShares, GUN_PACK, humanGaitTerms, humanGunWaist, humanGunHand, gunMagShown,
+  humanSupportHand, keyAt
 } from './8a-render.js';
 import {
   physique, player, play, bodyYaw, controls

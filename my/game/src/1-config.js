@@ -1365,19 +1365,20 @@ export const GUN_RELOAD = {
 // Metres in camera space with -z ahead, aimed so the sights sit on the crosshair
 export const GUN_VIEW = { hold: [0.17, -0.17, -0.38], aim: [0, -0.084, -0.32], holdPitch: -0.12, drawFrom: [0.25, -0.5, -0.3] };
 export const GUN_RECOIL = { kick: 0.06, recoverS: 0.12, backM: 0.03 };
+// Metres, with the origin at the grip's centre, the barrel along +z and the right side at -x
 export const GUN_MODEL = {
-  color: 0x1c1d1f,
-  parts: [
-    [0.028, 0.095, 0.045, 0, 0, 0, 0.35],
-    [0.026, 0.032, 0.187, 0, 0.062, 0.053, 0],
-    [0.024, 0.018, 0.12, 0, 0.037, 0.07, 0],
-    [0.008, 0.022, 0.04, 0, 0.012, 0.045, 0],
-    [0.0035, 0.006, 0.004, 0, 0.081, 0.138, 0],
-    [0.005, 0.006, 0.005, 0.0042, 0.081, -0.032, 0],
-    [0.005, 0.006, 0.005, -0.0042, 0.081, -0.032, 0]
-  ]
+  slideColor: 0x2e3136, frameColor: 0x1c1d1f, panelColor: 0x26282b, steelColor: 0x6f7276, darkColor: 0x0b0b0c, dotColor: 0xe8e4dc,
+  // [w, h, d, x, y, z, rake], and the magazine seats in the grip
+  grip: [0.028, 0.095, 0.045, 0, 0, 0, 0.35],
+  slide: [0.026, 0.032, 0.187, 0, 0.062, 0.053, 0],
+  frame: [0.024, 0.018, 0.165, 0, 0.037, 0.0475, 0],
+  // The sights line up with GUN_VIEW.aim
+  frontSight: [0.0035, 0.006, 0.004, 0, 0.081, 0.138, 0],
+  rearSights: [[0.005, 0.006, 0.005, 0.0042, 0.081, -0.032, 0], [0.005, 0.006, 0.005, -0.0042, 0.081, -0.032, 0]],
+  guard: [[0.03, 0.084], [0.007, 0.08], [0.0005, 0.066], [0.0005, 0.02]],   // [y, z] down the front and back to the grip
+  trigger: [[0.031, 0.046], [0.018, 0.045], [0.008, 0.052]]
 };
-export const GUN_MAG = { size: [0.022, 0.1, 0.03] };
+export const GUN_MAG = { size: [0.022, 0.1, 0.03], base: [0.026, 0.009, 0.049] };
 export const AIM_BUTTON_GAP_PX = 12;
 export const GUN_BUTTON_FACE = {
   ringPx: 32, ringStrokePx: 2.5, ringColor: '#e8e4dc',

@@ -1,6 +1,5 @@
 // Reads the player and game only through renderInputs, so it never imports 8b to 8o
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   EYE_HEIGHT, GRID_CELL, LOW_PIXEL_RATIO, CAMERA_NEAR, GLOBAL_VIEW, BAR_TEXT_WIDTHS_MAX, FOG_EDGE, SHADOW_BY_LEVEL, VIEW_BY_LEVEL,
   LOW_NPC_LOD_DIST, LOW_FAR_STAT_DIST, GRAPHICS_KEY, HEMI_NIGHT, FACADE_LIGHTS_DEG, MOON_MAX, SHADOW_AHEAD, MOON_BLEND_DEG,
@@ -20,7 +19,7 @@ import {
   BRAIN_BUILDS_PER_TICK, SKIES, SKY, SKY_DIST, SKY_FAR_FRACTION, SKY_BODY_DEG, SKY_TEX, SKY_FADE_S,
   RAIN_SPAN, RAIN_HEIGHT, RAIN_FPS_IDLE, RAIN_FADE_S, RAIN_TIME_WRAP, ROOF_MAP_N, ROOF_MAP_SIZE, ROOF_MAP_SNAP,
   RAIN_BY_CODE, SPECIES, NPC_FALL_S, NPC_GETUP_S, HUMAN_RAG_DRAWN, PLAYER_RAGDOLL_ANCHOR_PER_S, HUMAN_RAG_ROWS,
-  BULLET_MAX, TRACER_M, TRACER_COLOR, HUMAN_LEAN, HUMAN_BOB, GUN_POSE, GUN_WAIST, GUN_MODEL, GUN_DRAW, GUN_RELOAD, GUN_MAG,
+  BULLET_MAX, TRACER_M, TRACER_COLOR, HUMAN_LEAN, HUMAN_BOB, GUN_POSE, GUN_WAIST, GUN_DRAW, GUN_RELOAD,
   RULE_PEOPLE, ZOMBIES, QUADRUPED_SHAPE, QUADRUPED_LOOK, QUADRUPED_BODY_HALF, QUADRUPED_FOOT_R, QUADRUPED_TILE, QUADRUPED_RECTS, HIT_ZONES, HIT_POSE_ROOM, NPC_SIZE
 } from './1-config.js';
 import {
@@ -30,6 +29,9 @@ import {
   renderer, scene, camera, viewPos, viewQuat, hemi, sun, MOON_FALLBACK, moon, msaa, perf, radialAlphaCanvas,
   detailOn, lightUnits, sunShade, savedGraphics, hazeOff, snapToTexels
 } from './3-gfx-io.js';
+import {
+  buildGunMesh
+} from './3d-gun-model.js';
 import {
   providers
 } from './4-provider.js';
@@ -213,40 +215,6 @@ export function humanGunWaist(terms, waistW, out) {
   (out.q ??= new THREE.Quaternion()).copy(_waistTurn).premultiply(_waistLean.setFromAxisAngle(_xAxis, terms.bendLean));
   return out;
 }
-// Origin at the grip's centre, barrel along +z
-export function buildGunMesh() {
-  const parts = GUN_MODEL.parts.map(([w, h, d, x, y, z, rake]) => {
-    const g = new THREE.BoxGeometry(w, h, d);
-    g.rotateX(rake);
-    g.translate(x, y, z);
-    return g;
-  });
-  const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshLambertMaterial({ color: GUN_MODEL.color }));
-  mesh.castShadow = true;
-  mesh.visible = false;
-  return mesh;
-}
-// Taken from GUN_MODEL's grip (parts[0]) and its rake
-export const gunMagWell = (() => {
-  const [, h, , x, y, z, rake] = GUN_MODEL.parts[0];
-  const turn = new THREE.Euler(rake, 0, 0);
-  return {
-    at: new THREE.Vector3(0, -h / 2, 0).applyEuler(turn).add(new THREE.Vector3(x, y, z)),
-    down: new THREE.Vector3(0, -1, 0).applyEuler(turn)
-  };
-})();
-// The origin is the base, so it is seated when its base sits one length below the well
-export function buildMagMesh() {
-  const [w, h, d] = GUN_MAG.size;
-  const g = new THREE.BoxGeometry(w, h, d);
-  g.translate(0, h / 2, 0);
-  g.rotateX(GUN_MODEL.parts[0][6]);
-  const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: GUN_MODEL.color }));
-  mesh.castShadow = true;
-  mesh.visible = false;
-  return mesh;
-}
-
 // Every rig geometry must carry all of them
 export const HUMAN_INSTANCE_ATTRS = ['iPose', 'iGait', 'iLook', 'iAct', 'iShape', 'iDown'];
 // [down share, push angle, ground lift]
@@ -1365,7 +1333,7 @@ class AnimalRenderer {
       lookZombie: new Uint8Array(this.MAX_INSTANCES)        // 1 for a zombie, since turning redraws the skin
     };
 
-    const gun = buildGunMesh();
+    const gun = buildGunMesh(false);
     this.npcGuns = new THREE.InstancedMesh(gun.geometry, gun.material, this.MAX_INSTANCES);
     this.npcGuns.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.npcGuns.castShadow = true;

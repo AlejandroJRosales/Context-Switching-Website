@@ -38,6 +38,9 @@ export function softBox(w, h, d, bevel, hidden = null) {
   return g;
 }
 
+// `soft` false gives the 12-triangle version, for small or many parts
+export const edgedBox = (soft, w, h, d, bevel) => soft ? softBox(w, h, d, bevel) : new THREE.BoxGeometry(w, h, d);
+
 // A roof shingle lying along x with its lower end at -x. It has no underside or upper end, since the roof and the next row cover them
 export function shingle(w, h, d, bevel) {
   const x = w / 2, y = h / 2, z = d / 2, pos = [], nrm = [], idx = [];
