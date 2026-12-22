@@ -1399,18 +1399,29 @@
       display: block;
     }
 
-    /* the Go screen sits in the middle, with the shade even behind it */
-    #panel:has(#card.choosing) {
+    /* the loading and Go screens sit in the middle, with the shade even behind them */
+    #panel:has(#card:is(.loading, .choosing)) {
       background: var(--menu-shade);
     }
 
-    #card.choosing {
-      width: fit-content;
+    #card:is(.loading, .choosing) {
       margin: auto;
       padding: 0;
     }
 
-    #card.choosing h1,
+    #card.choosing {
+      width: fit-content;
+    }
+
+    #card.loading {
+      width: min(520px, calc(100vw - 2 * var(--panel-gap)));   /* wider than the title, which centers on it */
+    }
+
+    #card.loading #steps {
+      min-height: 246px;   /* three steps with wrapped details, so the title holds still as the text changes */
+    }
+
+    #card:is(.loading, .choosing) h1,
     #choose .item {
       margin-inline: auto;
     }
