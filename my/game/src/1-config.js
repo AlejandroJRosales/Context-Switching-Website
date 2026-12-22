@@ -692,7 +692,8 @@ export const BB_PHASE_K = BB_PHASES / (2 * Math.PI);
 export const BB_MIP_BIAS = -1.5;
 
 // Deer and coyote bodies, in rig units. A spine ring is [y, z, tilt in degrees, half width, back, belly], and
-// a limb point is [x, y, z, half width, half depth], where the first and last points are only the tips
+// a limb point is [x, y, z, half width, half depth], where the first and last points are only the tips. The first `skullRings`
+// rings of a head are the skull for headshots, and the rest are neck
 export const QUADRUPED_BODY_HALF = { deer: [5, 5, 13], coyote: [3.5, 3.5, 9] };   // the ragdoll's half width, height and length
 export const QUADRUPED_FOOT_R = { deer: 1.2, coyote: 0.9 };   // also the ragdoll's foot radius
 export const QUADRUPED_TILE = [256, 256];
@@ -710,7 +711,7 @@ export const QUADRUPED_SHAPE = {
           [2.9, -13, 50, 0.9, 0.5, 0.6], [1, -14.4, 65, 1.25, 0.55, 0.6], [-1.2, -15.1, 75, 0.95, 0.4, 0.45]] }]
     },
     head: {
-      spines: [{ paint: 'head', sides: 10, start: [6.2, 12], end: [0, -3], rings: [
+      spines: [{ paint: 'head', sides: 10, skullRings: 6, start: [6.2, 12], end: [0, -3], rings: [
         [6.3, 11.6, 8, 1.05, 0.85, 0.95], [6.6, 10.3, 8, 1.35, 1.2, 1.35], [7.1, 8.5, 10, 1.6, 1.5, 1.85], [7.7, 6.4, 12, 2.1, 1.85, 2.4],
         [8.1, 4.6, 16, 2.25, 1.95, 2.4], [7.4, 2.4, 38, 2, 1.8, 2.3], [5, 0.7, 55, 2, 2, 2.4], [3.2, -0.4, 53, 2.35, 2.35, 2.8],
         [1.2, -2, 50, 2.5, 2.5, 3]] }],
@@ -747,7 +748,7 @@ export const QUADRUPED_SHAPE = {
           [1.5, -9, 40, 0.85, 0.8, 0.8], [0.2, -10.6, 50, 1.3, 1.2, 1.2], [-2.2, -12.6, 52, 1.65, 1.5, 1.5], [-4.8, -14.2, 60, 1.15, 1, 1.05]] }]
     },
     head: {
-      spines: [{ paint: 'head', sides: 10, start: [3.4, 9], end: [-0.6, -3.6], rings: [
+      spines: [{ paint: 'head', sides: 10, skullRings: 6, start: [3.4, 9], end: [-0.6, -3.6], rings: [
         [3.5, 8.7, 4, 0.65, 0.6, 0.65], [3.6, 7.8, 5, 0.95, 0.85, 0.95], [3.8, 6.4, 8, 1.2, 1.05, 1.2], [4.4, 5, 14, 1.85, 1.45, 1.55],
         [4.6, 3.6, 14, 2.15, 1.75, 1.8], [4.1, 1.8, 30, 2.3, 1.75, 2.2], [2.9, 0, 40, 2.4, 2, 2.65], [1.8, -1.1, 42, 2.4, 2.1, 2.75],
         [0.2, -2.6, 36, 2.5, 2.2, 2.9]] }],
@@ -1312,16 +1313,18 @@ export const BULLET_DOWN_HIT_M = 0.35;
 // Share of full health
 export const HIT_DAMAGE = { head: 1, body: 1 / 3, limb: 1 / 5 };
 // Shares of body height and rig units, and a shot at head height past the head misses
+// Animals are hit on their drawn shape, and only the leg below limbBelow is a limb
 export const HIT_ZONES = {
   human: { limbBelow: 0.53, headAbove: 0.864, headR: 1.8, torsoR: 3.75 },
-  deer: { limbBelow: 0.5, headFwd: 0.5 },
-  coyote: { limbBelow: 0.45, headFwd: 0.5 }
+  deer: { limbBelow: 0.5 },
+  coyote: { limbBelow: 0.45 }
 };
 export const BULLET_AIM_M = 300;
 export const TRACER_M = 1.5;
 export const TRACER_COLOR = 0xffe9a0;
 export const OBSERVER_WEAPON = { item: 'glock', reserve: Infinity };
 export const CHEAT_GUN = { item: 'glock', reserve: Infinity };
+export const HIT_POSE_ROOM = 12;           // rig units a leap or kick can carry a part past its standing reach
 // Radians, and gripAt is the grip's height up the rig
 export const GUN_POSE = {
   arm: -1, holdShoulder: -0.4, holdElbow: -0.9, gripAt: 0.44, gripInward: 0.15,

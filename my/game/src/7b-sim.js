@@ -5,7 +5,7 @@ import {
   DEER_SPRINT_DIST, DEER_SPRINT_OVER, DEER_SPRINT_ENERGY, NPC_SUBSTEP, DEER_EXPLORE_P, NPC_ATTACK_COOLDOWN_S,
   NPC_ATTACK_DAMAGE_PER_S, NPC_BITE_COOLDOWN_S, NPC_HIT_NO_EAT_S, PLANT_MAX_HEALTH, PLANT_BITE_NUTRITION,
   NPC_FIGHT_DAMAGE_PER_S, NPC_FIGHT_REF_STRENGTH, NPC_REF_BODY_FAT, fightMassShare, NPC_ANIMAL_FIGHT_SHARE,
-  NPC_PACE_LEAN_EXP, NPC_PACE_LIMITS, bodyJumpSpeed, NPC_FIGHT_HOLD_PAD_S, NPC_FIGHT_MOVES, NIGHT_SUN_ALT_DEG,
+  NPC_PACE_LEAN_EXP, NPC_PACE_LIMITS, bodyJumpSpeed, NPC_FIGHT_HOLD_PAD_S, NPC_FIGHT_MOVES, GAIT_GALLOP_SWING, NIGHT_SUN_ALT_DEG,
   PREY_SIZE_STEP_KG, NPC_POUNCES, POUNCE_LAND_SHORT, FIGHT_KEY_FIELDS, NPC_AGE_DEPLETION_RATE, DEER_REPRO_SHARE,
   MATE_TIME_MULT, REPRO_NEED_MAX, NPC_MATURITY_TICKS, GROWTH_MIN_SCALE, NPC_ADULT_AGE, NPC_TICKS_PER_YEAR,
   NPC_START_AGE, TURN_RATES, HUMAN_TURN_RATE, NPC_UNIT, NPC_RADIUS, NPC_COLLIDE_H, NPC_SPAWN_GAP, NPC_SIZE, NPC_SIZE_Z_MAX,
@@ -436,8 +436,16 @@ function placeFromRest(body, rest, shares, world, quat, a, v) {
   }
 }
 
-// The top takes the full launch, so a body rolls toward the push. The renderer registers the layouts in fallRigs
-export const fallRigs = {};
+// The renderer registers each animal's rig here, for its fall and its bullet hits
+const fallRigs = {};
+let hitReachM = NPC_RADIUS;   // the farthest any body can be hit from its centre
+export function registerRig(type, rig) {
+  fallRigs[type] = rig;
+  const S = NPC_SIZE[type], tallest = Math.max(...[S.male, S.female].map(([mean, sd]) => mean + NPC_SIZE_Z_MAX * sd));
+  hitReachM = Math.max(hitReachM, rig.hitR * tallest / S.rig);
+  return rig;
+}
+// The top takes the full launch, so a body rolls toward the push
 const BOX_RAG_CORE = 7;   // particles 0 to 6 are rigid
 const BOX_RAG_LINKS = (() => {
   const links = [];
@@ -564,6 +572,25 @@ export function sampleFightKeys(keys, u, out) {
   while (i < keys.length - 2 && u > keys[i + 1].t) i++;
   const a = keys[i], b = keys[i + 1], f = fightEase(fightClamp01((u - a.t) / (b.t - a.t)));
   for (const k of FIGHT_KEY_FIELDS) out[k] = a[k] + (b[k] - a[k]) * f;
+  return out;
+}
+export const legSwingOf = (a, rig) => a.runs() ? GAIT_GALLOP_SWING : rig.walkSwing;   // a run gallops, with a wider swing
+// An animal's roll, move and leg swing now, shared by the drawn rig and the bullet test so both agree
+export function boxRigPose(a, now, rig, out) {
+  // With no sim fall, roll it onto the pushed side
+  const down = a.fall ? 0 : downShare(a, now), knocked = !!a.fall || down > 0;   // true means lying or ragdoll, so no move or walk
+  out.roll = (Math.sin(a.downYaw - a.facingAngle) < 0 ? 1 : -1) * down * Math.PI / 2;
+  out.sink = down * rig.lieDrop;
+  // A playing move takes over the legs
+  const played = a.playing ?? NPC_FIGHT_MOVES[a.type], u = (now - a.moveAt) / played.moveS;
+  out.move = !knocked && u >= 0 && u < 1 ? sampleFightKeys(played.keys, u, out.keys) : null;
+  if (out.move) {
+    // The anchor joint must stay in place while the body tips
+    const m = out.move, an = rig.fightAnchor, c = Math.cos(m.pitch), s = Math.sin(m.pitch);
+    m.up = m.rise + (an ? an.y - (an.y * c - an.z * s) : 0);
+    m.forward = m.lunge + (an ? an.z - (an.y * s + an.z * c) : 0);
+  }
+  out.legSwing = !out.move && !knocked && a.moving ? Math.sin(a.animTime) * legSwingOf(a, rig) : 0;   // radians at the hip
   return out;
 }
 // Falls back to the sex's reference with no look
@@ -1868,6 +1895,53 @@ function sphereHit(ax, ay, az, dx, dy, dz, cx, cy, cz, r) {
   return t <= 1 ? t : Infinity;
 }
 
+// `p` and `q` are [x, y, z] ends
+function capsuleHit(ax, ay, az, dx, dy, dz, p, q, r) {
+  const ex = q[0] - p[0], ey = q[1] - p[1], ez = q[2] - p[2], fx = ax - p[0], fy = ay - p[1], fz = az - p[2];
+  const ee = ex * ex + ey * ey + ez * ez, ed = ex * dx + ey * dy + ez * dz, ef = ex * fx + ey * fy + ez * fz;
+  const a = ee * (dx * dx + dy * dy + dz * dz) - ed * ed, b = ee * (dx * fx + dy * fy + dz * fz) - ef * ed;
+  const c = ee * (fx * fx + fy * fy + fz * fz - r * r) - ef * ef, disc = b * b - a * c;
+  if (c <= 0 && ef >= 0 && ef <= ee) return 0;   // starts inside
+  if (a > 1e-9 && disc >= 0) {
+    const t = (-b - Math.sqrt(disc)) / a, along = ef + t * ed;
+    if (t >= 0 && t <= 1 && along >= 0 && along <= ee) return t;
+  }
+  return Math.min(sphereHit(ax, ay, az, dx, dy, dz, p[0], p[1], p[2], r), sphereHit(ax, ay, az, dx, dy, dz, q[0], q[1], q[2], r));
+}
+
+// Turns `p` about the x axis through (y0, z0)
+function turnAboutX(p, y0, z0, angle) {
+  if (angle === 0) return;
+  const c = Math.cos(angle), s = Math.sin(angle), y = p[1] - y0, z = p[2] - z0;
+  p[1] = y0 + y * c - z * s; p[2] = z0 + y * s + z * c;
+}
+
+const _hitPose = { keys: {} }, _hitP = [0, 0, 0], _hitQ = [0, 0, 0];
+const _rigHit = { t: Infinity, zone: null };
+// The bullet's path is brought into the animal's rig units, then tested on capsules posed as the body is drawn
+function animalHit(a, now, ax, ay, az, dx, dy, dz, out = _rigHit) {
+  const rig = fallRigs[a.type], pose = boxRigPose(a, now, rig, _hitPose), move = pose.move, k = 1 / a.rigScale();
+  const cy = Math.cos(a.facingAngle) * k, sy = Math.sin(a.facingAngle) * k, cr = Math.cos(pose.roll), sr = Math.sin(pose.roll);
+  const X = ax - a.position.x, Z = az - a.position.z, x = X * cy - Z * sy, y = (ay - a.originY()) * k + pose.sink, vx = dx * cy - dz * sy, vy = dy * k;
+  const lx = x * cr + y * sr, ly = y * cr - x * sr, lz = Z * cy + X * sy;
+  const mx = vx * cr + vy * sr, my = vy * cr - vx * sr, mz = dz * cy + dx * sy;
+  out.t = Infinity; out.zone = null;
+  if (sphereHit(lx, ly, lz, mx, my, mz, 0, 0, 0, rig.hitR) === Infinity) return out;
+  for (const h of rig.hits) {
+    const j = h.joint;   // null for the torso
+    const angle = j === null ? 0 : j.sign === 0 ? (move ? move.head : 0) : move ? (j.front ? move.front : move.back) - move.pitch : j.sign * pose.legSwing;
+    for (const [p, rest] of [[_hitP, h.from], [_hitQ, h.to]]) {
+      p[0] = rest[0]; p[1] = rest[1]; p[2] = rest[2];
+      if (j !== null) turnAboutX(p, j.y, j.z, angle);
+      if (move) { turnAboutX(p, 0, 0, move.pitch); p[1] += move.up; p[2] += move.forward; }
+    }
+    const t = capsuleHit(lx, ly, lz, mx, my, mz, _hitP, _hitQ, h.r);
+    if (t < out.t) { out.t = t; out.zone = h.zone; }
+  }
+  if (pose.roll !== 0 && out.zone !== null) out.zone = 'body';   // a lying body has no zones
+  return out;
+}
+
 function boxHit(ax, ay, az, dx, dy, dz, b) {
   const rx = ax - b.cx, rz = az - b.cz;
   const slabs = [   // [start, change per t, half size] along the box's front and right axes
@@ -1906,6 +1980,8 @@ class Projectiles {
   // The avatar's position is already its body centre
   static centreY(t) {
     if (t === ecosystem.avatar) return t.position.y;
+    // An animal's half height is under its belly, so aim at the torso, lower while it lies
+    if (t.type !== 'human') return t.originY() - downShare(t, ecosystem.time) * fallRigs[t.type].lieDrop * t.rigScale();
     return t.position.y - t.footLift() * NPC_UNIT + t.bodyHeightM() / 2;
   }
 
@@ -1934,11 +2010,16 @@ class Projectiles {
     if (box) best = Math.min(best, boxHit(ax, ay, az, dx, dy, dz, box));
     if (eco.animalGrid) {
       const now = eco.time, r = NPC_RADIUS;
-      const reach = Math.hypot(dx, dz) / 2 + r + Math.sqrt(eco.drift2);   // grid positions can be a few ticks old
+      const reach = Math.hypot(dx, dz) / 2 + hitReachM + Math.sqrt(eco.drift2);   // grid positions can be a few ticks old
       const nq = eco.animalGrid.queryInto(this._q, ax + dx / 2, az + dz / 2, reach);
       for (let i = 0; i < nq; i++) {
         const a = this._q[i];
         if (!a.alive || a === skip || a.fall) continue;   // a body in a fall is hit on its particles, below
+        if (a.type !== 'human') {
+          const h = animalHit(a, now, ax, ay, az, dx, dy, dz);
+          if (h.t < best) { best = h.t; body = a; zone = h.zone; }
+          continue;
+        }
         const feet = a.position.y - a.footLift() * NPC_UNIT;
         const top = feet + (a.isDown(now) ? BULLET_DOWN_HIT_M : a.bodyHeightM());
         const t = cylinderHit(ax, ay, az, dx, dy, dz, a.position.x, a.position.z, r, feet, top);
@@ -1967,22 +2048,17 @@ class Projectiles {
     return out;
   }
 
-  // Null for a miss past the head
+  // People only. Null for a miss past the head
   zoneOf(a, ax, ay, az, dx, dy, dz, t, feet, now) {
     if (a.isDown(now)) return 'body';
-    const Z = HIT_ZONES[a.type], share = (ay + dy * t - feet) / a.bodyHeightM();   // height share up the body
+    const Z = HIT_ZONES.human, share = (ay + dy * t - feet) / a.bodyHeightM();   // height share up the body
     if (share < Z.limbBelow) return 'limb';
     const cx = a.position.x, cz = a.position.z, h2 = dx * dx + dz * dz;
-    if (a.type === 'human') {
-      // For a straight-down shot this is the point's own distance
-      const off = h2 > 1e-12 ? Math.abs(dx * (cz - az) - dz * (cx - ax)) / Math.sqrt(h2) : Math.hypot(cx - ax, cz - az);
-      const k = a.rigScale();   // metres per rig unit
-      if (share >= Z.headAbove) return off <= Z.headR * k ? 'head' : null;
-      return off <= Z.torsoR * k * (a.look ? a.look.shape.chest : 1) ? 'body' : 'limb';
-    }
-    // For animals the front of the column is the head
-    const fwd = (ax + dx * t - cx) * Math.sin(a.facingAngle) + (az + dz * t - cz) * Math.cos(a.facingAngle);
-    return fwd >= Z.headFwd * NPC_RADIUS ? 'head' : 'body';
+    // For a straight-down shot this is the point's own distance
+    const off = h2 > 1e-12 ? Math.abs(dx * (cz - az) - dz * (cx - ax)) / Math.sqrt(h2) : Math.hypot(cx - ax, cz - az);
+    const k = a.rigScale();   // metres per rig unit
+    if (share >= Z.headAbove) return off <= Z.headR * k ? 'head' : null;
+    return off <= Z.torsoR * k * (a.look ? a.look.shape.chest : 1) ? 'body' : 'limb';
   }
 
   // Drag is implicit, dv/dt = -k v |v|

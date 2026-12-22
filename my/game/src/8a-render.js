@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   EYE_HEIGHT, GRID_CELL, LOW_PIXEL_RATIO, CAMERA_NEAR, GLOBAL_VIEW, BAR_TEXT_WIDTHS_MAX, FOG_EDGE, SHADOW_BY_LEVEL, VIEW_BY_LEVEL,
   LOW_NPC_LOD_DIST, LOW_FAR_STAT_DIST, GRAPHICS_KEY, HEMI_NIGHT, FACADE_LIGHTS_DEG, MOON_MAX, SHADOW_AHEAD, MOON_BLEND_DEG,
-  NPC_TICK_S, GAIT_MAX_HZ, GAIT_GALLOP_SWING, GAIT_CADENCE_SCALE, NPC_FIGHT_MOVES,
+  NPC_TICK_S, GAIT_MAX_HZ, GAIT_CADENCE_SCALE, NPC_FIGHT_MOVES,
   NPC_RIG_TOP, NPC_UNIT, PLAYER_HS, NPC_TYPES, NPC_TYPE_IDS, NPC_TYPE_COUNT, HUMAN_TYPE_ID,
   HIGH_NPC_LOD_DIST, HIGH_FAR_STAT_DIST, NPC_BODY_R, NPC_STATS_R, NPC_STATS_UP, HUMAN_ATLAS, HUMAN_FACE_TILE,
   HUMAN_BODY_TILE, HUMAN_FACE_VARIANTS, HUMAN_OUTFITS, HUMAN_OUTFIT_TILES, HUMAN_STRIDE_BASE, HUMAN_STRIDE_PER_V,
@@ -21,7 +21,7 @@ import {
   RAIN_SPAN, RAIN_HEIGHT, RAIN_FPS_IDLE, RAIN_FADE_S, RAIN_TIME_WRAP, ROOF_MAP_N, ROOF_MAP_SIZE, ROOF_MAP_SNAP,
   RAIN_BY_CODE, SPECIES, NPC_FALL_S, NPC_GETUP_S, HUMAN_RAG_DRAWN, PLAYER_RAGDOLL_ANCHOR_PER_S, HUMAN_RAG_ROWS,
   BULLET_MAX, TRACER_M, TRACER_COLOR, HUMAN_LEAN, HUMAN_BOB, GUN_POSE, GUN_WAIST, GUN_MODEL, GUN_DRAW, GUN_RELOAD, GUN_MAG,
-  RULE_PEOPLE, ZOMBIES, QUADRUPED_SHAPE, QUADRUPED_LOOK, QUADRUPED_BODY_HALF, QUADRUPED_FOOT_R, QUADRUPED_TILE, QUADRUPED_RECTS
+  RULE_PEOPLE, ZOMBIES, QUADRUPED_SHAPE, QUADRUPED_LOOK, QUADRUPED_BODY_HALF, QUADRUPED_FOOT_R, QUADRUPED_TILE, QUADRUPED_RECTS, HIT_ZONES, HIT_POSE_ROOM, NPC_SIZE
 } from './1-config.js';
 import {
   fmt, cellKey, TWO_PI, fightClamp01, fightEase, invalidate, solarVector, moonVector, sound, footfallBetween
@@ -46,8 +46,8 @@ import {
   SpikingNetwork
 } from './7a-ml.js';
 import {
-  humanFightAct, sampleFightKeys, personInfoKey, personInfoFields, personBodyFields, averageHumanLook, plantView, ecosystem,
-  simSky, downShare, HumanFall, fallRigs, Animal
+  humanFightAct, personInfoKey, personInfoFields, personBodyFields, averageHumanLook, plantView, ecosystem,
+  simSky, downShare, HumanFall, registerRig, boxRigPose, legSwingOf, Animal
 } from './7b-sim.js';
 import {
   BrainView, LOBE_CENTERS
@@ -1285,7 +1285,7 @@ class AnimalRenderer {
     this._quatHead = new THREE.Quaternion();
     this._zAxis = new THREE.Vector3(0, 0, 1);
     this._quatRoll = new THREE.Quaternion();
-    this._fightPose = {};
+    this._rigPose = { keys: {} };
     this.LIMB_FRONT = this.LIMB_NAMES.map(n => n[3] === 'F');
     // A row stays with its person until a pass no longer draws them
     this._boxPose = new BoxRagdollPose();
@@ -1307,14 +1307,10 @@ class AnimalRenderer {
 
     this.passById = NPC_TYPES.map(type => ({
       type, offsets: this.PART_OFFSETS[type], pivots: this.PIVOT_OFFSETS[type], colors: this.SEX_COLORS[type],
-      walkSwing: this.WALK[type], legLen: this.LEG_LEN[type], limbHalf: this.LIMB_HALF[type],
+      legLen: this.LEG_LEN[type], limbHalf: this.LIMB_HALF[type],
       cardFrame: BB_FRAME[type], cardLooks: null, cardTints: null,
-      fight: NPC_FIGHT_MOVES[type],
-      fightAnchor: NPC_FIGHT_MOVES[type].anchor ? this.PIVOT_OFFSETS[type][NPC_FIGHT_MOVES[type].anchor] : null,
-      // People lie down in their own shader
-      lieDrop: this.REST_BOUNDS[type] ? SPECIES[type].lift - Math.max(this.REST_BOUNDS[type].max.x, -this.REST_BOUNDS[type].min.x) : 0,
-      // These points are also the sim's fall rig (fallRigs)
-      ragRig: type === 'human' ? null : (fallRigs[type] = this.ragdollRig(type)),
+      // Also the sim's rig for falls and bullet hits. People lie down in their own shader
+      rig: type === 'human' ? null : registerRig(type, this.simRig(type)),
       im: null, cache: null, antlers: null,
       idx: 0, billboarded: 0, aidx: 0, colorsDirty: false, full: false
     }));
@@ -1518,7 +1514,7 @@ class AnimalRenderer {
         const male = antlers !== null && looks[li].male;
         this._world.set(x, y, 0);
         this._quat.setFromAxisAngle(this._yAxis, turn(d));
-        this.poseBoxRig(p, parts, i, male ? antlers : null, ai, k, q ? Math.sin(phase(q)) * p.walkSwing * 0.5 : 0);
+        this.poseBoxRig(p, parts, i, male ? antlers : null, ai, k, q ? Math.sin(phase(q)) * p.rig.walkSwing : 0);
         if (male) ai++;
       }
       for (const m of Object.values(parts)) m.count = i;
@@ -1563,22 +1559,14 @@ class AnimalRenderer {
     return atlases;
   }
 
-  // `move` is a fight move's tip, lift and lunge
-  poseBoxRig(p, im, idx, antlers, aidx, kp, legH, move = null) {
+  // `legSwing` is in radians, and `move` is a fight move's tip, lift and lunge
+  poseBoxRig(p, im, idx, antlers, aidx, kp, legSwing, move = null) {
     this._scale.set(kp, kp, kp);
     let bodyQ = this._quat, root = this._world, headQ = this._quat;
     if (move) {
       bodyQ = this._quatBody.multiplyQuaternions(this._quat, this._quatTip.setFromAxisAngle(this._xAxis, move.pitch));
       headQ = this._quatHead.multiplyQuaternions(bodyQ, this._quatTip.setFromAxisAngle(this._xAxis, move.head));
-      // The anchor joint must stay in place while the body tips
-      let oy = move.rise, oz = move.lunge;
-      const an = p.fightAnchor;
-      if (an) {
-        const c = Math.cos(move.pitch), s = Math.sin(move.pitch);
-        oy += an.y - (an.y * c - an.z * s);
-        oz += an.z - (an.y * s + an.z * c);
-      }
-      root = this._root.set(0, oy * kp, oz * kp).applyQuaternion(this._quat).add(this._world);
+      root = this._root.set(0, move.up * kp, move.forward * kp).applyQuaternion(this._quat).add(this._world);
     }
     this._mat4.compose(root, bodyQ, this._scale);
     im.body.setMatrixAt(idx, this._mat4);
@@ -1590,13 +1578,13 @@ class AnimalRenderer {
     if (antlers) antlers.setMatrixAt(aidx, this._mat4);
 
     // Diagonal legs swing opposite, so one sin/cos pair serves the body
-    const legS = Math.sin(legH), legC = Math.cos(legH);
+    const legS = Math.sin(legSwing / 2), legC = Math.cos(legSwing / 2);
     const legSign = this.LIMB_SIGNS;
     for (let pi = 0; pi < this.LIMB_NAMES.length; pi++) {
       const part = this.LIMB_NAMES[pi];
       if (move) {
         // Key angles are from world down, so the body's tip comes off
-        const half = ((this.LIMB_FRONT[pi] ? move.front : move.back) - move.pitch) / 2 + legSign[pi] * legH;
+        const half = ((this.LIMB_FRONT[pi] ? move.front : move.back) - move.pitch) / 2;
         this._quatLeg.set(Math.sin(half), 0, 0, Math.cos(half));
       } else this._quatLeg.set(legSign[pi] * legS, 0, 0, legC);
       this._quatFinal.multiplyQuaternions(bodyQ, this._quatLeg);
@@ -1715,16 +1703,43 @@ class AnimalRenderer {
   }
 
   // Rig units
-  ragdollRig(type) {
+  simRig(type) {
     const [halfX, halfY, halfZ] = QUADRUPED_BODY_HALF[type], limbHalf = this.LIMB_HALF[type];
+    const anchor = NPC_FIGHT_MOVES[type].anchor, box = this.REST_BOUNDS[type], hits = this.hitCapsules(type);
     const hips = this.LIMB_NAMES.map(n => this.PIVOT_OFFSETS[type][n]);
     const feet = hips.map(h => new THREE.Vector3(h.x, h.y - 2 * limbHalf, h.z));
     return {
       // The order must match BoxFall's, rear, front, top, hips, feet
       points: [new THREE.Vector3(0, 0, -halfZ), new THREE.Vector3(0, 0, halfZ), new THREE.Vector3(0, halfY, 0), ...hips, ...feet],
       head: this.PART_OFFSETS[type].head, limbHalf,
-      bodyR: Math.min(halfX, halfY), footR: QUADRUPED_FOOT_R[type]
+      bodyR: Math.min(halfX, halfY), footR: QUADRUPED_FOOT_R[type],
+      walkSwing: this.WALK[type], fightAnchor: anchor ? this.PIVOT_OFFSETS[type][anchor] : null,
+      lieDrop: SPECIES[type].lift - Math.max(box.max.x, -box.min.x),
+      hits, hitR: HIT_POSE_ROOM + Math.max(...hits.flatMap(h => [h.from, h.to].map(p => Math.hypot(...p) + h.r)))
     };
+  }
+
+  // One capsule between each two neighbouring rings of the drawn torso, head and legs. Ears, antlers and tails can't be hit
+  hitCapsules(type) {
+    const shape = QUADRUPED_SHAPE[type], limbTop = HIT_ZONES[type].limbBelow * NPC_SIZE[type].rig - SPECIES[type].lift;
+    const chain = (spine, at, joint, zoneOf) => {
+      const beads = spine.rings.map(([y, z, tiltDeg, rx, back, belly]) => {
+        // The ring's middle, since its back and belly reach differ
+        const tilt = tiltDeg * Math.PI / 180, mid = (belly - back) / 2;
+        return { p: [at.x, at.y + y - mid * Math.cos(tilt), at.z + z + mid * Math.sin(tilt)], r: (rx + (back + belly) / 2) / 2 };
+      });
+      return beads.slice(1).map((b, i) => ({ from: beads[i].p, to: b.p, r: (beads[i].r + b.r) / 2, joint, zone: zoneOf(i + 1, (beads[i].p[1] + b.p[1]) / 2) }));
+    };
+    const head = this.PART_OFFSETS[type].head, skull = shape.head.spines[0].skullRings;
+    return [
+      ...chain(shape.body.spines[0], new THREE.Vector3(), null, () => 'body'),
+      // A sign of 0 marks the head, which nods instead of swinging
+      ...chain(shape.head.spines[0], head, { y: head.y, z: head.z, sign: 0, front: false }, ring => ring < skull ? 'head' : 'body'),
+      ...this.LIMB_NAMES.flatMap((name, l) => {
+        const hip = this.PIVOT_OFFSETS[type][name], joint = { y: hip.y, z: hip.z, sign: this.LIMB_SIGNS[l], front: this.LIMB_FRONT[l] };
+        return chain(shape[name.slice(0, 4)].spines[0], this.PART_OFFSETS[type][name], joint, (ring, y) => y < limbTop ? 'limb' : 'body');
+      })
+    ];
   }
 
   // -1 when every row is taken, and rows free up at the end of update
@@ -1835,9 +1850,6 @@ class AnimalRenderer {
     return !p.full;
   }
 
-  // A run gallops, with a wider swing
-  swingOf(a, p) { return a.runs() ? GAIT_GALLOP_SWING : p.walkSwing; }
-
   // Render only
   advanceGait(a, p, human, corpse, kp) {
     const { deltaTime, now } = this._draw;
@@ -1845,7 +1857,7 @@ class AnimalRenderer {
     if (human) stepGait(a.gait, a.position.x, a.position.z, deltaTime ? NPC_TICK_S : 0, HUMAN_LEG * kp, HUMAN_GAIT_EASE);
     else if (deltaTime && a.moving) {
       const v = a.stepLength() / NPC_TICK_S;
-      const perCycle = 4 * p.legLen * kp * Math.sin(this.swingOf(a, p));
+      const perCycle = 4 * p.legLen * kp * Math.sin(legSwingOf(a, p.rig));
       const hz = Math.min(GAIT_MAX_HZ, v / perCycle) * GAIT_CADENCE_SCALE;
       a.animTime += deltaTime * hz * 2 * Math.PI;
     }
@@ -1926,22 +1938,14 @@ class AnimalRenderer {
     this._quat.setFromAxisAngle(this._yAxis, a.facingAngle);
     this._world.set(a.position.x, originY, a.position.z);
     const antlers = p.antlers && a.sex === 'male' ? p.antlers : null;
-    // With no sim fall, roll it onto the pushed side
-    const rag = a.fall;
-    const down = rag ? 0 : downShare(a, now);
-    if (down > 0) {
-      const side = Math.sin(a.downYaw - a.facingAngle) < 0 ? 1 : -1;   // roll up toward the push
-      this._quat.multiply(this._quatRoll.setFromAxisAngle(this._zAxis, side * down * Math.PI / 2));
-      this._world.y -= down * p.lieDrop * kp;
+    const pose = boxRigPose(a, now, p.rig, this._rigPose);
+    if (pose.roll !== 0) {
+      this._quat.multiply(this._quatRoll.setFromAxisAngle(this._zAxis, pose.roll));
+      this._world.y -= pose.sink * kp;
     }
-    // A playing move takes over the legs
-    const played = a.playing ?? p.fight, u = (now - a.moveAt) / played.moveS;
-    const knocked = rag !== null || down > 0;   // true means lying or ragdoll, so no move or walk
-    const move = !knocked && u >= 0 && u < 1 ? sampleFightKeys(played.keys, u, this._fightPose) : null;
-    const legSwing = !move && !knocked && a.moving ? Math.sin(a.animTime) * this.swingOf(a, p) * 0.5 : 0;
-    this.poseBoxRig(p, im, idx, antlers, p.aidx, kp, legSwing, move);
+    this.poseBoxRig(p, im, idx, antlers, p.aidx, kp, pose.legSwing, pose.move);
     // A ragdoll overwrites the standing pose, blending back over the rise
-    if (rag) this._boxPose.pose(rag, p.ragRig, im, idx, antlers, p.aidx, this.LIMB_NAMES, ragdollRise(a, now));
+    if (a.fall) this._boxPose.pose(a.fall, p.rig, im, idx, antlers, p.aidx, this.LIMB_NAMES, ragdollRise(a, now));
     if (antlers) p.aidx++;
   }
 
