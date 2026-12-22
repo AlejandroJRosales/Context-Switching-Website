@@ -51,15 +51,15 @@ const PLAY_MODES = {
 // MODE FOR THE NEXT LOAD: Go starts the world in it (setPlayMode), and New game or New ecosystem keeps it.
 let nextMode = 'observer';   // a PLAY_MODES key
 const modeBtns = [...document.querySelectorAll('#moderow .sizebtn[data-play]')];
-const modeNoteEl = document.getElementById('modenote');   // the chosen mode's description (its button's data-note)
+const modeNotes = [...document.querySelectorAll('#modenotes [data-mode-note]')];   // each mode's description
 function setNextMode(m) {
   nextMode = m;
   for (const b of modeBtns) {
     const on = b.dataset.play === m;   // true: this button is the chosen mode
     b.classList.toggle('on', on);
     b.setAttribute('aria-checked', String(on));
-    if (on) modeNoteEl.textContent = b.dataset.note;
   }
+  for (const note of modeNotes) note.classList.toggle('on', note.dataset.modeNote === m);
   const pm = PLAY_MODES[m];
   loadOpts.zombies = pm.zombies;
   loadOpts.brainless = pm.brainless;

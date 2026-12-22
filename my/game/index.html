@@ -10,8 +10,9 @@
     :root {
       --font-ui: ui-monospace, "SF Mono", Menlo, monospace;
       --menu-gap: 10px;    /* between option rows */
-      --row-gap: 4px;      /* between a row's label and buttons, and between buttons */
-      --label-w: 128px;    /* the option labels' column: every row's button text starts at this edge */
+      --row-gap: 4px;      /* between the lines of a row that wraps */
+      --label-w: 128px;    /* the option labels' column: every row's first option starts at this edge */
+      --option-cols: repeat(3, 11em);    /* the option columns every row shares, each as wide as the longest option */
       --btn-pad: 10px;     /* a text button's side padding, its tap area past the word */
       --card-w: 860px;     /* the menu's widest, one line for the longest row of choices */
       --text-w: 460px;     /* the widest line of prose, and what the main menu's shade covers */
@@ -87,10 +88,18 @@
       font-size: 14px;
     }
 
-    /* the chosen mode's description, close under its row */
-    #card #modenote {
+    /* the mode descriptions share one grid cell, so the tallest sets the height and a new mode never moves the rows */
+    #modenotes {
+      display: grid;
+    }
+
+    #card #modenotes p {
+      grid-area: 1 / 1;
       color: var(--menu-ink-soft);
-      margin-top: calc(var(--row-gap) - var(--menu-gap) + 4px);
+    }
+
+    #modenotes p:not(.on) {
+      visibility: hidden;
     }
 
     #addr {
@@ -1060,7 +1069,7 @@
     }
 
     #card[data-mode="city"] #picks.for-place {
-      display: flex;
+      display: grid;
     }
 
     /* City off: no Buildings switch */
@@ -1079,6 +1088,8 @@
 
     /* the seed field sits in its option row at the buttons' size */
     #seed {
+      grid-column: 2 / -1;
+      justify-self: start;
       width: 9.5em;
       padding: 9px 12px;
       background: rgba(8, 12, 16, 0.6);
@@ -1095,29 +1106,41 @@
       border-color: transparent;
     }
 
-    /* the label sits in the row's left padding, so a wrapped line starts under the first button, not the label */
+    /* one grid for every row, so options in the same column start at the same edge; narrow screens have 2 option columns */
     .sizerow {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: var(--row-gap);
+      display: grid;
+      grid-template-columns: calc(var(--label-w) - var(--btn-pad)) var(--option-cols);
+      align-items: baseline;   /* the label's words sit on the same line as the buttons' */
+      row-gap: var(--row-gap);
       margin: 0 0 var(--menu-gap);
-      padding-left: calc(var(--label-w) - var(--btn-pad));
       font: 400 16px/1 var(--font-ui);
       letter-spacing: 0.04em;
       text-transform: uppercase;
       color: var(--menu-ink-soft);
     }
 
-    .sizerow>span,
-    .sizerow>label {
-      flex: none;
-      width: calc(var(--label-w) - var(--btn-pad) - var(--row-gap));
-      margin-left: calc(var(--btn-pad) - var(--label-w));
-      color: inherit;
+    .sizerow>.sizebtn {
+      justify-self: start;   /* the tap area is the word, not the whole column */
+      text-align: left;
     }
 
-    /* narrow phones, so View fits on one line */
+    /* a wrapped line starts under the first option, not the label (child 1) */
+    @media (min-width: 721px) {
+      .sizerow>.sizebtn:nth-child(3n + 2) {
+        grid-column: 2;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .sizerow {
+        --option-cols: 7.2em minmax(0, 1fr);
+      }
+
+      .sizerow>.sizebtn:nth-child(2n + 2) {
+        grid-column: 2;
+      }
+    }
+
     @media (max-width: 480px) {
       .sizerow {
         --label-w: 114px;
@@ -1359,14 +1382,17 @@
       </div>
       <!-- the Play page, what the next world is, and Launch -->
       <div id="playpage" class="cardpage menu">
+        <!-- one description per Mode button, by its data-play key; the chosen one shows (setNextMode, 8o-start-screen) -->
+        <div id="modenotes">
+          <p data-mode-note="observer" class="on">People populate the ecosystem with two-lobed, spiking brains with neural plasticity. Local wildlife hunts, eats, drinks, and passes traits to its young.</p>
+          <p data-mode-note="zombies">People and zombies have basic AI. Local wildlife, people, and zombies hunt, eat, drink, and pass traits to their young while you try to stay alive.</p>
+        </div>
         <!-- the mode the next world starts in (PLAY_MODES, 9-main): its people, armed share and zombies -->
         <div id="moderow" class="sizerow" role="radiogroup" aria-label="Mode">
           <span>Mode</span>
-          <button class="sizebtn on" data-play="observer" data-note="People populate the ecosystem with two-lobed, spiking brains with neural plasticity. Local wildlife hunts, eats, drinks, and passes traits to its young." role="radio" aria-checked="true">Observer</button>
-          <button class="sizebtn" data-play="zombies" data-note="People and zombies have basic AI. Local wildlife, people, and zombies hunt, eat, drink, and pass traits to their young while you try to stay alive." role="radio" aria-checked="false">Zombies</button>
+          <button class="sizebtn on" data-play="observer" role="radio" aria-checked="true">Observer</button>
+          <button class="sizebtn" data-play="zombies" role="radio" aria-checked="false">Zombies</button>
         </div>
-        <!-- the chosen Mode button's data-note (setNextMode, 9-main) -->
-        <p id="modenote" class="mode-note"></p>
         <!-- the presets are built from PICKS (9-main) ahead of Custom; Custom's Edit button opens the address page -->
         <div id="picks" class="sizerow for-place" role="radiogroup" aria-label="City">
           <span>City</span>
