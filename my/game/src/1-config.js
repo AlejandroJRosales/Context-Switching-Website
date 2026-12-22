@@ -635,6 +635,7 @@ export const NPC_BODY_R = 1.2;     // metres round a body's centre
 export const NPC_STATS_R = 0.7;
 export const NPC_STATS_UP = 0.55;
 export const WATER_CELL = 1;
+export const PAVING_CELL = 0.5;   // metres, so a narrow path still has a full height middle
 export const OCC_CELL = 0.25;
 export const OCC_INV = 1 / OCC_CELL;
 export const OCC_CARVE_KEEP = 0.2;

@@ -10,7 +10,7 @@ import {
   BARRIER, WALL_MATERIAL_COLOR, ROOF_MATERIAL_COLOR, ROOF_SHAPE, SIGN_COLS, SIGN_CELL_W, SIGN_CELL_H, SIGN_MAX,
   PLACE_KINDS, BUILDING_CHUNK_M, TERRAIN_CELL_M, TREE_TRUNK_TOP_R, TREE_TRUNK_BASE_R, TREE_TRUNK_SOLID_R, SIGN_FONT,
   NPC_CITY_PEOPLE_WEIGHT, NPC_WILD_PEOPLE_WEIGHT, NPC_DEER_POPULATION, NPC_PLANT_POPULATION, PLANT_REGROW_P,
-  PLANT_SPOT_TRIES, DEER_GREEN_SHARE, DEER_AREAS, NPC_UNIT, WATER_CELL, FOOD_BOX_KINDS,
+  PLANT_SPOT_TRIES, DEER_GREEN_SHARE, DEER_AREAS, NPC_UNIT, WATER_CELL, PAVING_CELL, FOOD_BOX_KINDS,
   FOOD_BOX_SIZE, FOOD_BOX_SLOTS, INDOOR_CELL, CURB_PIECE,
   CURB_KINDS, MARK_KINDS, MARK_MAJOR, MARK_MIN_WIDTH, MARK_W, MARK_DASH, MARK_GAP, MARK_Y, MARK_JUNCTION_CLEAR,
   MARK_WHITE, MARK_YELLOW, LANE_W, PARKING_KINDS, PARK_MIN_HALF, PARK_GAP, PARK_CURB_GAP, PARK_P, PARK_TRUCK_SHARE, PARK_CLEAR,
@@ -983,7 +983,8 @@ function buildShell(s, { buf, roofBuf }, floorBuf, solids) {
   }
 }
 
-export function buildCity(features) {
+// `half` is how far from the centre anyone can stand on its roads
+export function buildCity(features, half) {
   clearLayers();
   const { list, skipped } = collectShells(features.buildings);
   collision.shells = list;
@@ -1004,7 +1005,7 @@ export function buildCity(features) {
   const floorMesh = fg ? addLayer([fg], litMaterial()) : null;
   if (floorMesh) floorMesh.receiveShadow = true;
 
-  buildGround(features);
+  buildGround(features, half);
   const trunkSolids = buildTrees(features.trees);
   const barrierBoxes = buildBarriers(features.barriers);
   const smallSolids = smallBuildings.build(roads);
@@ -1015,7 +1016,7 @@ export function buildCity(features) {
   return { count: list.length + smallBuildings.list.length, skipped };
 }
 
-function buildGround(features) {
+function buildGround(features, half) {
   const areaGeoms = [], greenGeoms = [], waterGeoms = [];
   const roadBuf = newBuf(), pathBuf = newBuf(), waterBuf = newBuf();
 
@@ -1039,6 +1040,7 @@ function buildGround(features) {
     else ribbon(roadBuf, r.pts, width, LAYER_Y.road, roadC);
   }
   let rg = bufGeom(roadBuf), pg = bufGeom(pathBuf);
+  paving.build(half, roadBuf.pos, pathBuf.pos);
 
   // With no terrain the flat layers stay as built
   const lay = gs => elevation.active ? gs.map(drape).filter(Boolean) : gs;
@@ -1203,6 +1205,20 @@ function buildProps(list, roads) {
   if (props) props.receiveShadow = true;
 }
 
+// Height on a square grid, split along the same diagonal the ground meshes draw.
+// Feet, roads and buildings then sit on the triangle that is seen
+function gridHeight(data, columns, rows, fx, fz) {
+  const lastX = columns - 1, lastZ = rows - 1;
+  fx = Math.max(0, Math.min(lastX, fx));
+  fz = Math.max(0, Math.min(lastZ, fz));
+  const i = Math.min(Math.floor(fx), lastX - 1), j = Math.min(Math.floor(fz), lastZ - 1);
+  const tx = fx - i, tz = fz - j, k = j * columns + i;
+  const right = data[k + 1], below = data[k + columns];
+  if (tx + tz <= 1) return data[k] + (right - data[k]) * tx + (below - data[k]) * tz;
+  const far = data[k + columns + 1];
+  return far + (below - far) * (1 - tx) + (right - far) * (1 - tz);
+}
+
 // 0 everywhere without terrain
 export const elevation = {
   active: false, half: 0, step: ELEV_STEP, n: 0, data: null, min: 0, max: 0,
@@ -1219,16 +1235,7 @@ export const elevation = {
 
   at(x, z) {
     if (!this.active) return 0;
-    const n = this.n, last = n - 1;
-    let fx = (x + this.half) / this.step, fz = (z + this.half) / this.step;
-    fx = fx < 0 ? 0 : fx > last ? last : fx;
-    fz = fz < 0 ? 0 : fz > last ? last : fz;
-    const i = Math.min(Math.floor(fx), last - 1), j = Math.min(Math.floor(fz), last - 1);
-    const tx = fx - i, tz = fz - j, d = this.data, k = j * n + i;
-    // Split exactly as terrainGrid's mesh draws it, so feet, roads and buildings meet the ground that is seen
-    if (tx + tz <= 1) return d[k] + (d[k + 1] - d[k]) * tx + (d[k + n] - d[k]) * tz;
-    const far = d[k + n + 1];
-    return far + (d[k + n] - far) * (1 - tx) + (d[k + 1] - far) * (1 - tz);
+    return gridHeight(this.data, this.n, this.n, (x + this.half) / this.step, (z + this.half) / this.step);
   },
 
   // Taken across a whole step on each side, so shading flows over the triangles instead of showing each one
@@ -2076,6 +2083,63 @@ export const cityWater = {
     }
   }
 };
+
+// Roads and paths are drawn a little over the ground, so feet and wheels on them must stand that much higher.
+// The map is filled from the same triangles that are drawn
+export const paving = {
+  LIFTS: [0, LAYER_Y.road, LAYER_Y.path],   // metres, by a cell's value
+  ROAD: 1,
+  PATH: 2,
+  half: 0, size: 0, cells: new Uint8Array(0),
+
+  reset() { this.half = this.size = 0; this.cells = new Uint8Array(0); },
+
+  // Paths go last because they are drawn over roads
+  build(half, roadTriangles, pathTriangles) {
+    this.half = half;
+    this.size = Math.ceil(2 * half / PAVING_CELL);
+    this.cells = new Uint8Array(this.size * this.size);
+    this.stamp(roadTriangles, this.ROAD);
+    this.stamp(pathTriangles, this.PATH);
+  },
+
+  // Marks every cell whose centre is inside a triangle
+  stamp(positions, value) {
+    const last = this.size - 1, toCell = metres => (metres + this.half) / PAVING_CELL - 0.5;   // whole numbers are cell centres
+    for (let t = 0; t < positions.length; t += 9) {
+      const corners = [0, 3, 6].map(k => [toCell(positions[t + k]), toCell(positions[t + k + 2])]);
+      const rows = corners.map(corner => corner[1]);
+      const firstRow = Math.max(0, Math.ceil(Math.min(...rows))), lastRow = Math.min(last, Math.floor(Math.max(...rows)));
+      for (let row = firstRow; row <= lastRow; row++) {
+        let left = Infinity, right = -Infinity;
+        for (let k = 0; k < 3; k++) {
+          const [ax, az] = corners[k], [bx, bz] = corners[(k + 1) % 3];
+          if (row < Math.min(az, bz) || row > Math.max(az, bz)) continue;
+          for (const x of az === bz ? [ax, bx] : [ax + (bx - ax) * (row - az) / (bz - az)]) {
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+          }
+        }
+        const firstColumn = Math.max(0, Math.ceil(left)), lastColumn = Math.min(last, Math.floor(right));
+        if (firstColumn <= lastColumn) this.cells.fill(value, row * this.size + firstColumn, row * this.size + lastColumn + 1);
+      }
+    }
+  },
+
+  cellLift(column, row) {
+    const inside = column >= 0 && row >= 0 && column < this.size && row < this.size;
+    return inside ? this.LIFTS[this.cells[row * this.size + column]] : 0;
+  },
+
+  // Blended between cells, so walking onto a path is a short ramp and the view does not jump
+  liftAt(x, z) {
+    const fx = (x + this.half) / PAVING_CELL - 0.5, fz = (z + this.half) / PAVING_CELL - 0.5;
+    const column = Math.floor(fx), row = Math.floor(fz), tx = fx - column, tz = fz - row;
+    const near = this.cellLift(column, row) * (1 - tx) + this.cellLift(column + 1, row) * tx;
+    const far = this.cellLift(column, row + 1) * (1 - tx) + this.cellLift(column + 1, row + 1) * tx;
+    return near + (far - near) * tz;
+  }
+};
 const LAMP_COLOR = new THREE.Color(0xffc98a);
 
 function vehicleRoadIndex(roads) {
@@ -2717,7 +2781,6 @@ class WildTerrain {
   }
 }
 
-// Bilinear, so footing matches the drawn ground closely
 class HeightGrid {
   constructor(x0, z0, step, nx, nz) {
     this.x0 = x0; this.z0 = z0; this.step = step; this.nx = nx; this.nz = nz;
@@ -2733,15 +2796,7 @@ class HeightGrid {
   }
 
   at(x, z) {
-    const lx = this.nx - 1, lz = this.nz - 1;
-    let fx = (x - this.x0) / this.step, fz = (z - this.z0) / this.step;
-    fx = fx < 0 ? 0 : fx > lx ? lx : fx;
-    fz = fz < 0 ? 0 : fz > lz ? lz : fz;
-    const i = Math.min(Math.floor(fx), lx - 1), j = Math.min(Math.floor(fz), lz - 1);
-    const tx = fx - i, tz = fz - j, d = this.data, k = j * this.nx + i;
-    const a = d[k] + (d[k + 1] - d[k]) * tx;
-    const b = d[k + this.nx] + (d[k + this.nx + 1] - d[k + this.nx]) * tx;
-    return a + (b - a) * tz;
+    return gridHeight(this.data, this.nx, this.nz, (x - this.x0) / this.step, (z - this.z0) / this.step);
   }
 }
 
@@ -3804,13 +3859,15 @@ export class CityWorld {
   }
 
   // Bridges are roads stamped dry, so they stay at the surface
-  heightAt(x, z) { return elevation.at(x, z) - cityWater.depthAt(x, z); }
+  heightAt(x, z) { return this.surfaceAt(x, z) - cityWater.depthAt(x, z); }
+  // The top of the water, road, path or bare ground
+  surfaceAt(x, z) { return elevation.at(x, z) + (cityWater.wetAt(x, z) ? 0 : paving.liftAt(x, z)); }
   isWater(x, z) { return cityWater.wetAt(x, z); }
 
   // Water reports its surface with the bed as `dip`, so everyone swims alike
   surface(x, z, out) {
     const i = shellAt(x, z);
-    out.base = i >= 0 && !collision.shells[i].raised ? collision.shells[i].floor : elevation.at(x, z);
+    out.base = i >= 0 && !collision.shells[i].raised ? collision.shells[i].floor : this.surfaceAt(x, z);
     out.dip = i >= 0 ? 0 : -cityWater.depthAt(x, z);
     out.float = WILD_FLOAT_DEPTH;
   }
@@ -4306,15 +4363,15 @@ export class IntroWorld {
       areas: [], waterways: [], trees: [], barriers: [], pois: [], props: [], entrances: [], places: []
     };
     resetObstacles();
-    buildCity(features);
+    buildCity(features, span);
   }
 
   // Gives back the sky hour the scene borrowed
   teardown() { if (this.prevHour !== undefined) this.clock.hour = this.prevHour; }
 
-  heightAt() { return 0; }
+  heightAt(x, z) { return paving.liftAt(x, z); }
   isWater() { return false; }
-  surface(x, z, out) { out.base = 0; out.dip = 0; out.float = WILD_FLOAT_DEPTH; }
+  surface(x, z, out) { out.base = this.heightAt(x, z); out.dip = 0; out.float = WILD_FLOAT_DEPTH; }
   waterSources() { return []; }
   regrow() { }
 

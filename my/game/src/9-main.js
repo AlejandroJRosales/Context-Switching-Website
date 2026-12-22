@@ -19,7 +19,7 @@ import {
   resetObstacles, occ, cover, streetSpawn, outdoorSpawn, resolveCollisions
 } from './5-collision.js';
 import {
-  IntroWorld, INTRO_SCENE, wildWater, clearLayers, clearWildLayers, groundBake, pebbles, shelters, cityWater, waterClip,
+  IntroWorld, INTRO_SCENE, wildWater, clearLayers, clearWildLayers, groundBake, pebbles, shelters, cityWater, paving, waterClip,
   indoorClip, streets, lampLight, elevation, layers, WildernessWorld, groundMatch, buildCity, buildTerrainBase,
   groundLook, CityWorld
 } from './6-worlds.js';
@@ -686,6 +686,7 @@ function teardownWorld() {
   resetObstacles();
   occ.reset();
   cityWater.reset();
+  paving.reset();
   waterClip.reset();
   indoorClip.reset();
   streets.reset();
@@ -1023,7 +1024,7 @@ async function buildMeasuredCity(features, radius, o) {
   await paint();
   resetObstacles();
   groundMatch.half = measuredHalf;
-  const { count, skipped } = buildCity(o.buildings ? features : { ...features, buildings: [] });
+  const { count, skipped } = buildCity(o.buildings ? features : { ...features, buildings: [] }, measuredHalf);
   // Painted like the wild ground, so the city sits in the same land
   buildTerrainBase(radius, () => groundLook.apply(new THREE.MeshLambertMaterial(), groundLook.TERRAIN));
 
