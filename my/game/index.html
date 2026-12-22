@@ -8,9 +8,11 @@
   <style>
     :root {
       --font-ui: ui-monospace, "SF Mono", Menlo, monospace;
-      --menu-gap: 10px;
-      --group-gap: 30px;   /* well above --row-gap, so a wrapped line still reads as part of its own group */
-      --row-gap: 4px;
+      /* every gap in the menu is one of these three */
+      --gap-s: 8px;
+      --gap-m: 16px;
+      --gap-l: 24px;
+      --tap-pad: 10px;     /* above and below a tappable word, so gaps next to one subtract it */
       --label-w: 128px;    /* the option labels' column, every row's first option starts at this edge */
       --option-cols: repeat(3, 11em);    /* each column is as wide as the longest option, so every row lines up */
       --btn-pad: 10px;
@@ -81,7 +83,7 @@
     }
 
     #card p {
-      margin: 0 0 var(--menu-gap);
+      margin: 0 0 var(--gap-m);
       max-width: var(--text-w);
       color: var(--menu-ink-dim);
       font-size: 14px;
@@ -90,10 +92,14 @@
     /* the descriptions share one grid cell, so the tallest sets the height and a new pick never moves the cards */
     #modenotes {
       display: grid;
+      margin-bottom: var(--gap-m);
     }
 
     #card #modenotes p {
       grid-area: 1 / 1;
+      margin: 0;
+      max-width: none;   /* as wide as the cards, which keeps the longest to about two lines */
+      text-wrap: balance;   /* no word or two left alone on the last line */
       color: var(--menu-ink-soft);
     }
 
@@ -105,14 +111,13 @@
     #modecards {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
-      margin: 0;
+      gap: var(--gap-m);
     }
 
     @media (max-width: 720px) and (orientation: portrait) {
       #modecards {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 10px;
+        gap: var(--gap-s);
       }
     }
 
@@ -121,25 +126,17 @@
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       align-items: center;
-      gap: 14px 28px;
+      gap: var(--gap-m) var(--gap-l);
     }
 
     #playercards {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px;
+      gap: var(--gap-m);
     }
 
     #playercards:not(:has(.on[data-player="custom"])) + #playercustom {
       display: none;
-    }
-
-    #playercustom .customrow {
-      margin: 0 0 14px;
-    }
-
-    #playercustom .customrow:last-child {
-      margin: 0;
     }
 
     @media (max-width: 720px) and (orientation: portrait) {
@@ -148,7 +145,7 @@
       }
 
       #playercards {
-        gap: 10px;
+        gap: var(--gap-s);
       }
     }
 
@@ -206,7 +203,7 @@
     }
 
     .pickcard strong {
-      padding: 10px;
+      padding: var(--gap-s) 12px;
       color: var(--menu-ink);
       font: 500 16px/1.2 var(--font-ui);
       letter-spacing: 0.04em;
@@ -226,7 +223,7 @@
     }
 
     #randomcity {
-      margin-top: 14px;
+      margin-top: var(--gap-s);
     }
 
     #addr:focus {
@@ -239,8 +236,8 @@
     .item {
       display: block;
       width: fit-content;
-      margin: 0 0 var(--menu-gap);
-      padding: 10px 0 6px;
+      margin: 0;
+      padding: var(--tap-pad) 0;
       background: none;
       border: 0;
       color: var(--menu-ink-soft);
@@ -260,7 +257,7 @@
     }
 
     #chooseGo {
-      margin-top: 20px;
+      margin-top: calc(var(--gap-l) - var(--tap-pad));
     }
 
     #go:disabled {
@@ -269,19 +266,24 @@
     }
 
     #status {
-      margin-top: 16px;
+      margin-top: var(--gap-m);
       min-height: 1.5em;
       font-size: 14px;
       color: var(--menu-ink-dim);
     }
 
+    /* its gap would push down the pages after it */
+    #status:empty {
+      display: none;
+    }
+
     #status.error {
-      margin-top: 16px;
       color: #d98b7a;
     }
 
+    .sizerow+.switch,
     .switch+.switch {
-      margin-top: 10px;
+      margin-top: var(--gap-m);
     }
 
     .switch {
@@ -346,7 +348,7 @@
     /* one .cardpage is open under the title at a time (showCardPage) */
     .cardpage,
     #choose {
-      margin-top: 24px;
+      margin-top: var(--gap-l);
     }
 
     .cardpage:not(.open) {
@@ -361,50 +363,30 @@
     .pagenav {
       display: flex;
       align-items: center;
-      margin: 20px 0 var(--menu-gap);
+      margin-top: calc(var(--gap-l) - var(--tap-pad));
     }
 
-    /* a phone on its side has just enough height for the cards and the arrows */
+    /* a phone on its side has just enough height for the cards and Next */
     @media (max-height: 480px) {
       #card {
         --card-top: 2vh;
       }
 
       .cardpage {
-        margin-top: 10px;
+        margin-top: var(--gap-s);
+      }
+
+      #modenotes {
+        margin-bottom: var(--gap-s);
       }
 
       .pagenav {
-        margin-top: 8px;
+        margin-top: 0;
       }
-    }
-
-    .pagenav .item {
-      margin: 0;
     }
 
     .pagenav .next {
       margin-left: auto;
-    }
-
-    .pagenav [aria-label] {
-      padding: 12px 12px 12px 0;   /* a finger-sized tap area, with the arrow kept on the page's edge */
-    }
-
-    .pagenav svg {
-      display: block;
-      width: 34px;
-      height: 19px;
-      fill: currentColor;
-      filter: drop-shadow(0 1px 1.5px rgba(8, 12, 16, 0.8));   /* the letters' shadow */
-    }
-
-    .pagenav .back svg {
-      transform: scaleX(-1);
-    }
-
-    .pagenav .next[aria-label] {
-      padding: 12px 0 12px 12px;
     }
 
     #card.loading>.cardpage {
@@ -1252,16 +1234,25 @@
       display: grid;
       grid-template-columns: calc(var(--label-w) - var(--btn-pad)) var(--option-cols);
       align-items: baseline;   /* the label's words sit on the same line as the buttons' */
-      row-gap: var(--row-gap);
-      margin: 0 0 var(--group-gap);
       font: 400 16px/1 var(--font-ui);
       letter-spacing: 0.04em;
       text-transform: uppercase;
       color: var(--menu-ink-soft);
     }
 
+    /* wrapped lines have only their tap areas between them, so a row's own gap sets it apart */
+    .sizerow+.sizerow {
+      margin-top: var(--gap-m);
+    }
+
+    /* under the title the words start where cards would, not a tap area lower */
+    .menu>.sizerow:has(>.sizebtn):first-child {
+      margin-top: calc(-1 * var(--tap-pad));
+    }
+
     .sizerow>.sizebtn {
       justify-self: start;   /* the tap area is the word, not the whole column */
+      white-space: nowrap;
       text-align: left;
     }
 
@@ -1274,7 +1265,7 @@
 
     @media (max-width: 720px) {
       .sizerow {
-        --option-cols: 7.2em minmax(0, 1fr);
+        --option-cols: 7em minmax(0, 1fr);
       }
 
       .sizerow>.sizebtn:nth-child(2n + 2) {
@@ -1284,41 +1275,51 @@
 
     @media (max-width: 480px) {
       .sizerow {
-        --label-w: 114px;
+        --label-w: 92px;
         --btn-pad: 7px;
         font-size: 14px;
       }
     }
 
+    /* label, value, slider. Options start at the values' edge, so every row lines up */
     .customrow {
-      display: flex;
+      display: grid;
+      grid-template-columns: 6.4em 3.8em minmax(0, 1fr);
+      column-gap: var(--gap-s);
       align-items: center;
-      gap: 10px;
-      margin: -4px 0 14px;
+      min-height: 36px;
       font: 400 15px/1 var(--font-ui);
       letter-spacing: 0.04em;
       text-transform: uppercase;
       color: var(--menu-ink-soft);
     }
 
-    /* chip rows without the sliders' flex */
-    .customrow.choices .sizebtn {
-      flex: none;
+    .customrow .options {
+      grid-column: 2 / -1;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
-    .customrow output {
-      min-width: 3.5em;
+    .customrow .sizebtn {
+      padding-inline: 0;
+      text-align: left;
     }
 
     .customrow input {
-      flex: 1;
-      max-width: 16em;
+      width: 100%;
+      margin: 0;
       accent-color: var(--menu-accent);
+    }
+
+    @media (max-width: 480px) {
+      .customrow {
+        font-size: 14px;
+      }
     }
 
     /* white and bold mark the picked choice */
     .sizebtn {
-      padding: 10px var(--btn-pad) 8px;
+      padding: var(--tap-pad) var(--btn-pad);
       background: none;
       color: var(--menu-ink-dim);
       border: 0;
@@ -1390,11 +1391,13 @@
     }
 
     #choose .sizerow {
+      --label-w: 128px;   /* Fullscreen is the longest label */
       --option-cols: auto auto;
       justify-content: center;
     }
 
     #card .credit {
+      margin: var(--gap-m) 0 0;
       font-size: 17px;
     }
 
@@ -1529,12 +1532,6 @@
 <body>
 
   <div id="water-tint"></div>
-  <!-- Next's arrow, which Back mirrors. Drawn, since the menu's fonts have none and a fallback's would not match the letters -->
-  <svg hidden>
-    <symbol id="arrow" viewBox="0 0 36 20">
-      <path d="M1 6.2H1.9C2.1 8.1 2.8 9 4.6 9H28.4C25.9 7.3 24.2 4.7 23.4 1.6L25 1C27 5.4 30.6 8.6 35.6 10C30.6 11.4 27 14.6 25 19L23.4 18.4C24.2 15.3 25.9 12.7 28.4 11H4.6C2.8 11 2.1 11.9 1.9 13.8H1Z" />
-    </symbol>
-  </svg>
   <div id="panel">
     <div id="card" data-mode="city">
       <h1>Nova Orbis</h1>
@@ -1558,7 +1555,7 @@
         <!-- each is the aria-describedby of its card -->
         <div id="modenotes">
           <p id="note-observer">People populate the ecosystem with two-lobed, spiking brains with neural plasticity. Local wildlife hunts, eats, drinks, and passes traits to its young.</p>
-          <p id="note-apocalypse">People have basic AI and there are no zombies. Armed people shoot others on sight and loot the bodies, unarmed people run, and you try to stay alive.</p>
+          <p id="note-apocalypse">People have basic AI. Armed people shoot others on sight and loot the bodies, unarmed people run, and you try to stay alive.</p>
           <p id="note-zombies">People and zombies have basic AI. Local wildlife, people, and zombies hunt, eat, drink, and pass traits to their young while you try to stay alive.</p>
           <p id="note-settings">View and graphics.</p>
         </div>
@@ -1582,7 +1579,7 @@
           </button>
         </div>
         <div class="pagenav">
-          <button id="modeNext" class="item next lead" aria-label="Next"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
+          <button id="modeNext" class="item next lead">Next</button>
         </div>
         <p class="credit">1.0.1.5-opt by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
       </div>
@@ -1601,7 +1598,7 @@
           <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
         </div>
         <div class="pagenav">
-          <button class="item back lead" aria-label="Back"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
+          <button class="item back lead">Back</button>
         </div>
       </div>
       <div id="worldpage" class="cardpage menu" data-back="modepage">
@@ -1619,8 +1616,8 @@
           <button class="sizebtn" data-page="more">Options</button>
         </div>
         <div class="pagenav">
-          <button class="item back" aria-label="Back"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
-          <button class="item next lead" data-page="playerpage" aria-label="Next"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
+          <button class="item back">Back</button>
+          <button class="item next lead" data-page="playerpage">Next</button>
         </div>
       </div>
       <div id="playerpage" class="cardpage menu" data-back="worldpage">
@@ -1638,23 +1635,27 @@
           </div>
           <!-- shown while Custom is picked. Slider ranges and starts come from PLAYER_CUSTOM in 1-config -->
           <div id="playercustom">
-          <div class="customrow choices" role="radiogroup" aria-label="Sex">Sex
-            <button class="sizebtn on" data-sex="male" role="radio" aria-checked="true">M</button>
-            <button class="sizebtn" data-sex="female" role="radio" aria-checked="false">F</button>
-          </div>
-          <div class="customrow choices" role="radiogroup" aria-label="Body type">Body type
-            <button class="sizebtn" data-type="endo" role="radio" aria-checked="false">Endo</button>
-            <button class="sizebtn on" data-type="meso" role="radio" aria-checked="true">Meso</button>
-            <button class="sizebtn" data-type="ecto" role="radio" aria-checked="false">Ecto</button>
-          </div>
-          <label class="customrow">Age <output id="pAgeOut"></output><input id="pAge" type="range" step="1"></label>
-          <label class="customrow">Body fat <output id="pFatOut"></output><input id="pFat" type="range" step="1"></label>
-          <label class="customrow">Height <output id="pHeightOut"></output><input id="pHeight" type="range" step="1"></label>
-          <label class="customrow">Weight <output id="pWeightOut"></output><input id="pWeight" type="range" step="1"></label>
+            <div class="customrow" role="radiogroup" aria-label="Sex">Sex
+              <div class="options">
+                <button class="sizebtn on" data-sex="male" role="radio" aria-checked="true">M</button>
+                <button class="sizebtn" data-sex="female" role="radio" aria-checked="false">F</button>
+              </div>
+            </div>
+            <div class="customrow" role="radiogroup" aria-label="Body type">Body type
+              <div class="options">
+                <button class="sizebtn" data-type="endo" role="radio" aria-checked="false">Endo</button>
+                <button class="sizebtn on" data-type="meso" role="radio" aria-checked="true">Meso</button>
+                <button class="sizebtn" data-type="ecto" role="radio" aria-checked="false">Ecto</button>
+              </div>
+            </div>
+            <label class="customrow">Age <output id="pAgeOut"></output><input id="pAge" type="range" step="1"></label>
+            <label class="customrow">Body fat <output id="pFatOut"></output><input id="pFat" type="range" step="1"></label>
+            <label class="customrow">Height <output id="pHeightOut"></output><input id="pHeight" type="range" step="1"></label>
+            <label class="customrow">Weight <output id="pWeightOut"></output><input id="pWeight" type="range" step="1"></label>
           </div>
         </div>
         <div class="pagenav">
-          <button class="item back" aria-label="Back"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
+          <button class="item back">Back</button>
           <!-- startWorld in 9-main starts the chosen world -->
           <button id="go" class="item next lead">Launch</button>
         </div>
@@ -1668,9 +1669,8 @@
           autocomplete="off" aria-label="Address">
         <button id="randomcity" class="sizebtn">Random map</button>
         <div class="pagenav">
-          <button class="item back lead" aria-label="Back"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
+          <button class="item back lead">Back</button>
         </div>
-      </div>
       </div>
       <div id="more" class="cardpage menu" data-back="worldpage">
         <div id="seedrow" class="sizerow">
@@ -1693,7 +1693,7 @@
         <button class="switch on" data-opt="buildings" role="switch" aria-checked="true"><span class="track"><span
               class="thumb"></span></span>Buildings</button>
         <div class="pagenav">
-          <button class="item back lead" aria-label="Back"><svg aria-hidden="true"><use href="#arrow" /></svg></button>
+          <button class="item back lead">Back</button>
         </div>
       </div>
     </div>
