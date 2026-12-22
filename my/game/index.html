@@ -9,6 +9,7 @@
     :root {
       --font-ui: ui-monospace, "SF Mono", Menlo, monospace;
       --menu-gap: 10px;
+      --group-gap: 30px;   /* well above --row-gap, so a wrapped line still reads as part of its own group */
       --row-gap: 4px;
       --label-w: 128px;    /* the option labels' column, every row's first option starts at this edge */
       --option-cols: repeat(3, 11em);    /* each column is as wide as the longest option, so every row lines up */
@@ -253,8 +254,10 @@
       margin-top: 20px;
     }
 
-    #go+.back {
-      margin-top: 0;
+    .actions {
+      display: flex;
+      align-items: baseline;
+      gap: 40px;
     }
 
     #card.loading>:is(#menu, .cardpage) {
@@ -1092,7 +1095,7 @@
       grid-template-columns: calc(var(--label-w) - var(--btn-pad)) var(--option-cols);
       align-items: baseline;   /* the label's words sit on the same line as the buttons' */
       row-gap: var(--row-gap);
-      margin: 0 0 var(--menu-gap);
+      margin: 0 0 var(--group-gap);
       font: 400 16px/1 var(--font-ui);
       letter-spacing: 0.04em;
       text-transform: uppercase;
@@ -1389,9 +1392,11 @@
           <button class="sizebtn" data-player="custom" role="radio" aria-checked="false">Custom</button>
           <button class="sizebtn edit" data-page="playercustom" aria-label="Edit custom player">Edit</button>
         </div>
-        <!-- startWorld in 9-main starts the chosen world -->
-        <button id="go" class="item lead">Launch</button>
-        <button class="item back">Back</button>
+        <div class="actions">
+          <button class="item back">Back</button>
+          <!-- startWorld in 9-main starts the chosen world -->
+          <button id="go" class="item lead">Launch</button>
+        </div>
       </div>
       <div id="optionspage" class="cardpage menu">
         <!-- applied at Go, and Global shows only while the mode allows it -->
