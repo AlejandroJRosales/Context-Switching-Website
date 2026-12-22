@@ -246,11 +246,12 @@ function ringLoft(detail = 1) {
     const a = Math.PI - i * 2 * Math.PI / (n * detail);
     return [cx + rx * Math.sin(a), y, cz + rz * Math.cos(a)];
   });
-  // `onVertex` gets each vertex's ring index, for attributes the caller keeps
-  const part = ({ rings, vs, rect, tile, mirrorU = false, capStart, capEnd, onVertex = () => { } }) => {
-    const n = rings[0].length, base = pos.length / 3, idx0 = idx.length, mid = rings[rings.length >> 1], us = [0];
+  // `onVertex` gets each vertex's ring index, for attributes the caller keeps. The `girth` ring spaces u around every ring, and a
+  // `capEnd` of 'flat' closes the end with its own points
+  const part = ({ rings, vs, rect, tile, mirrorU = false, girth = rings[rings.length >> 1], capStart, capEnd, onVertex = () => { } }) => {
+    const n = rings[0].length, base = pos.length / 3, idx0 = idx.length, us = [0];
     for (let i = 1; i <= n; i++) {
-      const a = mid[i - 1], b = mid[i % n];
+      const a = girth[i - 1], b = girth[i % n];
       us.push(us[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
     }
     const put = (p, u, v, r) => {
@@ -270,7 +271,8 @@ function ringLoft(detail = 1) {
       for (let i = 0; i < n; i++) start ? idx.push(ci, r0 + i + 1, r0 + i) : idx.push(ci, r0 + i, r0 + i + 1);
     };
     if (capStart) cap(capStart, 0, true);
-    if (capEnd) cap(capEnd, rings.length - 1, false);
+    if (capEnd === 'flat') for (let i = 1, r0 = base + (rings.length - 1) * (n + 1); i + 1 < n; i++) idx.push(r0, r0 + i, r0 + i + 1);
+    else if (capEnd) cap(capEnd, rings.length - 1, false);
     // Welding by position hides the seams between parts
     const acc = new Map(), key = i => `${pos[3 * i].toFixed(3)} ${pos[3 * i + 1].toFixed(3)} ${pos[3 * i + 2].toFixed(3)}`;
     for (let t = idx0; t < idx.length; t += 3) {
@@ -398,23 +400,23 @@ const ringMarks = spine => {
 function buildQuadrupedPart({ spines = [], limbs = [] }, rects, left = false) {
   const loft = ringLoft();
   const place = shape => ({ rect: rects[shape.paint], tile: QUADRUPED_TILE });
-  const caps = (shape, start, end) => ({ capStart: shape.open === 'start' ? undefined : start, capEnd: shape.open === 'end' ? undefined : end });
+  const caps = (shape, start, end) => ({ capStart: shape.open === 'start' ? undefined : start, capEnd: shape.open === 'end' ? undefined : shape.flatEnd ? 'flat' : end });
   for (const spine of spines) {
     const drawn = spine.drawn ?? spine.rings.map((_, i) => i);
     // A six-sided ring has no point at its widest, so it is stretched to reach the half width the hits use
     const widest = Math.max(...loft.oval(spine.sides, 0, 0, 0, 1, 1).map(([x]) => x));
     // u 0 is the back and u 0.5 the belly, and a tilt of 90 degrees travels straight down with the belly forward
-    const rings = drawn.map(i => {
+    const ringAt = i => {
       const [y, z, tiltDeg, rx, back, belly, sideWidths] = spine.rings[i];
       const c = Math.cos(tiltDeg * Math.PI / 180), s = Math.sin(tiltDeg * Math.PI / 180);
       return loft.oval(spine.sides, 0, 0, 0, rx / widest, 1).map(([x, , e], k) => {
         const r = e * (e > 0 ? belly : back), side = sideWidths?.[Math.min(k, spine.sides - k) - 1];   // undefined keeps the oval
         return [side === undefined ? x : Math.sign(x) * rx * side, y - r * c, z + r * s];
       });
-    });
+    };
     const [y0, z0] = spine.start, [y1, z1] = spine.end;
-    const shares = lengthShares(spinePath(spine)).slice(1, -1);
-    loft.part({ rings, vs: drawn.map(i => shares[i]), mirrorU: left && spine.mirrored === true, ...caps(spine, [0, y0, z0, 0], [0, y1, z1, 1]), ...place(spine) });
+    const shares = lengthShares(spinePath(spine)).slice(1, -1), girth = spine.girth === undefined ? undefined : ringAt(spine.girth);
+    loft.part({ rings: drawn.map(ringAt), vs: drawn.map(i => shares[i]), girth, mirrorU: left && spine.mirrored === true, ...caps(spine, [0, y0, z0, 0], [0, y1, z1, 1]), ...place(spine) });
   }
   const t = new THREE.Vector3(), f = new THREE.Vector3(), w = new THREE.Vector3();
   for (const limb of limbs) for (const side of [1, -1]) {

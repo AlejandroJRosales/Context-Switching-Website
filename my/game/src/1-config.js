@@ -704,7 +704,8 @@ export const BB_MIP_BIAS = -1.5;
 // is where that front points. A `mirrored` spine is painted with its inner side toward the body on both the left and right legs.
 // The first `skullRings` rings of a head are the skull for headshots, and the rest are neck. `drawn` lists the rings that are
 // drawn, while hits and paint use all of them, and `open` leaves off an end cap that sits inside the body.
-// `joints` holds the head's joint and the right legs' hips from the body's centre. Sexes that share a part share its mesh
+// `girth` is the ring whose outline spaces the paint around a spine, or the middle drawn one when left out, and `flatEnd` closes the
+// end with no centre point. `joints` holds the head's joint and the right legs' hips from the body's centre. Sexes that share a part share its mesh
 export const QUADRUPED_BODY_HALF = { deer: [4.3, 5.2, 10.5], coyote: [3.5, 3.5, 9] };   // the ragdoll's half width, height and length
 export const QUADRUPED_FOOT_R = { deer: 0.75, coyote: 0.9 };   // also the ragdoll's foot radius
 export const QUADRUPED_TILE = [256, 256];
@@ -723,29 +724,31 @@ const DEER_REAR_RINGS = [
   [1.44, -10.2, 0, 1.7, 1.67, 2.04]
 ];
 const deerBody = (start, frontRings) => ({
-  spines: [{ paint: 'body', sides: 8, open: 'start', start, end: [1.1, -10.7], rings: [...frontRings, ...DEER_REAR_RINGS] }, DEER_TAIL]
+  spines: [{ paint: 'body', sides: 8, girth: 4, open: 'start', start, end: [1.1, -10.7], rings: [...frontRings, ...DEER_REAR_RINGS] }, DEER_TAIL]
 });
+// The front leg's top ring is hidden in the shoulder, so it is only for hits and a point closes the leg
 const DEER_LEGS = {
   legF: {
-    spines: [{ paint: 'leg', sides: 5, open: 'start', mirrored: true, start: [11, 0], end: [-6.5, 0.2], rings: [
+    spines: [{ paint: 'leg', sides: 5, girth: 3, drawn: [1, 2, 3, 4, 5], mirrored: true, flatEnd: true, start: [11, 0], end: [-6.5, 0.2], rings: [
       [10, -0.2, 90, 0.9, 1.6, 1.4], [6.6, -0.1, 90, 1.4, 1.9, 1.7], [3, -0.1, 90, 1.15, 1.35, 1.2], [-0.4, 0.1, 90, 0.72, 0.75, 0.75],
       [-4.6, 0, 90, 0.5, 0.55, 0.5], [-6.5, 0.2, 90, QUADRUPED_FOOT_R.deer, 0.75, 0.95]] }]
   },
   legB: {
-    spines: [{ paint: 'leg', sides: 5, open: 'start', mirrored: true, start: [11.6, 0.4], end: [-6.5, -0.7], rings: [
+    spines: [{ paint: 'leg', sides: 5, girth: 3, open: 'start', mirrored: true, flatEnd: true, start: [11.6, 0.4], end: [-6.5, -0.7], rings: [
       [10.6, 0.3, 90, 0.9, 2, 2.2], [7, 0.2, 90, 1.5, 2.9, 2.9], [3, 0, 90, 1.25, 1.75, 1.8], [-0.6, -1.7, 90, 0.65, 0.85, 0.8],
       [-4.6, -1, 90, 0.5, 0.55, 0.5], [-6.5, -0.7, 90, QUADRUPED_FOOT_R.deer, 0.75, 0.95]] }]
   }
 };
 // A tine's only ring sits on a beam point, so it always touches the beam
-const DEER_BEAM = [[0.7, 4, 3.2], [0.85, 4.7, 3.1, 0.62, 0.62], [2, 7.5, 1.7, 0.52, 0.52], [3.4, 9.7, 0.3, 0.5, 0.5], [4.1, 10.9, 1.6, 0.46, 0.46],
-  [4.3, 11.5, 3.6, 0.36, 0.36], [3.7, 12.1, 6.3]];
+const DEER_BEAM = [[0.7, 4, 3.2], [0.85, 4.7, 3.1, 0.68, 0.7], [2, 7.5, 1.7, 0.57, 0.59], [3.4, 9.7, 0.3, 0.55, 0.57], [4.1, 10.9, 1.6, 0.5, 0.52],
+  [4.3, 11.5, 3.6, 0.4, 0.4], [3.7, 12.1, 6.3]];
 const deerTine = (beamPoint, tip, r) => {
   const [x, y, z] = DEER_BEAM[beamPoint];
   return { paint: 'antler', sides: 3, open: 'start', path: [[x, y - 0.5, z], [x, y, z, r, r], tip] };
 };
-// The eighth head ring only shortens the neck's first hit capsule, so its round end stays off the face
-const DEER_HEAD_DRAWN = [0, 1, 2, 3, 4, 5, 6, 8, 9];
+// Rings 1 and 3 barely bend the muzzle, so they only place its paint and hits. Ring 7 shortens the neck's first hit capsule, so
+// its round end stays off the face
+const DEER_HEAD_DRAWN = [0, 2, 4, 5, 6, 8, 9];
 const DEER_EAR = { paint: 'ear', sides: 4, open: 'end', cup: -0.45, facing: [0.55, 0, 0.83] };
 const COYOTE = {
   joints: { head: [0, 2, 8.5], legF: [2.2, -1.5, 6.5], legB: [2.2, -1.5, -6.5] },
@@ -790,7 +793,7 @@ export const QUADRUPED_SHAPE = {
         [-0.05, 2.8, 16.9, 4.35, 5.49, 5.49, [0.7, 1, 0.84]]
       ]),
       head: {
-        spines: [{ paint: 'head', sides: 8, open: 'end', drawn: DEER_HEAD_DRAWN, skullRings: 7, start: [1.65, 7.7], end: [-2.5, -1.8], rings: [
+        spines: [{ paint: 'head', sides: 8, girth: 4, open: 'end', drawn: DEER_HEAD_DRAWN, skullRings: 7, start: [1.65, 7.7], end: [-2.5, -1.8], rings: [
           [1.61, 7.6, -26, 0.62, 0.57, 0.78],
           [1.91, 6.86, -26, 0.85, 0.76, 0.93, [0.62, 1, 0.7]],
           [2.29, 5.95, -26, 1, 0.92, 1.13, [0.6, 1, 0.74]],
@@ -806,7 +809,7 @@ export const QUADRUPED_SHAPE = {
       },
       antlers: {
         limbs: [
-          { paint: 'antler', sides: 4, open: 'start', path: DEER_BEAM },
+          { paint: 'antler', sides: 3, open: 'start', path: DEER_BEAM },
           deerTine(2, [1.7, 9.6, 3.1], 0.36), deerTine(3, [3.7, 13.9, -1], 0.42), deerTine(4, [4.2, 15, 1.7], 0.42), deerTine(5, [4.4, 14.5, 4.4], 0.36)]
       }
     },
@@ -821,7 +824,7 @@ export const QUADRUPED_SHAPE = {
         [0.25, 2.7, 17, 4.2, 5.12, 5.12, [0.7, 1, 0.84]]
       ]),
       head: {
-        spines: [{ paint: 'head', sides: 8, open: 'end', drawn: DEER_HEAD_DRAWN, skullRings: 7, start: [2.35, 8.1], end: [-2, -1.5], rings: [
+        spines: [{ paint: 'head', sides: 8, girth: 4, open: 'end', drawn: DEER_HEAD_DRAWN, skullRings: 7, start: [2.35, 8.1], end: [-2, -1.5], rings: [
           [2.39, 8.04, -25, 0.55, 0.55, 0.75],
           [2.66, 7.34, -25, 0.74, 0.78, 0.95, [0.62, 1, 0.7]],
           [3.21, 6.08, -25, 0.92, 1.08, 1.32, [0.6, 1, 0.74]],
