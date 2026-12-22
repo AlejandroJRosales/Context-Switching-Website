@@ -1383,9 +1383,11 @@ export const CAR_ALIGN = 0.3;
 export const CAR_REACH = 3.55 * CAR_SCALE;
 export const CAM_DIST = 7.2 * CAR_SCALE;
 export const CAM_PIVOT = 1.7 * CAR_SCALE;
-export const CAM_PITCH = -0.2;
+export const CAM_PITCH = -0.2;   // radians, where the view settles in the car and on foot
 export const CAM_FOLLOW = 5;
-export const CAM_LOOK_HOLD = 1500;
+export const CAM_LOOK_HOLD = 1500;   // ms after the last look before the view turns by itself, in the car and on foot
+export const CAM_SETTLE_RATE = 2;   // share of the way back per second, easing out
+export const FOOT_CAM_TURN_RATE = 1.2;   // rad/s the 3rd person view turns while moving straight sideways
 
 // [right, ahead] of the middle, in full-size metres. The two doors, then past the front and back
 export const CAR_DOOR_SPOTS = [[-1.66, 0.34], [1.66, 0.34], [0, 3.25], [0, -3.25]];

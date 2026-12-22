@@ -280,10 +280,17 @@ function moveVector(m, speed, dt) {
   if (player.swimming) m.dy = Math.sin(player.pitch) * ahead * speed * dt;
 }
 
-// On foot only look input turns the view, never moving, so the chase camera does not settle here
+const inThirdPerson = () => pov.mode === '3rd' && !renderer.xr.isPresenting;
+
+// In 1st person, in a headset and while aiming, moving must not turn the view
+function turnView(m, dt) {
+  const amount = Math.hypot(m.right, m.ahead), follows = inThirdPerson() && !gunView.aiming && amount > 0;
+  // A swimmer steers up and down with the view, so levelling it would end a dive
+  chaseCam.stepOnFoot(dt, follows ? m.right / Math.max(1, amount) : 0, follows && !player.swimming);
+}
+
 function turnBody(dx, dz, knockedDown, dt) {
-  chaseCam.settling = false;
-  if (pov.mode !== '3rd' || renderer.xr.isPresenting) { if (!knockedDown) player.heading = player.yaw; }
+  if (!inThirdPerson()) { if (!knockedDown) player.heading = player.yaw; }
   else if (dx !== 0 || dz !== 0) {
     let dh = Math.atan2(-dx, -dz) - player.heading;
     dh = Math.atan2(Math.sin(dh), Math.cos(dh));
@@ -416,6 +423,7 @@ export function playerStep(dt) {
   if (!canAct) m.right = m.ahead = 0;
   moveVector(m, speed, dt);
   turnBody(m.dx, m.dz, knockedDown, dt);
+  turnView(m, dt);
   gunView.step(dt);
   attackStep(knockedDown);
 

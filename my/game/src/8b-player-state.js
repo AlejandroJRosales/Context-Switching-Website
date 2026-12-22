@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {
   PLAYER_HS, NPC_ADULT_AGE, NPC_SIZE, NPC_SIZE_Z_MAX, NPC_UNIT, NPC_START_AGE, NPC_TICKS_PER_YEAR, EYE_HEIGHT,
-  KEY_BINDINGS, CAM_FOLLOW, CAM_LOOK_HOLD
+  KEY_BINDINGS, CAM_FOLLOW, CAM_LOOK_HOLD, CAM_PITCH, CAM_SETTLE_RATE, FOOT_CAM_TURN_RATE
 } from './1-config.js';
 import {
   tools, wake
@@ -108,7 +108,7 @@ export const touchKnob = {
   dirty: false
 };
 
-// For the car only, swinging behind the heading CAM_LOOK_HOLD after the last look
+// Turns the view the way the car or the walking body goes, once CAM_LOOK_HOLD has passed since the last look
 export const chaseCam = {
   camYaw: 0, lookYaw: 0, lookPitch: 0, lookAt: 0, shownYaw: 0, shownPitch: 0, settling: false,
 
@@ -119,18 +119,35 @@ export const chaseCam = {
     this.settling = false;
   },
 
+  // Any view change since the last frame was the person looking
+  lookIdle() {
+    const now = performance.now();
+    if (player.yaw !== this.shownYaw || player.pitch !== this.shownPitch) this.lookAt = now;
+    return now - this.lookAt > CAM_LOOK_HOLD;
+  },
+
+  // Called every frame on foot. `sideways` is the move's share to the right, -1 to 1, so straight back gives 0 and never spins the view.
+  // `levels` eases the up and down angle to CAM_PITCH
+  stepOnFoot(dt, sideways, levels) {
+    if (this.lookIdle()) {
+      player.yaw -= sideways * FOOT_CAM_TURN_RATE * dt;
+      if (levels) player.pitch = CAM_PITCH + (player.pitch - CAM_PITCH) * Math.exp(-CAM_SETTLE_RATE * dt);
+    }
+    this.shownYaw = player.yaw; this.shownPitch = player.pitch;
+    this.settling = false;
+  },
+
   step(dt, heading, moving, basePitch, minPitch, maxPitch) {
     const dYaw = player.yaw - this.shownYaw, dPitch = player.pitch - this.shownPitch;
-    const now = performance.now();
-    if (dYaw !== 0 || dPitch !== 0) this.lookAt = now;
+    const lookIdle = this.lookIdle();
     this.lookYaw += dYaw;
     this.lookPitch += dPitch;
 
     let dy = heading - this.camYaw;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     this.camYaw += dy * (1 - Math.exp(-CAM_FOLLOW * dt));
-    if (now - this.lookAt > CAM_LOOK_HOLD && moving) {
-      const k = Math.exp(-2 * dt);
+    if (lookIdle && moving) {
+      const k = Math.exp(-CAM_SETTLE_RATE * dt);
       this.lookYaw *= k; this.lookPitch *= k;
       if (Math.abs(this.lookYaw) < 1e-4) this.lookYaw = 0;
       if (Math.abs(this.lookPitch) < 1e-4) this.lookPitch = 0;
