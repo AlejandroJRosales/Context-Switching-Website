@@ -1,9 +1,4 @@
-// 2-core.js: CORE. Math and spatial helpers every layer shares, plus the frame loop's state.
-// Owns: fmt, hash01, seededRandom, cellKey, gridOf, ring geometry (ringArea, bounds, dedupeRing, orientRing,
-// offsetRing, pointInRing, closestOnRing, rowCrossings), fightEase/fightClamp01, TWO_PI/wrapAngle/turnToward, MathTools (random, gauss, and its
-// instance tools), SpatialGrid, ContactGrid, solarVector, moonVector, `loop` with wake() and invalidate(), and the sound
-// port (`sound`, footfallBetween).
-// May import: 1-config.js. No three, no DOM building; wake() runs loop.frame, which 9-main registers.
+// Math and spatial helpers every layer shares, plus the frame loop's state. No three and no DOM building
 import {
   MITER_MAX, PERF_PROBE_PARAM, PERF_PROBE_WINDOW
 } from './1-config.js';
@@ -27,7 +22,7 @@ export function bounds(pts) {
   return { minX, maxX, minZ, maxZ };
 }
 
-// BUILDING SHELLS: thick walls (also collision rings), doorway, floor, ceiling/roof; edge left normals point into the wall.
+// Rings run so that an edge's left normal points into the wall
 
 export function dedupeRing(pts) {
   const out = [];
@@ -47,7 +42,7 @@ export function orientRing(pts, positive) {
   return (ringArea(pts) > 0) === positive ? pts : pts.slice().reverse();
 }
 
-// Mitred inner outline of a wall of thickness t; an edge whose inner side reverses is unusable.
+// An edge whose inner side reverses is unusable
 export function offsetRing(pts, t) {
   const n = pts.length, E = new Array(n), inner = new Array(n);
   for (let i = 0; i < n; i++) {
@@ -76,7 +71,6 @@ export function offsetRing(pts, t) {
   return { pts, inner, E, t, ok };
 }
 
-// DOOR PLACEMENT
 
 export function gridOf(items, cell) {
   const g = new Map();
@@ -101,7 +95,7 @@ export function hash01(i) {
   return v - Math.floor(v);
 }
 
-// Small seeded generator so each building's roof layout is stable between loads.
+// Seeded so each building's roof layout is stable between loads
 export function seededRandom(seed) {
   let a = (seed * 2654435761) >>> 0;
   return () => {
@@ -112,12 +106,12 @@ export function seededRandom(seed) {
   };
 }
 
-// Integer cell key, no string; unique while |cx|, |cz| < 8192.
+// An integer key avoids string building, and is unique while |cx| and |cz| stay under 8192
 export function cellKey(cx, cz) { return (cx + 8192) * 16384 + (cz + 8192); }
 
 export function pointInRing(pts, x, z) {
   let inside = false;
-  // indexed reads, not destructuring: this runs in the per-tick footing and wall tests
+  // Indexed reads, not destructuring, because this runs in the per-tick footing and wall tests
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const pi = pts[i], pj = pts[j];
     const xi = pi[0], zi = pi[1], xj = pj[0], zj = pj[1];
@@ -126,7 +120,6 @@ export function pointInRing(pts, x, z) {
   return inside;
 }
 
-// The x of each crossing of ring `pts` with the row at z, sorted, into `out`.
 export function rowCrossings(pts, z, out) {
   out.length = 0;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
@@ -156,7 +149,6 @@ export function closestOnRing(pts, x, z) {
 export const fightEase = x => x * x * (3 - 2 * x);
 export const fightClamp01 = x => x < 0 ? 0 : x > 1 ? 1 : x;
 
-// ANGLES (Animal's former statics): headings live in [0, TWO_PI); turnToward steps by at most maxStep.
 export const TWO_PI = Math.PI * 2;
 
 export function wrapAngle(a) {
@@ -172,7 +164,6 @@ export function turnToward(from, to, maxStep) {
   return wrapAngle(from + d);
 }
 
-// SHARED HELPERS
 
 class MathTools {
   distSq(x1, y1, x2, y2) {
@@ -191,7 +182,6 @@ class MathTools {
     return Math.random() * (max - min) + min;
   }
 
-  // Standard normal sample (Box-Muller), unclamped.
   gauss() {
     let u;
     do { u = Math.random(); } while (u === 0);
@@ -199,7 +189,7 @@ class MathTools {
   }
 }
 
-// Tie keys order entries by cell, then by place in the bucket, so this must exceed the fullest bucket's length.
+// Tie keys order entries by cell, then by place in the bucket, so this must exceed the fullest bucket's length
 const BUCKET_KEY_SPAN = 1048576;
 
 export class SpatialGrid {
@@ -207,12 +197,12 @@ export class SpatialGrid {
     this.cellSize = cellSize;
     this.cols = Math.ceil(worldW / cellSize);
     this.rows = Math.ceil(worldH / cellSize);
-    // Flat array of buckets, made on first insert and only emptied on rebuild: lookups are indexes, rebuilds allocate nothing.
+    // Buckets are only emptied on rebuild, so rebuilds allocate nothing
     this.cells = null;
-    // One bit per cell, set while its bucket holds anything, so queryInto skips empty cells without reading `cells`.
+    // One bit per cell lets queryInto skip empty cells without reading `cells`
     this.filled = null;
     this.rb = { cx0: 0, cx1: 0, cy0: 0, cy1: 0, ccx: 0, ccy: 0, K: 0, edge: 0, W: 0, nested: false };
-    // ringInto's output, reused by every call
+    // Reused by every ringInto call
     this.ringBuckets = [];
     this.ringKeys = [];
     this.nearD2 = Infinity;
@@ -241,7 +231,7 @@ export class SpatialGrid {
     return k;
   }
 
-  // Append to bucket k (for a grid kept up to date by moves; insert() computes k itself).
+  // For a grid kept up to date by moves, where the caller already knows k
   place(entity, k) {
     if (this.cells === null) this._alloc();
     let bucket = this.cells[k];
@@ -273,7 +263,6 @@ export class SpatialGrid {
 
   ringFloor(k) { return (k - 1) * this.cellSize + this.rb.edge - 1e-6; }
 
-  // Lists the buckets of ring k of the last ringBox in ringBuckets, each with its first tie key in ringKeys; returns how many.
   ringInto(k) {
     const cells = this.cells, cols = this.cols, rows = this.rows;
     const { cx0, cx1, cy0, cy1, ccx, ccy, W } = this.rb;
@@ -331,8 +320,7 @@ export class SpatialGrid {
     const cy0 = Math.floor((z - r) / cs), cy1 = Math.floor((z + r) / cs);
     for (let cy = cy0; cy <= cy1; cy++) {
       const row = (((cy % rows) + rows) % rows) * cols;
-      // columns cx0..cx1 in order (wrapped), a run at a time: a run is the cells sharing one bitset word before the
-      // row wraps, so a word of empty cells is skipped with one read
+      // Cells sharing one bitset word are walked together, so a word of empty cells is skipped with one read
       let c = ((cx0 % cols) + cols) % cols;
       for (let left = cx1 - cx0 + 1; left > 0;) {
         const k0 = row + c;
@@ -352,7 +340,7 @@ export class SpatialGrid {
   }
 }
 
-// CONTACT GRID: animals counting-sorted into small hashed cells for hunt/mate queries; collisions only add candidates.
+// Collisions only add candidates
 export class ContactGrid {
   constructor(cellSize, bits = 16) {
     this.cellSize = cellSize;
@@ -389,7 +377,6 @@ export class ContactGrid {
     }
   }
 
-  // Distinct hashes of the cells covering (x, z) +- r into this.hs; returns how many.
   cellsFor(x, z, r) {
     const inv = this.inv;
     const cx0 = Math.floor((x - r) * inv), cx1 = Math.floor((x + r) * inv);
@@ -411,21 +398,10 @@ export class ContactGrid {
 
 export const tools = new MathTools();
 
-// The loop runs only while the image can change (input, airborne, pose or scene change), else sleeps.
-// The frame loop's state: last frame time (-1 asleep), the pending rAF id (0 none), whether the scene changed since
-// the last draw, and the frame function main registers (wake schedules it).
-// SOUND PORT: game code reports sound events here and nowhere else; main points emit at the audio backend (8k-audio.js)
-// after the start tap, so until then, and with any backend, an event costs one empty call. Playback only: nothing that
-// reads or answers an event may change what any creature does, its update rate or its precision.
-//   emit(type, x, y, z, body): a sound at world (x, y, z); body is the emitting body, read only if the sound is heard.
-//   'footstep': a foot (or a diagonal pair) landed; body has bodyMassKg().
-//   'gunshot': a shot at the muzzle. 'carStart' / 'carStop': the player got in / out (body: the car).
-//   'carEngine': every frame the player drives, at the car; body is the car (its speed, m/s). Reports stopping ends the engine.
+// Sound events pass through one port, a no-op until main attaches the backend. Playback only, it must never affect the sim
 export const sound = { emit(type, x, y, z, body) {} };
 
-// FOOTFALLS: every rig swings its legs by sin(walk phase) (humanGaitTerms and the human shader; poseBoxRig's diagonal
-// pairs), so a foot lands where the swing peaks, at phase pi/2 + k*pi. True when a phase step from p0 to p1 crossed one;
-// p1 below p0 is a wrapped phase (people's gait wraps at 2 pi, an animal's animTime does not).
+// A foot lands where the leg swing peaks, at phase pi/2 + k*pi. A p1 below p0 is a phase that wrapped at 2 pi
 export function footfallBetween(p0, p1) {
   if (p1 < p0) p1 += TWO_PI;
   return Math.floor((p1 - Math.PI / 2) / Math.PI) !== Math.floor((p0 - Math.PI / 2) / Math.PI);
@@ -433,19 +409,15 @@ export function footfallBetween(p0, p1) {
 
 export const loop = { last: -1, rafId: 0, sceneDirty: true, frame: null };
 
-// PERF PROBE (debug): ms per frame in named buckets. Callers take t0 = perfProbe.t() and later perfProbe.add(name, t0);
-// both do nothing while off. frameEnd() closes one frame; every PERF_PROBE_WINDOW frames the medians, p95s and means are kept
-// in perfProbe.last, which the Debug readout shows (summary()). count(name) adds 1 (e.g. sim ticks run in the frame)
-// instead of a time.
-// ?perf in the page URL: the probe runs the whole session; otherwise main turns it on with the Debug readout (setOn)
+// ?perf in the page URL runs the probe for the whole session
 const PERF_URL_ON = typeof location !== 'undefined' && new URLSearchParams(location.search).has(PERF_PROBE_PARAM);
 export const perfProbe = {
   urlOn: PERF_URL_ON,
   on: PERF_URL_ON,
   cur: {},       // this frame's sums by bucket
   rows: [],      // finished frames' sums
-  last: null,    // medians of the last full window
-  // switching on starts a fresh window (the last full one stays in `last` until the next completes)
+  last: null,
+  // The last full window stays in `last` until the next completes
   setOn(on) {
     if (on && !this.on) { this.rows.length = 0; this.cur = {}; }
     this.on = on;
@@ -462,7 +434,6 @@ export const perfProbe = {
       this.rows.length = 0;
     }
   },
-  // The Debug readout's lines: the last window's median and mean per bucket, in SUMMARY_ORDER, then any other bucket.
   SUMMARY_ORDER: ['interval', 'frame', 'step', 'animals', 'collisions', 'drawEcosystem', 'render', 'ticks'],
   summary() {
     if (!this.on) return [`Perf: off (turn Debug on, or add ?${PERF_PROBE_PARAM} to the URL)`];
@@ -472,9 +443,7 @@ export const perfProbe = {
     return [`Perf, last ${this.last.median.frames} frames (ms per frame; ticks = sim ticks per frame):`,
       `  median: ${row(this.last.median)}`, `  p95: ${row(this.last.p95)}`, `  mean: ${row(this.last.mean)}`];
   },
-  // per-bucket 'median', 'p95' (the slowest 5% of frames start here) or 'mean' over the frames since the last report;
-  // a bucket missing in a frame counts as 0 there. Means and p95 show work that runs every few ticks (the grid sync
-  // every 3rd) and hitches, which a median can hide.
+  // A bucket missing in a frame counts as 0, and mean and p95 show hitches the median hides
   stat(kind) {
     const names = new Set();
     for (const r of this.rows) for (const k in r) names.add(k);
@@ -498,18 +467,17 @@ export function wake() {
   if (!loop.rafId) loop.rafId = requestAnimationFrame(loop.frame);
 }
 
-// call after adding, removing, or re-texturing anything
+// Call after adding, removing or re-texturing anything
 export function invalidate() {
   loop.sceneDirty = true;
   wake();
 }
 
-// SKY
 
-// Sun position (NOAA low precision, ~0.1 degree) from the true UTC instant: east/north/up and altitude in degrees.
+// NOAA low precision, about 0.1 degree, from the true UTC instant
 export function solarVector(lat, lon, date) {
   const R = Math.PI / 180;
-  const d = date.getTime() / 86400000 - 10957.5;      // days since J2000.0
+  const d = date.getTime() / 86400000 - 10957.5;
 
   const L = (280.460 + 0.9856474 * d) * R;            // mean longitude
   const g = (357.528 + 0.9856003 * d) * R;            // mean anomaly
@@ -531,7 +499,7 @@ export function solarVector(lat, lon, date) {
   return { east, north, up, altDeg: Math.asin(up) / R };
 }
 
-// Moon position, as solarVector: low-precision lunar series (~0.3 degree) plus topocentric parallax.
+// Low-precision lunar series, about 0.3 degree, plus parallax
 export function moonVector(lat, lon, date) {
   const R = Math.PI / 180;
   const d = date.getTime() / 86400000 - 10957.5;
@@ -558,7 +526,7 @@ export function moonVector(lat, lon, date) {
   let north = Math.sin(dec) * Math.cos(phi) - Math.cos(dec) * Math.cos(H) * Math.sin(phi);
   let east = -Math.cos(dec) * Math.sin(H);
 
-  // parallax: seen from the surface the moon sits lower by ~0.95 deg * cos(alt)
+  // Seen from the surface the moon sits lower by about 0.95 deg * cos(alt)
   const alt = Math.asin(up) - 0.95 * R * Math.cos(Math.asin(up));
   const h = Math.hypot(east, north) || 1, ch = Math.cos(alt);
   east = east / h * ch; north = north / h * ch; up = Math.sin(alt);

@@ -1,19 +1,16 @@
-// 8m-load-steps.js: LOADING STEPS, the start card's list of a load's stages.
-// May import: 1-config.js.
 import {
   LOAD_STEPS_SHOWN
 } from './1-config.js';
 
-// LOADING STEPS: one row per load() stage, parallel fetches can be active together (wait, active, done, off, error).
-// Only LOAD_STEPS_SHOWN rows show (showWindow).
+// Parallel fetches can be active together, so a step has its own state
 export const cardEl = document.getElementById('card');
 const stepsEl = document.getElementById('steps');
 
 export const steps = {
   rows: {}, t0: {}, timer: 0,
-  started: [],      // step ids in the order they started
-  lastChanged: '',  // the step whose state last changed
-  current: '',      // the step the load is on, marked failed when it throws
+  started: [],      // in the order they started
+  lastChanged: '',  // its state changed last
+  current: '',      // marked failed when a load throws
 
   reset(list) {
     stepsEl.textContent = '';
@@ -47,9 +44,7 @@ export const steps = {
     this.showWindow();
   },
 
-  // The rows shown, LOAD_STEPS_SHOWN in list order from the one before the focus step (held inside the list
-  // at its ends), so with 2 that is the step before it and it. The focus is a failed step first, else the latest started step still active, else
-  // the last to change, so a finished step stays in view until the next one starts.
+  // A failed step is the focus, then the latest active one, then the last to change, so a finished step stays until the next starts
   showWindow() {
     let focus = null;
     for (const id of this.started) if (this.rows[id].className === 'active') focus = id;
@@ -72,7 +67,6 @@ export const steps = {
     for (const id in this.rows) if (this.rows[id].className === 'active') this.stamp(id);
   },
 
-  // load ended: stop the clock; a failed load leaves the list showing where it stopped
   finish(ok) {
     clearInterval(this.timer);
     cardEl.classList.remove('loading');
@@ -81,5 +75,5 @@ export const steps = {
   }
 };
 
-// Let a row's change reach the screen before synchronous work blocks it.
+// Lets a row's change reach the screen before synchronous work blocks it
 export const paint = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));

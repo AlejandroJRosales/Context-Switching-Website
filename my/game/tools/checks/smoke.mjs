@@ -1,9 +1,4 @@
-// SMOKE: load a page from a local static server in headless Chromium and read the game's own Debug readout.
-//   node smoke.mjs <rootDir> <page.html> [--three <dir containing three/build and three/examples>] [--wild] [--low] [--walk] [--zombies] [--fast]
-// Steps: the intro scene (readout), then with --wild a City-off wilderness load (Start), Observer, Go (readout again).
-// Prints script errors (page errors and console errors) and the readout's shader line. Exit 1 on any script error or a
-// failed shader program. --three serves https://unpkg.com/three@0.160.0/... from a local copy, for machines that cannot
-// reach unpkg (the page itself is not changed).
+// Usage is in tools/README.md
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,10 +10,10 @@ const args = process.argv.slice(2);
 const [rootDir, pagePath] = args;
 const threeDir = args.includes('--three') ? args[args.indexOf('--three') + 1] : null;
 const wild = args.includes('--wild');
-const low = args.includes('--low');   // start on Graphics low (the saved choice the game reads at startup)
-const walk = args.includes('--walk');   // after Go: walk, jump and sprint on the keyboard (player collision and footing)
-const zombies = args.includes('--zombies');   // choose Zombies instead of Observer (the player plays Survivor: game.update and the avatar run)
-const fast = args.includes('--fast');   // Small world size; shorter waits and walk
+const low = args.includes('--low');   // the saved choice the game reads at startup
+const walk = args.includes('--walk');   // covers player collision and footing
+const zombies = args.includes('--zombies');   // Zombies plays Survivor, so game.update and the avatar run
+const fast = args.includes('--fast');
 if (!rootDir || !pagePath) { console.error('usage: node smoke.mjs <rootDir> <page.html> [--three <dir>] [--wild]'); process.exit(2); }
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' };
@@ -37,7 +32,7 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}/`;
 
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-// fast: a small viewport, so software rendering costs ~7x fewer pixels per frame
+// A small viewport costs software rendering about 7x fewer pixels per frame
 const page = await browser.newPage({ viewport: fast ? { width: 480, height: 300 } : { width: 1280, height: 800 } });
 if (low) await page.addInitScript(() => { try { localStorage.setItem('graphics', 'low'); } catch (e) { } });
 const errors = [];
@@ -52,7 +47,7 @@ if (threeDir) await page.route(THREE_URL + '**', route => {
   route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(file) });
 });
 
-// the readout refreshes only while the settings sheet is open; the test opens it directly
+// The readout refreshes only while the settings sheet is open, so open it directly
 async function readout(label) {
   await page.evaluate(() => {
     document.getElementById('settings').classList.add('on');
@@ -64,7 +59,7 @@ async function readout(label) {
   await page.evaluate(() => { document.getElementById('debug').click(); document.getElementById('settings').classList.remove('on'); });
   const pick = re => (text.split('\n').find(l => re.test(l)) || '(none)').trim();
   console.log(`[${label}] ${pick(/^Graphics:/)}`);
-  // the mode in play: Survivor turns the needs panel on and names the new-world button 'New game'
+  // Survivor turns the needs panel on and names the new-world button 'New game'
   const mode = await page.evaluate(() => ({ needs: document.getElementById('needs').classList.contains('on'), button: document.getElementById('neweco').textContent }));
   console.log(`[${label}] Mode: needs panel ${mode.needs ? 'on' : 'off'}, button "${mode.button}"`);
   console.log(`[${label}] ${pick(/^Shaders:/)}`);
@@ -78,16 +73,15 @@ async function readout(label) {
 let bad = false;
 await page.goto(base + pagePath);
 await page.waitForTimeout(INTRO_WAIT_MS);
-// fast: one readout, at the last stage (each readout waits on the page's long software-rendered frames)
+// Each readout waits on the page's long software-rendered frames, so take only the last
 let r;
 if (!fast || !wild) { r = await readout('intro'); bad ||= r.failed || r.scriptErrors; }
 
 if (wild) {
   const t0 = Date.now();
   if (fast) await page.evaluate(() => document.querySelector('.sizebtn[data-size="small"]').click());
-  // City off (the World row's Options page) makes Launch load the wilderness instead of a city
   await page.evaluate(zombies => {
-    document.querySelector(`#moderow .sizebtn[data-play="${zombies ? 'zombies' : 'observer'}"]`).click();   // --zombies: Zombies mode
+    document.querySelector(`#moderow .sizebtn[data-play="${zombies ? 'zombies' : 'observer'}"]`).click();
     const city = document.querySelector('#more .switch[data-opt="city"]');
     if (city.classList.contains('on')) city.click();
     document.getElementById('go').click();

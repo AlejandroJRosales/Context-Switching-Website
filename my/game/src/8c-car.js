@@ -1,5 +1,3 @@
-// 8c-car.js: CAR, the car's data, mesh, parking and physics, and pushing the player out of it.
-// May import 1-config.js to 8b-player-state.js and three.
 import * as THREE from 'three';
 import {
   CAR_MAX_HEALTH, CAR_LEN, CAR_SCALE, CAR_WID, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, CAR_CIRCLES, CAR_R, CAR_STEP_UP,
@@ -31,28 +29,27 @@ import {
 } from './8b-player-state.js';
 
 export const car = {
-  reset() { setPlayerInCar(false); this.placed = false; this.mesh.visible = false; this.speed = this.slip = this.steer = this.spin = 0; this.startLeftS = 0; this.gasShare = 0; },   // teardownWorld's entry
-  startLeftS: 0,            // seconds until the engine has started (boardCar sets CAR_START_S); no throttle or steering until 0
+  reset() { setPlayerInCar(false); this.placed = false; this.mesh.visible = false; this.speed = this.slip = this.steer = this.spin = 0; this.startLeftS = 0; this.gasShare = 0; },
+  startLeftS: 0,            // no throttle or steering until 0
   placed: false,
-  transit: null,            // getting in or out, else null; { entering, t, walkS, x0, z0 (where the walk starts), x1, z1 (the place found to get out at) }
-  health: CAR_MAX_HEALTH,   // a placed car starts full (setCar)
+  transit: null,            // { entering, t, walkS, x0, z0, x1, z1 } while getting in or out, else null
+  health: CAR_MAX_HEALTH,
   hurt(amount) { this.health = Math.max(0, this.health - amount); },
-  wrecked() { return this.health <= 0; },   // no throttle or steering (carPhysics); it coasts to a stop
+  wrecked() { return this.health <= 0; },   // no throttle or steering, so it coasts to a stop
   x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0,
   speed: 0,        // m/s, negative in reverse
-  slip: 0,         // m/s sideways, along carRight (DRIFT: the slide; it bleeds to 0 at the tyres' grip)
-  gasShare: 0,     // ENGINE SOUND only: 0 idle to 1 after SOUND.car.gasRiseS on the gas, back over gasFallS off it
-  steer: 0,        // front wheel angle, rad, + left
+  slip: 0,         // m/s sideways along carRight, bleeding to 0 at the tyres' grip
+  gasShare: 0,     // for the engine sound only, 0 idle to 1 on the gas
+  steer: 0,        // radians, + left
   spin: 0,
   mesh: null, front: [], wheels: []
 };
 
-// Mesh: body, glasshouse, roof, lamps, wheels (front on pivots).
 {
   const mat = c => new THREE.MeshLambertMaterial({ color: c });
   const paint = mat(0x9c2f2a), glass = mat(0x28313b), trim = mat(0x1d1f22);
   const tyre = mat(0x151617), head = mat(0xf2ecd8), tail = mat(0xb3261e);
-  // built full size, scaled by CAR_SCALE
+  // Built full size, then scaled by CAR_SCALE
   const LEN = CAR_LEN / CAR_SCALE, WID = CAR_WID / CAR_SCALE, WB = CAR_WHEELBASE / CAR_SCALE;
   const TRACK = CAR_TRACK / CAR_SCALE, WR = CAR_WHEEL_R / CAR_SCALE;
   const root = new THREE.Group();
@@ -65,13 +62,11 @@ export const car = {
     g.add(b);
     return b;
   };
-  // Lower body: core plus arched side panels and liners.
   {
     const yb = 0.31, yt = 0.93, L = LEN / 2, R = WR + 0.09;
     const arches = [-WB / 2, WB / 2];
-    const core = 0.46;                 // core half-width, clear at full lock
-    const side = WID / 2 - core;   // side panel thickness
-    // profile in (z, y)
+    const core = 0.46;                 // clear at full lock
+    const side = WID / 2 - core;
     const prof = new THREE.Shape();
     prof.moveTo(-L, yb);
     for (const c of arches) {
@@ -85,7 +80,7 @@ export const car = {
     prof.lineTo(-L, yt);
     prof.closePath();
     const panelGeo = new THREE.ExtrudeGeometry(prof, { depth: side, bevelEnabled: false, curveSegments: 12 });
-    panelGeo.rotateY(Math.PI / 2);     // profile z to car z; extrusion to +x
+    panelGeo.rotateY(Math.PI / 2);     // profile z to car z, extrusion to +x
     for (const sx of [-1, 1]) {
       const m = new THREE.Mesh(panelGeo, paint);
       m.position.x = sx > 0 ? core : -WID / 2;
@@ -129,14 +124,13 @@ export const car = {
     car.wheels.push(w);
     if (sz < 0) car.front.push(pivot);
   }
-  root.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });   // a mover, in three's sun.shadow map
+  root.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });   // a mover, so it goes in three's sun.shadow map
   root.rotation.order = 'YXZ';
   root.visible = false;
   scene.add(root);
   car.mesh = root;
 }
 
-// Ground under axles and sides sets height, pitch, roll.
 function settleCar() {
   const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw);
   const rx = Math.cos(car.yaw), rz = -Math.sin(car.yaw);
@@ -169,7 +163,7 @@ function carFits(x, z, yaw, margin = 0.2) {
   return true;
 }
 
-// Parked on the right of the nearest street, off the player.
+// On the right of the nearest street, off the player
 export function placeCar(roads, x, z) {
   const cands = [];
   for (const r of roads || []) {
@@ -195,7 +189,6 @@ export function placeCar(roads, x, z) {
   cands.sort((a, b) => a.d - b.d);
   let spot = cands.find(c => carFits(c.px, c.pz, c.yaw));
   if (!spot) {
-    // no street: nearest open ground
     for (let d = 5; d <= 80 && !spot; d += 1) {
       for (let i = 0; i < 24; i++) {
         const a = i / 24 * 2 * Math.PI, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
@@ -221,11 +214,11 @@ export function parkBesideCabin(c, yaw) {
   const s = CABIN_SCALE * CABIN_M;
   const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
   const halfDoor = 9 * s;   // Cabin DOOR_WIDTH / 2 in metres
-  const floorFront = 34 * s;   // cabin floor's front edge
-  const carBack = -CAR_CIRCLES[0] + CAR_R;   // car centre to its rear
+  const floorFront = 34 * s;
+  const carBack = -CAR_CIRCLES[0] + CAR_R;
   const ahead = floorFront + CABIN_CAR_GAP + carBack;
   const side = halfDoor + CABIN_CAR_WALKWAY + CAR_WID / 2;
-  // only step out or aside, never into the doorway's lane
+  // Only step out or aside, never into the doorway's lane
   for (let df = 0; df <= 6; df += 0.5) {
     for (let ds = 0; ds <= 3; ds += 0.5) {
       for (const sign of [1, -1]) {
@@ -240,7 +233,6 @@ export function parkBesideCabin(c, yaw) {
 
 const _carPos = new THREE.Vector3();
 
-// Move by (dx, dz), push circles out of walls; returns the push or null.
 const _push = { x: 0, z: 0 };
 function moveCar(dx, dz) {
   car.x += dx; car.z += dz;
@@ -264,16 +256,14 @@ function moveCar(dx, dz) {
   return any ? _push : null;
 }
 
-// Car mass in kg: curb mass, plus the player when in it.
 export function carMassKg() { return CAR_MASS_KG + (player.inCar ? physique.massKg() : 0); }
-// The car's right, across its heading (-sin yaw, -cos yaw): car.slip runs along it.
+// car.slip runs along it
 export function carRight(yaw) { return [Math.cos(yaw), -Math.sin(yaw)]; }
 
-// One physics step; throttle, steer in [-1, 1], + left; ignored once the car is wrecked.
+// Throttle and steer are in [-1, 1], + left
 export function carPhysics(dt, throttle, steer, handbrake) {
   if (dt <= 0) return;
   const v = car.speed;
-  // a wrecked car takes no throttle or steering; it coasts to a stop on its resistance
   if (car.wrecked()) throttle = steer = 0;
 
   const lock = CAR_STEER_MAX / (1 + Math.abs(v) / CAR_STEER_FALL);
@@ -294,23 +284,22 @@ export function carPhysics(dt, throttle, steer, handbrake) {
   const slope = -CAR_G * Math.sin(car.pitch);
 
   let nv = v + (a + slope) * dt;
-  // resistance never reverses motion, so a stopped car stays on gentle slopes
+  // Resistance never reverses motion, so a stopped car stays on gentle slopes
   const r = resist * dt;
   if (nv > 0) nv = Math.max(0, nv - r);
   else if (nv < 0) nv = Math.min(0, nv + r);
   if (nv < -CAR_REV_MAX) nv = -CAR_REV_MAX;
   car.speed = nv;
 
-  const drifting = pedal.drift;   // true: DRIFT MODE (the Drift button held)
-  // bicycle-model yaw, capped at tyre slide (DRIFT: a higher cap, so the body can turn faster than its path)
+  const drifting = pedal.drift;   // true while the Drift button is held
+  // Capped at tyre slide, with a higher cap in a drift so the body can turn faster than its path
   let yawRate = car.speed * Math.tan(car.steer) / CAR_WHEELBASE;
   const s = Math.abs(car.speed);
   if (s > 0.5) {
     const cap = (drifting ? CAR_DRIFT.yawGrip : CAR_GRIP) / s;
     yawRate = Math.max(-cap, Math.min(cap, yawRate));
   }
-  // DRIFT: the velocity keeps its world direction through the turn, split again along the new heading and side;
-  // outside drift mode it turns with the car, as the bicycle model has it
+  // In a drift the velocity keeps its world direction through the turn, otherwise it turns with the car
   const [rx0, rz0] = carRight(car.yaw);
   const wx = -Math.sin(car.yaw) * car.speed + rx0 * car.slip, wz = -Math.cos(car.yaw) * car.speed + rz0 * car.slip;
   car.yaw += yawRate * dt;
@@ -319,13 +308,13 @@ export function carPhysics(dt, throttle, steer, handbrake) {
     car.speed = -wx * Math.sin(car.yaw) - wz * Math.cos(car.yaw);
     car.slip = wx * rx1 + wz * rz1;
   }
-  // the sideways slide bleeds off at the tyres' grip: full grip outside drift mode, less drifting, least on the handbrake
+  // Full grip outside drift mode, less drifting, least on the handbrake
   const grip = (drifting ? (handbrake ? CAR_DRIFT.handbrakeGrip : CAR_DRIFT.grip) : CAR_GRIP) * dt;
   car.slip = car.slip > 0 ? Math.max(0, car.slip - grip) : Math.min(0, car.slip + grip);
-  const slipMax = Math.abs(car.speed) * Math.tan(CAR_DRIFT.maxSlideDeg * Math.PI / 180);   // the widest slide angle
+  const slipMax = Math.abs(car.speed) * Math.tan(CAR_DRIFT.maxSlideDeg * Math.PI / 180);
   car.slip = Math.max(-slipMax, Math.min(slipMax, car.slip));
 
-  const along = car.speed * dt, side = car.slip * dt;   // metres this step, ahead and sideways
+  const along = car.speed * dt, side = car.slip * dt;
   const n = Math.max(1, Math.ceil(Math.hypot(along, side) / CAR_SUBSTEP));
   for (let k = 0; k < n; k++) {
     const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw), [rx, rz] = carRight(car.yaw);
@@ -338,7 +327,7 @@ export function carPhysics(dt, throttle, steer, handbrake) {
         if (car.speed * dot < 0) car.speed *= 1 - dot * dot;
         const sdot = rx * nx + rz * nz;   // the slide into the wall stops the same way
         if (car.slip * sdot < 0) car.slip *= 1 - sdot * sdot;
-        // a glancing hit turns along the wall
+        // A glancing hit turns along the wall
         if (Math.abs(dot) < CAR_GLANCE) {
           let tx = -nz, tz = nx;
           if (tx * fx + tz * fz < 0) { tx = -tx; tz = -tz; }
@@ -383,7 +372,6 @@ export function pushPlayerFromCar() {
   return pushed;
 }
 
-// In or out of the car: no body shadow inside.
 export function setPlayerInCar(on) {
   player.inCar = on;
   if (physique.mesh) physique.mesh.castShadow = !on;

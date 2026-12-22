@@ -1,6 +1,4 @@
-// 5b-food-boxes.js: FOOD BOXES, the crates people and the player eat from. Data and rules only, so the sim needs no renderer;
-// 6-worlds.js places them and makes their mesh, 8a-render.js draws them (foodBoxView).
-// May import: 1-config.js and 2-core.js.
+// Data and rules only, so the sim needs no renderer
 import {
   WATER_SIGHT_CELL, FOOD_BOX_SIZE, FOOD_BOX_REACH, FOOD_BOX_HEIGHT, FOOD_BOX_OUTDOOR_CHANCE
 } from './1-config.js';
@@ -9,13 +7,13 @@ import {
 } from './2-core.js';
 
 export const foodBoxes = {
-  list: [],                      // crates: { position: { x, y, z }, kind, spot, slot, i, _k }; spot is null outdoors
-  spots: [],                     // one per place: { kind, slots: [[x, y, z]], used: [crate or null] }
+  list: [],                      // { position, kind, spot, slot, i, _k } with a null spot outdoors
+  spots: [],                     // one per place, { kind, slots, used }
   dirty: false,                  // a crate moved since the last render
   sight: null,                   // the crates for vision and contact queries (buildSight, per world)
-  outdoorGround: () => null,     // a random outdoor [x, y, z] on the ground, or null; the world that places the boxes sets it
+  outdoorGround: () => null,     // set by the world that places the boxes
 
-  // One place's crate, outdoors by chance, else in the place's first slot; `slots` are where crates can stand there.
+  // `slots` are where crates can stand there
   addPlace(kind, slots) {
     const spot = { kind, slots, used: new Array(slots.length).fill(null) };
     this.spots.push(spot);
@@ -24,7 +22,6 @@ export const foodBoxes = {
     this.list.push(crate);
   },
 
-  // Rolls the outdoor chance; true when the crate was set down outdoors.
   putOutdoors(crate) {
     if (Math.random() >= FOOD_BOX_OUTDOOR_CHANCE) return false;
     const at = this.outdoorGround();
@@ -41,13 +38,12 @@ export const foodBoxes = {
     spot.used[slot] = crate;
   },
 
-  // The crates' sight grid over the ecosystem's span (initialize builds it once the provider is known).
+  // Built once the provider is known
   buildSight(spanX, spanZ) {
     this.sight = new SpatialGrid(spanX, spanZ, WATER_SIGHT_CELL);
     for (const b of this.list) b._k = this.sight.insert(b);
   },
 
-  // The crate (x, z) at height y is touching, or null; `out` is a scratch array.
   touching(out, x, y, z) {
     const grid = this.sight;
     if (!grid || !this.list.length) return null;
@@ -60,7 +56,6 @@ export const foodBoxes = {
     return null;
   },
 
-  // Eaten: move the crate outdoors (by chance) or to a free slot at a different place, picked at random.
   eat(crate) {
     const from = crate.spot, fromSlot = crate.slot;
     const grid = this.sight;
@@ -76,7 +71,7 @@ export const foodBoxes = {
         const k = sp.used.indexOf(null);
         if (k >= 0) { to = sp; slot = k; }
       }
-      // nowhere else to go (a single place): the crate stays put
+      // With a single place there is nowhere else to go, so the crate stays put
       if (to) {
         if (from) from.used[fromSlot] = null;
         this.put(crate, to, slot);

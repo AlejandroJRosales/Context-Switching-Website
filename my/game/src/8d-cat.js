@@ -1,4 +1,3 @@
-// 8d-cat.js: CAT, the companion and petting it. May import 1-config.js to 8c-car.js and three.
 import * as THREE from 'three';
 import {
   NPC_UNIT, CAT_RADIUS, CAT_BODY_H, STEP_UP, CAT_SCALE, CAT_RUN_FROM, CAR_LEN, CAT_DOOR, CAR_WID, CAT_BOARD_TIMEOUT,
@@ -44,13 +43,13 @@ class CatCompanion {
     this.FLOAT = 1.5 * NPC_UNIT;
     this.active = false;
     this.inCar = false;
-    this.boarding = null;          // walk-to-the-door state while boarding
+    this.boarding = null;          // set while walking to the car door
     this.held = null;              // { x, z, yaw } while petted
     this._w = new THREE.Vector3();
     this._seat = new THREE.Vector3();
   }
 
-  // Walls push him out, and the world's edge keeps him in (x, z only; footing is the caller's).
+  // x and z only, since footing is the caller's
   blockByWalls() {
     const feet = this.position.y;
     this._w.set(this.position.x, 0, this.position.z);
@@ -151,7 +150,6 @@ class CatCompanion {
     return group;
   }
 
-  // Boards with the player: round to the passenger door, onto the seat.
   board() {
     if (!this.active || this.inCar || this.boarding) return;
     const [cx, cf] = this.carLocal(this.position.x, this.position.z);
@@ -159,20 +157,17 @@ class CatCompanion {
     loop.sceneDirty = true;
   }
 
-  // car frame (x, z): [right, forward]
   carLocal(x, z) {
     const dx = x - car.x, dz = z - car.z, c = Math.cos(car.yaw), s = Math.sin(car.yaw);
     return [dx * c - dz * s, -dx * s - dz * c];
   }
 
-  // car frame to world
   carWorld(lx, lf, out) {
     const c = Math.cos(car.yaw), s = Math.sin(car.yaw);
     out.x = car.x + c * lx - s * lf; out.z = car.z - s * lx - c * lf;
     return out;
   }
 
-  // Next point toward the passenger door in the car's frame, round the nearer end.
   boardTarget(lx, lf) {
     const L = CAR_LEN / 2 + 0.5, end = lf >= 0 ? L : -L;
     if (lx >= CAT_DOOR - 0.15) return [CAT_DOOR, 0];
@@ -191,7 +186,7 @@ class CatCompanion {
     legs[3].rotation.x = swing + tuck;
   }
 
-  // hop start, kept in the car's frame so a moving car carries it
+  // Kept in the car's frame so a moving car carries it
   startJump() {
     const b = this.boarding;
     b.jump = 0;
@@ -204,7 +199,7 @@ class CatCompanion {
     b.t += dt;
     this.animTime += dt;
     if (b.jump < 0) {
-      // too long: appear at the door and hop in
+      // Too long, so appear at the door and hop in
       if (b.t > CAT_BOARD_TIMEOUT) {
         const p = this.carWorld(CAT_DOOR, 0, this._w);
         this.position.set(p.x, this.groundAt(p.x, p.z), p.z);
@@ -217,7 +212,7 @@ class CatCompanion {
         const tx = tg.x, tz = tg.z;
         const dx = tx - this.position.x, dz = tz - this.position.z, d = Math.hypot(dx, dz);
         const atDoor = lx === CAT_DOOR && lf === 0;
-        // run while far or the car moves, walk the rest
+        // Run while far or the car moves, walk the rest
         if (car.speed !== 0) b.run = true;
         else if (Math.hypot(cx, cf) < CAT_WALK_WITHIN) b.run = false;
         const running = b.run;
@@ -245,7 +240,6 @@ class CatCompanion {
       this._seat.set(f.x + (CAT_SEAT.x - f.x) * e, f.y + (CAT_SEAT.y - f.y) * e + Math.sin(Math.PI * k) * 0.45,
         f.z + (CAT_SEAT.z - f.z) * e);
       this.position.copy(car.mesh.localToWorld(this._seat));
-      // leap in, settle facing forward
       const target = k < 0.5 ? car.yaw - Math.PI / 2 : car.yaw + Math.PI;
       this.yaw += CatCompanion.wrap(target - this.yaw) * Math.min(1, dt * 12);
       this.legs(0, Math.sin(Math.PI * k) * 0.6);
@@ -256,7 +250,6 @@ class CatCompanion {
     loop.sceneDirty = true;
   }
 
-  // No shadow while riding.
   setCastShadow(on) {
     this.mesh.traverse(o => {
       if (!o.isMesh) return;
@@ -266,21 +259,19 @@ class CatCompanion {
     graphics.force = true;
   }
 
-  // A still passenger on the car's mesh.
   seat() {
     this.boarding = null;
     this.inCar = true;
     car.mesh.add(this.mesh);
     this.setCastShadow(false);
     this.mesh.position.set(CAT_SEAT.x, CAT_SEAT.y, CAT_SEAT.z);
-    this.mesh.rotation.set(0, Math.PI, 0);   // his forward +z, the car's -z
+    this.mesh.rotation.set(0, Math.PI, 0);   // his forward is +z, the car's -z
     for (const leg of this.mesh.userData.legs) leg.rotation.x = 0;
     loop.sceneDirty = true;
   }
 
-  // Gets out by the passenger door if there is room, else beside the player.
   alight() {
-    if (this.boarding) { this.boarding = null; return; }   // player left before he boarded
+    if (this.boarding) { this.boarding = null; return; }   // the player left before he boarded
     if (!this.inCar) return;
     this.inCar = false;
     scene.add(this.mesh);
@@ -295,12 +286,11 @@ class CatCompanion {
     this.update(0);
   }
 
-  // Petting: he steps to (x, z), faces yaw and stays until release().
+  // Stays until release()
   hold(x, z, yaw) { this.held = { x, z, yaw }; }
   release() { this.held = null; }
 
-  // In front of the player, a little right, facing them.
-  reset() { this.place(false); }   // teardownWorld's entry
+  reset() { this.place(false); }
   place(show) {
     this.boarding = null;
     this.held = null;
@@ -309,8 +299,8 @@ class CatCompanion {
     this.mesh.visible = show;
     if (!show) return;
     const feet = player.pos.y - EYE_HEIGHT;
-    const fx = -Math.sin(player.heading), fz = -Math.cos(player.heading);   // player forward
-    const rx = Math.cos(player.heading), rz = -Math.sin(player.heading);    // player right
+    const fx = -Math.sin(player.heading), fz = -Math.cos(player.heading);
+    const rx = Math.cos(player.heading), rz = -Math.sin(player.heading);
     const ahead = 28 * NPC_UNIT, side = 10 * NPC_UNIT;
     this.position.set(player.pos.x + fx * ahead + rx * side, feet,
       player.pos.z + fz * ahead + rz * side);
@@ -319,7 +309,6 @@ class CatCompanion {
     this.update(0);
   }
 
-  // Footing, floating a little under water.
   groundAt(x, z) {
     providers.active.surface(x, z, _surf);
     return _surf.base + Math.max(_surf.dip, -this.FLOAT);
@@ -343,7 +332,6 @@ class CatCompanion {
     let speed = 0;
 
     if (this.held) {
-      // petted: step to the held spot, then still
       const h = this.held, hx = h.x - this.position.x, hz = h.z - this.position.z, hd = Math.hypot(hx, hz);
       const step = Math.min(hd, CAT_PET_STEP_SPEED * deltaTime);
       if (hd > 1e-6) {
@@ -353,7 +341,6 @@ class CatCompanion {
       if (hd > CAT_PET_SETTLED) speed = CAT_PET_STEP_SPEED;
       this.yaw += CatCompanion.wrap(h.yaw - this.yaw) * Math.min(1, deltaTime * CAT_PET_TURN_RATE);
     } else if (distToPlayer > catchUpDist) {
-      // too far behind: appear behind the player
       const warpX = px + Math.sin(player.heading) * followDist * 0.3;
       const warpZ = pz + Math.cos(player.heading) * followDist * 0.3;
       this.position.set(warpX, this.groundAt(warpX, warpZ), warpZ);
@@ -380,7 +367,6 @@ class CatCompanion {
 
     this.blockByWalls();
 
-    // gravity to the footing
     const ground = this.groundAt(this.position.x, this.position.z);
     this.velocity.y -= 400 * NPC_UNIT * deltaTime;
     this.position.y += this.velocity.y * deltaTime;
@@ -405,26 +391,24 @@ class CatCompanion {
 
 export const cat = new CatCompanion();
 
-// PETTING: the player squats and turns so the hand comes over the cat, who steps under it; moving off, the car, flying
-// or dying ends it.
+// The player squats and turns so the hand comes over the cat. Moving off, the car, flying or dying ends it
 export const petting = {
-  t: -1,                       // seconds in; -1: not petting
-  bendLevel: 0,                // bend level and shoulder angle for this pet
+  t: -1,                       // -1 when not petting
+  bendLevel: 0,
   a1: 0,
-  turnAmp: 0,                  // sweep angle for sweepM either side
-  at: new THREE.Vector3(),     // where the player stands
+  turnAmp: 0,
+  at: new THREE.Vector3(),
   get on() { return this.t >= 0; },
   get duration() { const P = HUMAN_PET; return 2 * P.reachS + P.strokes * P.strokeS; },
 
-  // the cat can be petted
   canPet() { return !this.on && cat.active && !cat.inCar && !cat.boarding; },
 
   start() {
     if (!this.canPet() || !physique.look) return;
     const P = HUMAN_PET, kp = NPC_UNIT * physique.heightScale, shoulderW = physique.look.shape.shoulder;
-    // hand height meeting his head, rig units
+    // Rig units
     const want = (cat.position.y + CAT_HEAD_TOP - (player.pos.y - EYE_HEIGHT)) / kp - SPECIES.human.lift;
-    // shallowest bend that brings the hand to the head; nearest wins
+    // The shallowest bend that brings the hand to the head, or the nearest miss
     let best = null, bestErr = Infinity;
     search: for (let b = 0; b < PET_BEND_LEVELS; b++) {
       for (let k = 0; k <= 255; k++) {
@@ -438,13 +422,12 @@ export const petting = {
     if (!best) return;
     [this.bendLevel, this.a1] = best;
     const bend = petBendAt(this.bendLevel), hand = humanPetHand(bend, this.a1, 0, shoulderW);
-    // sweep angle reaching sweepM (bisection)
+    // The sweep angle that reaches sweepM, by bisection
     const side = P.sweepM / kp, reachAt = a => hand.x - humanPetHand(bend, this.a1, a, shoulderW).x;
     let lo = 0, hi = P.turnMax;
     if (reachAt(hi) <= side) lo = hi;
     else for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (reachAt(m) < side) lo = m; else hi = m; }
     this.turnAmp = lo;
-    // his centre under the hand; the player turns toward the cat
     const ox = hand.x * kp, oz = hand.z * kp + CAT_HEAD_FWD;
     const toWorld = h => [-Math.cos(h) * ox - Math.sin(h) * oz, Math.sin(h) * ox - Math.cos(h) * oz];
     const [wx, wz] = toWorld(player.heading);
@@ -465,14 +448,14 @@ export const petting = {
       !cat.active || cat.inCar || cat.boarding) this.end(true);
   },
 
-  // cut short, so the squat ends too
+  // Cut short, so the squat ends too
   end(early) {
     this.t = -1;
     cat.release();
     if (early) stance.unsquat();
   },
 
-  // iAct.w pose: reach eases, sweep runs left, right, left per stroke
+  // The sweep runs left, right, left per stroke
   act() {
     if (!this.on) return 0;
     const P = HUMAN_PET, t = this.t;

@@ -1,14 +1,4 @@
-// 3-gfx-io.js: GFX and IO, two halves that do not import each other.
-// GFX half owns: the saved Graphics choice, renderer, scene, camera, rig, view pose, lights (hemi, sun, moon) and the
-// shadow setup with three's shadow-chunk edge fade, the sun shade (hill, static and dynamic shadows combined by min in
-// three's lights chunk; both patched before any material compiles), the flat ground plane, the
-// high-graphics MSAA pass, the colour and buffer helpers (rgb, cssColor, pushTri, pushQuad, bufGeom, tint, ribbon,
-// areaGeom, box, cyl), the ground-cell splitters and cellCull, and perf (Graphics-low flag, LOD distances, instance
-// uploads, setText).
-// IO half owns: Nominatim geocoding, hedged Overpass requests, the hosted city files, Terrarium elevation tiles, and
-// the OSM parsers (featuresFrom and its helpers).
-// May import: 1-config.js, 2-core.js, three. Config blocks it reads: graphics, shadows, network, terrain, layers,
-// places, city files, detail.
+// The GFX and IO halves do not import each other
 import * as THREE from 'three';
 import {
   DEFAULT_LEVELS, SMALL_BUILDING_M2, SMALL_BUILDING_LEVELS, METERS_PER_LVL, OVERPASS_TIMEOUT_MS, OVERPASS_QUERY_TIMEOUT, OVERPASS_HEDGE_MS,
@@ -24,29 +14,24 @@ import {
   ringArea, pointInRing, wrapAngle
 } from './2-core.js';
 
-// GFX HALF
-// The saved Graphics level (one of GRAPHICS_LEVELS), or null when none is saved.
 export function savedGraphics() {
   try { const v = localStorage.getItem(GRAPHICS_KEY); return GRAPHICS_LEVELS.includes(v) ? v : null; }
   catch (e) { return null; }
 }
 const startGraphics = savedGraphics();
-// high graphics unless the player last chose low
 export const startLowPower = startGraphics === 'low';
 export const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: POWER_PREFERENCE });
 renderer.setPixelRatio(Math.min(devicePixelRatio, startLowPower ? LOW_PIXEL_RATIO : 2));
 renderer.setSize(innerWidth, innerHeight);
-// Skip three's shader log checks (~0.5 s of load); a shader that fails to compile no longer logs why.
+// Skipping three's shader log checks saves about 0.5 s of load, but a shader that fails to compile no longer logs why
 renderer.debug.checkShaderErrors = false;
 renderer.xr.enabled = true;
-renderer.shadowMap.enabled = false;          // Graphics: high turns sun shadows on over wild terrain
-// PCF (not PCF soft): three's soft variant ignores shadow.radius; this one widens its taps by it (SHADOW_BY_LEVEL softness)
+renderer.shadowMap.enabled = false;          // graphics.apply turns it on
+// three's soft variant ignores shadow.radius, while plain PCF widens its taps by it
 renderer.shadowMap.type = THREE.PCFShadowMap;
 export const MSAA_SAMPLES = Math.min(MSAA_SAMPLES_WANTED, renderer.capabilities.maxSamples || 4);
 
-// LIGHT UNITS: Tinyworld lights in display values (colour times light, shown as is); three lights in linear values and
-// divides diffuse light by pi. Its ambient converts directly; its sun is fitted so flat ground under Tinyworld's sun,
-// lit and in shadow, shows the brightness Tinyworld shows.
+// Tinyworld lights in display values and three in linear ones, so its sun is fitted to match flat ground lit and in shadow
 export const lightUnits = (() => {
   const T = TINYWORLD_LIGHT, toLinear = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
   const up = T.sunDir[1] / Math.hypot(...T.sunDir);
@@ -59,9 +44,7 @@ export const lightUnits = (() => {
   };
 })();
 
-// FOG: Tinyworld's exponential haze; fog.near to fog.far is the ramp to full fog at the camera's far plane
-// hazeOff.value 1 turns the haze and ramp off (VIEW_BY_LEVEL); every fogged material gets it as it builds (onBuild
-// below). Off is 1 rather than on is 1, so a material that somehow missed the uniform keeps the haze.
+// Off is 1 rather than on is 1, so a material that missed the uniform keeps the haze
 export const hazeOff = { value: 0 };
 {
   const chunk = THREE.ShaderChunk.fog_fragment, at = 'float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );';
@@ -79,31 +62,29 @@ const startFar = startLowPower ? LOW_CAMERA_FAR : HIGH_CAMERA_FAR;
 scene.fog = new THREE.Fog(lightUnits.horizon.clone(), startFar * FOG_EDGE[0], startFar * FOG_EDGE[1]);
 
 export const camera = new THREE.PerspectiveCamera(CAMERA_FOV, innerWidth / innerHeight, CAMERA_NEAR, startFar);
-// VR moves this rig; out of VR it stays at the origin, so camera.position is the world position.
+// VR moves this rig. Out of VR it stays at the origin, so camera.position is the world position
 export const rig = new THREE.Group();
 rig.add(camera);
 scene.add(rig);
-// Where the eye is in the world this frame (the headset's pose inside the rig while in VR).
+// In VR this is the headset's pose inside the rig
 export const viewPos = new THREE.Vector3();
 export const viewQuat = new THREE.Quaternion();
-// Tinyworld's ambient: sky light from above, none from below (updateSky eases it to the night ambient)
+// No light from below, as in Tinyworld
 export const hemi = new THREE.HemisphereLight(lightUnits.ambientColor, 0x000000, lightUnits.ambientPower);
 scene.add(hemi);
 export const sun = new THREE.DirectionalLight(lightUnits.sunColor, lightUnits.sunPower);
 sun.position.set(-0.5, 1, 0.4).multiplyScalar(100);
 scene.add(sun);
 scene.add(sun.target);
-// the movers' box, size, bias and softness are set per Graphics level (sunShade.setMoverMap)
+// The box, size, bias and softness are set per Graphics level in setMoverMap
 sun.shadow.camera.near = 1;
 sun.shadow.camera.far = SHADOW_DEPTH;
 sun.shadow.autoUpdate = false;
-// A map's depth bias, SHADOW_BIAS_M in its depth units (`depthM` metres from near to far). It stays in metres whatever
-// the texel size: the maps draw closed casters' back faces, so their lit faces never test against themselves, and a
-// bias grown with coarse texels lifted shadows off their casters (on Ultra's whole-world map it reached about 2 m).
+// The bias stays in metres because one that grew with coarse texels lifted shadows off their casters
 function shadowBias(depthM) {
   return -SHADOW_BIAS_M / depthM;
 }
-// the edge fade, in three's shared shadow lookup (patched before any material compiles)
+// Patched before any material compiles
 {
   const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
   const at = 'return shadow;';
@@ -114,24 +95,13 @@ function shadowBias(depthM) {
           ${at}`);
   } else console.warn('Shadow edge fade not applied: three\'s shadow chunk changed');
 }
-// SUN SHADE: the sun's shadow in three layers, combined by min, so where they overlap it is never darker than the
-// darkest one (mixed lighting, like Unity's Shadowmask):
-//   hills    Tinyworld's baked horizon slopes (groundBake fills them in), at any sun direction and on every quality
-//   static   cached maps of the static casters (castStaticShadow), drawn again only when the sun turns, their box
-//            moves or the world changes (graphics.update decides): `near` round the player on High and Ultra, and on
-//            Ultra also `world` over the whole loaded world, which shades only past the near map's box
-//   dynamic  three's own sun.shadow map, which now holds only the movers (people, animals, plants, the player, the cat)
-// Each map has its own camera, box, size, bias and softness, per Graphics level (SHADOW_BY_LEVEL). Every lit material
-// reads the layers in three's lights chunk, patched below; a material that never got the uniforms reads every layer as
-// lit.
-// A static map: its render target (made on its first draw, freed while off), its camera (seeing only the static
-// layer), and the uniforms its lookup reads.
+// Shadow layers combine by min, so where hills, static and mover shadows overlap it is never darker than the darkest one
 function staticMap() {
   return {
     target: null, camera: null,
     on: { value: 0 },                          // 1 once drawn
     map: { value: null },
-    matrix: { value: new THREE.Matrix4() },    // world to the map, from the camera it was drawn with
+    matrix: { value: new THREE.Matrix4() },
     params: { value: new THREE.Vector4() }     // x texels a side, y depth bias, z softness in texels
   };
 }
@@ -141,8 +111,8 @@ export const sunShade = {
   uniforms: {
     uSunShadeSun: { value: new THREE.Vector3(0, 1, 0) },   // the sun's world direction; picks which light is the sun
     uHorizonOn: { value: 0 },                              // 1 once this world's horizons are baked
-    uHorizonMap: { value: null },                          // the horizon atlas (R16F slopes, one tile per direction)
-    uHorizonGrid: { value: new THREE.Vector4() },          // xy the grid's first vertex, z 1 / its step, w its last index
+    uHorizonMap: { value: null },                          // R16F slopes, one tile per direction
+    uHorizonGrid: { value: new THREE.Vector4() },          // xy the first vertex, z 1 / step, w the last index
     uHorizonTiles: { value: new THREE.Vector4() },         // texel corners of the two direction tiles the sun sits between
     uHorizonSun: { value: new THREE.Vector4() },           // x blend toward the second tile, y the sun's slope, zw 1 / atlas size
     uHorizonSoft: { value: WILD_LOOK.shadowSoftness },     // the hills' edge sharpness (SHADOW_BY_LEVEL hillSoftness)
@@ -154,10 +124,9 @@ export const sunShade = {
   statics: { near: staticNear, world: staticWorld },   // the static maps by name
   depthBySide: null, // depth materials for the static passes, by the side three's shadow pass would draw
 
-  // The movers' map (three's sun.shadow) for a SHADOW_BY_LEVEL entry: its box, size, bias and softness.
   setMoverMap(S) {
     const size = Math.min(S.moverMapMax, renderer.capabilities.maxTextureSize), cam = sun.shadow.camera;
-    // three makes the map once, at its first draw, so a new size needs the old map gone
+    // Three makes the map once, at its first draw, so a new size needs the old map gone
     if (sun.shadow.mapSize.x !== size && sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     sun.shadow.mapSize.set(size, size);
     cam.left = cam.bottom = -S.boxHalf;
@@ -167,9 +136,7 @@ export const sunShade = {
     sun.shadow.radius = S.softness;
   },
 
-  // Draw the static casters into the static map `name` (near or world): `box` is { sunDir, target, half, distance,
-  // near, far, size, softness }, an orthographic view `half` metres each way round `target` (snapped to whole texels),
-  // from `distance` toward the sun, `size` texels a side.
+  // The box is snapped to whole texels so static edges do not crawl
   drawStatic(name, box) {
     const s = this.statics[name];
     if (s.target && s.target.width !== box.size) { s.target.dispose(); s.target = null; }
@@ -197,7 +164,7 @@ export const sunShade = {
     cam.position.copy(box.target).addScaledVector(box.sunDir, box.distance);
     cam.lookAt(box.target);
     cam.updateMatrixWorld();
-    // three's shadow-pass side rule: a material's shadowSide, else front faces draw their backs and back faces their fronts
+    // Matches three's shadow pass, where front faces draw their backs unless shadowSide says otherwise
     const flip = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
     const depthFor = m => this.depthBySide[m.shadowSide ?? flip[m.side]];
     const swapped = [];
@@ -212,7 +179,7 @@ export const sunShade = {
     scene.background = null;
     renderer.xr.enabled = false;   // while presenting, render() would swap in the headset camera
     renderer.autoClear = true;
-    renderer.setClearColor(0xffffff, 1);   // as three clears its shadow maps: depth 1, nothing in the way
+    renderer.setClearColor(0xffffff, 1);   // as three clears its shadow maps, with nothing in the way
     renderer.setRenderTarget(s.target);
     renderer.render(scene, cam);
     renderer.setRenderTarget(prevTarget);
@@ -221,15 +188,14 @@ export const sunShade = {
     renderer.xr.enabled = xr;
     scene.background = bg;
     for (let i = 0; i < swapped.length; i += 2) swapped[i].material = swapped[i + 1];
-    // as three's shadow matrix: clip space to 0..1, times the camera's projection and view
+    // As three's shadow matrix, clip space to 0..1
     s.matrix.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
       .multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
     s.params.value.set(box.size, shadowBias(box.far - box.near), box.softness, 0);
     s.on.value = 1;
   },
 
-  // A static map off (`name`, or both): its layer reads lit and its GPU memory is freed. For Low, worlds without
-  // shadows, and the world map below Ultra.
+  // A layer that is off reads lit and frees its GPU memory
   staticOff(name) {
     for (const s of name ? [this.statics[name]] : Object.values(this.statics)) {
       s.on.value = 0;
@@ -239,13 +205,11 @@ export const sunShade = {
   }
 };
 
-// Moves `point` (a shadow camera's target) to the nearest whole texel across the sun's view, in the same axes a camera
-// looking along -sunDir with world up builds (Object3D.lookAt). Every texel edge then sits on a lattice fixed in the
-// world, so when a map's camera moves, static edges keep their texels instead of hopping between them each redraw.
+// Texel edges stay on a lattice fixed in the world, so static edges do not hop between texels on each redraw
 const _snapX = new THREE.Vector3(), _snapY = new THREE.Vector3(), _worldUp = new THREE.Vector3(0, 1, 0);
 export function snapToTexels(point, sunDir, texelM) {
   _snapX.crossVectors(_worldUp, sunDir);
-  if (_snapX.lengthSq() < 1e-12) return point;   // sun straight overhead: lookAt picks other axes, leave it be
+  if (_snapX.lengthSq() < 1e-12) return point;   // straight overhead lookAt picks other axes, so leave it
   _snapX.normalize();
   _snapY.crossVectors(sunDir, _snapX);
   const u = point.dot(_snapX), v = point.dot(_snapY);
@@ -253,23 +217,19 @@ export function snapToTexels(point, sunDir, texelM) {
     .addScaledVector(_snapY, Math.round(v / texelM) * texelM - v);
 }
 
-// A static mesh casts into the static map instead of three's: off three's shadow pass, on the static layer.
 export function castStaticShadow(obj) {
   obj.castShadow = false;
   obj.layers.enable(STATIC_SHADOW_LAYER);
   return obj;
 }
 
-// Every lit material gets the sun shade uniforms, and every fogged one the haze switch, as it builds. onBuild runs just
-// before onBeforeCompile, so the game's own shader patches see them too; Material's onBuild does nothing and no
-// material here sets one.
+// onBuild runs just before onBeforeCompile, so the game's own shader patches see these uniforms too
 THREE.Material.prototype.onBuild = function (object, sh) {
   if (sh.fragmentShader.includes('#include <lights_fragment_begin>')) Object.assign(sh.uniforms, sunShade.uniforms);
   if (sh.fragmentShader.includes('#include <fog_fragment>')) sh.uniforms.uHazeOff = hazeOff;
 };
 
-// The lookups, in three's lights chunk (patched before any material compiles). The hills apply to the light that is the
-// sun, fading in over WILD_LOOK.sunMatchDeg; the maps apply to the shadow-casting light, which is the sun.
+// Hills apply to the light that is the sun, fading in over WILD_LOOK.sunMatchDeg
 {
   const [m0, m1] = WILD_LOOK.sunMatchDeg.map(d => Math.cos(d * Math.PI / 180).toFixed(5));
   const pars = THREE.ShaderChunk.lights_pars_begin;
@@ -284,10 +244,10 @@ uniform float uHorizonOn, uHorizonSoft, uStaticNearOn, uStaticWorldOn;
 uniform sampler2D uHorizonMap, uStaticNearMap, uStaticWorldMap;
 uniform vec4 uHorizonGrid, uHorizonTiles, uHorizonSun, uStaticNearParams, uStaticWorldParams;
 uniform mat4 uStaticNearMatrix, uStaticWorldMatrix;
-// Tinyworld's soft hill shadow at world point w: 0 shadowed, 1 lit (lit outside the baked grid or before the bake)
+// 1 is lit, also outside the baked grid and before the bake
 float sunShadeHills( vec3 w ) {
 	if ( uHorizonOn < 0.5 ) return 1.0;
-	vec2 g = ( w.xz - uHorizonGrid.xy ) * uHorizonGrid.z;   // in grid vertices
+	vec2 g = ( w.xz - uHorizonGrid.xy ) * uHorizonGrid.z;
 	if ( g.x < 0.0 || g.y < 0.0 || g.x > uHorizonGrid.w || g.y > uHorizonGrid.w ) return 1.0;
 	float a = texture2D( uHorizonMap, ( uHorizonTiles.xy + g + 0.5 ) * uHorizonSun.zw ).r;
 	float b = texture2D( uHorizonMap, ( uHorizonTiles.zw + g + 0.5 ) * uHorizonSun.zw ).r;
@@ -296,10 +256,10 @@ float sunShadeHills( vec3 w ) {
 }
 `;
     THREE.ShaderChunk.lights_fragment_begin = chunk.replace(atStart, `${atStart}
-vec3 sunShadeW = ( geometryPosition - viewMatrix[ 3 ].xyz ) * mat3( viewMatrix );   // world position (the view is rigid)
+vec3 sunShadeW = ( geometryPosition - viewMatrix[ 3 ].xyz ) * mat3( viewMatrix );
 vec3 sunShadeView = normalize( ( viewMatrix * vec4( uSunShadeSun, 0.0 ) ).xyz );
 float sunShadeTerrain = receiveShadow ? sunShadeHills( sunShadeW ) : 1.0;
-float sunShade;   // per light; declared out here since three unrolls the loop without a scope per light`).replace(atShadow, `#endif
+float sunShade;   // declared out here since three unrolls the loop without a scope per light`).replace(atShadow, `#endif
 		sunShade = mix( 1.0, sunShadeTerrain, smoothstep( ${m0}, ${m1}, dot( directLight.direction, sunShadeView ) ) );
 		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
 		if ( directLight.visible && receiveShadow ) {
@@ -307,7 +267,7 @@ float sunShade;   // per light; declared out here since three unrolls the loop w
 			if ( uStaticNearOn > 0.5 || uStaticWorldOn > 0.5 ) {
 				vec4 nearCoord = uStaticNearMatrix * vec4( sunShadeW, 1.0 );
 				float nearShade = uStaticNearOn > 0.5 ? getShadow( uStaticNearMap, uStaticNearParams.xx, uStaticNearParams.y, uStaticNearParams.z, nearCoord ) : 1.0;
-				// the world map shades only past the near map, handing over across the near map's fading edge
+				// The world map takes over across the near map's fading edge
 				vec2 nearEdge = min( nearCoord.xy, 1.0 - nearCoord.xy );
 				float nearCover = uStaticNearOn * smoothstep( 0.0, ${SHADOW_EDGE_FADE.toFixed(4)}, min( nearEdge.x, nearEdge.y ) );
 				float worldShade = uStaticWorldOn > 0.5 ? getShadow( uStaticWorldMap, uStaticWorldParams.xx, uStaticWorldParams.y, uStaticWorldParams.z, uStaticWorldMatrix * vec4( sunShadeW, 1.0 ) ) : 1.0;
@@ -318,7 +278,7 @@ float sunShade;   // per light; declared out here since three unrolls the loop w
 		directLight.color *= sunShade;`);
   } else console.warn('Sun shade not applied: three\'s lights chunk changed');
 }
-// Night key light: fixed low direction after sunset; always present (0 by day) so shaders never recompile; follows the moon.
+// Always present, at 0 by day, so shaders never recompile
 export const MOON_FALLBACK = new THREE.Vector3(Math.sin(0.35), Math.tan(35 * Math.PI / 180), -Math.cos(0.35)).normalize();
 export const moon = new THREE.DirectionalLight(0xaebfe0, 0);
 moon.position.copy(MOON_FALLBACK).multiplyScalar(100);
@@ -331,10 +291,9 @@ export const ground = new THREE.Mesh(
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;   // the flat city's ground when there is no terrain
 scene.add(ground);
-// teardownWorld's entry: the flat ground plane back as it starts (a city load hides it or drops it under water)
 export function resetGroundPlane() { ground.visible = true; ground.position.y = 0; }
 
-// HIGH-GRAPHICS MSAA: draw into a multisampled target, then a tone-mapping full-screen pass; low and VR draw directly.
+// Low and VR draw directly
 export const msaa = {
   target: null, qScene: null, qCam: null, quad: null, _size: new THREE.Vector2(),
 
@@ -343,7 +302,7 @@ export const msaa = {
     const w = Math.max(1, this._size.x), h = Math.max(1, this._size.y);
     if (this.target === null) {
       const ext = renderer.extensions;
-      // true: a half-float target (wanted and renderable); false: RGBA8 holding sRGB
+      // A half float target needs both the setting and GPU support
       const half = MSAA_HALF_FLOAT && (ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float'));
       this.target = new THREE.WebGLRenderTarget(w, h, {
         samples: MSAA_SAMPLES, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType
@@ -381,7 +340,6 @@ void main() {
     renderer.render(this.qScene, this.qCam);
   },
 
-  // free the GPU memory while Graphics is low
   dispose() {
     if (this.target === null) return;
     this.target.dispose();
@@ -391,7 +349,7 @@ void main() {
 
 const _col = new THREE.Color();
 
-// OSM colours are free text: accept hex and CSS names only, so Color.setStyle never warns.
+// OSM colours are free text, so accept hex and CSS names only and Color.setStyle never warns
 export function cssColor(raw) {
   if (raw == null) return null;
   const s = String(raw).trim().toLowerCase().replace(/\s+/g, '');
@@ -400,9 +358,6 @@ export function cssColor(raw) {
   return null;
 }
 
-// BUILD
-
-// A size x size canvas of white fading out from the centre; stops are [offset 0..1, alpha] pairs (halos, blobs, sun).
 export function radialAlphaCanvas(size, stops) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
@@ -414,11 +369,10 @@ export function radialAlphaCanvas(size, stops) {
   return c;
 }
 
-// DETAIL: one switch every detail shader reads, so a Graphics change needs no recompile. graphics.apply (8a-render.js)
-// sets it from DETAIL.on for the Graphics quality: 1 draws the detail, 0 doesn't.
+// A uniform rather than a define, so a Graphics change needs no recompile
 export const detailOn = { value: 0 };
 
-// Ground detail maps, one per channel, tiling: r grass, g asphalt, b concrete and bare ground. 0.5 leaves the colour.
+// One channel each for grass, asphalt and bare ground, where 0.5 leaves the colour as it is
 function groundDetailMap() {
   const S = DETAIL.ground.texels, data = new Uint8Array(S * S * 4);
   const hash = (x, y, k) => {
@@ -426,7 +380,7 @@ function groundDetailMap() {
     h = Math.imul(h ^ (h >>> 13), 1274126177);
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   };
-  // value noise with period S, cells `c` texels wide (c divides S, so it tiles)
+  // c must divide S so the noise tiles
   const noise = (x, y, c, k) => {
     const fx = x / c, fy = y / c, ix = Math.floor(fx), iy = Math.floor(fy);
     let tx = fx - ix, ty = fy - iy;
@@ -440,7 +394,6 @@ function groundDetailMap() {
     for (let o = 0; o < 4 && c >= 2; o++, c /= 2, amp *= 0.5) v += amp * (noise(x, y, c, k + o) - 0.5);
     return v;
   };
-  // cracks: random walks drawn into the asphalt
   const crack = new Float32Array(S * S);
   for (let n = 0; n < 7; n++) {
     let x = hash(n, 1, 7) * S, y = hash(n, 2, 7) * S, a = hash(n, 3, 7) * Math.PI * 2;
@@ -454,12 +407,9 @@ function groundDetailMap() {
   const to8 = v => Math.max(0, Math.min(255, Math.round((0.5 + v) * 255)));
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const i = (y * S + x) * 4, grain = hash(x, y, 1) - 0.5;
-    // grass: blades as fine speckle, clumps and worn patches
     const grass = 0.55 * grain + 0.5 * fbm(x, y, 32, 10) + 0.3 * (noise(x, y, 4, 20) - 0.5);
-    // asphalt: aggregate speckle, the odd light stone, tar patches, cracks
     const stone = hash(x, y, 2) > 0.985 ? 0.35 : 0;
     const asphalt = 0.35 * grain + stone + 0.35 * fbm(x, y, 64, 30) - 0.45 * crack[y * S + x];
-    // concrete and bare ground: fine grain and blotchy stains
     const concrete = 0.22 * grain + 0.45 * fbm(x, y, 64, 40) + 0.15 * (noise(x, y, 8, 50) - 0.5);
     data[i] = to8(grass); data[i + 1] = to8(asphalt); data[i + 2] = to8(concrete); data[i + 3] = 255;
   }
@@ -473,14 +423,12 @@ function groundDetailMap() {
   return t;
 }
 
-// The ground surfaces groundDetail knows, as the shader's uSurface.
+// The values are the shader's uSurface
 export const SURFACE = { natural: 0, road: 1, path: 2 };
 const SURFACE_STRENGTH = [DETAIL.ground.natural, DETAIL.ground.road, DETAIL.ground.path];
 let detailMap = null;
 
-// Adds the detail maps to a built-in lit material, keeping any onBeforeCompile it already has. Apply it last (outermost),
-// so its cache key wraps the others'. It works just before alphamap_fragment, after every patch that sets the colour at
-// color_fragment. `surface` is a SURFACE value; natural picks grass or bare ground by greenness.
+// Apply it last, so it works after every patch that sets the colour and its cache key wraps theirs
 export function groundDetail(mat, surface) {
   if (!detailMap) detailMap = groundDetailMap();
   const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
@@ -513,12 +461,9 @@ export function groundDetail(mat, surface) {
   mat.customProgramCacheKey = () => prevKey.call(mat) + '|grounddetail';
   return mat;
 }
-// the flat ground plane (a city with no terrain) takes the bare-ground detail
 groundDetail(ground.material, SURFACE.natural);
 
-// GEOMETRY HELPERS
-
-// Table hexes are authored as displayed, so convert from sRGB like material colours.
+// Table hexes are authored as displayed, so convert from sRGB like material colours
 export function rgb(hex) {
   _col.setHex(hex);
   return [_col.r, _col.g, _col.b];
@@ -526,9 +471,8 @@ export function rgb(hex) {
 
 export function newBuf() { return { pos: [], col: [] }; }
 const NO_WIN = [0, 0, 0];
-// DETAIL prelit corners: metres to an inside corner (start of the wall, end of it); this far means none.
+// Metres, far enough to mean no inside corner
 export const NO_CORNER = 1e4;
-// A window wall's distances to inside corners: from b.edge (origin, direction, length, which ends are inside corners).
 function cornerOf(b, p, out, o) {
   const e = b.edge;
   if (!e) { out[o] = out[o + 1] = NO_CORNER; return; }
@@ -538,7 +482,7 @@ function cornerOf(b, p, out, o) {
 }
 const _corner = new Float64Array(6);
 
-// `ref` is the direction the face should point; winding is fixed to match.
+// Winding is fixed to match `ref`, the direction the face should point
 export function pushTri(b, p0, p1, p2, c, ref) {
   const ax = p1[0] - p0[0], ay = p1[1] - p0[1], az = p1[2] - p0[2];
   const bx = p2[0] - p0[0], by = p2[1] - p0[1], bz = p2[2] - p0[2];
@@ -547,7 +491,7 @@ export function pushTri(b, p0, p1, p2, c, ref) {
   const q1 = flip ? p2 : p1, q2 = flip ? p1 : p2;
   b.pos.push(p0[0], p0[1], p0[2], q1[0], q1[1], q1[2], q2[0], q2[1], q2[2]);
   b.col.push(c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]);
-  // FACADE: outer walls carry [baseY, topY, seed] and, with b.corner, metres to inside corners; every other face zeros.
+  // Every face needs the attribute, so those that are not window walls carry zeros
   if (b.win) {
     const wall = c === b.winCol && ref[1] === 0, w = wall ? b.winData : NO_WIN;
     b.win.push(w[0], w[1], w[2], w[0], w[1], w[2], w[0], w[1], w[2]);
@@ -583,7 +527,7 @@ export function tint(g, c) {
   return g;
 }
 
-// mergeGeometries rejects mixed indexed/non-indexed input, so flatten all.
+// mergeGeometries rejects mixed indexed and non-indexed input
 export function nonIndexed(g) {
   if (!g.index) return g;
   const flat = g.toNonIndexed();
@@ -593,19 +537,17 @@ export function nonIndexed(g) {
 
 export const UP = [0, 1, 0];
 
-// Rounds the outer side of a bend, from the end of one stretch of ribbon to the start of the next. `from` and `to` are
-// the directions of the two stretches in radians, and `h` is half the ribbon's width.
+// Without this a bend leaves a gap on its outer side
 function pushBend(b, x, y, z, from, to, h, c) {
   // wrapAngle gives 0 to a full turn, so the half turn shift makes it -PI to PI, the short way round
   const turn = wrapAngle(to - from + Math.PI) - Math.PI;
   const steps = Math.ceil(Math.abs(turn) / BEND_STEP);
-  // turning one way opens the gap on the other side
+  // Turning one way opens the gap on the other side
   const outer = from - Math.sign(turn) * Math.PI / 2;
   const rim = k => { const a = outer + turn * k / steps; return [x + Math.cos(a) * h, y, z + Math.sin(a) * h]; };
   for (let k = 0; k < steps; k++) pushTri(b, [x, y, z], rim(k), rim(k + 1), c, UP);
 }
 
-// A strip `width` wide along `pts`, with its bends filled in. A loop is joined where it closes too.
 export function ribbon(b, pts, width, y, c) {
   const h = Math.max(width, 0.6) / 2;
   const [first, last] = [pts[0], pts[pts.length - 1]];
@@ -642,9 +584,7 @@ export function areaGeom(pts, y, c) {
   return tint(nonIndexed(g), c);
 }
 
-// GROUND CELLS: a static mesh regrouped into square cells of `size` metres; each frame draws only the runs of cells in view.
-
-// Non-indexed triangles by cell, kept in order inside each cell; `clip` cuts them at the cell lines, else each goes by its centre.
+// `clip` cuts triangles at the cell lines, else each goes by its centre
 function cellSplitFlat(g, clip, S) {
   const names = Object.keys(g.attributes);
   if (names.some(n => !(g.attributes[n].array instanceof Float32Array) || g.attributes[n].normalized)) return null;
@@ -652,7 +592,7 @@ function cellSplitFlat(g, clip, S) {
   let K = 0, po = 0;
   names.forEach((n, a) => { if (n === 'position') po = K; K += size[a]; });
   const P = g.attributes.position.array, nTri = g.attributes.position.count / 3;
-  // cells live on a dense grid over the mesh's extent; `cellOf` maps a grid square to its cell, made on first use
+  // A dense grid maps a square to its cell, made on first use
   let gx0 = Infinity, gz0 = Infinity, gx1 = -Infinity, gz1 = -Infinity;
   for (let i = 0; i < P.length; i += 3) {
     if (P[i] < gx0) gx0 = P[i]; if (P[i] > gx1) gx1 = P[i];
@@ -670,7 +610,7 @@ function cellSplitFlat(g, clip, S) {
     for (let a = 0, o = 0; a < src.length; a++) for (let c = 0; c < size[a]; c++) r[o++] = src[a][v * size[a] + c];
     return r;
   };
-  // the point where edge p-q crosses axis value c, always taken from its lower end so both cells get the same point
+  // Always taken from the lower end, so both cells get the same point
   const cut = (p, q, ax, c) => {
     if (p[po + ax] > q[po + ax]) { const t = p; p = q; q = t; }
     const t = (c - p[po + ax]) / (q[po + ax] - p[po + ax]), r = new Float64Array(K);
@@ -678,7 +618,7 @@ function cellSplitFlat(g, clip, S) {
     r[po + ax] = c;
     return r;
   };
-  // the part of a convex polygon on one side of the line where axis ax equals c (Sutherland-Hodgman)
+  // Sutherland-Hodgman
   const keepSide = (poly, ax, c, above) => {
     const out = [];
     for (let i = 0; i < poly.length; i++) {
@@ -719,7 +659,6 @@ function cellSplitFlat(g, clip, S) {
     }
     pieces.push(list);
   }
-  // cells in row order: each one's first vertex, then where every whole triangle and every cut piece lands
   const n = cellN.length, order = cellN.map((_, i) => i).sort((a, b) => cellZ[a] - cellZ[b] || cellX[a] - cellX[b]);
   const cur = new Int32Array(n), cells = new Float64Array(n * 8);
   let total = 0;
@@ -745,7 +684,6 @@ function cellSplitFlat(g, clip, S) {
       for (let k = 0; k < sz; k++) to[d + k] = r[ro + k];
     }
   }
-  // each cell's box from the positions it ended up with
   const pos = out[names.indexOf('position')];
   for (let k = 0; k < n; k++) {
     let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
@@ -761,7 +699,6 @@ function cellSplitFlat(g, clip, S) {
   return { geometry, cells };
 }
 
-// Indexed triangles regrouped by the cell of their centre, kept in their order inside each cell (for height meshes).
 function cellSplitIndexed(g, S) {
   const P = g.attributes.position.array, I = g.index.array, nTri = I.length / 3;
   const keyIdx = new Map(), cellX = [], cellZ = [], cellN = [], triCell = new Int32Array(nTri);
@@ -798,8 +735,7 @@ function cellSplitIndexed(g, S) {
 
 const _cellFrustum = new THREE.Frustum(), _cellView = new THREE.Matrix4(), _cellBox = new THREE.Box3();
 
-// Regroups the mesh by cell and hooks its draw: the first run of cells in view through three, the rest as plain GL draws.
-// `clip` is for flat layers whose overlaps differ in colour, where the draw order must hold across cell lines too.
+// `clip` is for flat layers whose overlaps differ in colour, where draw order must hold across cell lines too
 export function cellCull(mesh, clip = false, size = GROUND_CELL_M) {
   let g = mesh.geometry, cells;
   if (!g.boundingSphere) g.computeBoundingSphere();
@@ -861,14 +797,12 @@ export function cyl(rt, rb, h, x, y, z, c) {
   return tint(nonIndexed(g), c);
 }
 
-// SHARED ADAPTERS: the Arena's perf helper; below it, City-only data (places, painted water) its provider reads.
-
 export const perf = {
-  // set by graphics.apply: Graphics low, and the LOD distances that go with the setting
+  // Set by graphics.apply
   lowPower: startLowPower,
   npcLodDist: startLowPower ? LOW_NPC_LOD_DIST : HIGH_NPC_LOD_DIST,
   farStatDist: startLowPower ? LOW_FAR_STAT_DIST : HIGH_FAR_STAT_DIST,
-  // Upload the first n instances; on low only the changed span, merged with ranges still waiting for a draw.
+  // On low only the changed span is uploaded, merged with ranges still waiting for a draw
   instances(mesh, n) {
     mesh.count = n;
     mesh.visible = n > 0;
@@ -890,7 +824,7 @@ export const perf = {
     let hi = len - 1;
     while (hi > lo && a[hi] === sent[hi]) hi--;
     lo -= lo % 16;
-    hi += 16 - (hi % 16);   // exclusive end, whole matrices
+    hi += 16 - (hi % 16);
     sent.set(a.subarray(lo, hi), lo);
     const pending = attr.updateRanges;
     for (let i = 0; i < pending.length; i++) {
@@ -916,8 +850,6 @@ export const perf = {
   }
 };
 
-// IO HALF (no gfx references)
-
 function placeKindOf(tags) {
   for (const key of PLACE_KEYS) {
     const kind = tags[key] && PLACE_OF[`${key}=${tags[key]}`];
@@ -925,7 +857,6 @@ function placeKindOf(tags) {
   }
   return null;
 }
-
 
 export async function geocode(query) {
   const url = `${NOMINATIM_URL}?q=${encodeURIComponent(query)}&format=json&limit=1`;
@@ -940,7 +871,7 @@ export async function geocode(query) {
   };
 }
 
-// One attempt on one mirror; a `fatal` error (bad query) ends the search, `cancel` aborts it when another mirror won.
+// A `fatal` error (bad query) ends the search, and `cancel` aborts it when another mirror won
 async function overpassTry(url, query, cancel) {
   const host = new URL(url).hostname;
   const ctrl = new AbortController();
@@ -969,7 +900,7 @@ async function overpassTry(url, query, cancel) {
   }
 }
 
-// Each mirror once, in order; a slow one gets the next asked alongside it; first answer wins; rejects if all fail.
+// A slow mirror gets the next one asked alongside it, and the first answer wins
 function overpassHedged(q, radius, onNote, prevErr) {
   return new Promise((resolve, reject) => {
     const cancel = new AbortController();
@@ -983,10 +914,10 @@ function overpassHedged(q, radius, onNote, prevErr) {
       const k = next++;
       const host = hosts[k];
       if (why === 'hedge') onNote(`${slow.join(' and ')} has not answered in ${OVERPASS_HEDGE_MS / 1000} s. ` +
-        `Also asking ${host} within ${radius} m…`, false);
+        `Also asking ${host} within ${radius} m\u2026`, false);
       else onNote(lastErr
-        ? `${lastErr.message}. Trying ${host} within ${radius} m…`
-        : `Asking ${host} for everything within ${radius} m…`, !!lastErr);
+        ? `${lastErr.message}. Trying ${host} within ${radius} m\u2026`
+        : `Asking ${host} for everything within ${radius} m\u2026`, !!lastErr);
       running++;
       slow.push(host);
       armHedge();
@@ -1005,7 +936,6 @@ function overpassHedged(q, radius, onNote, prevErr) {
       });
     };
 
-    // the hedge clock restarts with every launch
     const armHedge = () => {
       clearTimeout(hedge);
       if (next >= OVERPASS_MIRRORS.length) return;
@@ -1018,7 +948,7 @@ function overpassHedged(q, radius, onNote, prevErr) {
   });
 }
 
-// Every mirror at the widest radius, then shrink and repeat (covers 429 and 504).
+// Shrinking the radius covers 429 and 504 answers
 export async function fetchBuildings(lat, lon, ladder, onNote) {
   let lastErr = null;
 
@@ -1028,7 +958,7 @@ export async function fetchBuildings(lat, lon, ladder, onNote) {
     const bbox = [lat - dLat, lon - dLon, lat + dLat, lon + dLon]
       .map(v => v.toFixed(6)).join(',');
 
-    // One trip for every layer. `out geom` inlines way/member coordinates.
+    // One trip for every layer, with `out geom` inlining way and member coordinates
     const q = `[out:json][timeout:${OVERPASS_QUERY_TIMEOUT}];(` +
       `way["building"](${bbox});relation["building"](${bbox});` +
       `way["highway"](${bbox});` +
@@ -1049,7 +979,7 @@ export async function fetchBuildings(lat, lon, ladder, onNote) {
       `);out geom;`;
 
     try {
-      // not kept: a dense response runs to hundreds of MB; load() keeps only the features
+      // Not kept, since a dense response runs to hundreds of MB
       const json = await overpassHedged(q, radius, onNote, lastErr);
       return { json, radius };
     } catch (err) {
@@ -1064,7 +994,7 @@ export async function fetchBuildings(lat, lon, ladder, onNote) {
   );
 }
 
-// The suggested place a query names, by its query or by its label (what the address box shows after a load), or null.
+// Matches the label too, because the address box shows it after a load
 export function cityFileFor(query) {
   const q = query.trim().toLowerCase();
   for (const [pick, entry] of Object.entries(CITY_FILES)) {
@@ -1074,15 +1004,14 @@ export function cityFileFor(query) {
   return null;
 }
 
-// A gzipped file's contents as a Response. A host that labels .gz files `Content-Encoding: gzip` has the browser unzip
-// them already, so the bytes decide (gzip starts 1f 8b), not the file name.
+// Some hosts have the browser unzip .gz files already, so the first bytes decide, not the file name
 function gunzipped(buffer) {
   const [first, second] = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
-  const isGzip = first === 0x1f && second === 0x8b;   // true: still zipped, false: already unzipped by the browser
+  const isGzip = first === 0x1f && second === 0x8b;   // false when the browser already unzipped it
   return new Response(isGzip ? new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip')) : buffer);
 }
 
-// The file's Overpass JSON, or null when it is missing, unreachable or not map data (a host's "not found" page).
+// A host's "not found" page also counts as missing
 export async function fetchCityFile(file) {
   try {
     const res = await fetch(CITY_FILE_DIR + file);
@@ -1094,13 +1023,11 @@ export async function fetchCityFile(file) {
   }
 }
 
-// PARSING
-
-// "24", "24 m", "78'", "7'4\"", "23.5 metres" -> meters, or null
+// Accepts "24", "24 m", "78'", "7'4\"" and "23.5 metres"
 export function parseLength(raw) {
   if (raw == null) return null;
   const s = String(raw).trim();
-  // feet, with an optional inches part: 78', 7'4", 7 ft 4 in
+  // Feet with an optional inches part, as in 78', 7'4" or 7 ft 4 in
   const imp = s.match(/^([\d.]+)\s*(?:'|ft|feet)\s*(?:([\d.]+)\s*(?:"|''|in|inch(?:es)?)\s*)?$/i);
   if (imp) {
     const v = parseFloat(imp[1]) * 0.3048 + (imp[2] ? parseFloat(imp[2]) * 0.0254 : 0);
@@ -1112,16 +1039,15 @@ export function parseLength(raw) {
   return Number.isFinite(v) && v > 0 ? v : null;
 }
 
-// Ground to top in metres as mapped, or null when the map gives neither a height nor a floor count.
 export function mappedHeightOf(tags) {
-  // these are ground-to-top already, so they win; est_height ranks above a levels guess
+  // These are ground to top already, so they win. est_height ranks above a levels guess
   const direct = parseLength(tags.height)
     ?? parseLength(tags['building:height'])
     ?? parseLength(tags.est_height);
   if (direct) return direct;
   const lv = parseLength(tags['building:levels']);
   if (lv) {
-    // roof:height/roof:levels describe the roof alone, stacked on the walls
+    // The OSM roof height and levels describe the roof alone, stacked on the walls
     const roof = parseLength(tags['roof:height'])
       ?? (parseLength(tags['roof:levels']) ?? 0) * METERS_PER_LVL;
     return lv * METERS_PER_LVL + roof;
@@ -1129,7 +1055,6 @@ export function mappedHeightOf(tags) {
   return null;
 }
 
-// The mapped height, else a guess from the footprint's area in square metres.
 export function heightOf(tags, area) {
   const guessedLevels = area < SMALL_BUILDING_M2 ? SMALL_BUILDING_LEVELS : DEFAULT_LEVELS;
   return mappedHeightOf(tags) ?? guessedLevels * METERS_PER_LVL;
@@ -1139,7 +1064,7 @@ export function minHeightOf(tags) {
   return parseLength(tags.min_height) ?? (parseLength(tags['building:min_level']) ?? 0) * METERS_PER_LVL;
 }
 
-// Local equirectangular projection about (lat0, lon0). Meters, y-up, -z north.
+// Equirectangular, in metres with y up and -z north
 export function makeProjector(lat0, lon0) {
   const kx = 111320 * Math.cos(lat0 * Math.PI / 180);
   const kz = 110540;
@@ -1160,7 +1085,7 @@ function closedGeom(g) {
   return Math.abs(a.lat - b.lat) < 1e-9 && Math.abs(a.lon - b.lon) < 1e-9;
 }
 
-// Building polygons as { pts, holes? }; closed inner ways become courtyards, split ones are skipped.
+// Inner ways split over several members are skipped
 function buildingPolysOf(el, project) {
   const polys = geometriesOf(el)
     .map(g => ({ pts: cleanPts(g, project, true), holes: [] }))
@@ -1225,7 +1150,7 @@ export function featuresFrom(json, project) {
       continue;
     }
 
-    // An outlined place sits at its bounds centre; a bare campus (no building) gets a POI sign.
+    // A bare campus with no building gets a POI sign
     const pkind = placeKindOf(tags);
     if (pkind) {
       const c = centreOf(el, project);
@@ -1297,7 +1222,7 @@ export function featuresFrom(json, project) {
     }
   }
 
-  // big areas first so a pitch inside a park still reads on top of it
+  // Big areas first so a pitch inside a park still reads on top of it
   f.areas.sort((a, b) => Math.abs(ringArea(b.pts)) - Math.abs(ringArea(a.pts)));
   return f;
 }
@@ -1327,8 +1252,7 @@ export function signLabel(tags) {
   return null;
 }
 
-// Tiles resampled into the grid; null if any is missing. Tile bytes are decoded directly (decodePng), never through a
-// canvas, so browser fingerprinting protection (Brave's farbling) cannot noise the heights.
+// Bytes are decoded directly, never through a canvas, so fingerprinting protection (Brave) cannot add noise to the heights
 export async function fetchTerrain(lat, lon, radius, onNote = () => { }) {
   const half = radius + ELEV_MARGIN;
   const kx = 111320 * Math.cos(lat * Math.PI / 180), kz = 110540;
@@ -1345,14 +1269,13 @@ export async function fetchTerrain(lat, lon, radius, onNote = () => { }) {
     z--;
   }
 
-  // Heights in metres for the whole tile block, row-major, W x H pixels.
   const cols = x1 - x0 + 1, rows = y1 - y0 + 1, P = TERRAIN_TILE_PX;
   const W = cols * P, H = rows * P;
   const raw = new Float32Array(W * H);
 
   let got = 0;
   const total = cols * rows;
-  onNote(`Downloading ${total} height tiles at zoom ${z}…`);
+  onNote(`Downloading ${total} height tiles at zoom ${z}\u2026`);
   const cancel = new AbortController();
   const timer = setTimeout(() => cancel.abort(), TERRAIN_TIMEOUT_MS);
   const jobs = [];
@@ -1364,7 +1287,7 @@ export async function fetchTerrain(lat, lon, radius, onNote = () => { }) {
           console.warn(`Height tile ${z}/${tx}/${ty} is ${img.width}x${img.height}, expected ${P}x${P}.`);
           return;
         }
-        // Terrarium: metres = R * 256 + G + B / 256 - 32768
+        // Terrarium encodes metres as R * 256 + G + B / 256 - 32768
         const px = img.data, left = (tx - x0) * P, top = (ty - y0) * P;
         for (let y = 0; y < P; y++) {
           for (let x = 0, k = y * P * 4, i = (top + y) * W + left; x < P; x++, k += 4, i++) {
@@ -1372,7 +1295,7 @@ export async function fetchTerrain(lat, lon, radius, onNote = () => { }) {
           }
         }
         got++;
-        onNote(`Downloaded ${got} of ${total} height tiles at zoom ${z}…`);
+        onNote(`Downloaded ${got} of ${total} height tiles at zoom ${z}\u2026`);
       }));
     }
   }
@@ -1380,7 +1303,7 @@ export async function fetchTerrain(lat, lon, radius, onNote = () => { }) {
   clearTimeout(timer);
   if (got < total) { onNote(`Only ${got} of ${total} height tiles arrived.`); return null; }
 
-  // Resample through the inverse of makeProjector; sea level is the floor, so harbours stay at the waterline.
+  // Sea level is the floor, so harbours stay at the waterline
   const sample = (fx, fy) => {
     fx = Math.min(Math.max(fx, 0), W - 1.001);
     fy = Math.min(Math.max(fy, 0), H - 1.001);
@@ -1401,7 +1324,7 @@ export async function fetchTerrain(lat, lon, radius, onNote = () => { }) {
   }
   removeSpikes(data, n, step);
 
-  // The zero height is read after the cleanup, so a spike at the start point cannot sink the whole city
+  // Read after the cleanup, so a spike at the start point cannot sink the whole city
   const middle = (n - 1) >> 1;
   const origin = data[middle * n + middle];
   let min = Infinity, max = -Infinity;
@@ -1414,9 +1337,6 @@ export async function fetchTerrain(lat, lon, radius, onNote = () => { }) {
   return { half: (n - 1) * step / 2, step, n, data, min, max, z, tiles: total };
 }
 
-// SPIKE REMOVAL
-
-// Each node's pick (Math.min or Math.max) over the square of nodes within `reach` of it, clipped at the grid edge.
 function squareFilter(src, n, reach, pick) {
   const alongRows = new Float32Array(src.length), out = new Float32Array(src.length);
   const pass = (from, to, stride, lineStride) => {
@@ -1434,11 +1354,9 @@ function squareFilter(src, n, reach, pick) {
   return out;
 }
 
-// Replaces false towers and walls in the height tiles with ground filled in from around them, in place.
+// The height tiles hold false towers and walls
 function removeSpikes(data, n, step) {
-  // The lowest-then-highest filter gives the ground without anything narrower than its window, and leaves slopes and
-  // one-sided cliffs where they are. The height allowed for a real feature grows with its width, so each width is
-  // judged on its own, always against the untouched heights.
+  // The height allowed for a real feature grows with its width, so each width is judged alone against the untouched heights
   const isSpike = new Uint8Array(data.length);
   for (let reach = 1; reach * step <= SPIKE_HALF_WIDTH_M; reach++) {
     const ground = squareFilter(squareFilter(data, n, reach, Math.min), n, reach, Math.max);
@@ -1451,8 +1369,7 @@ function removeSpikes(data, n, step) {
   const bad = [];
   squareFilter(isSpike, n, 1, Math.max).forEach((marked, k) => { if (marked) bad.push(k); });
 
-  // Settle each bad node to the mean of its neighbours until nothing moves, so the fill follows the slope around it.
-  // The low filter's height is the start, already close to the ground.
+  // Repeated averaging lets the fill follow the slope around it, starting from the low filter's height
   const low = squareFilter(data, n, Math.floor(SPIKE_HALF_WIDTH_M / step), Math.min);
   for (const k of bad) data[k] = low[k];
   for (let sweep = 0, moved = Infinity; moved > SPIKE_FILL_M && sweep < SPIKE_FILL_SWEEPS; sweep++) {
@@ -1471,9 +1388,6 @@ function removeSpikes(data, n, step) {
   }
 }
 
-// TILE HELPERS
-
-// Slippy-tile maths, used by the elevation tiles.
 function tileOf(lat, lon, z) {
   const n = 2 ** z;
   const rad = lat * Math.PI / 180;
@@ -1483,7 +1397,7 @@ function tileOf(lat, lon, z) {
   };
 }
 
-// One height tile decoded, or null (HTTP error, timeout through `signal`, or a PNG decodePng cannot read); never rejects.
+// Never rejects, and null covers an HTTP error, a timeout or an unreadable PNG
 async function fetchTile(url, signal) {
   try {
     const res = await fetch(url, { signal });
@@ -1495,11 +1409,9 @@ async function fetchTile(url, signal) {
   }
 }
 
-// PNG DECODE: tile bytes to pixels with no canvas, so browser readback noise (Brave's anti-fingerprinting) never touches
-// the heights. Returns { width, height, data } shaped like ImageData (RGBA, 4 bytes per pixel), so code that read
-// getImageData() reads this unchanged. Handles 8-bit RGB and RGBA, non-interlaced: what Terrarium tiles are.
+// Covers what Terrarium tiles are, 8-bit RGB and RGBA without interlacing, shaped like ImageData
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
-const PNG_BYTES_PER_PIXEL = { 2: 3, 6: 4 };   // PNG colour type -> bytes per pixel at bit depth 8 (2 = RGB, 6 = RGBA)
+const PNG_BYTES_PER_PIXEL = { 2: 3, 6: 4 };   // bytes per pixel by PNG colour type at bit depth 8 (2 is RGB, 6 is RGBA)
 
 async function decodePng(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -1508,7 +1420,6 @@ async function decodePng(buffer) {
     if (bytes[i] !== PNG_SIGNATURE[i]) throw new Error('decodePng: not a PNG');
   }
 
-  // Chunks: IHDR gives the size and format, IDAT pieces join into one zlib stream, IEND ends it.
   let width = 0, height = 0, bpp = 0;
   const idat = [];
   for (let p = PNG_SIGNATURE.length; p + 8 <= bytes.length;) {
@@ -1530,11 +1441,10 @@ async function decodePng(buffer) {
     p = body + len + 4;   // past the body and its CRC
   }
 
-  // Inflate: 'deflate' in DecompressionStream is the zlib format PNG uses.
   const stream = new Blob(idat).stream().pipeThrough(new DecompressionStream('deflate'));
   const raw = new Uint8Array(await new Response(stream).arrayBuffer());
 
-  // Unfilter: each row is one filter byte, then the row's bytes as differences from its left (a), up (b), up-left (c).
+  // Each row is a filter byte, then differences from its left (a), up (b) and up-left (c)
   const stride = width * bpp;
   const data = new Uint8ClampedArray(width * height * 4);
   let prev = new Uint8Array(stride), cur = new Uint8Array(stride);
@@ -1544,11 +1454,11 @@ async function decodePng(buffer) {
       const a = x >= bpp ? cur[x - bpp] : 0, b = prev[x], c = x >= bpp ? prev[x - bpp] : 0;
       let predict;
       switch (filter) {
-        case 0: predict = 0; break;                     // None
-        case 1: predict = a; break;                     // Sub
-        case 2: predict = b; break;                     // Up
-        case 3: predict = (a + b) >> 1; break;          // Average
-        case 4: {                                       // Paeth: whichever of a, b, c is closest to a + b - c
+        case 0: predict = 0; break;
+        case 1: predict = a; break;
+        case 2: predict = b; break;
+        case 3: predict = (a + b) >> 1; break;
+        case 4: {                                       // Paeth takes whichever of a, b, c is closest to a + b - c
           const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - 2 * c);
           predict = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
           break;

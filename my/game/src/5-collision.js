@@ -1,11 +1,4 @@
-// 5-collision.js: COLLISION. Walls, shells, occupancy, cover and spawn checks over what the providers built.
-// Owns: collision (wallGrid/gridWalls: solids pushed against and stood on; shellGrid/shells: building footprints
-// for roofs and floors; solidStamp/stampNo: per-query visit marks; obstacleThroats: doorway lanes), the shell
-// raster (shellRas, shellAt, shellAtExact, buildShellRaster, pointInShell, nearShell), buildGrid, addSolids,
-// resetObstacles, resolveCollisions, moveAndCollide, supportAt, ceilingAt, solidOverlap, cover, occ, and the spawn
-// checks (spawnOk, streetSpawn, outdoorSpawn).
-// May import: 1-config.js, 2-core.js, 4-provider.js. Config blocks it reads: player, collision grid, shells, NPC
-// radius and height, occupancy, cover, spawn.
+// Walls, shells, occupancy, cover and spawn checks over what the providers built
 import {
   HEAD_CLEAR, EYE_HEIGHT, PLAYER_RADIUS, GRID_CELL, LAND_EPS, SUBSTEP, STEP_UP, PATH_KINDS, SHELL_CELL,
   SHELL_MAX_CELLS, SHELL_OUT, SHELL_AMBIG, SHELL_EPS, NPC_RADIUS, NPC_COLLIDE_H, OCC_CELL, OCC_INV, OCC_CARVE_KEEP,
@@ -24,26 +17,23 @@ export function pointInShell(s, x, z) {
   return true;
 }
 
-// COLLISION: grid/gridWalls are solids pushed against and stood on; shellGrid/shells are footprints for roofs and floors.
+// Solids are pushed against and stood on, while shells are footprints for roofs and floors
 
-// The collision state: rebuilt per world by buildGrid, addSolids, buildCity and resetObstacles.
 export const collision = {
   wallGrid: new Map(),
-  gridWalls: [],   // solids; wallGrid buckets index into it
+  gridWalls: [],   // wallGrid buckets index into it
   shellGrid: new Map(),
-  shells: [],   // building footprints; shellGrid buckets index into it
+  shells: [],   // shellGrid buckets index into it
   solidStamp: new Uint32Array(0),
-  // per solid i, at i * WALL_BOX_STRIDE: minX, maxX, minZ, maxZ, base, top, copied from gridWalls[i] (which never change
-  // once filed), so resolveCollisions rejects a solid by reading flat numbers instead of loading the solid itself
+  // A flat copy of each solid's bounds and heights, so resolveCollisions rejects one without loading the object
   wallBox: new Float64Array(0),
-  stampNo: 0,   // solidStamp[i] === stampNo: solid i already visited this query
-  obstacleThroats: [],   // doorways occ carves open (cabin throats, from placeCabins)
-  openBounds: { minX: 0, maxX: 0, minZ: 0, maxZ: 0 }   // the ecosystem's bounds, for isOpen (set by initialize)
+  stampNo: 0,   // marks solids already visited this query
+  obstacleThroats: [],   // doorways the occupancy grid carves open
+  openBounds: { minX: 0, maxX: 0, minZ: 0, maxZ: 0 }   // the ecosystem's bounds, for isOpen
 };
 const shellRas = { cells: null, x0: 0, z0: 0, cols: 0, rows: 0, cell: SHELL_CELL, inv: 1 / SHELL_CELL };
 
 const WALL_BOX_STRIDE = 6;
-// collision.wallBox rebuilt from gridWalls; every writer of gridWalls calls it.
 function fileWallBoxes() {
   const walls = collision.gridWalls, box = collision.wallBox = new Float64Array(walls.length * WALL_BOX_STRIDE);
   for (let i = 0, o = 0; i < walls.length; i++, o += WALL_BOX_STRIDE) {
@@ -60,7 +50,7 @@ export function buildGrid(solids) {
   fileWallBoxes();
 }
 
-// OBSTACLE INDEX: one grid of every provider's solids and doorway lanes, for collisions and the NPC occupancy grid.
+// One grid serves collisions and the NPC occupancy grid
 
 export function resetObstacles() {
   collision.obstacleThroats = [];
@@ -93,7 +83,7 @@ export function addSolids(list) {
   fileWallBoxes();
 }
 
-// Push a circle out of overlapping solids (callers substep so thin walls are not skipped); returns whether it pushed.
+// Callers substep so thin walls are not skipped
 export function resolveCollisions(pos, r = PLAYER_RADIUS,
   feetY = pos.y - EYE_HEIGHT, headY = pos.y + HEAD_CLEAR, stepUp = 0) {
   let pushed = false;
@@ -101,7 +91,7 @@ export function resolveCollisions(pos, r = PLAYER_RADIUS,
 
   for (let pass = 0; pass < 4; pass++) {
     let moved = false;
-    // solids are filed under every cell they touch, so only the circle's own cells (1 to 4) matter
+    // Solids are filed under every cell they touch, so only the circle's own cells (1 to 4) matter
     const cx0 = Math.floor((pos.x - r) / GRID_CELL), cx1 = Math.floor((pos.x + r) / GRID_CELL);
     const cz0 = Math.floor((pos.z - r) / GRID_CELL), cz1 = Math.floor((pos.z + r) / GRID_CELL);
     if (++collision.stampNo >= 0xffffffff) { collision.solidStamp.fill(0); collision.stampNo = 1; }
@@ -115,12 +105,12 @@ export function resolveCollisions(pos, r = PLAYER_RADIUS,
           if (collision.solidStamp[idx] === collision.stampNo) continue;
           collision.solidStamp[idx] = collision.stampNo;
           const o = idx * WALL_BOX_STRIDE;
-          // skip pieces the column is fully above or below, or can step onto
+          // Skip pieces the column is fully above or below, or can step onto
           if (feetY + stepUp >= box[o + 5] - LAND_EPS || headY <= box[o + 4]) continue;
           if (pos.x < box[o] - r || pos.x > box[o + 1] + r || pos.z < box[o + 2] - r || pos.z > box[o + 3] + r) continue;
           const w = collision.gridWalls[idx];
 
-          // the crossing test only runs inside the piece's box; most hits are decided by distance
+          // Most hits are decided by distance, so the crossing test only runs inside the piece's box
           const inside = pos.x >= w.minX && pos.x <= w.maxX && pos.z >= w.minZ && pos.z <= w.maxZ &&
             pointInRing(w.pts, pos.x, pos.z);
           const c = closestOnRing(w.pts, pos.x, pos.z);
@@ -147,7 +137,7 @@ export function resolveCollisions(pos, r = PLAYER_RADIUS,
   return pushed;
 }
 
-// Horizontal move with collision in steps of at most SUBSTEP; `stepUp` walks onto low ledges.
+// Steps of at most SUBSTEP keep thin walls from being skipped
 export function moveAndCollide(pos, dx, dz, stepUp = 0) {
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / SUBSTEP));
   for (let k = 0; k < n; k++) {
@@ -157,7 +147,7 @@ export function moveAndCollide(pos, dx, dz, stepUp = 0) {
   }
 }
 
-// Highest surface the feet pass down through (or the terrain); only ones they started above count.
+// Only surfaces the feet started above count
 export function supportAt(x, z, fromFeet, toFeet, stepUp = 0) {
   let best = groundAt(x, z);
   const cx = Math.floor(x / GRID_CELL), cz = Math.floor(z / GRID_CELL);
@@ -194,7 +184,6 @@ export function supportAt(x, z, fromFeet, toFeet, stepUp = 0) {
   return best;
 }
 
-// Lowest overhead surface the head passes up through, or Infinity.
 export function ceilingAt(x, z, fromHead, toHead) {
   let best = Infinity;
   const g = groundAt(x, z);
@@ -232,9 +221,7 @@ export function ceilingAt(x, z, fromHead, toHead) {
   return best;
 }
 
-// SEGMENT HITS (bullets): the first t in [0, 1] where segment a to b enters a solid or a building's roof or floor slab.
 
-// Entry t of a span [t0, t1] clipped to where y = ay + dy t is within lo..hi, or Infinity.
 export function clipSpanY(t0, t1, ay, dy, lo, hi) {
   if (dy === 0) return ay >= lo && ay <= hi && t0 <= t1 ? t0 : Infinity;
   const u = (lo - ay) / dy, v = (hi - ay) / dy;
@@ -242,7 +229,6 @@ export function clipSpanY(t0, t1, ay, dy, lo, hi) {
   return s0 <= s1 ? s0 : Infinity;
 }
 
-// Pushes the t of each crossing of segment (ax, az) + (dx, dz) t with the edges of ring `pts` into `out`.
 function ringCrossings(pts, ax, az, dx, dz, out) {
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const ex = pts[i][0] - pts[j][0], ez = pts[i][1] - pts[j][1];
@@ -254,7 +240,6 @@ function ringCrossings(pts, ax, az, dx, dz, out) {
   }
 }
 
-// First entry t into the inside spans (crossings `ts`, inside at t = 0 when `in0`) within height lo..hi, or Infinity.
 function firstInside(ts, in0, ay, dy, lo, hi) {
   let inside = in0, from = 0;
   for (let k = 0; k <= ts.length; k++) {
@@ -265,7 +250,7 @@ function firstInside(ts, in0, ay, dy, lo, hi) {
   return Infinity;
 }
 
-// CELL WALK: the grid cells a segment crosses, in order (Amanatides-Woo). start, use cx and cz, then advance until false.
+// Amanatides-Woo. Use cx and cz first, then advance until false
 const CELL_WALK_MAX = 1024;   // cells per walk, so a bad segment cannot loop forever
 class CellWalk {
   constructor() {
@@ -278,7 +263,6 @@ class CellWalk {
     const cx = this.cx = Math.floor(ax / cellSize), cz = this.cz = Math.floor(az / cellSize);
     this.endX = Math.floor(bx / cellSize); this.endZ = Math.floor(bz / cellSize);
     this.stepX = dx > 0 ? 1 : -1; this.stepZ = dz > 0 ? 1 : -1;
-    // the segment's t from one cell border to the next, and at its next border, on each axis
     this.deltaX = dx !== 0 ? cellSize / Math.abs(dx) : Infinity;
     this.deltaZ = dz !== 0 ? cellSize / Math.abs(dz) : Infinity;
     this.nextX = dx !== 0 ? (dx > 0 ? (cx + 1) * cellSize - ax : ax - cx * cellSize) / Math.abs(dx) : Infinity;
@@ -286,20 +270,20 @@ class CellWalk {
     this.left = CELL_WALK_MAX;
   }
 
-  // On to the next cell. False at the segment's end, or once foundT (a hit's t) lies in the cells walked.
+  // Stops once a found hit lies in the cells already walked
   advance(foundT = Infinity) {
     if (this.cx === this.endX && this.cz === this.endZ) return false;
-    const exitT = Math.min(this.nextX, this.nextZ);   // where the segment leaves this cell
+    const exitT = Math.min(this.nextX, this.nextZ);
     if (foundT <= exitT || exitT > 1 || --this.left === 0) return false;
     if (this.nextX < this.nextZ) { this.nextX += this.deltaX; this.cx += this.stepX; }
     else { this.nextZ += this.deltaZ; this.cz += this.stepZ; }
     return true;
   }
 }
-const _solidWalk = new CellWalk(), _coverWalk = new CellWalk();   // segmentHit's and cover.blocks'
+const _solidWalk = new CellWalk(), _coverWalk = new CellWalk();
 
-const _ts = [];   // segmentHit's crossings scratch
-let _shellStamp = new Uint32Array(0), _shellStampNo = 0;   // shells visited this query
+const _ts = [];
+let _shellStamp = new Uint32Array(0), _shellStampNo = 0;
 export function segmentHit(ax, ay, az, bx, by, bz) {
   const dx = bx - ax, dy = by - ay, dz = bz - az;
   if (_shellStamp.length !== collision.shells.length) { _shellStamp = new Uint32Array(collision.shells.length); _shellStampNo = 0; }
@@ -336,7 +320,7 @@ export function segmentHit(ax, ay, az, bx, by, bz) {
         for (const h of s.holes) ringCrossings(h, ax, az, dx, dz, _ts);
         _ts.sort((p, q) => p - q);
         const in0 = pointInShell(s, ax, az);
-        // the roof slab (ceil..top) and everything under the floor (from its base when raised)
+        // The ground under a raised floor counts as solid too
         const t = Math.min(firstInside(_ts, in0, ay, dy, s.ceil, s.top),
           firstInside(_ts, in0, ay, dy, s.raised ? s.base : -Infinity, s.floor));
         if (t < best) best = t;
@@ -346,17 +330,15 @@ export function segmentHit(ax, ay, az, bx, by, bz) {
   return best;
 }
 
-// COVER: solids that block NPC sight (building and cabin walls, parked cars, lamp posts), each a convex quad
-// with a height range. Doorways are gaps between wall pieces, so NPCs see through open doors.
+// Doorways are gaps between wall pieces, so NPCs see through open doors
 export const cover = {
   items: [], grid: new Map(), stamp: new Uint32Array(0), no: 0,
-  // the grid's buckets laid out over the box of filed cells, so blocks() indexes an array instead of hashing a key per cell
+  // Laid out flat so blocks() indexes an array instead of hashing a key per cell
   flat: [], fx0: 0, fz0: 0, fw: 0, fh: 0,
 
-  reset() { this.clear(); },   // teardownWorld's entry
+  reset() { this.clear(); },
   clear() { this.items = []; this.grid = new Map(); this.stamp = new Uint32Array(0); this.no = 0; this.flat = []; this.fw = this.fh = 0; },
 
-  // Appends `list` to the cover set, filing each piece in the grid cells its bounds touch.
   add(list) {
     if (!list.length) return;
     const first = this.items.length;
@@ -364,7 +346,7 @@ export const cover = {
       let cx = 0, cz = 0;
       for (const p of w.pts) { cx += p[0]; cz += p[1]; }
       cx /= w.pts.length; cz /= w.pts.length;
-      // outward edge normals: a point is inside when n . p <= c for every edge
+      // Outward edge normals, where a point is inside when n . p <= c for every edge
       w.cnx = []; w.cnz = []; w.cc = [];
       for (let i = 0, j = w.pts.length - 1; i < w.pts.length; j = i++) {
         const a = w.pts[j], b = w.pts[i];
@@ -392,7 +374,6 @@ export const cover = {
     this.index();
   },
 
-  // Rebuilds `flat` from the grid's keys (cellKey's layout).
   index() {
     let c0 = Infinity, c1 = -Infinity, r0 = Infinity, r1 = -Infinity;
     for (const k of this.grid.keys()) {
@@ -411,8 +392,7 @@ export const cover = {
     }
   },
 
-  // Does the sight line from a to b pass through any cover piece within its height range? Walks the grid cells
-  // the line crosses (CellWalk) and clips the line against each piece filed there (Cyrus-Beck).
+  // Cyrus-Beck clip against each piece on the line's cells
   blocks(ax, ay, az, bx, by, bz) {
     if (this.items.length === 0) return false;
     const dx = bx - ax, dz = bz - az, dy = by - ay;
@@ -449,10 +429,10 @@ export const occ = {
   tiles: new Map(),
   _lk: NaN, _lt: null,
 
-  // flat index of the tiles over their bounding box, made at the end of build() (tiles are only created there)
+  // Built once at the end of build(), since tiles are only created there
   flat: null, fc0: 0, fr0: 0, fw: 0, fh: 0,
 
-  // A cell with no tile is open; Animal.move keeps to the provider's bounds.
+  // A cell with no tile is open, and Animal.move keeps to the provider's bounds
   blockedAt(x, z) {
     const c = Math.floor(x * OCC_INV), r = Math.floor(z * OCC_INV);
     let t;
@@ -469,7 +449,7 @@ export const occ = {
     return ((t[i >>> 5] >>> (i & 31)) & 1) === 1;
   },
 
-  reset() { this.clear(); },   // teardownWorld's entry
+  reset() { this.clear(); },
   clear() {
     this.tiles = new Map();
     this._lk = NaN; this._lt = null;
@@ -506,7 +486,7 @@ export const occ = {
       for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) this.stampSeg(pts[j], pts[i], NPC_RADIUS);
     }
 
-    // doorway lanes (building throats, cabin doors), run a cell past the grown wall on both sides
+    // Lanes run a cell past the grown wall on both sides
     const ext = NPC_RADIUS + OCC_CELL;
     const lane = ([ox, oz, qx, qz]) => {
       const len = Math.hypot(qx - ox, qz - oz);
@@ -565,7 +545,7 @@ export const occ = {
     }
   },
 
-  // Clear a 4-connected lane through a doorway so narrow doors stay passable; cells within OCC_CARVE_KEEP of a solid stay blocked.
+  // Growing walls by the body radius would close narrow doors, so carve a 4-connected lane
   carve(ax, az, bx, bz) {
     const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) * OCC_INV * 4));
     let pc = 0, pr = 0;
@@ -592,9 +572,7 @@ export const occ = {
   }
 };
 
-// CITY GEOMETRY QUERIES (NPC placement, on the player's grids)
 
-// Does a circle (radius r, column feetY..headY) touch any solid? Read-only resolveCollisions.
 export function solidOverlap(x, z, r, feetY, headY) {
   const cx0 = Math.floor((x - r) / GRID_CELL), cx1 = Math.floor((x + r) / GRID_CELL);
   const cz0 = Math.floor((z - r) / GRID_CELL), cz1 = Math.floor((z + r) / GRID_CELL);
@@ -615,7 +593,7 @@ export function solidOverlap(x, z, r, feetY, headY) {
   return false;
 }
 
-// Building index containing (x, z), or -1 outdoors; raster first, exact test on edge cells.
+// The raster answers most queries, and only edge cells need the exact test
 export function shellAt(x, z) {
   const R = shellRas;
   if (R.cells === null) return shellAtExact(x, z);
@@ -627,7 +605,7 @@ export function shellAt(x, z) {
   return -1;
 }
 
-// Two passes: mark cells a ring edge touches AMBIG, then test one centre per run of other cells along each row.
+// One centre test per run of cells is enough once edge cells are marked AMBIG
 export function buildShellRaster(list) {
   const R = shellRas;
   R.cells = null; R.cols = 0; R.rows = 0;
@@ -649,7 +627,7 @@ export function buildShellRaster(list) {
   const cells = new (list.length < 32767 ? Int16Array : Int32Array)(cols * rows).fill(SHELL_OUT);
   const E = SHELL_EPS;
 
-  // pass 1: segment vs (slightly grown) cell over its bounding cells
+  // Tested against slightly grown cells
   const markEdge = (ax, az, bx, bz) => {
     const c0 = Math.max(0, Math.floor((Math.min(ax, bx) - E - x0) * inv));
     const c1 = Math.min(cols - 1, Math.floor((Math.max(ax, bx) + E - x0) * inv));
@@ -677,7 +655,6 @@ export function buildShellRaster(list) {
     for (const h of s.holes) markRing(h);
   }
 
-  // pass 2: inside one shell takes its index; inside a second, AMBIG
   for (let idx = 0; idx < list.length; idx++) {
     const s = list[idx];
     const c0 = Math.floor((s.minX - x0) * inv), c1 = Math.floor((s.maxX - x0) * inv);
@@ -709,7 +686,7 @@ function shellAtExact(x, z) {
   return -1;
 }
 
-// Is (x, z) within m of a footprint outline? Catches doorways the solid test misses.
+// Catches doorways the solid test misses
 function nearShell(x, z, m) {
   const cx0 = Math.floor((x - m) / GRID_CELL), cx1 = Math.floor((x + m) / GRID_CELL);
   const cz0 = Math.floor((z - m) / GRID_CELL), cz1 = Math.floor((z + m) / GRID_CELL);
@@ -727,7 +704,7 @@ function nearShell(x, z, m) {
   return false;
 }
 
-// Nearest outdoor, dry spot the player fits, searching rings outward; falls back to (x, z).
+// Falls back to (x, z) when no ring has a fit
 function spawnOk(px, pz) {
   const g = groundAt(px, pz);
   return shellAt(px, pz) < 0 && !isWaterAt(px, pz) &&
@@ -735,7 +712,6 @@ function spawnOk(px, pz) {
     !solidOverlap(px, pz, PLAYER_RADIUS + 0.1, g, g + EYE_HEIGHT + HEAD_CLEAR);
 }
 
-// Nearest qualifying point on a vehicle street, or null.
 export function streetSpawn(roads, x, z) {
   const cands = [];
   for (const r of roads || []) {
@@ -768,8 +744,6 @@ export function outdoorSpawn(x, z, maxR = 200) {
   return [x, z];
 }
 
-// OPEN SPOT (the ecosystem's former isOpen): inside the open bounds less 1 m, dry, outside buildings and the
-// occupancy grid, and clear of solids at NPC size. initialize sets collision.openBounds from the provider.
 export function isOpen(x, z) {
   const b = collision.openBounds;
   const m = 1;

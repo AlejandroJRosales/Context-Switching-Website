@@ -1,35 +1,30 @@
-// 7a-ml.js: ML. The in-game machine learning: the two-lobe spiking network people think with, its tunables, and
-// the factory that wires and mutates brains for neuroevolution.
-// Owns: the brain tunables (LIF, tagging, dopamine, learning rate, weight decay, heading jitter), BrainFactory
-// (brains), maskLists and SpikingNetwork.
-// May import: 1-config.js to 6-worlds.js. It never calls the sim, render, player, game or main layers: Animal (7b-sim)
-// builds a SpikingNetwork, feeds it inputs (think) and rewards (adjustWeights), and mates brains via brains.mutateMasks.
+// Never calls the sim or render. Animal (7b-sim) feeds it inputs and rewards
 import { tools } from './2-core.js';
 
-// TWO-LOBE SPIKING NETWORK
-// Input -> A, Input -> B, A <-> B (A reads B's spikes from the previous step), A,B -> Output.
+// Two-lobe spiking network. Input feeds A and B, A and B feed each other, and both feed Output.
+// A reads B's spikes from the previous step.
 // Lobes are leaky integrate-and-fire neurons with binary spikes. Outputs are a ring of preferred turns.
-// Learning is three-factor: tagSynapses after each decision, adjustWeights when the next reward arrives.
+// Learning is three-factor. tagSynapses runs after each decision, adjustWeights when the next reward arrives.
 const LIF_LEAK = 0.85;              // share of the membrane kept each step
 const LIF_THRESHOLD = 0.25;         // membrane at which a neuron spikes
 const LIF_RESET = -0.1;             // membrane right after a spike
-const TAG_DECAY = 0.95;              // per decision: eligibility tags and each neuron's activity average
-const DA_TONIC_RATE = 0.05;         // how fast tonic dopamine (expected reward) tracks reward
+const TAG_DECAY = 0.95;              // per decision, for eligibility tags and each neuron's activity average
+const DA_TONIC_RATE = 0.05;         // how fast expected reward tracks reward
 const BRAIN_LEARNING_RATE = 0.01;
-const BRAIN_WEIGHT_DECAY = 0.00001; // per weight update (one per decision): half-life ~69,000 decisions, ~19 sim hours
-const HEADING_JITTER = 0.3;         // radians: the turn taken is the population vector plus up to this much noise
+const BRAIN_WEIGHT_DECAY = 0.00001; // per decision, a half-life of about 69,000 decisions or 19 sim hours
+const HEADING_JITTER = 0.3;         // radians of noise added to the turn taken
 
 class BrainFactory {
   constructor() {
     this.LOBE_SIZE_MIN = 4;
     this.LOBE_SIZE_MAX = 10;
     this.LOBE_SPARSITY = 0.20;
-    // TOPOLOGY MUTATION at birth, scaled by the child's mutationMulti (0.5 = these rates)
+    // Scaled by the child's mutationMulti, where 0.5 gives these rates
     this.LOBE_RESIZE_P = 0.1;      // chance per lobe of gaining or losing one neuron
     this.SYNAPSE_FLIP_P = 0.01;    // chance per possible synapse of being added or removed
   }
 
-  // Copy of a [pre * nPost + post] mask at a new size; entries for new neurons are drawn at LOBE_SPARSITY.
+  // Entries for new neurons are drawn at LOBE_SPARSITY
   resizeMask(mask, nPre, nPost, newPre, newPost) {
     if (nPre === newPre && nPost === newPost) return mask.slice();
     const out = new Uint8Array(newPre * newPost);
@@ -43,7 +38,7 @@ class BrainFactory {
     return out;
   }
 
-  // Flip each entry with probability p, keeping at least one synapse; true if anything changed.
+  // Keeps at least one synapse
   flipMask(mask, p) {
     let changed = false, on = 0;
     for (let k = 0; k < mask.length; k++) {
@@ -54,8 +49,7 @@ class BrainFactory {
     return changed;
   }
 
-  // A child's wiring: the parent's masks with lobes resized by one neuron and synapses flipped now and then.
-  // Returns the parent's own masks object when nothing changed, so unchanged children share its synapse lists.
+  // Returns the parent's own masks when nothing changed, so unchanged children share its synapse lists
   mutateMasks(m, I, O, strength) {
     const resizeP = Math.min(1, this.LOBE_RESIZE_P * strength);
     const flipP = Math.min(0.5, this.SYNAPSE_FLIP_P * strength);
@@ -110,9 +104,9 @@ class BrainFactory {
 
 }
 
-// ACTIVE-SYNAPSE LISTS for a mask laid out [pre * nPost + post]: `idx`, the set entries in ascending order (as the
-// dense loops visit them), and per post neuron its entries by ascending pre (colStart / colPre / colK), the order
-// propagate sums in. Masks never change after creation and children share their parent's, so one list per mask.
+// Masks never change after creation and children share their parent's, so one cached list per mask is enough.
+// `idx` holds the set entries in ascending order, as the dense loops visited them.
+// colStart, colPre and colK hold them per post neuron, the order propagate sums in.
 const _maskLists = new WeakMap();
 function maskLists(mask, nPre, nPost) {
   let L = _maskLists.get(mask);
@@ -142,8 +136,8 @@ export class SpikingNetwork {
     this.weightDecay = weightDecay;
     this.output = null;
     this.turnAngle = 0;
-    this.decisions = 0;   // think() calls so far; the brain view starts its pulses when this moves
-    this.input = new Float32Array(inputDims);   // last inputs read (the brain view shows them)
+    this.decisions = 0;   // the brain view starts its pulses when this moves
+    this.input = new Float32Array(inputDims);   // kept for the brain view
 
     const I = inputDims;
     const O = this.outputDims;
@@ -192,7 +186,7 @@ export class SpikingNetwork {
     this.biasB = new Float32Array(NB);
     this.biasO = new Float32Array(O);
 
-    // Plasticity state: a tag per synapse and bias, an activity average per neuron, tonic dopamine.
+    // One tag per synapse and bias, and one activity average per neuron
     this.eIA = new Float32Array(I * NA);
     this.eIB = new Float32Array(I * NB);
     this.eAB = new Float32Array(NA * NB);
@@ -205,10 +199,10 @@ export class SpikingNetwork {
     this.caA = new Float32Array(NA);
     this.caB = new Float32Array(NB);
     this.caO = new Float32Array(O);
-    this.fA = new Float32Array(NA);      // post factor this step: activity minus its average
+    this.fA = new Float32Array(NA);      // activity minus its average
     this.fB = new Float32Array(NB);
     this.fO = new Float32Array(O);
-    this.prevB = new Float32Array(NB);   // B spikes that A read this step (one-step lag)
+    this.prevB = new Float32Array(NB);   // the spikes A reads one step late
     this.daTonic = 0;
 
     this.hA = new Float32Array(NA);      // membranes
@@ -235,7 +229,6 @@ export class SpikingNetwork {
     };
   }
 
-  // One LIF step: leak, add the weighted input, spike (1) and reset at threshold, else 0.
   static lifStep(h, act, i, net) {
     const v = h[i] * LIF_LEAK + net;
     if (v >= LIF_THRESHOLD) { act[i] = 1; h[i] = LIF_RESET; }
@@ -248,7 +241,6 @@ export class SpikingNetwork {
     const lIA = this.lIA, lIB = this.lIB, lAB = this.lAB, lBA = this.lBA, lAO = this.lAO, lBO = this.lBO;
     const wIA = this.wIA, wIB = this.wIB, wAB = this.wAB, wBA = this.wBA, wAO = this.wAO, wBO = this.wBO;
 
-    // A first: inputs plus B's spikes from the previous step
     for (let i = 0; i < NA; i++) {
       let net = this.biasA[i];
       for (let m = lIA.colStart[i], mEnd = lIA.colStart[i + 1]; m < mEnd; m++) net += wIA[lIA.colK[m]] * inp[lIA.colPre[m]];
@@ -256,7 +248,7 @@ export class SpikingNetwork {
       SpikingNetwork.lifStep(this.hA, actA, i, net);
     }
 
-    // B: inputs plus A's spikes from this step
+    // A's spikes here are from this step, unlike the lagged ones A reads from B
     for (let i = 0; i < NB; i++) {
       let net = this.biasB[i];
       for (let m = lIB.colStart[i], mEnd = lIB.colStart[i + 1]; m < mEnd; m++) net += wIB[lIB.colK[m]] * inp[lIB.colPre[m]];
@@ -279,8 +271,8 @@ export class SpikingNetwork {
     return actO;
   }
 
-  // Returns the turn (radians, relative to facing): the direction of forward plus the output ring's population vector,
-  // plus jitter. A flat ring (no preference) keeps going straight; a confident ring turns up to nearly 90 degrees per decision.
+  // Returns radians relative to facing.
+  // Adding the forward direction means a flat ring keeps going straight, and a confident one turns up to nearly 90 degrees.
   think(inputs) {
     this.decisions++;
     this.input.set(inputs);
@@ -291,7 +283,7 @@ export class SpikingNetwork {
     let vx = 0, vz = 0;
     for (let i = 0; i < O; i++) { vx += values[i] * this.prefSin[i]; vz += values[i] * this.prefCos[i]; }
     let turn = Math.atan2(vx, 1 + vz);
-    // exploration: the turn taken deviates a little from the one the brain chose, and the tags credit what was taken
+    // Exploration, where the tags credit the turn taken and not the one chosen
     turn += (Math.random() * 2 - 1) * HEADING_JITTER;
     const TWO_PI = Math.PI * 2;
     turn = ((turn % TWO_PI) + TWO_PI) % TWO_PI;
@@ -301,7 +293,7 @@ export class SpikingNetwork {
     return turn;
   }
 
-  // SYNAPTIC TAGGING, once per think(): each decaying tag = pre activity x (post activity - its recent average).
+  // Each decaying tag adds pre activity x (post activity - its recent average).
   // Outputs count as active by how well their turn matches the one taken, so reward credits the ones that pulled that way.
   tagSynapses(inp, turn) {
     const NA = this.lobeSizeA, NB = this.lobeSizeB, O = this.outputDims;
@@ -333,13 +325,13 @@ export class SpikingNetwork {
     this._tag(this.eAO, this.lAO, this.actA, fO, d, g);
     this._tag(this.eBO, this.lBO, this.actB, fO, d, g);
 
-    // a bias is a weight from a constant input of 1
+    // A bias is a weight from a constant input of 1
     for (let i = 0; i < NA; i++) this.eBiasA[i] = this.eBiasA[i] * d + g * fA[i];
     for (let i = 0; i < NB; i++) this.eBiasB[i] = this.eBiasB[i] * d + g * fB[i];
     for (let i = 0; i < O; i++) this.eBiasO[i] = this.eBiasO[i] * d + g * fO[i];
   }
 
-  // Weights are laid out [pre * nPost + post], as in propagate; only the mask's synapses, in ascending order.
+  // Ascending order matches propagate, and only the mask's synapses are visited
   _tag(e, L, pre, post, d, g) {
     const idx = L.idx, pr = L.pre, po = L.post;
     for (let m = 0; m < idx.length; m++) {
@@ -360,7 +352,7 @@ export class SpikingNetwork {
     for (let k = 0; k < b.length; k++) b[k] = b[k] * keep + gain * e[k];
   }
 
-  // THIRD FACTOR (dopamine): reward minus its expected level turns tags into lasting change (burst) or reverses them (dip).
+  // Dopamine is reward minus its expected level. A burst turns tags into lasting change and a dip reverses them
   adjustWeights(reward) {
     const da = reward - this.daTonic;
     this.daTonic += DA_TONIC_RATE * da;

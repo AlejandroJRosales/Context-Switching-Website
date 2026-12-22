@@ -1,17 +1,17 @@
-// FEATURES: world switches, armed people, aiming at people, gun loot, the slot menu, zombie skin; usage in tools/README.md.
+// Usage is in tools/README.md
 import { openGame, WAIT_LIMIT_MS } from './lib/game-page.mjs';
 
 const args = process.argv.slice(2);
 const rootDir = args[0];
 const threeDir = args.includes('--three') ? args[args.indexOf('--three') + 1] : null;
-const LOOT_DRAWS = 4000;   // gun loots drawn for the rounds check
+const LOOT_DRAWS = 4000;
 
 const results = [];
 function check(name, ok, detail) {
   results.push({ name, ok });
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ': ' + detail : ''}`);
 }
-// One test: a wait past WAIT_LIMIT_MS (or another error) is reported for it, and the next test runs.
+// A timed-out or failed test is reported, and the next test still runs
 async function section(name, fn) {
   console.log(`-- ${name}`);
   try { await fn(); } catch (e) {
@@ -20,7 +20,6 @@ async function section(name, fn) {
   }
 }
 
-// Zombies: the outbreak, every person brainless, the player plays Survivor.
 const g = await openGame({ rootDir, threeDir, mode: 'zombies' });
 await g.page.evaluate(async () => {
   const sim = await import('/src/7b-sim.js'), cfg = await import('/src/1-config.js'), col = await import('/src/5-collision.js');
@@ -29,9 +28,9 @@ await g.page.evaluate(async () => {
   const strike = E.projectiles.strike.bind(E.projectiles);
   E.projectiles.strike = (b, body, zone) => { shots.push({ shooter: b.shooter, body }); strike(b, body, zone); };
   const open = (x, z) => x > E.minX && x < E.maxX && z > E.minZ && z < E.maxZ && col.isOpen(x, z) && !col.occ.blockedAt(x, z);
-  // Moves a to (x, z), keeping the contact search's drift small (_fx, _fz).
+  // _fx and _fz keep the contact search's drift small
   const place = (a, x, z) => { a.position.x = x; a.position.z = z; a.freeX = x; a.freeZ = z; a._fx = x; a._fz = z; };
-  // Puts t at distance d from p at an open spot p's eye sees; false if none found.
+  // False if no open spot in sight is found
   const inView = (t, p, d) => {
     for (let k = 0; k < 64; k++) {
       const ang = Math.random() * Math.PI * 2, x = p.position.x + Math.sin(ang) * d, z = p.position.z + Math.cos(ang) * d;
@@ -47,8 +46,7 @@ await section('Zombies: the outbreak', async () => {
   const n = await g.page.evaluate(() => F.E.animals.filter(a => a.zombie).length);
   check('Zombies mode starts with zombies', n > 0 && line !== null && line[1] !== '0', `${n} zombies alive; loading line "${line ? line[0] : 'none'}"`);
 });
-// The gun, aiming and loot tests below need a world without zombies: every zombie's health is dropped to 0, so the sim's
-// own death path (Animal.DEATH_HEALTH, Ecosystem.step) removes them, and nobody is infected or turning.
+// The tests below need no zombies, and health 0 removes them through the sim's own death path
 await section('clearing the outbreak', async () => {
   await g.page.evaluate(() => { for (const a of F.E.animals) if (a.zombie && a.alive) a.health = 0; });
   const left = await g.until(() => F.E.animals.filter(a => a.alive && (a.zombie || a.turnAt !== Infinity)).length === 0);
@@ -85,7 +83,7 @@ await section('gun loot', async () => {
     for (let k = 0; k < n; k++) {
       game.inventory.fill(null);
       ground.clear();
-      F.E.onCorpse({ gun, position: { x: 0, y: 0, z: 0 } });   // a dead armed person: the gun drops
+      F.E.onCorpse({ gun, position: { x: 0, y: 0, z: 0 } });
       if (ground.list.length === 1) game.pickUp(ground.list[0]);
       const it = game.inventory[0];
       if (!it) { bad++; continue; }
@@ -117,7 +115,6 @@ await section('slot menu', async () => {
   await key('Digit2');
   const dropped = await g.page.evaluate(() => ({ slot: F.pg.game.inventory[0], open: F.pg.game.menuSlot, shown: !document.getElementById('slotMenu').hidden }));
   check('key 2 drops the item and closes the menu', dropped.slot === null && dropped.open === -1 && !dropped.shown, JSON.stringify(dropped));
-  // the gun: equipped through the menu (key 1), then dropped by tapping the slot and the Drop button
   await key('Digit2'); await key('Digit1');
   await g.page.waitForTimeout(500);
   const equipped = await g.page.evaluate(() => F.pg.game.weapon === F.pg.game.inventory[1]);
@@ -159,10 +156,10 @@ await section('zombie skin', async () => {
   await g.page.evaluate(async () => {
     F.r = await import('/src/8a-render.js');
     const av = F.E.avatar, z = F.E.animals.find(a => a.alive && a.type === 'human' && !a.zombie && a.gun === null);
-    z.turn(); z.foodNeed = 0;   // test setup: a person turned directly
+    z.turn(); z.foodNeed = 0;
     F.cur = { z };
   });
-  // polled from here every 2 s until WAIT_LIMIT_MS: the zombie is held 3 m from the player until it is drawn up close
+  // The zombie is held 3 m from the player until it is drawn up close
   let r = false;
   for (const end = Date.now() + WAIT_LIMIT_MS; !r && Date.now() < end; await g.page.waitForTimeout(2000)) {
     r = await g.page.evaluate(() => {
@@ -181,7 +178,7 @@ await section('zombie skin', async () => {
 });
 
 await section('aiming at people (Zombies)', async () => {
-  // the player may start in a cabin, whose walls hide it from everyone: moved to open, dry ground until unsheltered
+  // The player may start in a cabin, whose walls hide it from everyone, so move it to open, dry ground
   await g.page.evaluate(async () => { F.prov = await import('/src/4-provider.js'); F.col = await import('/src/5-collision.js'); });
   await g.until(() => {
     if (!F.pg.game.sheltered) return true;
@@ -191,7 +188,6 @@ await section('aiming at people (Zombies)', async () => {
     }
     return false;
   });
-  // a rule person of each kind put on the crosshair's ray 15 m out, then the game's own aim check run once
   const setup = await g.page.evaluate(() => {
     const av = F.E.avatar, now = F.E.time;
     const rule = F.E.animals.filter(a => a.alive && a.type === 'human' && a.brain === null && !a.zombie && a.gun !== null && a.foe === null);
@@ -221,7 +217,7 @@ await section('aiming at people (Zombies)', async () => {
 await section('outbreak share', async () => {
   const r = await g.page.evaluate(() => {
     const count = () => F.E.animals.filter(a => a.type === 'human' && a.zombie).length, before = count();
-    const want = F.E.animals.filter(a => a.seedZombie && !a.zombie).length;   // the zombie slice (none rolled with Zombies off)
+    const want = F.E.animals.filter(a => a.seedZombie && !a.zombie).length;   // none are rolled with Zombies off
     F.E.startOutbreak();   // Zombies mode's start, run directly on this world
     return { z: count() - before, want };
   });
@@ -229,7 +225,7 @@ await section('outbreak share', async () => {
 });
 
 await section('death fall', async () => {
-  // the Collision mode at load is Ragdoll: the body goes down for good at death
+  // The Collision mode at load is Ragdoll, so the body goes down for good at death
   const r = await g.page.evaluate(() => {
     const game = F.pg.game, av = F.E.avatar;
     game.die('fall');
@@ -241,7 +237,6 @@ await section('death fall', async () => {
 check('no script errors', g.errors.length === 0, g.errors.join(' | ') || 'none');
 await g.close();
 
-// a second load: Observer, every person brained, none armed, no zombies
 const g2 = await openGame({ rootDir, threeDir });
 await section('Observer defaults', async () => {
   const r = await g2.page.evaluate(async () => {

@@ -1,11 +1,11 @@
-// ZOMBIES: behaviour tests through the game's frame loop, each wait capped at WAIT_LIMIT_MS; usage in tools/README.md.
+// Usage is in tools/README.md
 import { openGame, WAIT_LIMIT_MS } from './lib/game-page.mjs';
 
 const args = process.argv.slice(2);
 const rootDir = args[0];
 const threeDir = args.includes('--three') ? args[args.indexOf('--three') + 1] : null;
 const part = args.includes('--part') ? args[args.indexOf('--part') + 1] : 'observer';
-const RATE_ROLLS = 100;   // infection rolls gathered before the rate is reported
+const RATE_ROLLS = 100;   // rolls gathered before the rate is reported
 
 const results = [];
 function check(name, ok, detail) {
@@ -13,7 +13,6 @@ function check(name, ok, detail) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ': ' + detail : ''}`);
 }
 
-// In-page instruments: logs of contact hits, turns, matings, meals, shots and per-tick food; helpers to place bodies.
 async function instrument(page) {
   await page.evaluate(async () => {
     const sim = await import('/src/7b-sim.js'), cfg = await import('/src/1-config.js');
@@ -27,7 +26,7 @@ async function instrument(page) {
       fovV: a.fovV, sizeZ: a.sizeZ, maxHealth: a.maxHealth, foodIncrement: a.foodIncrement });
     const contactHit = E.contactHit.bind(E);
     E.contactHit = (a, b) => {
-      const open = a.zombie && !(b.zombie === true) && turnAtOf(b) === Infinity;   // true: an uninfected body a zombie hits
+      const open = a.zombie && !(b.zombie === true) && turnAtOf(b) === Infinity;   // true for an uninfected body a zombie hits
       contactHit(a, b);
       L.hits.push({ t: E.time, a, b, av: isAv(b), rolled: open && b.alive, infected: open && turnAtOf(b) !== Infinity });
       if (a.kindId === cfg.NPC_KIND_IDS.coyote && b.zombie) L.violations.add('a coyote struck a zombie');
@@ -68,14 +67,13 @@ async function instrument(page) {
         if (a.zombie && a.runs() && a.brokenBone) L.violations.add('a broken bone sprinted');
       }
     });
-    // Moves a to (x, z), keeping the contact search's drift small (_fx, _fz).
+    // _fx and _fz keep the contact search's drift small
     Z.place = (a, x, z) => {
       const p = a.position;
       p.x = E.fitX(x); p.z = E.fitZ(z);
       a.freeX = p.x; a.freeZ = p.z; a._fx = p.x; a._fz = p.z;
     };
     Z.open = (x, z) => x > E.minX && x < E.maxX && z > E.minZ && z < E.maxZ && col.isOpen(x, z) && !col.occ.blockedAt(x, z);
-    // An open spot at distance d from (x, z), or null.
     Z.spotNear = (x, z, d) => {
       for (let k = 0; k < 64; k++) {
         const ang = Math.random() * Math.PI * 2, sx = x + Math.sin(ang) * d, sz = z + Math.cos(ang) * d;
@@ -83,7 +81,6 @@ async function instrument(page) {
       }
       return null;
     };
-    // An open spot at least d from every living person and the avatar.
     Z.spotFar = d => {
       for (let k = 0; k < 400; k++) {
         const x = E.minX + Math.random() * (E.maxX - E.minX), z = E.minZ + Math.random() * (E.maxZ - E.minZ);
@@ -94,7 +91,7 @@ async function instrument(page) {
       }
       return null;
     };
-    // Puts z at distance d from p (ahead of p's facing if `ahead`) at an open spot p's eye sees; false if none found.
+    // False if no open spot in sight is found
     Z.inView = (z, p, d, ahead) => {
       for (let k = 0; k < 64; k++) {
         const ang = ahead ? p.facingAngle + (Math.random() - 0.5) * 0.4 : Math.random() * Math.PI * 2;
@@ -103,12 +100,11 @@ async function instrument(page) {
       }
       return false;
     };
-    // The test's zombie: Z.cur.z while it lives, else another free one (or null).
+    // Keeps the same zombie while it lives
     Z.zombie = () => { if (!Z.cur.z || !Z.cur.z.alive) Z.cur.z = Z.zombies()[0] ?? null; return Z.cur.z; };
     Z.free = a => a.alive && !a.isDown(E.time) && a.fall === null;
     Z.zombies = () => E.animals.filter(a => a.zombie && Z.free(a));
     Z.living = () => E.animals.filter(a => a.type === 'human' && !a.zombie && a.turnAt === Infinity && Z.free(a) && a.isAdult);
-    // Sends every zombie within d of (x, z) to a far spot.
     Z.clear = (x, z, d) => {
       for (const a of E.animals) if (a.zombie && a.alive && Math.hypot(a.position.x - x, a.position.z - z) < d) {
         const s = Z.spotFar(60) ?? Z.spotFar(30); if (s) Z.place(a, s[0], s[1]);
@@ -117,7 +113,7 @@ async function instrument(page) {
   });
 }
 
-// One infection then a turn, retried until a victim (of `sex`, if given) both is infected and turns. Returns its record.
+// Retried, since a victim can die before it turns
 async function infectAndTurn(g, sex) {
   for (let attempt = 1; ; attempt++) {
     const ok = await g.page.evaluate(sex => {
@@ -131,19 +127,19 @@ async function infectAndTurn(g, sex) {
       return true;
     }, sex);
     if (!ok) { console.log('  (no zombie or victim free this moment; waiting for the next tick)'); await g.page.waitForTimeout(500); continue; }
-    // the zombie is held at the victim until a hit infects it (or kills it)
+    // The zombie is held at the victim until a hit infects or kills it
     const out = await g.until(() => {
       const v = Z.cur.v, z = Z.zombie();
       if (!v.alive) return 'died';
       if (v.turnAt !== Infinity) return 'infected';
-      if (Z.E.ticks - Z.cur.t0 > 300 && !Z.L.hits.slice(Z.cur.hits0).some(h => h.b === v)) return 'unreached';   // no hit in 300 ticks: a new victim
+      if (Z.E.ticks - Z.cur.t0 > 300 && !Z.L.hits.slice(Z.cur.hits0).some(h => h.b === v)) return 'unreached';   // no hit in 300 ticks, so take a new victim
       if (z && Math.hypot(z.position.x - v.position.x, z.position.z - v.position.z) > 0.5) {
         const s = Z.spotNear(v.position.x, v.position.z, 0.3); if (s) Z.place(z, s[0], s[1]);
       }
       return false;
     });
     if (out !== 'infected') { console.log(`  attempt ${attempt}: victim ${out} before infection`); continue; }
-    // the zombies leave, so the victim's 10 s are its own
+    // The zombies leave, so the victim's 10 s are its own
     await g.page.evaluate(() => { const { v } = Z.cur; Z.clear(v.position.x, v.position.z, 40); Z.cur.infectedSample = { kind: v.kindId, zombie: v.zombie, brain: v.brain !== null }; });
     const end = await g.until(() => { const { v } = Z.cur; return v.zombie ? 'turned' : !v.alive ? 'died' : false; });
     if (end !== 'turned') { console.log(`  attempt ${attempt}: infected victim died before turning`); continue; }
@@ -156,7 +152,7 @@ async function infectAndTurn(g, sex) {
   }
 }
 
-// One test: a wait past WAIT_LIMIT_MS (or another error) is reported for it, and the next test runs.
+// A timed-out or failed test is reported, and the next test still runs
 async function section(name, fn) {
   console.log(`-- ${name}`);
   try { await fn(); } catch (e) {
@@ -208,7 +204,7 @@ async function observer(g) {
       const c = Z.cur, z = Z.zombie();
       if (c.s.onSight !== null) c.sawSight = true;
       if (!c.s.alive) return { shooterDied: true };
-      if (z && c.s.onSight === null) Z.inView(z, c.s, 15, false);   // a zombie kept in its view until it sees one
+      if (z && c.s.onSight === null) Z.inView(z, c.s, 15, false);   // kept in its view until it sees one
       const hit = Z.L.shots.slice(c.n0).find(h => h.shooter === c.s);
       return hit ? { zombie: hit.zombie, sawSight: c.sawSight, sinceFoe: c.s.foe === null } : false;
     });
@@ -247,7 +243,7 @@ async function observer(g) {
           shares: { speed: share('speed'), strength: share('strength'), toughness: share('toughness'), vision: share('visionDistance') },
           health: Math.abs(ch.maxHealth - ch.startHealth * ch.toughness) < 1e-9 };
       }
-      if (m && f && !c.placed) {   // once: side by side, both ready to mate
+      if (m && f && !c.placed) {
         for (const a of [m, f]) { a.lastChildTime = now - 1e6; a.foodNeed = 0; a.waterNeed = 0; }
         const s = Z.spotNear(f.position.x, f.position.z, 0.2); if (s) Z.place(m, s[0], s[1]);
         c.placed = true; c.m = m; c.f = f;
@@ -282,7 +278,7 @@ async function observer(g) {
       const cfg = Z.cfg, per = {};
       for (const a of Z.E.animals) {
         const key = a.startHealth * cfg.NPC_FOOD_PER_HEALTH_TICK * (a.speed / a.spec.speed) * a.strength * a.toughness * a.massAtHeightKg(a.adultHeightM());
-        (per[a.type] ??= []).push(key / a.foodIncrement);   // = the species' reference mass if the rule holds
+        (per[a.type] ??= []).push(key / a.foodIncrement);   // equals the species' reference mass if the rule holds
       }
       const out = {};
       for (const t in per) {
@@ -323,7 +319,7 @@ async function observer(g) {
       const walk = r.moveSpeed() * r.speedScale * Z.cfg.NPC_UNIT * r.bumpScale * Z.cfg.NPC_TICK_S;
       const step = r.submerged ? null : r.stepLength();
       const res = { broke: r.brokenBone, alive: r.alive, runs: r.runs(), walkStep: step === null || Math.abs(step - walk) < 1e-12 };
-      // the chance below the sure share, on unplaced deer: toughness 1 and 2
+      // On unplaced deer, with toughness 1 and 2
       const rate = t => {
         const d = new Z.A([Z.E.minX, 0, Z.E.minZ], 'deer'); d.setToughness(t);
         let n = 0; for (let k = 0; k < 40000; k++) { d.brokenBone = false; d.rollBone(0.01); if (d.brokenBone) n++; }
@@ -339,7 +335,7 @@ async function observer(g) {
   });
   await section('infection rate', async () => {
     await g.page.evaluate(() => { Z.rateFrom = Z.L.hits.length; });
-    const rateEnd = Date.now() + WAIT_LIMIT_MS;   // rolls gathered for at most one test's limit
+    const rateEnd = Date.now() + WAIT_LIMIT_MS;   // at most one test's limit
     for (; Date.now() < rateEnd;) {
       const n = await g.page.evaluate(() => Z.L.hits.filter(h => h.rolled && !h.av).length);
       if (n >= RATE_ROLLS) break;
@@ -357,7 +353,7 @@ async function observer(g) {
     const rate = await g.page.evaluate(() => { const R = Z.L.hits.filter(h => h.rolled && !h.av); return { n: R.length, k: R.filter(h => h.infected).length }; });
     const p = rate.k / rate.n, sd = Math.sqrt(0.25 * 0.75 / rate.n);
     check('infection chance per hit is ZOMBIES.infectChance', Math.abs(p - 0.25) < 3 * sd, `${rate.k} of ${rate.n} rolls (${(p * 100).toFixed(1)}%; 3 sd = ${(3 * sd * 100).toFixed(1)} points)`);
-    // observation, not a check: of the people infected in the rate phase, how many lived to turn
+    // An observation, not a check, of how many infected people lived to turn
     const fate = await g.until(() => {
       const v = [...new Set(Z.L.hits.slice(Z.rateFrom).filter(h => h.infected && !h.av).map(h => h.b))];
       if (v.some(a => a.alive && !a.zombie)) return false;
@@ -385,7 +381,7 @@ async function survivorDeath(g, want) {
   await instrument(g.page);
   const alive = await g.page.evaluate(() => Z.E.avatar.alive && Z.game.on);
   if (!alive) { check(`Survivor ${want}: avatar in play`, false); return; }
-  // the player may start in a cabin, where nothing hurts it: it is moved to open, dry ground until it is unsheltered
+  // The player may start in a cabin, where nothing hurts it, so move it to open, dry ground
   await g.page.evaluate(async () => { Z.prov = await import('/src/4-provider.js'); Z.EYE = Z.cfg.EYE_HEIGHT; });
   await g.until(() => {
     if (!Z.game.sheltered) return true;
@@ -397,7 +393,7 @@ async function survivorDeath(g, want) {
     const av = Z.E.avatar;
     Z.clear(av.position.x, av.position.z, 60);
     Z.cur = { z: null, sawPrey: false, gap: want === 'turned' ? 0.4 : 8 };
-    // the test's zombie, hungry; a new one is sent from the gap away if the last one died
+    // A new one is sent from the gap away if the last one died
     Z.hunter = () => {
       const was = Z.cur.z, z = Z.zombie();
       if (z && z !== was) {
@@ -421,11 +417,11 @@ async function survivorDeath(g, want) {
     await g.page.evaluate(() => { const av = Z.E.avatar; Z.clear(av.position.x, av.position.z, 400); Z.cur.infectedAt = Z.game.turnAt - Z.cfg.ZOMBIES.turnS; });
   }
   const end = await g.until(() => {
-    if (Z.cur.infectedAt === undefined) {   // killed part: the zombie is held at the player
+    if (Z.cur.infectedAt === undefined) {   // in the killed part the zombie is held at the player
       const z = Z.hunter(), av = Z.E.avatar;
       if (z && Math.hypot(z.position.x - av.position.x, z.position.z - av.position.z) > 0.6) { const s = Z.spotNear(av.position.x, av.position.z, 0.4); if (s) Z.place(z, s[0], s[1]); }
     }
-    else { const av = Z.E.avatar; Z.clear(av.position.x, av.position.z, 40); }   // turned part: zombies kept away every poll
+    else { const av = Z.E.avatar; Z.clear(av.position.x, av.position.z, 40); }   // in the turned part zombies are kept away every poll
     return Z.game.dead ? { cause: Z.L.death.cause, text: document.getElementById('runCause').textContent, t: Z.L.death.t, infectedAt: Z.cur.infectedAt ?? null, sawPrey: Z.cur.sawPrey } : false;
   });
   const hits = await g.page.evaluate(() => Z.L.hits.filter(h => h.av && h.a.zombie).length);
@@ -439,7 +435,7 @@ async function survivorDeath(g, want) {
   }
 }
 
-const g = await openGame({ rootDir, threeDir, mode: 'zombies' });   // the outbreak and unarmed rule people to flee; the player plays Survivor
+const g = await openGame({ rootDir, threeDir, mode: 'zombies' });
 try {
   if (part === 'observer') await observer(g);
   else await section(`Survivor ${part}`, () => survivorDeath(g, part));

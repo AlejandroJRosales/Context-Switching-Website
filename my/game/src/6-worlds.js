@@ -1,13 +1,4 @@
-// 6-worlds.js: WORLDS. What the providers build and the providers themselves.
-// Owns: city construction (elevation and terrain draping, buildings with shells, doors, roofs and the facade material,
-// ground layers, trees, barriers, props, signs, streets with curbs, markings, parking and lamps, cityWater, waterClip,
-// indoorClip, lampLight, places, the food boxes' placing and mesh), the wilderness in Tinyworld's look (WildTerrain,
-// HeightGrid, groundBake, groundLook, WildWater, cabins and shelters, pebbles, pines), groundMatch, and the providers CityWorld, WildernessWorld, IntroWorld with
-// INTRO_SCENE.
-// May import: 1-config.js to 5-collision.js and three. No sim, render or main: what it once called upward (isOpen,
-// the food-box cull, the intro's renderers, the sky clock) now lives below it or is handed in.
-// Config blocks it reads: buildings, layers, roads, signs, trees, food boxes, streets and lamps, coast, cabins, mix,
-// wild look, wild floating depth.
+// What the world providers build, and the providers themselves
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -48,14 +39,11 @@ import {
   foodBoxes
 } from './5b-food-boxes.js';
 
-// The measured square's half size, which the green land cover's own tint fades out toward (loadPlace sets it).
 export const groundMatch = {
   half: 0
 };
 
-// Per vertex after draping: Tinyworld's rock on slopes, and aWild, how far the shader (groundLook.AREA) takes the tag's
-// colour to the wild ground's. Green goes most of the way, all of it at the edge; other land cover keeps its own colour.
-// Mixing per pixel lets the dry grass patches run on under a park's outline, which one colour per vertex could not.
+// Mixing per pixel in the shader lets the dry grass run on under a park's outline, which one colour per vertex could not
 function matchWildGround(g, green) {
   const p = g.attributes.position.array, n = g.attributes.normal.array, c = g.attributes.color.array;
   const r = groundLook.color(WILD_LOOK.colors.rock), half = groundMatch.half || 1;
@@ -67,7 +55,7 @@ function matchWildGround(g, green) {
       e = e * e * (3 - 2 * e);
       wild[i / 3] = MIX_GREEN_PULL + (1 - MIX_GREEN_PULL) * e;
     }
-    const t = wildTerrain.smoothstep(0.28, 0.45, 1 - n[i + 1]);   // Tinyworld's slope rock, without its noise
+    const t = wildTerrain.smoothstep(0.28, 0.45, 1 - n[i + 1]);   // without Tinyworld's noise
     c[i] += (r.r - c[i]) * t;
     c[i + 1] += (r.g - c[i + 1]) * t;
     c[i + 2] += (r.b - c[i + 2]) * t;
@@ -92,15 +80,12 @@ function roofColorOf(tags) {
     ?? null;
 }
 
-// A pole's solid (lamp posts, tree trunks): a square of half side r around (x, z), from just under base up to top.
 function poleSolid(x, z, r, base, top) {
   const pts = [[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]];
   return { pts, ...bounds(pts), base: base - 0.05, top, tags: null };
 }
 
-// ROOFS
 
-// The first point's index of a ring's longest edge, or -1 when every edge has no length.
 function longestEdgeIndex(pts) {
   let longest = -1, longestM = 0;
   for (let i = 0; i < pts.length; i++) {
@@ -111,7 +96,6 @@ function longestEdgeIndex(pts) {
   return longest;
 }
 
-// Oriented box around a footprint, long axis on the longest edge.
 function obbOf(pts) {
   const bi = longestEdgeIndex(pts);
   if (bi < 0) return null;
@@ -175,20 +159,19 @@ function roofOf(b, o, wallTop, top, shape, c) {
   pushTri(b, D, A, R0, c, [-o.ux, 0, -o.uz]);
 }
 
-// BUILD
 
 export function clearLayers() {
   invalidate();
   for (const m of layers) {
     scene.remove(m);
-    // instance buffers live on the mesh; three frees them only on mesh dispose
+    // Instance buffers live on the mesh, and three frees them only on mesh dispose
     if (m.isInstancedMesh) m.dispose();
     if (m.geometry) m.geometry.dispose();
     if (m.material) {
       if (m.material.map) m.material.map.dispose();
       if (m.material.normalMap) m.material.normalMap.dispose();
       if (m.material.clearcoatNormalMap) m.material.clearcoatNormalMap.dispose();
-      m.material.dispose();   // building chunks share one material: disposing it again is a no-op
+      m.material.dispose();   // building chunks share one material, and disposing it again is a no-op
     }
   }
   layers.length = 0;
@@ -263,7 +246,6 @@ function pushSolid(solids, pts, base, top) {
   solids.push({ pts, ...bounds(pts), base, top, tags: null });
 }
 
-// Road and path segments, bucketed once per city. Paths weigh less, so a door prefers a front footway.
 function roadIndex(roads) {
   const segs = [];
   for (const r of roads || []) {
@@ -280,7 +262,6 @@ function roadIndex(roads) {
   return { segs, grid: gridOf(segs, ROAD_CELL) };
 }
 
-// Weighted distance to the nearest road edge within maxR, and the point measured to; null if none.
 function nearestRoad(idx, x, z, maxR) {
   let best = Infinity, bx = 0, bz = 0;
   const cx0 = Math.floor((x - maxR) / ROAD_CELL), cx1 = Math.floor((x + maxR) / ROAD_CELL);
@@ -323,7 +304,7 @@ function blockedAt(self, x, z) {
   return false;
 }
 
-// Where on edge i a doorway can be centred, and its width, clear of the mitred corners.
+// Keeps the doorway clear of the mitred corners
 function doorSpan(R, i) {
   const e = R.E[i];
   const lo0 = Math.max(e.a0, 0), hi0 = e.L + Math.min(e.a1, 0);
@@ -340,7 +321,6 @@ function probeOut(R, i, d, off) {
   return [p[0] - e.nx * off, p[1] - e.nz * off];
 }
 
-// Door stages 2-4: nearest close road, else facing the nearest road, else the longest wall.
 function pickByRoads(cands, s, roads) {
   let best = null, bestD = Infinity;
   for (const k of cands) {
@@ -362,7 +342,7 @@ function pickByRoads(cands, s, roads) {
   return best;
 }
 
-// A door is { edge, d0, d1 } on one edge, or a run of whole edges { run, first, last } when all are too short.
+// A run of whole edges { run, first, last } serves when every edge is too short for a door
 function chooseDoor(s, R, roads, ents) {
   const cands = [];
   for (let i = 0; i < R.pts.length; i++) {
@@ -379,7 +359,7 @@ function chooseDoor(s, R, roads, ents) {
   };
 
   if (pool.length) {
-    // 1. a mapped entrance on (or right against) one of the usable walls
+    // A mapped entrance on or right against a usable wall comes first
     let best = null, bestS = Infinity, bestC = 0;
     const cx0 = Math.floor((s.minX - ENTRANCE_REACH) / ROAD_CELL), cx1 = Math.floor((s.maxX + ENTRANCE_REACH) / ROAD_CELL);
     const cz0 = Math.floor((s.minZ - ENTRANCE_REACH) / ROAD_CELL), cz1 = Math.floor((s.maxZ + ENTRANCE_REACH) / ROAD_CELL);
@@ -403,12 +383,11 @@ function chooseDoor(s, R, roads, ents) {
     }
     if (best) return make(best, bestC);
 
-    // 2-4. roads, then geometry
     const k = pickByRoads(pool, s, roads);
     return make(k, k.c);
   }
 
-  // No wall fits a door: open a run of edges from the road-preferred one.
+  // No wall fits a door, so open a run of edges from the road-preferred one
   const n = R.pts.length;
   const all = [];
   for (let i = 0; i < n; i++) all.push({ i, len: R.E[i].L, probe: probeOut(R, i, R.E[i].L / 2, 1.0) });
@@ -423,7 +402,7 @@ function chooseDoor(s, R, roads, ents) {
   return { run, first: start, last };
 }
 
-// Doorway centred under a sign on edge i; null if the wall is too short or it would open into a neighbour.
+// Null when the wall is too short or the door would open into a neighbour
 function signDoor(s, i) {
   const R = s.R, sp = doorSpan(R, i);
   if (!sp) return null;
@@ -433,14 +412,11 @@ function signDoor(s, i) {
   return { edge: i, d0: c - sp.w / 2, d1: c + sp.w / 2 };
 }
 
-// WALL PIECES
 
-// DETAIL prelit corners: per edge, true where it starts in an inside corner (the wall before it turns toward its face).
 function insideCorners(R) {
   const n = R.E.length;
   return R.E.map((e, i) => { const p = R.E[(i - 1 + n) % n]; return e.nx * p.ux + e.nz * p.uz > 0.1; });
 }
-// Points buf's window walls at edge i (pushTri measures each vertex along it); null once the ring is done.
 function edgeFor(buf, R, i, inside) {
   const e = R.E[i], p = R.pts[i], E = buf.edge || (buf.edge = {});
   E.ox = p[0]; E.oz = p[1]; E.ux = e.ux; E.uz = e.uz; E.L = e.L;
@@ -453,7 +429,6 @@ function wallPiece(ctx, o0, o1, i0, i1, y0, y1, out, inn) {
   pushSolid(ctx.solids, [o0, o1, i1, i0], y0, y1);
 }
 
-// Wall over an opening, door head to eaves; its bottom FRAME_W is the frame head.
 function lintelPiece(ctx, o0, o1, i0, i1, doorTop, wallTop, out, inn) {
   if (wallTop - doorTop < 1e-3) return;
   const frameTop = Math.min(doorTop + FRAME_W, wallTop);
@@ -465,7 +440,7 @@ function lintelPiece(ctx, o0, o1, i0, i1, doorTop, wallTop, out, inn) {
   pushSolid(ctx.solids, [o0, o1, i1, i0], doorTop, wallTop);
 }
 
-// Foundation on sloping ground, lowest ground up to the floor (outer face and collider only).
+// Outer face and collider only
 function ringPlinth(ctx, R, foot, floor) {
   const n = R.pts.length, inside = insideCorners(R);
   for (let i = 0; i < n; i++) {
@@ -478,7 +453,7 @@ function ringPlinth(ctx, R, foot, floor) {
   ctx.buf.edge = null;
 }
 
-// Walls for one ring; `doors` is at most one door per edge or a single run, null for courtyards.
+// `doors` is null for courtyards
 function ringWalls(ctx, R, doors, base, wallTop, doorTop) {
   const n = R.pts.length, inside = insideCorners(R);
   const frameTop = Math.min(doorTop + FRAME_W, wallTop);
@@ -502,7 +477,6 @@ function ringWalls(ctx, R, doors, base, wallTop, doorTop) {
       continue;
     }
 
-    // door edge: pier | opening | pier, lintel above
     const { d0, d1 } = door;
     const D0 = alongEdge(R, i, d0), D1 = alongEdge(R, i, d1);
     const X0 = innerAt(R, i, d0), X1 = innerAt(R, i, d1);
@@ -524,7 +498,7 @@ function ringWalls(ctx, R, doors, base, wallTop, doorTop) {
       vquad(ctx.buf, X1, q1, base, wallTop, ctx.iw, inn);
       pushSolid(ctx.solids, [D1, p1, q1, X1], base, wallTop);
     }
-    // jambs: the wall's cut faces, also closing a neighbour at a corner
+    // The jambs also close a neighbour's wall at a corner
     vquad(ctx.buf, D0, X0, base, doorTop, ctx.trim, [e.ux, 0, e.uz]);
     vquad(ctx.buf, D1, X1, base, doorTop, ctx.trim, [-e.ux, 0, -e.uz]);
     lintelPiece(ctx, D0, D1, X0, X1, doorTop, wallTop, out, inn);
@@ -539,15 +513,12 @@ function ringWalls(ctx, R, doors, base, wallTop, doorTop) {
   }
 }
 
-// BUILD
 
-// FACADE: procedural windows, lit windows, ground-floor band, rooftop clutter.
 
-// x = fraction of upper windows lit, y = fraction of shopfront bays lit.
+// Share of upper windows lit, then share of shopfront bays lit
 export const facadeLit = { value: new THREE.Vector2(0, 0) };
 
-// Lambert material with the window pattern patched into its shader. DETAIL (detailOn): prelit walls
-// (darker at the ground, under the eaves and into inside corners), window frames, sills, floor ledges, grime and streaks.
+// Procedural in the shader, so windows cost no geometry
 function facadeMaterial() {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true });
   m.extensions = { derivatives: true };
@@ -581,14 +552,14 @@ function facadeMaterial() {
               p += dot(p, p.yzx + 33.33);
               return fract((p.x + p.y) * p.z);
             }
-            // 1 inside [lo, hi], with edges softened by the pixel footprint e
+            // Edges are softened by the pixel footprint e
             float facadeBox(float x, float lo, float hi, float e) {
               return smoothstep(lo - e, lo + e, x) * (1.0 - smoothstep(hi - e, hi + e, x));
             }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
             vec3 facadeGlow = vec3(0.0);
             {
-              // snapped: interpolation noise on the seed made borderline windows speckle
+              // Snapped, since interpolation noise on the seed made borderline windows speckle
               float seed = floor(vWin.z * 1024.0 + 0.5) / 1024.0;
               float h = vFacadePos.y - vWin.x;
               float wallH = vWin.y - vWin.x;
@@ -597,15 +568,14 @@ function facadeMaterial() {
                 vec2 along = normalize(vec2(-vFacadeNrm.z, vFacadeNrm.x));
                 float u = dot(vFacadePos.xz, along) + seed * 37.0;
                 float tall = smoothstep(${FACADE_TALL_M[0].toFixed(1)}, ${FACADE_TALL_M[1].toFixed(1)}, wallH);
-                // ground-floor band only on buildings tall enough to have one
+                // Only buildings tall enough get a ground-floor band
                 float gf = wallH > 7.0 ? 4.2 + r1 * 0.8 : 0.0;
                 vec3 glassCol = mix(vec3(0.030, 0.040, 0.055), vec3(0.060, 0.095, 0.130), r3);
                 float glass = 0.0, lit = 0.0, cover = 0.0, litAvg = 0.0, cell = 0.0, fw = 0.0;
-                // DETAIL: the wall's brightness outside the glass (frames, sills, ledges, streaks); stays 1 with detail off
+                // Stays 1 with detail off
                 float wallK = 1.0;
 
                 if (h < gf) {
-                  // shopfront: wide glazing between piers, kick plate below, fascia above
                   float bayW = 3.0 + r2 * 1.5;
                   float fx = u / bayW;
                   float ex = fwidth(fx);
@@ -618,26 +588,24 @@ function facadeMaterial() {
                   lit = step(facadeHash(vec3(cell, 91.0, seed * 51.0)) + 0.0001, uFacadeLit.y);
                   litAvg = uFacadeLit.y;
                   if (uDetailOn > 0.5) {
-                    // a frame round the shop glazing
                     float fwx = ${f(F.frameW)} / bayW;
                     float framed = facadeBox(fract(fx), 0.06 - fwx, 0.94 + fwx, ex)
                       * facadeBox(h, 0.45 - ${f(F.frameW)}, gf - 0.75 + ${f(F.frameW)}, fwidth(h));
                     wallK = mix(1.0, ${f(F.frame)}, max(0.0, framed - glass));
                   }
                 } else {
-                  // a storey per level (METERS_PER_LVL), plus this building's share of the jitter
+                  // The jitter varies each building's storey height
                   float floorH = ${METERS_PER_LVL.toFixed(3)} + r2 * ${FACADE_FLOOR_JITTER_M.toFixed(3)};
                   float bayW = mix(2.2 + r1 * 1.6, 1.5 + r3 * 0.9, tall);
                   float fx = u / bayW, fy = (h - gf) / floorH;
                   float ex = fwidth(fx), ey = fwidth(fy);
                   fw = max(ex, ey);
                   float col = floor(fx), row = floor(fy);
-                  // tall towers read as curtain wall, low buildings as punched windows taller than the player;
-                  // sill and head in metres above the storey's floor (FACADE WINDOWS), y0 and y1 as shares of the storey
+                  // Tall towers read as curtain wall, low buildings as punched windows taller than the player
                   float sill = mix(${FACADE_SILL_M.toFixed(3)}, ${FACADE_CURTAIN_SILL_M.toFixed(3)}, tall);
                   float head = mix(${(FACADE_SILL_M + FACADE_WIN_H_M).toFixed(3)}, floorH - ${FACADE_CURTAIN_TOP_GAP_M.toFixed(3)}, tall);
                   float x0 = mix(0.22, 0.05, tall), y0 = sill / floorH, y1 = head / floorH;
-                  // no window on a partial top storey
+                  // No window on a partial top storey
                   float whole = step(floorH * 0.85, wallH - gf - row * floorH);
                   glass = facadeBox(fract(fx), x0, 1.0 - x0, ex) * facadeBox(fract(fy), y0, y1, ey) * whole;
                   cover = (1.0 - 2.0 * x0) * (y1 - y0);
@@ -645,12 +613,10 @@ function facadeMaterial() {
                   lit = step(facadeHash(vec3(col, row, seed * 51.0)) + 0.0001, uFacadeLit.x);
                   litAvg = uFacadeLit.x;
                   if (uDetailOn > 0.5) {
-                    // metres to cell shares: across the bay (x) and up the storey (y)
                     float cx = fract(fx), cy = fract(fy), mx = 1.0 / bayW, my = 1.0 / floorH;
                     float fwx = ${f(F.frameW)} * mx, fwy = ${f(F.frameW)} * my;
                     float framed = facadeBox(cx, x0 - fwx, 1.0 - x0 + fwx, ex) * facadeBox(cy, y0 - fwy, y1 + fwy, ey) * whole;
                     float frame = max(0.0, framed - glass);
-                    // punched windows only (not curtain wall): a sill under the frame, a streak under the sill
                     float punched = (1.0 - tall) * whole;
                     float sillTop = y0 - fwy, sillLo = sillTop - ${f(F.sillH)} * my, sx = ${f(F.sillOut)} * mx;
                     float sill = facadeBox(cx, x0 - fwx - sx, 1.0 - x0 + fwx + sx, ex) * facadeBox(cy, sillLo, sillTop, ey) * punched;
@@ -658,14 +624,13 @@ function facadeMaterial() {
                     float streakL = ${f(F.streakL)} * my * (0.35 + 0.65 * facadeHash(vec3(col, row, seed * 7.0)));
                     float streak = facadeBox(cx, x0 + fwx, 1.0 - x0 - fwx, ex) * step(0.0, below)
                       * (1.0 - smoothstep(0.0, streakL, below)) * punched;
-                    // a ledge along each floor line
                     float ledge = facadeBox(cy, 0.0, ${f(F.ledgeH)} * my, ey) * (1.0 - tall);
                     wallK = mix(1.0, ${f(F.frame)}, frame) * mix(1.0, ${f(F.sill)}, sill) * (1.0 - ${f(F.streak)} * streak)
                       * mix(1.0, ${f(F.ledge)}, ledge);
                   }
                 }
 
-                // far away the grid is finer than a pixel: fade to its average to stop shimmer
+                // Far away the grid is finer than a pixel, so fade to its average to stop shimmer
                 float detail = 1.0 - smoothstep(0.35, 0.9, fw);
                 float g = mix(cover, glass, detail);
                 float l = mix(cover * litAvg, glass * lit, detail);
@@ -675,7 +640,7 @@ function facadeMaterial() {
                 vec3 lamp = mix(vec3(1.0, 0.74, 0.42), vec3(0.78, 0.88, 1.0), step(0.86, tone));
                 facadeGlow = lamp * l * (0.45 + 0.55 * fract(tone * 9.7));
               }
-              // DETAIL prelit: every outer wall face (plinths too), glass included, lit windows' glow not
+              // Lit windows glow, so they skip the prelit darkening
               if (uDetailOn > 0.5 && seed > 0.0) {
                 float base = mix(${f(P.base)}, 1.0, smoothstep(0.0, ${f(P.baseH)}, h))
                   * mix(${f(F.grime)}, 1.0, smoothstep(0.0, ${f(F.grimeH)}, h));
@@ -690,7 +655,6 @@ function facadeMaterial() {
   return m;
 }
 
-// Box on a roof, turned to the axis (ux, uz); four sides and a top.
 function pushBox(b, cx, cz, ux, uz, hw, hd, y0, y1, c) {
   const vx = -uz, vz = ux;
   const k = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, d]) =>
@@ -703,7 +667,6 @@ function pushBox(b, cx, cz, ux, uz, hw, hd, y0, y1, c) {
   pushQuad(b, [k[0][0], y1, k[0][1]], [k[1][0], y1, k[1][1]], [k[2][0], y1, k[2][1]], [k[3][0], y1, k[3][1]], c, [0, 1, 0]);
 }
 
-// Upright prism with `sides` faces, used for water tanks.
 function pushPrism(b, cx, cz, r, y0, y1, sides, c) {
   for (let i = 0; i < sides; i++) {
     const a0 = i / sides * Math.PI * 2, a1 = (i + 1) / sides * Math.PI * 2;
@@ -714,13 +677,12 @@ function pushPrism(b, cx, cz, r, y0, y1, sides, c) {
   }
 }
 
-// Parapet and rooftop plant for a flat-roofed shell. Visual only: no colliders.
+// Visual only, with no colliders
 function roofDetail(b, s, R, wc) {
   const wallH = s.top - s.base;
   if (wallH < 6) return;
   const y = s.top, n = R.pts.length;
 
-  // parapet: outer face continues the wall, inner face and coping are darker
   const ph = wallH > 30 ? 0.9 : 0.5;
   const pc = [wc[0] * 0.8, wc[1] * 0.8, wc[2] * 0.8];
   for (let i = 0; i < n; i++) {
@@ -734,13 +696,11 @@ function roofDetail(b, s, R, wc) {
   const area = Math.abs(ringArea(s.pts));
   if (area < 80) return;
   const rnd = seededRandom(s.index + 1);
-  // align everything to the longest wall
   let long = R.E[0];
   for (const e of R.E) if (e.L > long.L) long = e;
   const ux = long.ux, uz = long.uz, vx = -uz, vz = ux;
   const placed = [];
 
-  // Random spot whose padded footprint is on the roof and clear of earlier pieces.
   const place = (hw, hd) => {
     const pw = hw + 0.9, pd = hd + 0.9, r = Math.hypot(hw, hd);
     for (let t = 0; t < 14; t++) {
@@ -759,18 +719,15 @@ function roofDetail(b, s, R, wc) {
     if (p) pushBox(b, p[0], p[1], ux, uz, hw, hd, y, y + h, c);
   };
   const shade = k => [wc[0] * k, wc[1] * k, wc[2] * k];
-  // each piece survives one time in four: 75 percent less clutter
+  // One time in four keeps rooftops from looking cluttered
   const keep = () => rnd() < 0.25;
 
   if (wallH > 45 && keep()) {
-    // mechanical penthouse and a mast on towers
     box(3 + rnd() * 3, 2.5 + rnd() * 2, 3.5 + rnd() * 2, shade(0.7));
     const p = place(0.5, 0.5);
     if (p) pushBox(b, p[0], p[1], ux, uz, 0.12, 0.12, y, y + 8 + rnd() * 12, [0.03, 0.03, 0.035]);
   }
-  // stair bulkhead
   if (wallH > 12 && area > 150 && keep()) box(1.6, 2.3, 2.8, shade(0.75));
-  // water tank on some mid-rise roofs
   if (wallH > 14 && wallH <= 45 && rnd() < 0.3 && keep()) {
     const p = place(1.5, 1.5);
     if (p) {
@@ -778,7 +735,6 @@ function roofDetail(b, s, R, wc) {
       pushPrism(b, p[0], p[1], 1.4, y + 1.3, y + 4.0, 8, [0.13, 0.075, 0.04]);
     }
   }
-  // air handlers, more on bigger roofs
   const units = Math.min(7, 1 + Math.floor(area / 300));
   for (let i = 0; i < units; i++) {
     if (!keep()) continue;
@@ -787,11 +743,10 @@ function roofDetail(b, s, R, wc) {
   }
 }
 
-// SMALL BUILDINGS (config SMALL_BUILDINGS). They stay out of collision.shells, since an open shelter is not indoors.
+// Kept out of collision.shells, since an open shelter is not indoors
 const smallBuildings = {
-  list: [],   // { spec, box, height, groundLow, groundHigh } for the current city
+  list: [],
 
-  // The record for a footprint one of the types fits, or null when it should be an ordinary building.
   recordFor(outer, area, tags, hasHoles) {
     if (area >= SMALL_BUILDING_M2 || hasHoles || minHeightOf(tags) > 0) return null;
     const spec = Object.values(SMALL_BUILDINGS).find(s =>
@@ -802,7 +757,6 @@ const smallBuildings = {
     return { spec, box, height: mappedHeightOf(tags) ?? spec.height, groundLow, groundHigh };
   },
 
-  // Is (x, z) inside one? Street lamps and parked cars keep off them.
   covers(x, z) {
     return this.list.some(({ box }) => {
       const dx = x - box.cx, dz = z - box.cz;
@@ -810,7 +764,6 @@ const smallBuildings = {
     });
   },
 
-  // One merged mesh for all of them. Returns their colliders, and files their rain roofs and doorway lanes.
   build(roads) {
     const buf = newBuf(), solids = [];
     for (const { spec, box, height, groundLow, groundHigh } of this.list) {
@@ -821,7 +774,7 @@ const smallBuildings = {
       const wallTop = height - spec.pitch;
 
       for (const { x: [x0, x1], z: [z0, z1], y: [y0, y1], color, solid, blocksSight, underside } of spec.parts(hu, hv, wallTop)) {
-        // parts that stand on the ground reach its lowest point, so none floats on a slope
+        // Parts on the ground reach its lowest point, so none floats on a slope
         const base = y0 === 0 ? groundLow : groundHigh + y0, top = groundHigh + y1;
         const corners = [at(x0, z0), at(x1, z0), at(x1, z1), at(x0, z1)];
         if (color !== undefined) {
@@ -834,7 +787,7 @@ const smallBuildings = {
       if (spec.pitch) roofOf(buf, box, groundHigh + wallTop, groundHigh + height, 'gabled', rgb(spec.roofColor));
       if (spec.doorway) collision.obstacleThroats.push([...at(0, hv), ...at(0, hv - WALL_T)]);
 
-      // rain stops at the roof; zero room size, since only cabins protect the player from harm
+      // Zero room size, since only cabins protect the player from harm
       shelters.list.push({
         cx, cz, cosR: ux, sinR: -uz, minX: -hu, maxX: hu, minZ: -hv, maxZ: hv, topY: groundHigh + height,
         reach: Math.hypot(hu, hv), inHalfX: 0, inHalfZ: 0, floorY: groundHigh, ceilY: groundHigh + wallTop
@@ -846,8 +799,7 @@ const smallBuildings = {
   }
 };
 
-// BUILDING CHUNKS: one facade mesh per BUILDING_CHUNK_M cell, so view and shadow culling skip whole cells. chunkOf gives a
-// building's two buffers, walls and roofs.
+// One mesh per cell, so view and shadow culling skip whole cells
 class FacadeChunks {
   constructor() { this.byCell = new Map(); }
 
@@ -858,7 +810,7 @@ class FacadeChunks {
     if (!chunk) {
       chunk = { buf: newBuf(), roofBuf: newBuf() };
       chunk.buf.win = []; chunk.roofBuf.win = [];
-      // DETAIL prelit corners: both buffers carry the attribute, since a chunk merges them
+      // Both buffers carry the attribute, since a chunk merges them
       chunk.buf.corner = []; chunk.roofBuf.corner = [];
       this.byCell.set(key, chunk);
     }
@@ -866,7 +818,7 @@ class FacadeChunks {
   }
 
   addMeshes() {
-    // one facade material shared by every chunk (one program, one set of uniforms)
+    // One material for every chunk means one program and one set of uniforms
     const facade = facadeMaterial();
     for (const c of this.byCell.values()) {
       const mesh = addLayer([bufGeom(c.buf), bufGeom(c.roofBuf)].filter(Boolean), facade);
@@ -875,13 +827,13 @@ class FacadeChunks {
   }
 }
 
-// A pitched roof starts at the eaves; the walls stop there. roofShape is null for a flat roof.
+// The walls stop at the eaves
 function pitchedRoofOf(outer, foot, tags, base, top) {
   let roofShape = ROOF_SHAPE[tags['roof:shape']] || null;
   let obb = null, wallTop = top;
   if (roofShape) {
     obb = obbOf(outer);
-    // use the oriented box only when its area is close to the footprint's
+    // Use the oriented box only when its area is close to the footprint's
     if (!obb || foot / obb.area < 0.72) roofShape = null;
   }
   if (roofShape) {
@@ -894,8 +846,7 @@ function pitchedRoofOf(outer, foot, tags, base, top) {
   return { roofShape, obb, wallTop };
 }
 
-// A mapped building as a shell record, its heights, roof and cap (doors and walls come later), or null if it has no usable
-// outline or height.
+// Null without a usable outline or height
 function shellRecord(outer, foot, ring, tags, index) {
   const top = heightOf(tags, foot);
   const base = Math.min(minHeightOf(tags), top - 0.5);
@@ -906,9 +857,9 @@ function shellRecord(outer, foot, ring, tags, index) {
     .map(h => orientRing(dedupeRing(h), false))
     .filter(h => h.length >= 3 && Math.abs(ringArea(h)) >= 1);
   const cap = capOf(outer, holes);
-  if (!cap) return null;   // self-intersecting ring; earcut gave up
+  if (!cap) return null;   // self-intersecting ring that earcut gave up on
 
-  // Floor at the highest ground under the footprint so terrain never shows through; plinth down to the lowest.
+  // The highest ground under the footprint, so terrain never shows through the floor
   const [gLo, gHi] = elevation.span(outer);
   const raised = base > 0.05;
   const b0 = base + gHi;
@@ -922,7 +873,7 @@ function shellRecord(outer, foot, ring, tags, index) {
   };
 }
 
-// Pass 1: every shell record, so door placement can check neighbours. Small buildings go to smallBuildings instead.
+// A pass of its own, so door placement can check neighbours
 function collectShells(buildings) {
   const list = [];
   smallBuildings.list = [];
@@ -947,7 +898,7 @@ function collectShells(buildings) {
   return { list, skipped };
 }
 
-// Signs first: each placed sign puts one doorway on the wall under it.
+// Signs go first, because each one puts a doorway on the wall under it
 function placeSigns(list, pois) {
   const signs = [];
   for (const q of collectSigns(list, pois)) {
@@ -964,7 +915,6 @@ function placeSigns(list, pois) {
   return signs;
 }
 
-// A building's wall colour, its tagged one or a random plain one, slightly varied.
 function shellColor(tags) {
   const named = wallColorOf(tags);
   if (named != null) {
@@ -975,15 +925,14 @@ function shellColor(tags) {
   return [0.80 * t, 0.78 * t, 0.74 * t];
 }
 
-// Every doorway of shell `s`, its signs' and its main one, with their axes for the NPC occupancy grid (s.throats).
+// s.throats holds the axes for the NPC occupancy grid
 function placeDoors(s, roads, entrances) {
   const R = s.R;
   const doors = s.signDoors ? [...s.signDoors.values()] : [];
   const main = chooseDoor(s, R, roads, entrances);
-  // one door per wall: a sign's doorway already opens the main door's wall
+  // One door per wall, so a sign's doorway already serves the main door's wall
   if (main.run || !doors.some(d => d.edge === main.edge)) doors.unshift(main);
   s.doors = doors;
-  // doorway axes, outer face to inner face, for the NPC occupancy grid
   for (const d of doors) {
     if (d.run) continue;
     const m = (d.d0 + d.d1) / 2;
@@ -995,10 +944,9 @@ function placeDoors(s, roads, entrances) {
 
 const SHELL_COLORS = { innerWall: rgb(0xe4ded2), floor: rgb(0x8f7358), ceiling: rgb(0xf1eee8), trim: rgb(0x4e3d30) };
 
-// Pass 2, one building: walls, caps and roof into its chunk's buffers, floor into floorBuf, colliders into solids.
 function buildShell(s, { buf, roofBuf }, floorBuf, solids) {
   const R = s.R, tags = s.tags, wc = shellColor(tags);
-  // FACADE: faces pushed with this exact colour array become window walls.
+  // pushTri recognises window walls by this exact array
   buf.winCol = wc;
   buf.winData = [s.base, s.top, 0.05 + 0.95 * hash01(s.index)];
 
@@ -1014,13 +962,12 @@ function buildShell(s, { buf, roofBuf }, floorBuf, solids) {
 
   pushCap(buf, s.cap, s.top, wc, [0, 1, 0]);
   pushCap(buf, s.cap, s.ceil, SHELL_COLORS.ceiling, [0, -1, 0]);
-  // floor inside the walls (inner outline), so its depth bias never reaches the outer face
+  // Inside the inner outline, so its depth bias never reaches the outer face
   const floorCap = capOf(R.inner, HR.map(h => h.inner)) || s.cap;
-  // ground layers are cut away inside the walls, so the floor needs no depth bias
+  // Ground layers are cut away inside the walls, so the floor needs no depth bias
   indoorClip.fill([R.inner, ...HR.map(h => h.inner)]);
   pushCap(floorBuf, floorCap, s.base + FLOOR_Y, SHELL_COLORS.floor, [0, 1, 0]);
   if (s.raised) pushCap(buf, s.cap, s.base, wc, [0, -1, 0]);
-  // FACADE: parapet and rooftop plant on flat roofs only.
   if (!s.roofShape) roofDetail(buf, s, R, wc);
 
   if (s.roofShape) {
@@ -1030,7 +977,6 @@ function buildShell(s, { buf, roofBuf }, floorBuf, solids) {
   }
 }
 
-// Builds the city's drawn layers, colliders and sight cover from its map features; returns the building counts.
 export function buildCity(features) {
   clearLayers();
   const { list, skipped } = collectShells(features.buildings);
@@ -1057,13 +1003,12 @@ export function buildCity(features) {
   const barrierBoxes = buildBarriers(features.barriers);
   const smallSolids = smallBuildings.build(roads);
   buildGrid(solids.concat(barrierBoxes, trunkSolids, smallSolids));
-  // building walls, tree trunks and the barriers and small buildings marked blocksSight (config) block NPC sight
+  // Barriers and small buildings block NPC sight only when config marks them blocksSight
   cover.add(solids.concat(barrierBoxes.concat(smallSolids).filter(b => b.blocksSight), trunkSolids));
   buildSigns(signs);
   return { count: list.length + smallBuildings.list.length, skipped };
 }
 
-// Roads, paths, water and land cover, one mesh per layer for its own depth bias.
 function buildGround(features) {
   const areaGeoms = [], greenGeoms = [], waterGeoms = [];
   const roadBuf = newBuf(), pathBuf = newBuf(), waterBuf = newBuf();
@@ -1089,17 +1034,17 @@ function buildGround(features) {
   }
   let rg = bufGeom(roadBuf), pg = bufGeom(pathBuf);
 
-  // flat layers follow the ground; with no terrain they stay as built
+  // With no terrain the flat layers stay as built
   const lay = gs => elevation.active ? gs.map(drape).filter(Boolean) : gs;
   const areas = lay(areaGeoms), greens = lay(greenGeoms);
   for (const g of areas) matchWildGround(g, false);
   for (const g of greens) matchWildGround(g, true);
-  // DETAIL ground maps go on last (outermost), over the clips and lamp light
+  // Ground detail goes on last, over the clips and lamp light
   const areaMesh = addLayer(areas.concat(greens),
     groundDetail(indoorClip.apply(lampLight.apply(waterClip.apply(groundLook.apply(litMaterial(LAYER_BIAS.area), groundLook.AREA)))), SURFACE.natural));
-  // the wild ground takes shadows, so land cover must too or it reads lighter than the grass around it
+  // The wild ground takes shadows, so land cover must too or it reads lighter than the grass around it
   if (areaMesh) cellCull(areaMesh, true).receiveShadow = true;
-  // the wild water's surface (reflective, moving, see-through, both faces), UVs in metres for its normal maps
+  // UVs are in metres for the normal maps
   wildWater.cityMaps = null;
   const waterMesh = addLayer(lay(waterGeoms), wildWater.cityMaterial(LAYER_BIAS.water));
   if (waterMesh) {
@@ -1108,15 +1053,13 @@ function buildGround(features) {
     waterMesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     waterMesh.renderOrder = 1;
   }
-  // roads and paths take the buildings' and animals' shadows like the ground under them
   const roadMesh = rg ? addLayer(lay([rg]), groundDetail(indoorClip.apply(lampLight.apply(groundLook.apply(litMaterial(LAYER_BIAS.road), groundLook.LAYER))), SURFACE.road)) : null;
   if (roadMesh) cellCull(roadMesh).receiveShadow = true;
   const pathMesh = pg ? addLayer(lay([pg]), groundDetail(indoorClip.apply(lampLight.apply(groundLook.apply(litMaterial(LAYER_BIAS.path), groundLook.LAYER))), SURFACE.path)) : null;
   if (pathMesh) cellCull(pathMesh).receiveShadow = true;
 }
 
-// `at` gives the ground height and `add` takes each mesh; the defaults are the city's (its ground, its layers).
-// Returns the trunk solids; the caller files them with the obstacle index and cover.
+// The caller files the returned trunk solids with the obstacle index and cover
 function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { scene.add(obj); layers.push(obj); }) {
   const solids = [];
   if (!trees.length) return solids;
@@ -1124,7 +1067,7 @@ function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { sce
   const trunkG = new THREE.CylinderGeometry(TREE_TRUNK_TOP_R, TREE_TRUNK_BASE_R, 1, 6);
   trunkG.translate(0, 0.5, 0);
   const crownG = new THREE.IcosahedronGeometry(1, 0);
-  // rounded normals (on a unit ball they are the positions), since Tinyworld's needles are shaded smooth
+  // On a unit ball the normals are the positions, and Tinyworld's needles are shaded smooth
   crownG.setAttribute('normal', crownG.attributes.position.clone());
   const trunkRise = new Float32Array(trees.length * 2), crownRise = new Float32Array(trees.length * 2);
   const tints = new THREE.InstancedBufferAttribute(new Float32Array(trees.length), 1);
@@ -1159,7 +1102,7 @@ function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { sce
     pos.set(t.x, gy + crownY, t.z);
     scl.set(crownR, crownHalfH, crownR);
     crown.setMatrixAt(i, m.compose(pos, q, scl));
-    // where each piece sits within the whole tree, 0 at the foot to 1 at the top
+    // 0 at the foot to 1 at the top
     trunkRise.set([0, trunkH / treeTop], i * 2);
     crownRise.set([crownY / treeTop, crownHalfH / treeTop], i * 2);
     tints.array[i] = Math.random();
@@ -1178,7 +1121,7 @@ function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { sce
   return solids;
 }
 
-// Walls, fences and hedges; each segment is also a thin collision footprint.
+// Each segment is also a thin collision footprint
 function buildBarriers(list) {
   const geoms = [], boxes = [];
 
@@ -1189,7 +1132,7 @@ function buildBarriers(list) {
 
     for (let i = 0; i < b.pts.length - 1; i++) {
       const [ax, az] = b.pts[i], [bx, bz] = b.pts[i + 1];
-      // on terrain, long runs step down the slope in ELEV_STEP * 2 pieces
+      // Long runs step down the slope in pieces of ELEV_STEP * 2
       const run = Math.hypot(bx - ax, bz - az);
       const parts = elevation.active ? Math.max(1, Math.ceil(run / (ELEV_STEP * 2))) : 1;
       for (let k = 0; k < parts; k++) {
@@ -1221,8 +1164,7 @@ function buildBarriers(list) {
   return boxes;
 }
 
-// Turn, in radians, that faces something at (x, z) toward the nearest sidewalk or path, or a random turn when none is
-// within ROAD_FAR. `walkways` comes from roadIndex. The near search comes first since it is far cheaper.
+// The near search comes first since it is far cheaper
 function facingWalkway(walkways, x, z) {
   const walk = nearestRoad(walkways, x, z, ROAD_NEAR) ?? nearestRoad(walkways, x, z, ROAD_FAR);
   return walk ? Math.atan2(walk.x - x, walk.z - z) : Math.random() * Math.PI * 2;
@@ -1235,7 +1177,7 @@ function buildProps(list, roads) {
 
   const wood = rgb(0x9b7648), iron = rgb(0x4d5157), hydrant = rgb(0xc0392b);
 
-  // street lamps are built by streets.build
+  // Street lamps are built by streets.build
   for (const p of list) {
     const gy = elevation.at(p.x, p.z);
     if (p.kind === 'bench') {
@@ -1255,7 +1197,7 @@ function buildProps(list, roads) {
   if (props) props.receiveShadow = true;
 }
 
-// ELEVATION: one height grid per city every ELEV_STEP m; elevation.at(x, z) is 0 without terrain.
+// 0 everywhere without terrain
 export const elevation = {
   active: false, half: 0, step: ELEV_STEP, n: 0, data: null, min: 0, max: 0,
 
@@ -1264,7 +1206,7 @@ export const elevation = {
     Object.assign(this, g);
     this.active = true;
   },
-  reset() { this.clear(); },   // teardownWorld's entry
+  reset() { this.clear(); },
   clear() {
     this.active = false; this.data = null; this.n = 0; this.min = 0; this.max = 0;
   },
@@ -1277,15 +1219,13 @@ export const elevation = {
     fz = fz < 0 ? 0 : fz > last ? last : fz;
     const i = Math.min(Math.floor(fx), last - 1), j = Math.min(Math.floor(fz), last - 1);
     const tx = fx - i, tz = fz - j, d = this.data, k = j * n + i;
-    // Each grid square is two flat triangles, split where tx + tz = 1, exactly as terrainGrid's mesh draws it. Feet,
-    // roads and buildings all read this, so they meet the ground that is seen.
+    // Split exactly as terrainGrid's mesh draws it, so feet, roads and buildings meet the ground that is seen
     if (tx + tz <= 1) return d[k] + (d[k + 1] - d[k]) * tx + (d[k + n] - d[k]) * tz;
     const far = d[k + n + 1];
     return far + (d[k + n] - far) * (1 - tx) + (d[k + 1] - far) * (1 - tz);
   },
 
-  // Writes the ground's upward direction at (x, z) to out[o..o + 2]. Taken across a whole step on each side, so shading
-  // flows over the triangles instead of showing each one.
+  // Taken across a whole step on each side, so shading flows over the triangles instead of showing each one
   normalAt(x, z, out, o) {
     const st = this.step;
     const nx = this.at(x - st, z) - this.at(x + st, z), nz = this.at(x, z - st) - this.at(x, z + st), ny = 2 * st;
@@ -1293,7 +1233,7 @@ export const elevation = {
     out[o] = nx / len; out[o + 1] = ny / len; out[o + 2] = nz / len;
   },
 
-  // Lowest and highest ground under a footprint, from corners plus interior samples.
+  // Interior samples count too, not only the corners
   span(pts) {
     if (!this.active) return [0, 0];
     let lo = Infinity, hi = -Infinity;
@@ -1309,7 +1249,6 @@ export const elevation = {
   }
 };
 
-// The part of a convex polygon of [u, v] points where a * u + b * v >= c.
 function clipPolygon(polygon, a, b, c) {
   const kept = [];
   for (let i = 0; i < polygon.length; i++) {
@@ -1324,8 +1263,7 @@ function clipPolygon(polygon, a, b, c) {
   return kept;
 }
 
-// Lays a flat layer (one height and colour per triangle) on the ground. Every triangle is cut along the ground mesh's
-// own triangles, so each piece lies flat on the one under it and the ground cannot show through on a slope.
+// Cut along the ground mesh's own triangles, so the ground cannot show through on a slope
 function drape(g) {
   const P = g.attributes.position.array, C = g.attributes.color.array;
   const { half, step } = elevation, last = elevation.n - 1;
@@ -1349,7 +1287,7 @@ function drape(g) {
   };
 
   for (let t = 0; t < P.length; t += 9) {
-    // in grid squares, where the ground's triangle edges are whole u, whole v and whole u + v
+    // In grid squares, where the ground's triangle edges are whole u, whole v and whole u + v
     const triangle = [0, 3, 6].map(k => [(P[t + k] + half) / step, (P[t + k + 2] + half) / step]);
     const us = triangle.map(p => p[0]), vs = triangle.map(p => p[1]);
     const i0 = Math.max(0, Math.floor(Math.min(...us))), i1 = Math.min(last - 1, Math.floor(Math.max(...us)));
@@ -1360,7 +1298,7 @@ function drape(g) {
       const j0 = Math.max(0, Math.floor(Math.min(...cv))), j1 = Math.min(last - 1, Math.floor(Math.max(...cv)));
       for (let j = j0; j <= j1; j++) {
         const square = clipPolygon(clipPolygon(column, 0, 1, j), 0, -1, -j - 1);
-        // a square this close to flat needs no diagonal cut, which saves triangles on level streets
+        // A square this close to flat needs no diagonal cut, which saves triangles on level streets
         const k = j * (last + 1) + i, D = elevation.data;
         if (Math.abs(D[k] + D[k + last + 2] - D[k + 1] - D[k + last + 1]) < ELEV_FLAT_M) { emit(square, t); continue; }
         emit(clipPolygon(square, -1, -1, -i - j - 1), t);
@@ -1377,7 +1315,6 @@ function drape(g) {
   return out;
 }
 
-// Grid mesh over [-half, half] at ELEV_STEP, lifted onto the terrain; flat terrain gives one quad.
 function terrainGrid(westX, eastX, northZ, southZ, y) {
   const segX = elevation.active ? Math.max(1, Math.round((eastX - westX) / ELEV_STEP)) : 1;
   const segZ = elevation.active ? Math.max(1, Math.round((southZ - northZ) / ELEV_STEP)) : 1;
@@ -1392,7 +1329,7 @@ function terrainGrid(westX, eastX, northZ, southZ, y) {
   return g;
 }
 
-// Plain ground over the area plus margin, drawn by ground cell; `paint(geometry)` gives the slope-painted material and forces the base when flat.
+// `paint(geometry)` forces the base even when the ground is flat
 export function buildTerrainBase(radius, paint = null) {
   ground.position.y = elevation.active ? elevation.min - 0.3 : 0;
   if (!elevation.active && !paint) return;
@@ -1406,9 +1343,7 @@ export function buildTerrainBase(radius, paint = null) {
   invalidate();
 }
 
-// SIGNAGE
 
-// Outward normal and midpoint of a footprint edge (winding checked against the ring).
 function edgeOutward(pts, i) {
   const j = (i + 1) % pts.length;
   const [x0, z0] = pts[i], [x1, z1] = pts[j];
@@ -1441,7 +1376,7 @@ function edgeNearest(pts, x, z) {
   return bi < 0 ? null : edgeOutward(pts, bi);
 }
 
-// `lift`: lowest the sign may hang (above a doorway); `ground`: level heights are measured from.
+// `lift` is the lowest the sign may hang, above a doorway
 function placeSign(edge, text, kind, eaves, lift, ground = 0) {
   if (!edge || !text) return null;
   const h = kind === 'number' ? 0.3 : 0.55;
@@ -1460,7 +1395,6 @@ function placeSign(edge, text, kind, eaves, lift, ground = 0) {
   };
 }
 
-// Sign requests { w, edge, text, kind }: names on the longest wall, POIs on their building's wall.
 function collectSigns(walls, pois) {
   const names = [], numbers = [];
 
@@ -1473,7 +1407,7 @@ function collectSigns(walls, pois) {
     if (tags['addr:housenumber']) numbers.push({ w, edge, text: tags['addr:housenumber'], kind: 'number' });
   }
 
-  // Candidates from the shell grid; sorting keeps ties and the early break identical to a full scan.
+  // Sorting keeps ties and the early break identical to a full scan
   const REACH = 15;
   const cand = [];
   const mark = new Uint32Array(walls.length);
@@ -1514,7 +1448,7 @@ function collectSigns(walls, pois) {
   return names.concat(numbers);
 }
 
-// Text as drawn in its atlas cell (font size, clipped text, width), measured once at placement.
+// Measured once at placement
 const signMeasure = document.createElement('canvas').getContext('2d');
 function signMetrics(text, kind) {
   const PAD = 10, maxW = SIGN_CELL_W - PAD * 2;
@@ -1542,7 +1476,6 @@ function signsOverlap(a, b) {
   return Math.abs(b.y - a.y) < (a.h + b.h) / 2 + 0.04;
 }
 
-// Place a sign above any already on the wall; false if it runs out of wall or the label is already there.
 function fitSign(sg, placed, eaves) {
   sg.m = signMetrics(sg.text, sg.kind);
   sg.hw = sg.h * (sg.m.used / SIGN_CELL_H) / 2;
@@ -1556,7 +1489,7 @@ function fitSign(sg, placed, eaves) {
   return false;
 }
 
-// All labels share one atlas canvas, so a city's signs are one mesh.
+// All labels share one atlas canvas, so a city's signs are one mesh
 function buildSigns(signs) {
   if (!signs.length) return;
 
@@ -1613,9 +1546,9 @@ function buildSigns(signs) {
   invalidate();
 }
 
-// Grocery stores, hospitals and the rest; `entry` is the building's doorway, a reachable point.
+// `entry` is the building's doorway, a point NPCs can reach
 const places = {
-  list: [],                      // { x, z, kind, name, building, entry }
+  list: [],
   byKind: {},
 
   build(features) {
@@ -1625,7 +1558,7 @@ const places = {
     const seen = new Set();
     for (const p of features.places) {
       const building = shellAt(p.x, p.z);
-      // one entry per kind per building: a node and its outline often both map it
+      // One entry per kind per building, since a node and its outline often both map it
       if (building >= 0) {
         const key = `${p.kind}:${building}`;
         if (seen.has(key)) continue;
@@ -1639,8 +1572,7 @@ const places = {
   }
 };
 
-// FOOD BOX PLACING: a crate for each place that stocks food, by its doorway, at its mapped point, or outdoors by chance.
-// After places.build and buildSidewalks: needs the shells, floors and sidewalks.
+// Runs after places.build and buildSidewalks, whose results it needs
 function placeFoodBoxes(city) {
   foodBoxes.clear();
   foodBoxes.outdoorGround = () => {
@@ -1659,7 +1591,7 @@ function placeFoodBoxes(city) {
     const s = p.building >= 0 ? collision.shells[p.building] : null;
     const t = s ? s.throat : null;
     if (t) {
-      // just inside the door, alternating sides, so the doorway stays clear
+      // Just inside the door on alternating sides, so the doorway stays clear
       const n0 = perShell.get(p.building) || 0;
       perShell.set(p.building, n0 + FOOD_BOX_SLOTS);
       const dx = t[2] - t[0], dz = t[3] - t[1], L = Math.hypot(dx, dz) || 1;
@@ -1672,7 +1604,7 @@ function placeFoodBoxes(city) {
       }
       if (!slots.length && pointInShell(s, t[2] + ux * 0.9, t[3] + uz * 0.9)) add(t[2] + ux * 0.9, t[3] + uz * 0.9);
     }
-    // no usable doorway: a short row at the mapped point
+    // No usable doorway, so use a short row at the mapped point
     if (!slots.length) {
       for (let k = 0; k < FOOD_BOX_SLOTS; k++) add(p.x + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * 0.9, p.z);
     }
@@ -1681,7 +1613,6 @@ function placeFoodBoxes(city) {
   addFoodBoxMesh();
 }
 
-// A dry point in the city that is not inside a building, mostly along sidewalks; null if none turns up.
 function outdoorPoint(city) {
   const b = city.bounds;
   for (let k = 0; k < 20; k++) {
@@ -1693,16 +1624,15 @@ function outdoorPoint(city) {
   return null;
 }
 
-// The crates' instanced mesh (null without crates) and the crate indexes last written to it (foodBoxView).
 export const foodBoxMesh = { mesh: null, shown: [] };
 
-// One instanced mesh, kept in `layers` so clearLayers frees it with the city.
+// Kept in `layers` so clearLayers frees it with the city
 function addFoodBoxMesh() {
   if (!foodBoxes.list.length) return;
   const g = new THREE.BoxGeometry(FOOD_BOX_SIZE, FOOD_BOX_SIZE, FOOD_BOX_SIZE);
   const m = new THREE.MeshLambertMaterial({ color: 0x7a5230 });
   const mesh = new THREE.InstancedMesh(g, m, foodBoxes.list.length);
-  // culled per crate by foodBoxView, like the animals, so three's whole-mesh test is off
+  // Culled per crate by foodBoxView, so three's whole-mesh test is off
   mesh.frustumCulled = false;
   mesh.count = 0;
   scene.add(mesh);
@@ -1717,9 +1647,9 @@ function clearFoodBoxes() {
   foodBoxMesh.mesh = null;
 }
 
-// WATER CLIP: ground fragments over painted water are discarded (shore cells kept), so ground never pokes through it.
+// Discards ground over painted water, so it never pokes through the surface
 export const waterClip = {
-  WET_MIN: 2,                    // shore distance (half cells) above which the ground is cut away
+  WET_MIN: 2,                    // shore distance in half cells, which keeps the shore cells
   dry: null, tex: null,
   uniforms: { uWetMap: { value: null }, uWetRect: { value: new THREE.Vector4(0, 0, 0, 0) } },
 
@@ -1733,7 +1663,6 @@ export const waterClip = {
     this.uniforms.uWetRect.value.set(0, 0, 0, 0);
   },
 
-  // from cityWater once its shore distances are built
   set(w) {
     this.reset();
     if (!w.cols || !w.rows) return;
@@ -1750,7 +1679,7 @@ export const waterClip = {
     this.uniforms.uWetRect.value.set(w.x0, w.z0, 1 / (w.cols * WATER_CELL), 1 / (w.rows * WATER_CELL));
   },
 
-  // Adds the discard to a built-in material, keeping any onBeforeCompile it already has.
+  // Keeps any onBeforeCompile the material already has
   apply(mat) {
     if (!this.uniforms.uWetMap.value) this.reset();
     const prev = mat.onBeforeCompile;
@@ -1787,7 +1716,7 @@ export const indoorClip = {
     this.uniforms.uIndoorRect.value.set(0, 0, 0, 0);
   },
 
-  // a mask over every building's bounds, coarsened if needed to fit the GPU's texture limit
+  // Coarsened if needed to fit the GPU's texture limit
   begin(list) {
     this.reset();
     if (!list.length) return;
@@ -1805,7 +1734,7 @@ export const indoorClip = {
     this.data = new Uint8Array(this.cols * this.rows);
   },
 
-  // even-odd scanline fill of one building's inner outline and its courtyard outlines
+  // Even-odd fill leaves courtyards open
   fill(rings) {
     if (!this.data) return;
     let zMin = Infinity, zMax = -Infinity;
@@ -1845,7 +1774,7 @@ export const indoorClip = {
     this.data = null;
   },
 
-  // Adds the discard to a built-in material, keeping any onBeforeCompile it already has.
+  // Keeps any onBeforeCompile the material already has
   apply(mat) {
     if (!this.uniforms.uIndoorMap.value) this.reset();
     const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
@@ -1868,20 +1797,20 @@ export const indoorClip = {
   }
 };
 
-// Painted water in a 1 m mask with roads stamped dry (bridges); its bed deepens from the shore up to MAX_DEPTH.
+// Roads are stamped dry, which makes them bridges
 export const cityWater = {
-  MAX_DEPTH: 4,                  // metres of water at the deepest
+  MAX_DEPTH: 4,
   SHORE_SLOPE: 0.35,
   BED_SINK: 0.05,
-  BED_STEP: 2,                   // metres between bed mesh vertices
+  BED_STEP: 2,
   BED_MAX_TRIS: 300000,
   BED_COLOR: 0x4b5a48,
   locations: [],
   mask: new Uint8Array(0), x0: 0, z0: 0, cols: 0, rows: 0,
-  // Chamfer distance to shore in half cells (0 = dry), from water before roads were stamped, so beds run under bridges.
+  // Taken before roads are stamped, so beds run under bridges
   dist: new Uint8Array(0),
 
-  reset() { this.clear(); },   // teardownWorld's entry
+  reset() { this.clear(); },
   clear() {
     this.mask = new Uint8Array(0); this.dist = new Uint8Array(0); this.cols = this.rows = 0; this.locations = [];
   },
@@ -1893,14 +1822,13 @@ export const cityWater = {
     return this.mask[r * this.cols + c] === 1;
   },
 
-  // depth of one cell centre; dry cells and cells off the grid are 0
   cellDepth(c, r) {
     if (c < 0 || r < 0 || c >= this.cols || r >= this.rows) return 0;
     const v = this.dist[r * this.cols + c];
     return v ? Math.min(this.MAX_DEPTH, (v * 0.5 - 0.5) * this.SHORE_SLOPE) : 0;
   },
 
-  // depth of the bed under the surface, bilinear between cell centres (ignores bridges)
+  // Ignores bridges
   bedDepthAt(x, z) {
     if (!this.dist.length) return 0;
     const fx = (x - this.x0) / WATER_CELL - 0.5, fz = (z - this.z0) / WATER_CELL - 0.5;
@@ -1911,7 +1839,6 @@ export const cityWater = {
     return top + (bot - top) * tz;
   },
 
-  // water depth at a point: 0 on land and on bridges
   depthAt(x, z) { return this.wetAt(x, z) ? this.bedDepthAt(x, z) : 0; },
 
   build(features, minX, minZ, maxX, maxZ) {
@@ -1927,7 +1854,7 @@ export const cityWater = {
     this.buildDist();
     for (const r of features.roads) this.stampLine(r.pts, (r.width ?? ROAD_WIDTH[r.kind]) / 2, 0);
 
-    // perception targets: coarse, capped sample of wet cells
+    // Coarse and capped, since these are only perception targets
     const pts = [];
     const every = 10;
     for (let r = every >> 1; r < this.rows; r += every) {
@@ -1943,7 +1870,7 @@ export const cityWater = {
     this.locations = stride === 1 ? pts : pts.filter((_, i) => i % stride === 0);
   },
 
-  // Two-pass chamfer distance (2 straight, 3 diagonal) to the nearest dry cell; off-grid is dry, so water shoals at edges.
+  // Off-grid counts as dry, so water shoals at the edges
   buildDist() {
     const cols = this.cols, rows = this.rows, m = this.mask;
     const d = this.dist = new Uint8Array(cols * rows);
@@ -1972,9 +1899,9 @@ export const cityWater = {
     }
   },
 
-  // LEVEL WATER: each mapped water body and the ground under it go to mid height, banks eased to BANK_SLOPE; on a copy.
+  // Painted water is flat, so the ground under it is levelled and the banks eased to BANK_SLOPE
   BANK_SLOPE: 0.5,
-  LEVEL_MARGIN: 1.5,             // metres past a wet cell's centre that must also be level (cell size, outline)
+  LEVEL_MARGIN: 1.5,             // metres past a wet cell's centre that must also be level
   levelGround(features, h) {
     if (!elevation.active || !elevation.data) return 0;
     const wm = Object.create(this);
@@ -1985,7 +1912,6 @@ export const cityWater = {
       if (a.kind === 'water' || a.kind === 'basin' || a.kind === 'reservoir') wm.fillRing(a.pts);
     }
 
-    // height nodes whose grid squares the water (plus margin) touches
     const n = elevation.n, st = elevation.step, half = elevation.half, last = n - 1, M = this.LEVEL_MARGIN;
     const flat = new Uint8Array(n * n);
     const node = v => { const i = Math.floor((v + half) / st); return i < 0 ? 0 : i > last ? last : i; };
@@ -2005,7 +1931,7 @@ export const cityWater = {
 
     const data = elevation.data = elevation.data.slice();
     const NX = [-1, 1, 0, 0, -1, 1, -1, 1], NZ = [0, 0, -1, 1, -1, -1, 1, 1];
-    // one level per connected body: midway between its lowest and highest node
+    // Midway between the body's lowest and highest node
     const queue = [];
     let bodies = 0;
     for (let k0 = 0; k0 < flat.length; k0++) {
@@ -2029,7 +1955,6 @@ export const cityWater = {
       bodies++;
     }
 
-    // Banks: one pass down and one up, moving any node steeper than BANK_SLOPE above (then below) a moved neighbour.
     for (const sign of [1, -1]) {
       const work = queue.slice();
       for (let q = 0; q < work.length; q++) {
@@ -2051,7 +1976,6 @@ export const cityWater = {
     return bodies;
   },
 
-  // The bed under painted water: one mesh over every wet BED_STEP cell, shore at ground; returns { geometry, minY } or null.
   bedGeometry() {
     const d = this.dist, cols = this.cols, rows = this.rows;
     if (!d.length) return null;
@@ -2067,7 +1991,7 @@ export const cityWater = {
     }
     if (c1 < 0) return null;
 
-    // coarser over very large water, so the bed stays near BED_MAX_TRIS triangles
+    // Coarser over very large water, so the bed stays near BED_MAX_TRIS triangles
     const s = Math.max(this.BED_STEP, Math.sqrt(2 * wetCells * WATER_CELL * WATER_CELL / this.BED_MAX_TRIS));
     const xa = this.x0 + c0 * WATER_CELL - s, za = this.z0 + r0 * WATER_CELL - s;
     const nx = Math.ceil((this.x0 + (c1 + 1) * WATER_CELL + s - xa) / s);
@@ -2148,7 +2072,6 @@ export const cityWater = {
 };
 const LAMP_COLOR = new THREE.Color(0xffc98a);
 
-// Vehicle-road segments with their road's id, for "is this point on another road" questions.
 function vehicleRoadIndex(roads) {
   const segs = [];
   let reach = 0;
@@ -2168,8 +2091,7 @@ function vehicleRoadIndex(roads) {
   return { segs, grid: gridOf(segs, ROAD_CELL), reach };
 }
 
-// Signed distance from (x, z) to the nearest carriageway edge of a road other than `skip` (negative inside),
-// looking within maxR of an edge; Infinity if none. The centreline point measured to is left in roadGapAt.
+// Negative inside a carriageway
 const roadGapAt = { x: 0, z: 0 };
 function roadGap(idx, x, z, maxR, skip = -1) {
   let best = Infinity;
@@ -2195,7 +2117,7 @@ function roadGap(idx, x, z, maxR, skip = -1) {
   return best;
 }
 
-// LAMP LIGHT: a ground light map (sum of every lamp's falloff) that lit ground materials add, scaled by night.
+// The sum of every lamp's falloff in one map, scaled by night
 export const lampLight = {
   dark: null, tex: null,
   uniforms: {
@@ -2213,7 +2135,6 @@ export const lampLight = {
     this.uniforms.uLampRect.value.set(0, 0, 0, 0);
   },
 
-  // heads: [[x, z], ...]; the map covers [-h, h] square
   build(heads, h) {
     this.reset();
     if (!heads.length) return;
@@ -2242,7 +2163,7 @@ export const lampLight = {
     this.uniforms.uLampRect.value.set(x0, z0, 1 / (n * cell), 1 / (n * cell));
   },
 
-  // Adds lamp light to a built-in lit material, keeping any onBeforeCompile it already has (waterClip's).
+  // Keeps any onBeforeCompile the material already has
   apply(mat) {
     if (!this.uniforms.uLampMap.value) this.reset();
     const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
@@ -2269,12 +2190,11 @@ export const lampLight = {
   }
 };
 
-// Halo sprite texture for lamp heads at night.
 function haloTexture() {
   return new THREE.CanvasTexture(radialAlphaCanvas(64, [[0, 1], [0.25, 0.55], [1, 0]]));
 }
 
-// One parked-car body, sized like the player's car; paint parts are white so the instance colour paints them.
+// Paint parts are white so the instance colour paints them
 let parkedCarGeom = null;
 function parkedCarGeometry() {
   if (parkedCarGeom) return parkedCarGeom;
@@ -2304,20 +2224,18 @@ function parkedCarGeometry() {
 export const streets = {
   half: 0, headMat: null, halo: null,
 
-  reset() { this.clear(); },   // teardownWorld's entry
+  reset() { this.clear(); },
   clear() {
     this.half = 0;
     this.headMat = null; this.halo = null;
   },
 
-  // Inside the measured square by at least `margin`; past it the ground is the wilderness, not elevation.at
-  // (which clamps to the edge), so OSM ways running out of the city would carry street objects into the air.
+  // elevation.at clamps to the edge, so ways running out of the city would carry street objects into the air
   inSquare(x, z, margin) {
     const m = this.half - margin;
     return Math.abs(x) <= m && Math.abs(z) <= m;
   },
 
-  // Night factor 0..1 from the sky: ground light, head glow and halos.
   setGlow(g) {
     lampLight.uniforms.uLampGlow.value = g;
     if (this.headMat) this.headMat.emissive.copy(LAMP_COLOR).multiplyScalar(1.4 * g);
@@ -2327,13 +2245,13 @@ export const streets = {
     }
   },
 
-  // After cityWater and the shells exist; `h` is the measured square's half-size. Adds solids, layers and cover.
+  // Runs after cityWater and the shells exist
   build(features, h, props) {
     const roads = features.roads;
     this.half = h;
     const vidx = vehicleRoadIndex(roads);
 
-    // doorways, so lamps keep clear of them
+    // Lamps keep clear of doorways
     const doors = new Map();
     const doorKey = (x, z) => cellKey(Math.floor(x / LAMP_DOOR_CLEAR), Math.floor(z / LAMP_DOOR_CLEAR));
     for (const s of collision.shells) for (const t of s.throats) {
@@ -2351,7 +2269,7 @@ export const streets = {
       return false;
     };
 
-    // lamps: mapped ones first, then generated ones that keep LAMP_NEAR from every lamp
+    // Mapped lamps go first, and generated ones keep LAMP_NEAR from every lamp
     const lamps = [];   // { x, z, ax, az, arm }
     const lampCells = new Map();
     const lampKey = (x, z) => cellKey(Math.floor(x / LAMP_NEAR), Math.floor(z / LAMP_NEAR));
@@ -2386,8 +2304,7 @@ export const streets = {
 
     const cars = [];   // { x, z, yaw }
 
-    // each edge of a curb road, in CURB_PIECE pieces: a piece is clear when its edge points are off other roads,
-    // buildings and water; runs of clear pieces take parked cars, and a lamp stands every LAMP_SPACING on one
+    // A piece is clear when its edge points are off other roads, buildings and water
     for (let id = 0; id < roads.length; id++) {
       const r = roads[id];
       if (!CURB_KINDS.has(r.kind)) continue;
@@ -2423,7 +2340,6 @@ export const streets = {
             }
             if (runStart < 0) runStart = k;
 
-            // a lamp every LAMP_SPACING just off the road edge, its arm over the road
             if (dist + step / 2 >= lampNext) {
               const t = ta + step / 2, off = half + LAMP_CURB_IN;
               const px = x0 + ux * t + nx * off, pz = z0 + uz * t + nz * off;
@@ -2447,14 +2363,13 @@ export const streets = {
     return { cars: cars.length, lamps: lamps.length };
   },
 
-  // Parked cars along one curb run [tA, tB] of a segment, evenly spaced slots, each taken with chance PARK_P.
   parkRun(cars, vidx, id, r, s, x0, z0, ux, uz, nx, nz, half, tA, tB) {
     const L = CAR_LEN + PARK_GAP;
     const slots = Math.floor((tB - tA) / L);
     if (slots < 1) return;
     const pad = ((tB - tA) - slots * L) / 2;
     const off = half - CAR_WID / 2 - PARK_CURB_GAP;
-    // right-side cars face the way the road runs; left-side cars face back unless the road is one-way
+    // Right-side cars face the way the road runs, left-side cars face back unless the road is one-way
     const fx = s > 0 || r.oneway ? ux : -ux, fz = s > 0 || r.oneway ? uz : -uz;
     const yaw = Math.atan2(-fx, -fz);
     for (let j = 0; j < slots; j++) {
@@ -2467,7 +2382,6 @@ export const streets = {
     }
   },
 
-  // One instanced mesh of parked cars settled on the road; returns their solids.
   buildCars(cars) {
     const solids = [];
     if (!cars.length) return solids;
@@ -2500,8 +2414,7 @@ export const streets = {
     return solids;
   },
 
-  // Poles and arms in one lit mesh, heads in one mesh whose glow follows the night, halos as points;
-  // the ground light map from the head positions. Returns the pole solids.
+  // Separate meshes, since only the heads and halos follow the night
   buildLamps(lamps, h) {
     const solids = [];
     if (!lamps.length) { lampLight.build([], h); return solids; }
@@ -2543,7 +2456,7 @@ export const streets = {
     return solids;
   },
 
-  // Centre lines, lane lines and edge lines, stopped where another road crosses; draped like the road.
+  // Stopped where another road crosses
   buildMarkings(roads, vidx) {
     const buf = newBuf();
     const white = rgb(MARK_WHITE), yellow = rgb(MARK_YELLOW);
@@ -2610,16 +2523,15 @@ export const streets = {
   }
 };
 
-// WILD TERRAIN: Tinyworld's island generator (its numbers are WILD_LOOK). The heights live in a grid, not a formula:
-// erosion works on the grid, so the grid is the one source of truth for the wild ground's shape.
+// The heights live in a grid, not a formula, because erosion works on the grid
 class WildTerrain {
   constructor() {
-    this.hashSeed = 1337;   // value noise for the coast wobble and the city blend
-    this.rnd = Math.random; // the seed's random sequence: noise tables, erosion drops, pine candidates
-    this.noise = null;      // Tinyworld's four Perlin tables: warp, coast, range, forest
+    this.hashSeed = 1337;   // value noise, for the coast wobble and the city blend
+    this.rnd = Math.random;
+    this.noise = null;      // warp, coast, range and forest tables
   }
 
-  // FNV-1a: turns the seed text into a 32-bit integer, so leading zeros and arbitrary length both survive.
+  // FNV-1a, so leading zeros and arbitrary length both survive
   seedToInt(str) {
     let h = 2166136261 >>> 0;
     const s = String(str);
@@ -2677,7 +2589,6 @@ class WildTerrain {
     return t * t * (3 - 2 * t);
   }
 
-  // 2D Perlin gradient noise from a shuffled table, roughly in [-1, 1]
   perlin(rnd) {
     const perm = [...Array(256).keys()];
     for (let i = 255; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; [perm[i], perm[j]] = [perm[j], perm[i]]; }
@@ -2701,7 +2612,7 @@ class WildTerrain {
     return s / total;
   }
 
-  // sharp ridges where noise crosses zero; each octave is weighted by the previous, so peaks get detail and valleys stay smooth
+  // Each octave is weighted by the previous, so peaks get detail and valleys stay smooth
   ridged(n, x, y, oct) {
     let s = 0, amp = 0.5, f = 1, w = 1;
     for (let o = 0; o < oct; o++) {
@@ -2713,10 +2624,7 @@ class WildTerrain {
     return s;
   }
 
-  // Normalized height at u, v in [-1, 1] (the map's half width): an island with one dominant mountain range, faded out
-  // inside `clear` (u, v square half sizes [none, full]: a city's square and its blend, so the city meets low ground;
-  // null: no fade).
-  // The shaping constants are Tinyworld's shape(), kept inline as it keeps them.
+  // Tinyworld's shape(), with constants kept inline as it keeps them. `clear` keeps the range out of a city's square
   shape(u, v, clear) {
     const nz = this.noise, sm = this.smoothstep;
     const x = u + 0.45 * this.fbm(nz.warp, u * 1.2 + 3.1, v * 1.2 - 1.7, 4);
@@ -2730,11 +2638,9 @@ class WildTerrain {
     return land * h + (1 - land) * WILD_LOOK.oceanFloor;
   }
 
-  // Highest peak in metres for a map `half` metres wide each way.
   peak(half) { return WILD_LOOK.peakPerHalf * half; }
 
-  // The island into `grid` (square, centred), in metres with sea level at 0: shape, peak to 1, erode, peak to 1, scale.
-  // `clear` (metres, or null for none): the square half size the range stays out of and how far past it it fades in.
+  // The peak is scaled to 1 before and after erosion
   island(grid, half, clear = null) {
     const { nx, x0, z0, step, data } = grid, c = clear && [clear[0] / half, (clear[0] + clear[1]) / half];
     for (let j = 0; j < nx; j++) {
@@ -2752,7 +2658,7 @@ class WildTerrain {
     for (let k = 0; k < data.length; k++) data[k] *= H;
   }
 
-  // Droplet hydraulic erosion (after Sebastian Lague / Hans Beyer) on an n x n normalized heightmap.
+  // After Sebastian Lague and Hans Beyer
   erode(map, n) {
     const E = WILD_LOOK.erosion, R = E.radius, brush = [];
     let wsum = 0;
@@ -2795,7 +2701,7 @@ class WildTerrain {
           for (const [ox, oy, w] of brush) {
             const bi = i + ox, bj = j + oy;
             if (bi < 0 || bj < 0 || bi >= n || bj >= n) continue;
-            const take = amt * w;   // no clamp to the cell's height: sea floor heights are negative
+            const take = amt * w;   // not clamped to the cell's height, since sea floor heights are negative
             map[bj * n + bi] -= take; sed += take;
           }
         }
@@ -2805,13 +2711,12 @@ class WildTerrain {
     }
   }
 
-  // Forest density at u, v in [-1, 1] before the height, slope and city masks (Tinyworld's forest noise).
   forestNoise(u, v) {
     return this.smoothstep(0.02, 0.2, this.fbm(this.noise.forest, (u + 1) * 6, (v + 1) * 6, 4));
   }
 }
 
-// HEIGHT GRID: heights at every mesh vertex; `at` is bilinear, so footing matches the drawn ground closely.
+// Bilinear, so footing matches the drawn ground closely
 class HeightGrid {
   constructor(x0, z0, step, nx, nz) {
     this.x0 = x0; this.z0 = z0; this.step = step; this.nx = nx; this.nz = nz;
@@ -2839,7 +2744,6 @@ class HeightGrid {
   }
 }
 
-// Box blur of an n x n grid, radius r cells (Tinyworld's, for the cavity occlusion).
 function boxBlur(src, n, r) {
   const tmp = new Float32Array(src.length), out = new Float32Array(src.length);
   const pass = (a, b, step, stride) => {
@@ -2855,25 +2759,16 @@ function boxBlur(src, n, r) {
   return out;
 }
 
-// HORIZON BAKE: Tinyworld's horizon slopes over the wild grid. For each compass direction in `angles` (radians in the xz
-// plane, as atan(z, x); see sunBins for how they are spread) and each vertex, the slope (rise over distance) from `bias` metres above
-// the vertex to the highest terrain ahead, or `none` for open sky. The sun is lit at a vertex when its own slope
-// (height over horizontal length) is above it, so the sun can move anywhere without a rebake.
-// Far field: parallel lines sweep the grid, far end first, keeping the upper convex hull of the terrain already passed;
-// a point's horizon is its tangent to that hull. The first `near` cells are marched exactly from the vertex itself,
-// since nearby terrain is sensitive to the half-cell offset of the nearest line.
-// Writes half floats (R16F bits) into `out` as an atlas `cols` tiles wide: angles[d] is the n x n tile at column
-// d % cols, row floor(d / cols). It also runs inside the bake worker from its own source text, so it must stay
-// self-contained: no outer names and no string literals.
+// Runs in the bake worker from its own source text, so it must stay self-contained, with no outer names or string literals
 function bakeHorizons(H, n, cell, angles, cols, near, bias, none, out) {
-  const mid = (n - 1) / 2, R = mid * Math.SQRT2, M = Math.ceil(2 * R) + 2;   // M x M line grid covers the grid at any rotation
+  const mid = (n - 1) / 2, R = mid * Math.SQRT2, M = Math.ceil(2 * R) + 2;   // covers the grid at any rotation
   const last = n - 1.001, width = cols * n;
   const at = (x, z) => {
     x = x < 0 ? 0 : x > last ? last : x; z = z < 0 ? 0 : z > last ? last : z;
     const i = x | 0, j = z | 0, fx = x - i, fz = z - j, k = j * n + i;
     return (H[k] * (1 - fx) + H[k + 1] * fx) * (1 - fz) + (H[k + n] * (1 - fx) + H[k + n + 1] * fx) * fz;
   };
-  // float to half float bits, rounded to nearest; below half's normal range reads as 0, above it as its largest value
+  // Below half's normal range reads as 0, above it as its largest value
   const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
   const toHalf = v => {
     f32[0] = v;
@@ -2886,7 +2781,6 @@ function bakeHorizons(H, n, cell, angles, cols, near, bias, none, out) {
   const hullU = new Float32Array(M), hullH = new Float32Array(M);
   for (let d = 0; d < angles.length; d++) {
     const dx = Math.cos(angles[d]), dz = Math.sin(angles[d]);
-    // line l runs along the direction, m counts cells along it; each sample records its height and hull tangent point
     for (let l = 0; l < M; l++) {
       let top = -1;
       for (let m = M - 1; m >= 0; m--) {
@@ -2894,7 +2788,7 @@ function bakeHorizons(H, n, cell, angles, cols, near, bias, none, out) {
         if (x < 0 || z < 0 || x > n - 1 || z > n - 1) { lineH[q] = NaN; continue; }
         const h = at(x, z);
         lineH[q] = h;
-        // drop hull points that sit below the line from here to the point after them
+        // Drop hull points that sit below the line from here to the point after them
         while (top >= 1 && (hullH[top] - h) / (hullU[top] - m) <= (hullH[top - 1] - h) / (hullU[top - 1] - m)) top--;
         tanU[q] = top >= 0 ? hullU[top] : NaN;
         tanH[q] = top >= 0 ? hullH[top] : 0;
@@ -2911,7 +2805,6 @@ function bakeHorizons(H, n, cell, angles, cols, near, bias, none, out) {
           if (x < 0 || z < 0 || x > n - 1 || z > n - 1) break;
           s = Math.max(s, (at(x, z) - h0) / (t * cell));
         }
-        // the far field from the first line sample beyond the near cells
         const ci = i - mid, cj = j - mid, u = ci * dx + cj * dz + R;
         const m = Math.floor(u + near) + 1, q = Math.round(cj * dx - ci * dz + R) * M + m;
         if (m < M && !Number.isNaN(lineH[q])) {
@@ -2924,14 +2817,7 @@ function bakeHorizons(H, n, cell, angles, cols, near, bias, none, out) {
   }
 }
 
-// SUN BINS: where the horizon bake's `count` compass directions go for a site at latitude `lat`. A horizon error between
-// two bins moves a shadow edge further the lower the sun (by about the ridge distance x error / tan(elevation)), so the
-// bins follow a year of sun positions, each daytime sample weighted 1 / tan(elevation) (elevation held at least
-// lowSunDeg): they crowd the sunrise and sunset arcs, thin out where the sun is high, and skip directions it never
-// reaches. Sampling evenly in time also counts the slow sweep near sunrise. The longitude only shifts the hour, so a
-// whole year of days covers it. Returns { start, offsets, wraps }: the arc's start angle (atan(z, x) convention),
-// each bin's angle past it in increasing order, and whether the arc is the whole circle (the last bin then blends on
-// into the first; otherwise the first and last bins sit on the arc's ends).
+// Low sun makes a horizon error move shadows most, so bins crowd the sunrise and sunset arcs, weighted 1 / tan(elevation)
 function sunBins(lat, count) {
   const P = WILD_LOOK.horizon.sunPath, BUCKETS = 1440, weight = new Float64Array(BUCKETS);
   const minTan = Math.tan(P.lowSunDeg * Math.PI / 180), stepMs = P.stepMinutes * 60000, yearStart = Date.UTC(2026, 0, 1);
@@ -2940,12 +2826,12 @@ function sunBins(lat, count) {
       const s = solarVector(lat, 0, new Date(yearStart + day * 86400000 + t));
       const across = Math.hypot(s.east, s.north);
       if (s.up <= 0 || across < 1e-9) continue;
-      // world x is east and z is south (sunDir is (east, up, -north))
+      // World x is east and z is south
       const b = Math.floor(wrapAngle(Math.atan2(-s.north, s.east)) / (2 * Math.PI) * BUCKETS) % BUCKETS;
       weight[b] += 1 / Math.max(s.up / across, minTan);
     }
   }
-  // the arc starts right after the longest run of empty buckets, scanning twice around to catch a run that wraps
+  // Scans twice around to catch an empty run that wraps
   let gap = 0, gapEnd = -1, run = 0;
   for (let i = 0; i < 2 * BUCKETS; i++) {
     if (weight[i % BUCKETS] > 0) run = 0;
@@ -2954,7 +2840,6 @@ function sunBins(lat, count) {
   const wraps = gap === 0, first = wraps ? 0 : (gapEnd + 1) % BUCKETS, span = BUCKETS - gap;
   let total = 0;
   for (let i = 0; i < span; i++) total += weight[(first + i) % BUCKETS];
-  // bin k sits where the running weight reaches its share, interpolated within the bucket that crosses it
   const offsets = new Float64Array(count), share = wraps ? 1 / count : 1 / (count - 1);
   let k = 0, below = 0;
   for (let i = 0; i < span && k < count; i++) {
@@ -2968,26 +2853,21 @@ function sunBins(lat, count) {
   return { start: first / BUCKETS * 2 * Math.PI, offsets, wraps };
 }
 
-// GROUND BAKE: Tinyworld's baked light over the wild grid. One RGBA8 texture that ground materials sample by world xz:
-// g cavity occlusion, b forest density, a shore (1 where the beach and seabed colours apply, 0 in the city, which sits
-// just above the sea); r is unused (255). Outside it everything reads open, bare and wild. The hills' sun shadow is the
-// horizon atlas (bakeHorizons), baked once per world in a worker and handed to sunShade; the sun then moves over it
-// with no rebake, and aim() only picks the two direction tiles the sun sits between. The bake waits for the first
-// aim() that brings the site's latitude (the sky's site is set after the world is built), since sunBins needs it.
+// The hills' shadow bakes once per world, so the sun can move with no rebake. It waits for aim() to bring the latitude
 export const groundBake = {
   uniforms: {
     uBakeMap: { value: null },
-    uBakeBox: { value: new THREE.Vector4(0, 0, 0, 0) }    // xy: the map's corner, zw: 1 / its size (world xz to uv)
+    uBakeBox: { value: new THREE.Vector4(0, 0, 0, 0) }    // xy the map's corner, zw 1 / its size
   },
-  neutral: null,     // 1 x 1: open, bare
+  neutral: null,
   tex: null,
-  horizon: null,     // the horizon atlas texture once baked
-  n: 0, dirs: 0, cols: 0, rows: 0,   // grid vertices a side; directions baked; atlas tiles across and down
-  job: null,         // the bake's inputs while it waits for the site's latitude
-  bins: null,        // sunBins' { start, offsets, wraps } for the baked directions
+  horizon: null,
+  n: 0, dirs: 0, cols: 0, rows: 0,   // grid vertices a side, directions baked, atlas tiles across and down
+  job: null,         // waits for the site's latitude
+  bins: null,        // { start, offsets, wraps } from sunBins
   world: 0,          // counts builds, so a bake that finishes after its world is gone is dropped
-  sunDir: new THREE.Vector3(0, 1, 0),   // the last sun aimed, for a bake that lands later
-  worker: undefined, // undefined: not made yet; null: workers unavailable, bake on the main thread
+  sunDir: new THREE.Vector3(0, 1, 0),   // kept for a bake that lands later
+  worker: undefined, // undefined is not made yet, null means workers are unavailable
 
   reset() {
     this.world++;
@@ -3006,8 +2886,7 @@ export const groundBake = {
     s.uHorizonMap.value = null;
   },
 
-  // The grid's static channels (`ao`, `forest`, `shore`: 0..1 per vertex), and the horizon bake's inputs; the hills
-  // read lit until the bake lands.
+  // The hills read lit until the bake lands
   build(grid, ao, forest, shore) {
     this.reset();
     const n = grid.nx, data = new Uint8Array(n * n * 4);
@@ -3021,12 +2900,12 @@ export const groundBake = {
     tex.minFilter = tex.magFilter = THREE.LinearFilter;
     tex.needsUpdate = true;
     this.tex = tex;
-    // texel centres sit on the grid's vertices
+    // Texel centres sit on the grid's vertices
     const size = n * grid.step;
     this.uniforms.uBakeMap.value = tex;
     this.uniforms.uBakeBox.value.set(grid.x0 - grid.step / 2, grid.z0 - grid.step / 2, 1 / size, 1 / size);
 
-    // the atlas: as many directions as asked that fit the GPU's largest texture, in rows of `cols` tiles
+    // As many directions as asked that fit the GPU's largest texture
     const Hz = WILD_LOOK.horizon, perSide = Math.floor(renderer.capabilities.maxTextureSize / n);
     this.n = n;
     this.dirs = Math.min(Hz.directions, perSide * perSide);
@@ -3038,7 +2917,6 @@ export const groundBake = {
       near: Hz.near, bias: Hz.bias, none: Hz.openSky, size: this.cols * n * this.rows * n };
   },
 
-  // Spread the directions for latitude `lat` (sunBins) and bake, in the worker when there is one.
   bake(lat) {
     const job = this.job;
     this.job = null;
@@ -3076,8 +2954,8 @@ onmessage = e => {
     const tex = new THREE.DataTexture(horizon, this.cols * this.n, this.rows * this.n, THREE.RedFormat, THREE.HalfFloatType);
     tex.minFilter = tex.magFilter = THREE.LinearFilter;
     tex.generateMipmaps = false;
-    tex.unpackAlignment = 2;   // rows of half floats
-    // the atlas is uploaded once and never changes, so its CPU copy (as large as the GPU one) is dropped after upload
+    tex.unpackAlignment = 2;   // half float rows are 2-byte aligned
+    // The atlas never changes, so its large CPU copy is dropped after upload
     tex.onUpdate = () => { tex.image.data = null; };
     tex.needsUpdate = true;
     this.horizon = tex;
@@ -3088,8 +2966,6 @@ onmessage = e => {
     invalidate();
   },
 
-  // Called with the sun's world direction and the site's latitude whenever the sky moves: starts a waiting bake, then
-  // picks the two direction tiles the sun sits between, the blend between them, and its slope.
   aim(sunDir, lat) {
     this.sunDir.copy(sunDir);
     const s = sunShade.uniforms;
@@ -3097,18 +2973,17 @@ onmessage = e => {
     if (this.job && Number.isFinite(lat)) this.bake(lat);
     if (!this.horizon) return;
     const { start, offsets, wraps } = this.bins, last = offsets.length - 1, n = this.n;
-    const past = wrapAngle(Math.atan2(sunDir.z, sunDir.x) - start);   // the sun's angle past the arc's start
+    const past = wrapAngle(Math.atan2(sunDir.z, sunDir.x) - start);
     let d0, d1, blend;
     if (past >= offsets[last] && wraps) {
-      // past the last bin round the whole circle: on into the first
       d0 = last; d1 = 0;
       blend = (past - offsets[last]) / (2 * Math.PI - offsets[last] + offsets[0]);
     } else if (past >= offsets[last]) {
-      // in the gap the sun never crosses by day: held at the nearer end of the arc
+      // In the gap the sun never crosses by day, so hold the nearer end of the arc
       d0 = d1 = past - offsets[last] < 2 * Math.PI - past ? last : 0;
       blend = 0;
     } else {
-      let lo = 0, hi = last;   // binary search for offsets[lo] <= past < offsets[lo + 1]
+      let lo = 0, hi = last;
       while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (offsets[mid] <= past) lo = mid; else hi = mid; }
       const width = offsets[lo + 1] - offsets[lo];
       d0 = lo; d1 = lo + 1;
@@ -3116,22 +2991,20 @@ onmessage = e => {
     }
     const across = Math.hypot(sunDir.x, sunDir.z);
     s.uHorizonTiles.value.set((d0 % this.cols) * n, Math.floor(d0 / this.cols) * n, (d1 % this.cols) * n, Math.floor(d1 / this.cols) * n);
-    // overhead the slope is as steep as the half floats hold, so every vertex is lit
+    // Overhead the slope is as steep as half floats hold, so every vertex is lit
     s.uHorizonSun.value.set(blend, across > 1e-6 ? sunDir.y / across : 65504, 1 / (this.cols * n), 1 / (this.rows * n));
   }
 };
 
-// GROUND LOOK: Tinyworld's ground on built-in lit materials (the hills' sun shadow is sunShade's, on every lit material);
-// `ao` adds the cavity occlusion to the ambient light; `palette` paints Tinyworld's ground colours by height over the sea, slope and forest.
-// Apply it first (innermost): later patches (waterClip, lampLight, groundDetail) build on its colour.
+// Apply it first, since later patches (waterClip, lampLight, groundDetail) build on its colour
 export const groundLook = {
-  uniforms: { uLookSea: { value: 0 }, uLookPeak: { value: 1 } },   // sea level and highest peak, metres (WildernessWorld)
+  uniforms: { uLookSea: { value: 0 }, uLookPeak: { value: 1 } },   // metres
   TERRAIN: { palette: true, ao: true },
   LAYER: { palette: false, ao: true },   // city ground layers draped on the terrain
-  AREA: { palette: false, blend: true, ao: true },   // land cover, its colour mixed toward the palette by aWild (matchWildGround)
+  AREA: { palette: false, blend: true, ao: true },   // land cover, mixed toward the palette by aWild
   TREE: { palette: false, ao: false },
 
-  // A Tinyworld colour (sRGB) as linear: a THREE.Color, or GLSL text.
+  // Tinyworld's colours are sRGB
   color(rgb) { return new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace); },
   glsl(rgb) { const c = this.color(rgb); return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; },
 
@@ -3151,8 +3024,7 @@ float lookNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(lookHash(i), lookHash(i + vec2(1, 0)), f.x), mix(lookHash(i + vec2(0, 1)), lookHash(i + 1.0), f.x), f.y);
 }
-// Tinyworld's ground colour: grass and dry grass, forest, beach sand and seabed (where shore), rock on slopes and
-// above the treeline, snow
+// Sand and seabed only where shore, rock on slopes and above the treeline
 vec3 lookGround(vec3 w, vec3 n, float forest, float shore) {
   float y = w.y - uLookSea, slope = 1.0 - n.y;
   float d = lookNoise(w.xz * 2.0) * 0.15 + lookNoise(w.xz * 0.35) * 0.35 + lookNoise(w.xz * 0.06) * 0.3 + lookNoise(w.xz * 0.012) * 0.2;
@@ -3199,7 +3071,7 @@ vec3 lookGround(vec3 w, vec3 n, float forest, float shore) {
   }
 };
 
-// Terrain mesh straight from a HeightGrid, drawn by ground cell in Tinyworld's ground look. `skip(i, j)` drops a quad (inside the city); `sink(x, z)` lowers a vertex.
+// `skip(i, j)` drops a quad and `sink(x, z)` lowers a vertex, so the city's mesh fits in the hole
 function heightMesh(grid, skip = null, sink = null) {
   const { nx, nz, x0, z0, step, data } = grid;
   const pos = new Float32Array(nx * nz * 3);
@@ -3228,7 +3100,6 @@ function heightMesh(grid, skip = null, sink = null) {
   return mesh;
 }
 
-// Shoreline points an animal can see water at (the Arena's water.deriveLocations), from a HeightGrid.
 function shoreline(grid, level, skip = null) {
   const out = [];
   const N = 128;
@@ -3270,7 +3141,6 @@ function shoreline(grid, level, skip = null) {
   return out;
 }
 
-// Everything the wild part of a world adds to the scene, disposed as one.
 const wildLayers = [];
 
 function addWildLayer(obj) {
@@ -3295,7 +3165,7 @@ export function clearWildLayers() {
   invalidate();
 }
 
-// Height `h` at (x, z) inside bounds `b`, lowered toward the sea floor (`floor`) near the edge; small worlds get a narrower coast.
+// Small worlds get a narrower coast
 function coastHeight(x, z, h, b, floor) {
   const k = Math.min(1, Math.min(b.maxX - b.minX, b.maxZ - b.minZ) / 500);
   const d = Math.min(x - b.minX, b.maxX - x, z - b.minZ, b.maxZ - z);
@@ -3320,8 +3190,8 @@ class WildWater {
     this.SEGMENTS = 64;
     this.plane = null;
     this.seabed = null;
-    this.depthTex = null;           // the wild sea's depth under the surface (createPlane)
-    this.time = { value: 0 };       // seconds, the wild sea's wave clock (update)
+    this.depthTex = null;
+    this.time = { value: 0 };       // seconds
     this.cityMaps = null;
     this.normalA = null;
     this.normalB = null;
@@ -3401,7 +3271,7 @@ class WildWater {
     this.normalB.needsUpdate = true;
   }
 
-  // The water look: physical surface, two scrolling normal maps, sky reflection, translucent, seen from both sides.
+  // Translucent and seen from both sides
   surfaceMaterial(normalA, normalB, offsetFactor, offsetUnits) {
     return new THREE.MeshPhysicalMaterial({
       color: this.COLOR,
@@ -3425,8 +3295,7 @@ class WildWater {
     });
   }
 
-  // The wild sea in Tinyworld's look: colour and opacity by depth (`depthTex` over `box`, `deep` metres past it), shore
-  // foam, its four summed waves as the surface normal and its Fresnel sky. The physical surface adds the sun glint.
+  // The physical surface adds the sun glint Tinyworld's shading lacks
   wildMaterial(depthTex, box, deep) {
     const W = WILD_LOOK.water, g = c => groundLook.glsl(c), f = x => x.toFixed(5);
     const m = new THREE.MeshPhysicalMaterial({
@@ -3463,7 +3332,7 @@ float waterDepthAt(vec2 xz) {
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return uDeepDepth;
   return texture2D(uDepthMap, uv).r;
 }
-// px: metres per pixel here; a wave whose radians per pixel pass waveAlias fades out instead of aliasing far off
+// A wave whose radians per pixel pass waveAlias fades out instead of aliasing far off
 vec2 waterSlope(vec2 p) {
   float px = length(fwidth(p));
   return ${waves};
@@ -3477,14 +3346,14 @@ vec2 waterSlope(vec2 p) {
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
   vec2 wSlope = waterSlope(vWaterW.xz);
   normal = normalize((viewMatrix * vec4(-wSlope.x * ${f(W.waveSlope)}, 1.0, -wSlope.y * ${f(W.waveSlope)}, 0.0)).xyz) * faceDirection;
-  // a wave never faces away from the eye (Tinyworld clamps dot(n, v) at 0); at grazing angles it would shade dark
+  // A wave never faces away from the eye, or it would shade dark at grazing angles
   vec3 wView = normalize(vViewPosition);
   normal = normalize(normal + wView * max(0.0, ${f(W.minFacing)} - dot(normal, wView)));`)
         .replace('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
   #ifdef USE_CLEARCOAT
   clearcoatNormal = normal;
   #endif`)
-        // Tinyworld's Fresnel sky: toward the sky colour (the game's fog colour, which follows the hour) at grazing angles
+        // The fog colour follows the hour, so it stands in for the sky
         .replace('#include <opaque_fragment>', `#ifdef USE_FOG
   float wFres = 0.02 + 0.98 * pow(1.0 - max(dot(normal, wView), 0.0), 5.0);
   outgoingLight = mix(outgoingLight, fogColor, wFres * ${f(W.skyReflect)});
@@ -3495,7 +3364,7 @@ vec2 waterSlope(vec2 p) {
     return m;
   }
 
-  // The same surface for city water: draped mesh, world-metre UVs, own normal maps, pulled toward the camera over the ground.
+  // Pulled toward the camera so it wins over the ground
   cityMaterial(bias) {
     this.ensureNormals();
     const a = this.normalA.clone(), b = this.normalA.clone();
@@ -3506,8 +3375,7 @@ vec2 waterSlope(vec2 p) {
     return this.surfaceMaterial(a, b, -bias, -bias);
   }
 
-  // Surface over bounds `b` at `level`, minus the `hole` square (city water); sea runs OCEAN_REACH past bounds, its floor
-  // `floorDepth` below the surface. `grid` gives the depth under the surface inside the bounds.
+  // The sea runs OCEAN_REACH past the bounds, and `hole` is the city's square
   createPlane(b, level, hole, grid, floorDepth) {
     this.dispose();
     const piece = (x0, x1, z0, z1, seg) => {
@@ -3532,7 +3400,7 @@ vec2 waterSlope(vec2 p) {
     ];
     geometry = mergeGeometries([geometry, ...sea()], false);
 
-    // depth under the surface at each grid vertex (half float, so the shore foam bands stay smooth)
+    // Half floats keep the shore foam bands smooth
     const n = grid.nx, depth = new Uint16Array(n * grid.nz);
     for (let k = 0; k < depth.length; k++) depth[k] = THREE.DataUtils.toHalfFloat(Math.max(0, level - grid.data[k]));
     const tex = new THREE.DataTexture(depth, n, grid.nz, THREE.RedFormat, THREE.HalfFloatType);
@@ -3548,7 +3416,7 @@ vec2 waterSlope(vec2 p) {
     scene.add(mesh);
     this.plane = mesh;
 
-    // the sea floor past the edge, meeting the terrain's own floor at the bounds
+    // Meets the terrain's own floor at the bounds
     const bed = new THREE.Mesh(mergeGeometries(sea(), false),
       new THREE.MeshLambertMaterial({ color: groundLook.color(WILD_LOOK.colors.seabed) }));
     bed.position.y = level - floorDepth;
@@ -3559,7 +3427,7 @@ vec2 waterSlope(vec2 p) {
     return mesh;
   }
 
-  reset() { this.dispose(); }   // teardownWorld's entry
+  reset() { this.dispose(); }
   dispose() {
     if (this.seabed) {
       scene.remove(this.seabed);
@@ -3580,7 +3448,7 @@ vec2 waterSlope(vec2 p) {
       this.cityMaps[0].offset.set((this.FLOW_A.x * timeSeconds) % 1, (this.FLOW_A.y * timeSeconds) % 1);
       this.cityMaps[1].offset.set((this.FLOW_B.x * timeSeconds) % 1, (this.FLOW_B.y * timeSeconds) % 1);
     }
-    this.time.value = timeSeconds;   // the wild sea's waves and foam
+    this.time.value = timeSeconds;
   }
 }
 
@@ -3691,14 +3559,12 @@ class Cabin extends THREE.Group {
   }
 }
 
-// Rain shelter rectangles (cabin roofs), rasterised into the rain's roof map beside the city's shells.
-// Cabin shelter rectangles (interiors), for rain roofs and cabinAt; reset assigns a new list (rain compares identity).
+// Reset assigns a new list, because rain compares identity
 export const shelters = {
   list: [],
   reset() { this.list = []; }
 };
 
-// The Arena's CabinSystem.buildColliders boxes, as obstacle-index solids plus the door lane and rain shelter.
 function cabinObstacles(cx, cz, s, rotationY, baseY) {
   const CW = 80 * s, CD = 60 * s;
   const LR = 2.5 * s;
@@ -3749,7 +3615,6 @@ function cabinObstacles(cx, cz, s, rotationY, baseY) {
     minX: -shMaxX, maxX: shMaxX, minZ: -shMaxZ, maxZ: shMaxZ,
     topY: by + roofTop + 5 * s,
     reach: Math.hypot(shMaxX, shMaxZ),
-    // the room inside the walls (cabinAt)
     inHalfX: CW / 2 - WALL_THICK, inHalfZ: CD / 2 - WALL_THICK,
     floorY: by + FLOOR_Y, ceilY: by + FLOOR_Y + WALL_H
   };
@@ -3757,7 +3622,6 @@ function cabinObstacles(cx, cz, s, rotationY, baseY) {
   return { solids, shelter, throat: [o[0], o[1], q[0], q[1]] };
 }
 
-// The Arena's placement: `count` cabins on dry ground, the first at `first`; `pick()` draws a candidate [x, z].
 function placeCabins(count, first, firstYaw, pick, heightAt, level) {
   const scale = CABIN_SCALE * CABIN_M;
   const minSep = 300 * NPC_UNIT;
@@ -3787,7 +3651,7 @@ function placeCabins(count, first, firstYaw, pick, heightAt, level) {
   return placed;
 }
 
-// PEBBLES: the Arena's scattered rocks, sizes in metres.
+// Metres
 class PebbleRenderer {
   constructor() {
     this.MAX_INSTANCES = 4000;
@@ -3823,7 +3687,7 @@ class PebbleRenderer {
     });
   }
 
-  reset() { this.dispose(); }   // teardownWorld's entry
+  reset() { this.dispose(); }
   dispose() {
     if (!this.meshes) return;
     for (const mesh of this.meshes) { scene.remove(mesh); mesh.dispose(); }
@@ -3831,7 +3695,6 @@ class PebbleRenderer {
     this.data = [];
   }
 
-  // `pick()` draws a cluster centre [x, z] (or null); `heightAt` is the provider's ground.
   place(pick, heightAt) {
     this.data = [];
     const count = Math.floor(60 * Math.log1p(CONFIG.scale));
@@ -3875,9 +3738,8 @@ class PebbleRenderer {
 const wildTerrain = new WildTerrain();
 export const wildWater = new WildWater();
 export const pebbles = new PebbleRenderer();
-// WORLD PROVIDERS: bounds, wraps, heightAt, isWater, surface, waterSources, population, regrow; flags shadows/companion/rays.
 
-// CITY: the OpenStreetMap / Terrarium city; buildCity makes the geometry, this adds NPC data and answers queries.
+// buildCity makes the geometry, and this adds NPC data and answers queries
 export class CityWorld {
   constructor(features, radius, opts, habitat = null) {
     this.kind = 'city';
@@ -3900,7 +3762,7 @@ export class CityWorld {
 
   build() {
     const f = this.features;
-    // water over the whole measured square (the terrain base, which the wilderness world walks on past the radius); off it counts as dry
+    // The terrain base reaches past the radius, where the wilderness world walks on
     const h = elevation.active ? Math.min(this.radius + ELEV_MARGIN, elevation.half) : this.radius;
     cityWater.build(f, -h, -h, h, h);
     waterClip.set(cityWater);
@@ -3909,7 +3771,6 @@ export class CityWorld {
     this.buildGreens(f.areas);
     this.roadIdx = roadIndex(f.roads);
     this.buildSidewalks(f.roads);
-    // markings, parked cars and lamps, then the benches and hydrants
     streets.build(f, h, f.props);
     buildProps(f.props, f.roads);
     placeFoodBoxes(this);
@@ -3924,7 +3785,7 @@ export class CityWorld {
     clearFoodBoxes();
   }
 
-  // The drawn bed under the painted water (a layer, so clearLayers frees it); the far ground plane drops under it.
+  // The far ground plane drops under it
   buildWaterBed() {
     const bed = cityWater.bedGeometry();
     if (!bed) return;
@@ -3935,11 +3796,11 @@ export class CityWorld {
     invalidate();
   }
 
-  // the bed under water, as the wild lakes; bridges (roads stamped dry) stay at the surface
+  // Bridges are roads stamped dry, so they stay at the surface
   heightAt(x, z) { return elevation.at(x, z) - cityWater.depthAt(x, z); }
   isWater(x, z) { return cityWater.wetAt(x, z); }
 
-  // Floor indoors, else ground; over water the surface with bed `dip` and float depth, so everyone swims alike.
+  // Water reports its surface with the bed as `dip`, so everyone swims alike
   surface(x, z, out) {
     const i = shellAt(x, z);
     out.base = i >= 0 && !collision.shells[i].raised ? collision.shells[i].floor : elevation.at(x, z);
@@ -3962,7 +3823,7 @@ export class CityWorld {
     if (this.opts.plants && Math.random() < PLANT_REGROW_P) w.spawnPlant(this);
   }
 
-  // Spawn candidates (engine checks isOpen, spacing): people on sidewalks and open ground, deer on green areas, see plantSpot.
+  // The engine checks isOpen and spacing, so these are only candidates
   spawnPoint(type) {
     if (type === 'plant') return this.plantSpot();
     if (type === 'human') {
@@ -3996,7 +3857,6 @@ export class CityWorld {
     this.segTotal = total;
   }
 
-  // A sidewalk beside a street, or anywhere across a path.
   sidewalkPoint() {
     const segs = this.segs;
     const target = Math.random() * this.segTotal;
@@ -4011,7 +3871,7 @@ export class CityWorld {
     return [s.x0 + (s.x1 - s.x0) * t + nx * off, s.z0 + (s.z1 - s.z0) * t + nz * off];
   }
 
-  // Green land cover with bounds and cumulative (habitat-weighted) area, for picks weighted by size.
+  // The cumulative area makes picks weighted by size
   buildGreens(areas) {
     this.greens = [];
     let total = 0;
@@ -4025,7 +3885,6 @@ export class CityWorld {
     this.greenTotal = total;
   }
 
-  // Random point in a green area picked by area; null if it lands outside the ring.
   greenPoint() {
     const greens = this.greens;
     const target = Math.random() * this.greenTotal;
@@ -4037,7 +3896,7 @@ export class CityWorld {
     return pointInRing(g.pts, x, z) ? [x, z] : null;
   }
 
-  // City: where a plant can grow: green areas if any, else open ground; never road, indoors or water.
+  // Never road, indoors or water
   plantSpot() {
     for (let k = 0; k < PLANT_SPOT_TRIES; k++) {
       let x, z;
@@ -4056,7 +3915,7 @@ export class CityWorld {
     return null;
   }
 }
-// WILD PINES: Tinyworld's unit-height pine, [radius, base, top, part] per cone: a trunk (part 0) and two needle cones.
+// [radius, base, top, part] per cone, with part 0 the trunk
 const PINE_CONES = [[0.07, 0.0, 0.3, 0], [0.36, 0.15, 0.72, 1], [0.25, 0.45, 1.0, 1]];
 
 function pineGeometry(seg = 7) {
@@ -4077,11 +3936,9 @@ function pineGeometry(seg = 7) {
   return g;
 }
 
-// TREE LOOK. Tinyworld's tree shading, shared by the wild pines and the city's trees. A brown trunk, leaves between its
-// dark and light green by each tree's tint, both mottled, with the sky's light fading toward the foot of the tree.
+// Shared by the wild pines and the city's trees, so both shade alike
 const treeLook = {
-  // What the shader reads. `part` is 0 for bark and 1 for leaves (one number, or one per vertex), `tints` is one number
-  // per tree, and `rise` is a start and a span per tree, which place this piece's local y within the whole tree.
+  // Rise is a start and span per tree, placing this piece within the whole tree
   setAttributes(geometry, part, tints, rise) {
     const parts = typeof part === 'number' ? new Float32Array(geometry.attributes.position.count).fill(part) : part;
     geometry.setAttribute('aPart', new THREE.Float32BufferAttribute(parts, 1));
@@ -4111,15 +3968,14 @@ const treeLook = {
   }
 };
 
-// One instanced draw of `list` ({ x, y, z, size, tint }).
 function buildPines(list) {
   const g = pineGeometry();
-  // a pine is one piece as tall as its local y, so its rise is the whole of 0 to 1
+  // A pine is one piece, so its rise is the whole of 0 to 1
   treeLook.setAttributes(g, g.attributes.aPart.array, new THREE.InstancedBufferAttribute(new Float32Array(list.map(t => t.tint)), 1),
     new Float32Array(list.flatMap(() => [0, 1])));
   const mesh = new THREE.InstancedMesh(g, treeLook.material(), list.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
-  // the tint doubles as the turn, so the pines' flat sides never line up
+  // The tint doubles as the turn, so the pines' flat sides never line up
   list.forEach((t, i) => mesh.setMatrixAt(i, m.compose(p.set(t.x, t.y, t.z), q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, t.tint * 2 * Math.PI),
     sc.setScalar(t.size))));
   mesh.instanceMatrix.needsUpdate = true;
@@ -4138,8 +3994,7 @@ export class WildernessWorld {
     this.h = !city ? 0 : elevation.active ? Math.min(this.R + ELEV_MARGIN, elevation.half) : this.R;
     const ring = Math.min(MIX_RING_MAX, Math.max(MIX_RING_MIN,
       0.6 * Math.max(CONFIG.worldWidth, CONFIG.worldHeight) * NPC_UNIT));
-    // Tinyworld's grid (WILD_LOOK.grid a side) over the whole map; its step divides the measured square's half, so the
-    // wild mesh meets the city's on a grid line
+    // The step divides the measured square's half, so the wild mesh meets the city's on a grid line
     const fine = (this.h + ring) / ((WILD_LOOK.grid - 1) / 2);
     this.step = this.h > 0 ? this.h / Math.max(1, Math.round(this.h / fine)) : fine;
     const M = this.h + Math.ceil(ring / this.step - 1e-9) * this.step;
@@ -4151,15 +4006,14 @@ export class WildernessWorld {
     this.level = 0;
     this.offset = 0;
     this.edgeMean = 0;
-    this.peak = 0;           // highest island peak, metres over its sea level
-    this.floorDepth = 0;     // open sea floor below the water level, metres
-    this.island = null;      // the eroded island, sea level 0 (HeightGrid)
-    this.grid = null;        // the ground: the island lifted by offset, the measured ground inside and blended past it
-    this.ny = null;          // per grid vertex: the normal's y (slope) and forest density (bakeGround)
+    this.peak = 0;           // metres over its sea level
+    this.floorDepth = 0;     // metres below the water level
+    this.island = null;      // the eroded island, with sea level at 0
+    this.grid = null;        // the island lifted by offset, blended into the measured ground
+    this.ny = null;          // the normal's y (slope) and forest density per grid vertex
     this.forest = null;
     this.locations = [];
     this.cabins = [];
-    // the wilderness as a spawn source of its own (the city spawns its own people, deer and plants)
     this.wild = {
       spawnPoint: t => this.wildPoint(t)
     };
@@ -4168,7 +4022,7 @@ export class WildernessWorld {
   inside(x, z) { return this.city !== null && Math.abs(x) <= this.h && Math.abs(z) <= this.h; }
   inCity(x, z) { return this.city !== null && Math.abs(x) <= this.R && Math.abs(z) <= this.R; }
 
-  // Height outside the measured square: the edge's height fades to its mean, then into the offset procedural ground.
+  // The edge's height fades to its mean, then into the offset procedural ground
   blend(x, z) {
     if (!this.city) return this.island.at(x, z) + this.offset;
     const h = this.h;
@@ -4184,8 +4038,7 @@ export class WildernessWorld {
     return real + (proc - real) * t;
   }
 
-  // The island at a sea level just under the city's lowest edge point (so the city's own water meets the sea), its range
-  // kept out of the measured square and the blend around it; the blended heights, the mesh and the baked light.
+  // Sea level sits just under the city's lowest edge point, so the city's own water meets the sea
   terrainStep() {
     const b = this.bounds, h = this.h, step = this.step, half = b.maxX;
     wildTerrain.initSeed(this.seed);
@@ -4196,7 +4049,7 @@ export class WildernessWorld {
     this.floorDepth = -WILD_LOOK.oceanFloor * this.peak;
 
     if (!this.city) {
-      // no city to meet: the island as generated, at its own sea level
+      // No city to meet, so the island keeps its own sea level
       this.offset = 0;
       this.edgeMean = 0;
       this.level = 0;
@@ -4211,13 +4064,13 @@ export class WildernessWorld {
       }
       this.edgeMean = sum / n;
       this.level = lo - 0.5;
-      this.offset = this.level;   // the island's sea level (its 0) on the water level
+      this.offset = this.level;
     }
 
     this.grid = new HeightGrid(b.minX, b.minZ, step, nx, nx);
     this.grid.fill((x, z) => coastHeight(x, z, this.blend(x, z), b, this.level - this.floorDepth));
 
-    // The wild mesh drops quads inside the city's terrain mesh and tucks a one-quad ring under it, so no crack opens.
+    // A one-quad ring tucked under the city's mesh keeps any crack from opening
     const inner = h - step + 1e-6;
     const skip = (i, j) => {
       const xa = b.minX + i * step, xb = xa + step, za = b.minZ + j * step, zb = za + step;
@@ -4230,8 +4083,7 @@ export class WildernessWorld {
     providers.version++;
   }
 
-  // Tinyworld's static light over the grid: slope, cavity occlusion, forest density and shore, into groundBake; the sun
-  // shadow is baked there as the sky moves. Forest and shore fade in past the measured square over MIX_BLEND.
+  // Forest and shore fade in past the measured square over MIX_BLEND
   bakeGround() {
     const g = this.grid, n = g.nx, Y = g.data, c2 = 2 * g.step, A = WILD_LOOK.ao, B = WILD_LOOK.biome, sm = wildTerrain.smoothstep;
     const ny = new Float32Array(n * n), ao = new Float32Array(n * n), forest = new Float32Array(n * n);
@@ -4244,7 +4096,7 @@ export class WildernessWorld {
         const dz = (Y[Math.min(j + 1, n - 1) * n + i] - Y[Math.max(j - 1, 0) * n + i]) / c2;
         ny[k] = 1 / Math.hypot(dx, 1, dz);
         ao[k] = Math.max(A.min, Math.min(1, 1 - (avg[k] - Y[k]) * A.strength));
-        // 0 in the measured square, 1 past its blend: forest and the beach and seabed colours keep out of the city
+        // Forest, beach and seabed colours keep out of the city
         const wild = this.city ? sm(0, MIX_BLEND, Math.max(Math.abs(x), Math.abs(z)) - this.h) : 1;
         shore[k] = wild;
         forest[k] = wildTerrain.forestNoise(x / half, z / half) * sm(B.beach, B.beach * 2, y) * (1 - sm(tl * 0.8, tl, y))
@@ -4274,7 +4126,7 @@ export class WildernessWorld {
       }
       return [b.maxX - 30, b.maxZ - 30];
     };
-    // the first cabin: the player's, just past the measured square, its door toward the city's centre
+    // The first cabin is the player's, with its door toward the city's centre
     const first = this.cabinSite();
     const firstYaw = first ? Math.atan2(-first[0], -first[1]) : 0;
     this.cabins = placeCabins(count, first, firstYaw, pick, (x, z) => this.heightAt(x, z), this.level);
@@ -4282,8 +4134,7 @@ export class WildernessWorld {
     pebbles.place(() => this.wildAnyPoint(), (x, z) => this.heightAt(x, z));
   }
 
-  // WILD PINES: Tinyworld's placement. Random grid points on open ground (above the beach, under the treeline, gentle
-  // slope) keep a tree as often as the forest density says, plus a few scattered ones; none in the city or by a cabin.
+  // Keeps a tree as often as the forest density says, plus a few scattered ones
   treeStep() {
     const T = WILD_LOOK.trees, g = this.grid, n = g.nx, rnd = wildTerrain.rnd;
     const beach = WILD_LOOK.biome.beach * 2, tl = WILD_LOOK.biome.treeline * this.peak, clear = 44 * CABIN_SCALE * CABIN_M;
@@ -4304,7 +4155,6 @@ export class WildernessWorld {
     return list.length;
   }
 
-  // Nearest dry, level spot outside the measured square: rings outward, flattest spot on the first ring with one.
   cabinSite() {
     const b = this.bounds, dry = this.level + 4 * NPC_UNIT;
     const reach = 44 * CABIN_SCALE * CABIN_M + CAR_WID + 4.5;
@@ -4332,7 +4182,6 @@ export class WildernessWorld {
     return null;
   }
 
-  // The player starts in the first cabin, facing out its door toward the city.
   playerStart() {
     const c = this.cabins[0];
     return { x: c.x, z: c.z, y: c.floor + 0.02, yaw: c.yaw + Math.PI };
@@ -4366,10 +4215,9 @@ export class WildernessWorld {
 
   waterSources() { return this.city ? this.city.waterSources().concat(this.locations) : this.locations; }
 
-  // Both ecosystems from their own spawn rules (city: people, deer, plants; wilderness: people, coyotes, deer, plants).
   population() {
     const o = this.opts, P = CONFIG.people;
-    const peopleScale = o.zombies ? ZOMBIES.peopleCountScale : 1;   // Zombies mode scales the people; animals and plants keep their count
+    const peopleScale = o.zombies ? ZOMBIES.peopleCountScale : 1;   // Zombies mode scales the people only
     const wildHumans = this.city
       ? Math.round(P * NPC_WILD_PEOPLE_WEIGHT / (NPC_WILD_PEOPLE_WEIGHT + NPC_CITY_PEOPLE_WEIGHT)) : P;
     return (this.city ? this.city.population(P - wildHumans) : []).concat([
@@ -4385,7 +4233,7 @@ export class WildernessWorld {
     if (this.opts.plants && Math.random() < CONFIG.probSpawnPlant) w.spawnPlant(this.wild);
   }
 
-  // anywhere outside the city's mapped streets (the measured ring past it counts as wild)
+  // The measured ring past the mapped streets counts as wild
   wildAnyPoint() {
     const b = this.bounds;
     for (let k = 0; k < 20; k++) {
@@ -4395,7 +4243,7 @@ export class WildernessWorld {
     return null;
   }
 
-  // Wilderness spawns; some coyotes and deer start in the city's parks and woods (habitat inside the city).
+  // Some coyotes and deer start in the city's parks and woods
   wildPoint(type) {
     if ((type === 'coyote' || type === 'deer') && this.city && this.city.greens.length && Math.random() < MIX_PARK_SHARE) return this.city.greenPoint();
     if (type !== 'plant') return this.wildAnyPoint();
@@ -4406,10 +4254,7 @@ export class WildernessWorld {
     return null;
   }
 }
-// INTRO SCENE: the intro screen's backdrop before any world loads: a preset street front (built by buildCity) and a
-// few people and animals walking lanes across the view. Metres; the camera stands at the origin looking down -z.
-// Each lane: depth range (z), walkers per species, and speed shares (of the species' Arena speed). A walker past
-// the view's edge at its depth by offscreenM comes back in at the other edge.
+// Metres, with the camera at the origin looking down -z
 export const INTRO_SCENE = {
   eye: { pitch: 0.12 },         // radians, looking slightly up at the facades
   offscreenM: 3,
@@ -4418,18 +4263,17 @@ export const INTRO_SCENE = {
     deer: { count: 2, z: [[-13.5, -8.5]], speed: [1.6, 2.0] },                  // across the road
     coyote: { count: 2, z: [[-13.5, -8.5]], speed: [1.8, 2.4] }
   },
-  // footprints [x0, z0, x1, z1] with their floors; the row stands behind the far sidewalk
+  // [x0, z0, x1, z1, floors]
   buildings: [
     [-58, -19, -35, -44, 11], [-34, -19, -15, -40, 15], [-14, -20, 5, -42, 24],
     [6, -19, 22, -36, 9], [23, -19, 44, -45, 17], [45, -19, 66, -40, 12]
   ],
   road: { z: -11, kind: 'secondary', width: 9 },
   sidewalks: [{ z: -5.6, width: 2.4 }, { z: -16.6, width: 2.4 }],
-  spanM: 80                     // half length of the road and sidewalks
+  spanM: 80                     // metres each way
 };
 
-// INTRO WORLD: the provider for the intro scene. It drives its walkers itself (drive, called from Ecosystem.step),
-// so no brain, hunt or need runs; no details under More (details: false).
+// It drives its own walkers, so no brain, hunt or need runs
 export class IntroWorld {
   constructor() {
     this.kind = 'intro';
@@ -4440,7 +4284,7 @@ export class IntroWorld {
     this.rays = 'off';
     this.city = null;
     this.details = false;
-    this.lanes = new Map();   // walker -> { z, dir, speedScale }
+    this.lanes = new Map();
   }
 
   build() {
@@ -4458,7 +4302,7 @@ export class IntroWorld {
     buildCity(features);
   }
 
-  // the sky hour the scene borrowed goes back (loadIntroScene sets GAME_START_HOUR)
+  // Gives back the sky hour the scene borrowed
   teardown() { if (this.prevHour !== undefined) this.clock.hour = this.prevHour; }
 
   heightAt() { return 0; }
@@ -4471,7 +4315,6 @@ export class IntroWorld {
     return Object.entries(INTRO_SCENE.walkers).map(([type, w]) => ({ type, count: w.count, src: this }));
   }
 
-  // A start on one of the species' lanes, somewhere across the view.
   spawnPoint(type) {
     const w = INTRO_SCENE.walkers[type];
     if (!w) return null;
@@ -4481,13 +4324,10 @@ export class IntroWorld {
     return [(Math.random() * 2 - 1) * half, z];
   }
 
-  // Half the view's width at `depth` metres ahead of the camera.
   viewHalfWidth(depth) {
     return depth * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * camera.aspect;
   }
 
-  // One tick of the walkers: each keeps its lane and direction at its own pace, and comes back at the far edge
-  // once offscreenM past the near one.
   drive(w, dt) {
     const S = INTRO_SCENE;
     for (const a of w.animals) {

@@ -1,7 +1,4 @@
-// 7c-brain-view.js: BRAIN VIEW, one person's spiking network drawn in the MAT look (cell bodies, dendrites, axons).
-// Owns: BrainView (one drawn brain) and LOBE_CENTERS (where the far view draws its two lobe balls).
-// May import 1-config.js to 7b-sim.js and three. It only reads a SpikingNetwork, so nothing here changes how people think.
-// Brain space is +z forward and +y up, in units that BRAIN_SCALE turns into metres.
+// Only reads a SpikingNetwork, so nothing here changes how people think. Brain space is +z forward and +y up
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -13,13 +10,12 @@ import { scene, renderer } from './3-gfx-io.js';
 import { brains, SpikingNetwork } from './7a-ml.js';
 import { Animal } from './7b-sim.js';
 
-// The shaders' neuron array has one length for every brain, so all brains share one compiled program
+// One array length for every brain, so all brains share one compiled program
 const MAX_NEURONS = Animal.INPUT_DIMS + 2 * brains.LOBE_SIZE_MAX + SpikingNetwork.OUTPUT_DIMS;
 const SPIKES_KEPT = 2;     // a spike can still be travelling when its neuron's next one starts
 const LONG_AGO_S = 1000;   // age of a spike that never happened
 
-// THE BRAIN'S SHAPE, the one place it is decided. Share space is a unit ball; toBrainSpace deforms it into the brain and
-// toShares undoes that
+// The brain's shape is decided only here, by deforming a unit ball of shares
 const taperAt = shareZ => 1 - BRAIN_LAYOUT.frontTaper * shareZ;
 const heightOf = y => y > 0 ? BRAIN_LAYOUT.dome : BRAIN_LAYOUT.base;
 function toBrainSpace({ x, y, z }) {
@@ -33,15 +29,12 @@ function toShares(p) {
 export const LOBE_CENTERS = BRAIN_LAYOUT.lobes.map(({ anchor }) => toBrainSpace(new THREE.Vector3(...anchor)));
 const CORE = toBrainSpace(new THREE.Vector3()), STEM_TOP = toBrainSpace(new THREE.Vector3(...BRAIN_LAYOUT.stem.top));
 
-// SHADERS
-
 const f = n => n.toFixed(4);
 
 const SPIKE_AGES_GLSL = `
   uniform vec2 uSpikeAges[${MAX_NEURONS}];   // seconds since each neuron's last two spikes
 `;
-// A resting point's share of its opacity, 1 at the brain's near side. The range is the shape's half depth along the view,
-// so the whole fade shows from any angle
+// The range is the shape's half depth along the view, so the whole fade shows from any angle
 const DEPTH_FADE_GLSL = `
   float depthFade(float viewZ) {
     vec3 towardViewer = vec3(modelViewMatrix[0][2], modelViewMatrix[1][2], modelViewMatrix[2][2]);
@@ -59,11 +52,11 @@ const SHADE_GLSL = `
   }
 `;
 
-// A fiber is a ribbon that always faces the camera, shaded as if round, with 2 vertices per point
+// A ribbon that always faces the camera, shaded as if round
 const FIBER_VERTEX = `
   attribute vec3 tangentDir, fiberColor;
-  attribute vec2 ribbon;   // side (-1 or 1), radius
-  attribute vec2 origin;   // neuron index, distance along the fiber from its cell body
+  attribute vec2 ribbon;
+  attribute vec2 origin;
   uniform float uViewHeight;
   varying vec3 vColor, vSide, vFront;
   varying vec2 vSpikeAges;
@@ -91,7 +84,7 @@ const FIBER_VERTEX = `
     #include <fog_vertex>
   }
 `;
-// The glow is worked out per pixel, because axons have too few vertices for a pulse to show between them
+// Worked out per pixel, because axons have too few vertices for a pulse to show between them
 const FIBER_FRAGMENT = `
   varying vec3 vColor, vSide, vFront;
   varying vec2 vSpikeAges;
@@ -113,7 +106,7 @@ const FIBER_FRAGMENT = `
 `;
 const CELL_VERTEX = `
   attribute vec3 cellCenter, cellStretch, cellColor;
-  attribute vec2 cellShape;   // radius, neuron index
+  attribute vec2 cellShape;
   varying vec3 vColor, vNormal;
   varying vec2 vSpikeAges;
   varying float vFade;
@@ -123,7 +116,7 @@ const CELL_VERTEX = `
   void main() {
     vec3 dir   = normalize(position);
     vec3 phase = dir * 3.0 + cellShape.y;
-    float bump = 0.14 * (sin(phase.x) + sin(phase.y) + sin(phase.z));   // lumps differ per neuron
+    float bump = 0.14 * (sin(phase.x) + sin(phase.y) + sin(phase.z));
     vec3 local = dir * (1.0 + bump) + cellStretch * dot(dir, cellStretch);
     vec4 mvPosition = modelViewMatrix * vec4(cellCenter + local * cellShape.x, 1.0);
     vNormal = normalMatrix * normalize(dir - 0.42 * cos(phase) - 0.5 * cellStretch * dot(dir, cellStretch));
@@ -151,7 +144,7 @@ const CELL_FRAGMENT = `
   }
 `;
 
-// Uniforms every brain shares. Fog values are filled in by three, and the haze switch by the game's onBuild (3-gfx-io)
+// Fog values are filled in by three, and the haze switch by the game's onBuild (3-gfx-io)
 const sharedUniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uViewHeight: { value: 1 } };
 const _viewSize = new THREE.Vector2();
 
@@ -163,7 +156,7 @@ function brainMaterial(uSpikeAges, vertexShader, fragmentShader, side) {
   });
 }
 
-// SHAPE, drawn from a generator seeded per network, so a brain that is built again looks the same
+// Seeded per network, so a brain that is built again looks the same
 
 const seeds = new WeakMap();   // network to its seed
 let nextSeed = 1;
@@ -177,7 +170,7 @@ function randomInSphere(random, radius) {
   return new THREE.Vector3(r * flat * Math.cos(a), r * y, r * flat * Math.sin(a));
 }
 
-// The candidate farthest from every placed neuron, so the enlarged cell bodies do not sink into each other
+// The farthest candidate keeps the enlarged cell bodies from sinking into each other
 function roomiest(candidate, placed) {
   let best = null, bestGap = -1;
   for (let t = 0; t < BRAIN_LAYOUT.tries; t++) {
@@ -188,7 +181,7 @@ function roomiest(candidate, placed) {
   return best;
 }
 
-// A point near a region's anchor, pushed onto the cortex shell and off the fissure between the hemispheres
+// Kept off the fissure between the hemispheres
 function pointInCortex(random, { anchor, spread }) {
   const { cortex: [inner, outer], fissure } = BRAIN_LAYOUT;
   const p = randomInSphere(random, spread).add(new THREE.Vector3(...anchor));
@@ -197,7 +190,7 @@ function pointInCortex(random, { anchor, spread }) {
   return toBrainSpace(p);
 }
 
-// Neurons in network order. Inputs, lobe A, lobe B, outputs
+// Must match the network's order, inputs, lobe A, lobe B, outputs
 function placeNeurons(nn, random) {
   const { inputs, lobes, stem } = BRAIN_LAYOUT;
   const neurons = [];
@@ -210,8 +203,7 @@ function placeNeurons(nn, random) {
   [nn.lobeSizeA, nn.lobeSizeB].forEach((count, lobe) => {
     for (let i = 0; i < count; i++) add(roomiest(() => pointInCortex(random, lobes[lobe]), neurons), LOBE_COLS[lobe]);
   });
-  // An output sits on the side of the brainstem it turns the person toward, straight ahead first. Neighbours take
-  // different levels, so the rings read as a stem
+  // Each output sits on the side it turns the person toward, and neighbours change level so the rings read as a stem
   const top = new THREE.Vector3(...stem.top), bottom = new THREE.Vector3(...stem.bottom);
   for (let i = 0; i < nn.outputDims; i++) {
     const p = top.clone().lerp(bottom, (i % stem.levels) / (stem.levels - 1));
@@ -222,7 +214,6 @@ function placeNeurons(nn, random) {
   return neurons;
 }
 
-// Every synapse of the network as { from, to, weight }, neurons numbered as placeNeurons orders them
 function synapsesOf(nn) {
   const lobeA = nn.inputDims, lobeB = lobeA + nn.lobeSizeA, outputs = lobeB + nn.lobeSizeB;
   return [
@@ -233,13 +224,12 @@ function synapsesOf(nn) {
     ({ from: fromStart + list.pre[m], to: toStart + list.post[m], weight: weights[k] })));
 }
 
-// Collects fibers into the arrays of one ribbon mesh
 class FiberMesh {
   constructor() {
     this.position = []; this.tangentDir = []; this.fiberColor = []; this.ribbon = []; this.origin = []; this.index = [];
   }
 
-  // A fiber of neuron `neuron` through `points`, `startDist` from its cell body; returns the distance at its end
+  // Returns the distance at the fiber's end, where the next piece starts
   add(points, neuron, color, startRadius, endRadius, startDist = 0) {
     const tangent = new THREE.Vector3(), last = points.length - 1;
     let dist = startDist;
@@ -273,8 +263,7 @@ class FiberMesh {
 const between = (random, [lo, hi]) => lo + random() * (hi - lo);
 const directionTo = (from, to) => to.clone().sub(from).normalize();
 
-// Grows a neuron's dendrites toward its inputs, one trunk per bundle of inputs that lie the same way and one twig per
-// input. Returns [{ synapse, tip }], the twig end each input's axon must land on
+// One trunk per bundle of inputs that lie the same way, and each twig's tip is where that input's axon must land
 function growDendrites(fibers, neurons, index, incoming, random) {
   const { inputsPerTrunk, trunk, twig, trunkRadius, twigRadius, spread } = BRAIN_DENDRITE;
   const { pos, color } = neurons[index];
@@ -299,15 +288,14 @@ function growDendrites(fibers, neurons, index, incoming, random) {
   return landings;
 }
 
-// A bent axon from a cell body to a twig end. toStem true runs it through the core and down the brainstem, false arches it
-// along the brain's outline at a depth of its own
+// toStem true runs through the core and down the brainstem, false arches along the brain's outline
 function drawAxon(fibers, neurons, { from, weight }, tip, toStem, random) {
   const { pieces, bend, wrap, startRadius, endRadius } = BRAIN_AXON;
   const start = neurons[from].pos, length = start.distanceTo(tip);
   const jitter = () => randomInSphere(random, length * bend);
   const color = weight >= 0 ? AXON_COLOR.excites : AXON_COLOR.inhibits;
   if (toStem) {
-    // the stem end wanders less, so the axons gather into it
+    // The stem end wanders less, so the axons gather into it
     const curve = new THREE.CubicBezierCurve3(start, CORE.clone().add(jitter()), STEM_TOP.clone().addScaledVector(jitter(), 0.3), tip);
     fibers.add(curve.getPoints(pieces), from, color, startRadius, endRadius);
     return;
@@ -315,7 +303,7 @@ function drawAxon(fibers, neurons, { from, weight }, tip, toStem, random) {
   const control = t => start.clone().lerp(tip, t).add(jitter());
   const curve = new THREE.CubicBezierCurve3(start, control(1 / 3), control(2 / 3), tip);
   const depth = between(random, BRAIN_AXON.depth);
-  // Every point leans to the side the axon's middle is on, or one passing the centre would jump across the brain
+  // Every point leans to the axon's own side, or one passing the centre would jump across the brain
   const outward = toShares(curve.getPoint(0.5)).normalize();
   const points = curve.getPoints(pieces).map((p, i) => {
     const share = toShares(p), lift = wrap * Math.sin(Math.PI * i / pieces);   // 0 at both ends, so it still meets its neurons
@@ -340,7 +328,7 @@ function fiberGeometry(nn, neurons, random) {
   return fibers.geometry();
 }
 
-// The cell body every brain instances, its triangles sharing corners (three builds them unshared)
+// The triangles share corners, where three builds them unshared
 const CELL_SHAPE = (() => {
   const geo = new THREE.IcosahedronGeometry(1, BRAIN_CELL.detail);
   geo.deleteAttribute('normal');
@@ -360,8 +348,6 @@ function cellGeometry(neurons, random) {
   geo.instanceCount = neurons.length;
   return geo;
 }
-
-// ONE DRAWN BRAIN
 
 export class BrainView {
   constructor(nn) {
@@ -390,7 +376,7 @@ export class BrainView {
 
   static syncViewport() { sharedUniforms.uViewHeight.value = renderer.getDrawingBufferSize(_viewSize).y; }
 
-  // Whether neuron i fired in the last decision. An input counts when it reads strongly, an output when it is the turn taken
+  // An input counts when it reads strongly, an output when it is the turn taken
   fired(i) {
     const { nn, lobeAStart, lobeBStart, outputStart } = this;
     if (i < lobeAStart) return Math.abs(nn.input[i]) > 0.5;
@@ -399,7 +385,7 @@ export class BrainView {
     return i - outputStart === nn.output;
   }
 
-  // One decision is computed at once; the layers' pulses start in turn so the eye can follow the order
+  // One decision is computed at once, so the layers' pulses start in turn for the eye to follow
   recordSpikes(now) {
     const { lobeAStart, lobeBStart, outputStart, spikeTimes } = this;
     const [inputs, lobeA, lobeB, outputs] = BRAIN_SPIKE.layerDelayS;
@@ -411,8 +397,7 @@ export class BrainView {
     }
   }
 
-  // Per sim tick while drawn. alive false is a corpse, whose brain is still. Ages go to the GPU instead of times, which
-  // would lose precision as the sim clock grows
+  // Ages go to the GPU instead of times, which would lose precision as the sim clock grows
   update(alive, now) {
     if (this.decisionsSeen !== this.nn.decisions) {
       this.decisionsSeen = this.nn.decisions;
@@ -424,7 +409,6 @@ export class BrainView {
     }
   }
 
-  // Stands the brain at a point, its forehead the way the person faces
   place(x, y, z, facing) {
     this.group.position.set(x, y, z);
     this.group.rotation.y = facing;

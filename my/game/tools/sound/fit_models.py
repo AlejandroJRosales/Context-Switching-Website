@@ -1,29 +1,14 @@
-# fit_models.py
-# Fits every recorded sound to a compact model that sounds.js plays with Web Audio
-# nodes only (no samples ship). Writes the fitted numbers into the "models" block of
-# sounds.json and leaves every other block untouched.
-#
-# Two model kinds:
-#   bandModel  (one-shots: gunshot, footstep, car start, car shutdown)
-#       shared noise -> band-pass bank -> per-band gain ramped linearly through breakpoints.
-#       A short-time Fourier magnitude model: band loudness over time is kept, phase is noise.
-#   engineLoop (car idle, and revs by raising the firing rate)
-#       harmonic series at the firing rate (one OscillatorNode with a PeriodicWave)
-#       + steady noise bands, pulsed at the firing rate by the measured depth
-#       + slow random wander of the firing rate (measured from the idle).
-#       Loudness vs firing rate is fitted from the long rev.
-#
-# Usage: python3 -I fit_models.py <parts dir> <glock wav> <sounds.json>
+# No samples ship, so every recorded sound is fitted to a model that Web Audio nodes can play
 import json, sys
 import numpy as np
 from scipy.io import wavfile
 from scipy.signal import lfilter, resample_poly, welch, butter, sosfiltfilt, hilbert, freqz
 
-MODEL_SR = 48000          # fit rate; browsers run 44.1 or 48 kHz and biquads are set in Hz
-LEVEL_PEAK = 0.8          # each source file is scaled so its loudest sample is this; parts of one file share the scale
-# Full recording each part was cut from, so all parts of one file keep their relative levels.
+MODEL_SR = 48000          # browsers run 44.1 or 48 kHz, and biquads are set in Hz
+LEVEL_PEAK = 0.8          # loudest sample of a source file, whose parts share the scale
+# Maps parts to their full recording, so parts of one file keep their relative levels
 GROUP_FILES = {'GLOCK': None, 'steps': 'steps.wav', 'car': 'car.wav'}
-ONSET_DB = -30            # 'detect' onset: first sample within this many dB of the peak
+ONSET_DB = -30            # the first sample within this many dB of the peak
 FIT_ITERATIONS = 6
 RENDERS_PER_ITERATION = 3
 
@@ -32,7 +17,6 @@ def grid(stop_ms, step_ms):
     return [float(t) for t in np.arange(0, stop_ms + 1e-9, step_ms)]
 
 
-# One table for every one-shot: source part, onset rule, band layout, breakpoint times.
 BAND_MODEL_SPECS = {
     'gunshot': dict(src='GLOCK', group='GLOCK', onset='detect', bands=(100, 16000, 24),
                     breakpointsMs=[0, 0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 22, 26, 30, 40, 50, 60,
@@ -47,7 +31,6 @@ ENGINE_SPEC = dict(group='car', idle='car_2_idle.wav', rev='car_5_rev-long.wav',
                    idleHzSearch=(45, 56), maxHarmonicHz=2000, revFrameMs=50)
 
 
-# ---------------------------------------------------------------- shared helpers
 def group_scale(base_dir, group, glock_path):
     path = glock_path if GROUP_FILES[group] is None else f'{base_dir}/{GROUP_FILES[group]}'
     sr, x = wavfile.read(path)
@@ -74,7 +57,7 @@ def band_layout(lo, hi, count):
 
 
 def rbj_bandpass(f0, q):
-    # Web Audio spec "bandpass" (constant 0 dB peak gain).
+    # As the Web Audio spec's "bandpass", with constant 0 dB peak gain
     w0 = 2 * np.pi * f0 / MODEL_SR
     alpha = np.sin(w0) / (2 * q)
     b = np.array([alpha, 0, -alpha]); a = np.array([1 + alpha, -2 * np.cos(w0), 1 - alpha])
@@ -99,7 +82,7 @@ def band_rms(x, filters, windows):
 
 
 def iterate_gains(target, gains, render, measure, label):
-    # Render, measure through the analysis bank, scale gains by target/measured. New noise every pass.
+    # New noise every pass, so the gains do not fit one noise sample
     loud = target > target.max() * 1e-3
     for it in range(FIT_ITERATIONS):
         meas = np.mean([measure(render(gains)) for _ in range(RENDERS_PER_ITERATION)], axis=0)
@@ -109,7 +92,6 @@ def iterate_gains(target, gains, render, measure, label):
     return gains
 
 
-# ---------------------------------------------------------------- one-shot band models
 def render_band_model(gains, filters, bp_ms, n, rng):
     t = np.arange(n) / MODEL_SR * 1000
     noise = rng.uniform(-1, 1, n)
@@ -142,9 +124,8 @@ def fit_band_model(name, spec, parts_dir, glock_path, rng):
     }
 
 
-# ---------------------------------------------------------------- engine loop
 def firing_track(x, lo_hz, hi_hz, frame_ms):
-    # Firing rate per frame from autocorrelation of the 20-400 Hz band; lag limited to [1/hi, 1/lo].
+    # Autocorrelation of the 20 to 400 Hz band, with the lag limited to [1/hi, 1/lo]
     lp = sosfiltfilt(butter(4, [20, 400], 'bandpass', fs=MODEL_SR, output='sos'), x)
     W = int(0.2 * MODEL_SR); hop = int(frame_ms / 1000 * MODEL_SR)
     rates, levels = [], []
@@ -163,15 +144,14 @@ def fit_engine(spec, parts_dir, rng):
     idle = load(f'{parts_dir}/{spec["idle"]}') * scale
     rev = load(f'{parts_dir}/{spec["rev"]}') * scale
 
-    # Firing rate: peak of a 0.25 Hz-resolution PSD near idleHzSearch, refined by parabolic interpolation.
+    # The PSD resolves only 0.25 Hz, so the peak is refined by parabolic interpolation
     fh, Ph = welch(idle, MODEL_SR, nperseg=4 * MODEL_SR, noverlap=3 * MODEL_SR)
     dfh = fh[1] - fh[0]
     lo, hi = (int(v / dfh) for v in spec['idleHzSearch'])
     i = lo + np.argmax(Ph[lo:hi + 1]); y0, y1, y2 = np.log(Ph[i - 1:i + 2])
     idle_hz = float(fh[i] + 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2) * dfh)
 
-    # Wander: half-power width of the fundamental, minus the Hann window's own width (1.44 bins),
-    # read as a Gaussian spread (width = 2.355 sigma).
+    # The Hann window's own width (1.44 bins) is removed, and the rest read as a Gaussian (width = 2.355 sigma)
     j = i
     while Ph[j] > Ph[i] / 2: j -= 1
     k = i
@@ -180,8 +160,7 @@ def fit_engine(spec, parts_dir, rng):
     sigma_hz = np.sqrt(max(width ** 2 - (1.44 * dfh) ** 2, 0)) / 2.355
     wander_fraction = float(sigma_hz / idle_hz)
 
-    # Harmonic amplitudes (1 Hz PSD): integrated peak above the local floor gives A^2/2.
-    # The same pass builds the harmonic-free PSD the noise bands are fitted to.
+    # The integrated peak above the local floor gives A^2/2
     f, P = welch(idle, MODEL_SR, nperseg=MODEL_SR, noverlap=MODEL_SR // 2)
     df = f[1] - f[0]
     noise_psd = P.copy()
@@ -193,14 +172,14 @@ def fit_engine(spec, parts_dir, rng):
         amps.append(float(np.sqrt(2 * max(peak.sum() - floor * len(peak), 0) * df)))
         noise_psd[c - 3:c + 4] = np.minimum(peak, floor)
 
-    # Pulse depth: modulation of the 1-3 kHz band envelope at the firing rate.
+    # Pulse depth is read from the 1 to 3 kHz band envelope
     b = sosfiltfilt(butter(4, [1000, 3000], 'bandpass', fs=MODEL_SR, output='sos'), idle)
     env = sosfiltfilt(butter(2, 200, fs=MODEL_SR, output='sos'), np.abs(hilbert(b)))
     fe, Pe = welch(env - env.mean(), MODEL_SR, nperseg=MODEL_SR)
     j = int(round(idle_hz))
     pulse_depth = float(np.sqrt(2 * Pe[j - 2:j + 3].sum() * (fe[1] - fe[0])) / env.mean())
 
-    # Loudness vs firing rate from the long rev: level_dB = c + exponent * 20 log10(rate / idle).
+    # level_dB = c + exponent * 20 log10(rate / idle)
     r_rates, r_levels = firing_track(rev, 40, 140, spec['revFrameMs'])
     ok = r_levels > r_levels.max() - 25
     xr = 20 * np.log10(r_rates[ok] / idle_hz)
@@ -212,8 +191,7 @@ def fit_engine(spec, parts_dir, rng):
          'wanderHz': 3.0, 'pulseDepth': round(pulse_depth, 3), 'levelExponent': round(exponent, 3),
          'revMaxRatio': round(rev_max_ratio, 3)}
 
-    # Noise band gains: fitted to the harmonic-free PSD, so the harmonics and the noise do not
-    # both claim the energy beside each harmonic. Band power = sum PSD * |H_band|^2 for target and model.
+    # Fitted without the harmonics, so harmonics and noise do not both claim the energy beside each one
     centers, q = band_layout(*spec['bands'])
     filters = [rbj_bandpass(fc, q) for fc in centers]
     H2 = np.array([np.abs(freqz(b_, a_, worN=f, fs=MODEL_SR)[1]) ** 2 for b_, a_ in filters])

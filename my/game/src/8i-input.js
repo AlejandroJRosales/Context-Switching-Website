@@ -1,5 +1,3 @@
-// 8i-input.js: INPUT, keyboard, mouse and touch binds, and flying on and off. bind* register listeners, called by 9-main in order.
-// May import 1-config.js to 8h-survivor-hud.js.
 import {
   KEY_BINDINGS, GLOBAL_VIEW, LOOK_PITCH_MAX, TAP_GAP_MS, FLICK_RADIUS, STICK_RADIUS, TAP_BUTTONS, TAP_SLOP,
   TAP_SWALLOW_MS, HOLD_SAFE
@@ -28,7 +26,6 @@ export const knobEl = document.getElementById('knob');
 export const climbEl = document.getElementById('climb');
 const upEl = document.getElementById('up');
 const downEl = document.getElementById('down');
-// BIND KEYS: pointer type and held keys.
 export function bindKeys() {
   addEventListener('pointerdown', e => { controls.pointerType = e.pointerType; }, true);
   addEventListener('keydown', e => {
@@ -39,8 +36,7 @@ export function bindKeys() {
   addEventListener('keyup', e => { keys.delete(e.code); wake(); });
 }
 
-// BIND MOUSE BUTTONS (pointer locked): with a gun in hand, the left button shoots (semi-auto, while aiming) and the right
-// button toggles Aim.
+// Semi-auto, and only while aiming
 const MOUSE_SHOOT = 0, MOUSE_AIM = 2;   // MouseEvent.button values
 export function bindMouseButtons() {
   addEventListener('mousedown', e => {
@@ -51,7 +47,7 @@ export function bindMouseButtons() {
   });
 }
 
-// BIND MOUSELOOK: look while the pointer is locked; in the Global view it turns the orbit and the wheel zooms.
+// In the Global view it turns the orbit and the wheel zooms
 export function bindMouseLook() {
   addEventListener('mousemove', e => {
     if (!play.locked) return;
@@ -69,14 +65,11 @@ export function bindMouseLook() {
 }
 let stickCx = 0, stickCy = 0;
 let lookX = 0, lookY = 0;
-// PINCH (Global view): a second finger with the look finger down zooms the orbit, which stops turning until one lifts.
-// id, x, y are the second finger's; span and share are the fingers' spread and orbit.share when it landed.
+// A second finger zooms the Global view's orbit, which stops turning until one lifts
 let pinch = null;
 const pinchSpan = () => Math.hypot(pinch.x - lookX, pinch.y - lookY);
-// double tap toggles crouch
 let lastStickTapAt = 0;
 
-// BIND TOUCH: stick, look, tap buttons, climb and fly.
 export function bindTouch() {
   {
     const el = renderer.domElement;
@@ -84,7 +77,7 @@ export function bindTouch() {
     el.addEventListener('pointerdown', e => {
       if (!play.active || e.pointerType !== 'touch') return;
 
-      // no stick in the Global view: a touch on either half turns the orbit
+      // No stick in the Global view, so a touch on either half turns the orbit
       if (e.clientX < innerWidth / 2 && controls.stickId === null && !pov.global) {
         controls.stickId = e.pointerId;
         stickCx = e.clientX; stickCy = e.clientY;
@@ -121,7 +114,7 @@ export function bindTouch() {
       } else if (pinch !== null && (e.pointerId === pinch.id || e.pointerId === controls.lookId)) {
         if (e.pointerId === pinch.id) { pinch.x = e.clientX; pinch.y = e.clientY; }
         else { lookX = e.clientX; lookY = e.clientY; }
-        pov.setOrbitShare(pinch.share * pinch.span / Math.max(pinchSpan(), 1));   // spread apart to zoom in
+        pov.setOrbitShare(pinch.share * pinch.span / Math.max(pinchSpan(), 1));
       } else if (e.pointerId === controls.lookId && pov.global) {
         pov.turnOrbit(e.clientX - lookX, e.clientY - lookY, GLOBAL_VIEW.drag);
         lookX = e.clientX; lookY = e.clientY;
@@ -152,7 +145,7 @@ export function bindTouch() {
     el.addEventListener('pointercancel', endTouch);
   }
   {
-    const taps = new Map();   // pointerId -> { btn, x, y }
+    const taps = new Map();   // pointerId to { btn, x, y }
     let swallowBtn = null, swallowUntil = 0;
 
     addEventListener('pointerdown', e => {
@@ -165,7 +158,7 @@ export function bindTouch() {
       if (!t) return;
       taps.delete(e.pointerId);
       if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > TAP_SLOP || t.btn.disabled) return;
-      // only a tap ending on the button counts
+      // Only a tap ending on the button counts
       const under = document.elementFromPoint(e.clientX, e.clientY);
       if (!under || !t.btn.contains(under)) return;
       swallowBtn = null;
@@ -182,7 +175,7 @@ export function bindTouch() {
       }
     }, true);
 
-    // no long-press haptics while playing; cancelled only where touch never scrolls
+    // No long-press haptics while playing, cancelled only where touch never scrolls
     addEventListener('contextmenu', e => { if (play.active) e.preventDefault(); });
     addEventListener('touchstart', e => {
       if (!play.active || !(e.target instanceof Element)) return;
@@ -196,8 +189,6 @@ export function bindTouch() {
     if (e.code === 'KeyF' && !e.repeat && play.active && !game.on) toggleFly();
   });
 }
-
-// FLY
 
 function holdClimb(btn, dir) {
   btn.addEventListener('pointerdown', e => {
@@ -225,7 +216,7 @@ export function toggleFly() {
   controls.climb = 0;
   upEl.classList.remove('held');
   downEl.classList.remove('held');
-  // drop focus so space does not re-click
+  // Drop focus so space does not click it again
   flyEl.blur();
   player.vel.y = 0;
   player.grounded = false;

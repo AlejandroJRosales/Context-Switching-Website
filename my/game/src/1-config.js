@@ -1,6 +1,6 @@
-// 1-config.js: CONFIG, every tunable and derived constant (brain tunables: 7a-ml.js). May import nothing.
+// Every tunable and derived constant, except the brain tunables in 7a-ml.js
 
-// World size: `scale` sets wilderness extent and populations; levels 1..10 give scale 20 + 10 per level.
+// `scale` sets wilderness extent and populations
 export const MAP_SIZE_SCALES = Array.from({ length: 10 }, (_, i) => 20 + 10 * i);
 export const WORLD_SIZES = {
   small: { mapSize: 4, people: 500 },
@@ -24,7 +24,7 @@ export const FOOT_TURN_RATE = 10;    // rad/s body turn toward the move
 export const LOOK_PITCH_MAX = Math.PI / 2 - 0.01;
 export const FLY_SPEED = 2 * WALK_SPEED;
 export const CROUCH_RATE = 3.0;     // m/s the eye moves into or out of a crouch
-export const DOWN_VIEW = { eyeM: 0.3, rate: 3.0 };   // eye height above the feet lying down, m; m/s the eye drops or rises
+export const DOWN_VIEW = { eyeM: 0.3, rate: 3.0 };   // metres above the feet, and m/s the eye moves
 export const GRAVITY = 22.0;
 export const GRID_CELL = 24;
 export const LAND_EPS = 0.01;
@@ -74,7 +74,7 @@ export const TERRAIN_TIMEOUT_MS = 10000;
 export const ELEV_STEP = 5;       // metres between height samples and mesh vertices
 export const ELEV_FLAT_M = 0.02;    // most a ground square may bend and still count as flat; layers sink at most half of this
 export const ELEV_MARGIN = 100;
-// Ground that stands above both of its sides more steeply than SPIKE_SLOPE is taken as an error in the height tiles.
+// Ground that stands above both of its sides more steeply than SPIKE_SLOPE is taken as an error in the height tiles
 export const SPIKE_SLOPE = 0.67;       // rise over run, about 34 degrees, near the steepest that loose soil holds
 export const SPIKE_HALF_WIDTH_M = 30;  // wider features are kept whatever their slope, since they can be real hills
 export const SPIKE_FILL_M = 0.002;     // the fill under a removed spike has settled once no node moves more than this
@@ -83,7 +83,6 @@ export const STEP_UP = 0.45;    // highest ledge walked onto without a jump
 export const GROUND_SNAP = 0.5;
 
 export const LAYER_BIAS = { area: 2, water: 3, road: 4, mark: 4.5, path: 5 };
-
 
 export const LAYER_Y = { area: 0.010, water: 0.018, road: 0.032, path: 0.048 };
 
@@ -147,20 +146,11 @@ export const ROOF_SHAPE = {
   skillion: 'skillion', 'lean_to': 'skillion', monopitch: 'skillion'
 };
 
-// SMALL BUILDINGS, the street structures with a mesh of their own instead of walls, windows and a door.
-// Adding a type takes one entry here. A building uses the first entry that `match` fits, by OSM key and value.
-//   height    metres to the top when the map gives none
-//   pitch     metres of the height taken by a gabled roof, coloured roofColor (0 for a flat top)
-//   doorway   true when people walk in through a gap in the front wall
-//   parts     the boxes, from half the length, half the depth and the height under any pitched roof
-// A part spans x along the building, z from back to front (the front faces the nearest road) and y up from the ground.
-// It may be solid (blocks walking), blocksSight (hides people from each other) and underside (seen from below). A part
-// with no color is only a collider.
+// A building uses the first type whose `match` fits by OSM key and value, and each part is x along, y up, z to the front
 const SMALL_WALL_T = 0.12;
 const SMALL_DOOR = { halfWidth: 0.55, height: 2.2 };
 const SMALL_ROOF_T = 0.12;
 
-// Four walls with a doorway in the front one, shared by the types people can walk into.
 const smallRoom = (w, d, h, color) => {
   const t = SMALL_WALL_T, door = Math.min(SMALL_DOOR.halfWidth, w - 2 * t), doorTop = Math.min(SMALL_DOOR.height, h - 0.2);
   const wall = (x, z, y = [0, h]) => ({ x, z, y, color, solid: true, blocksSight: true });
@@ -180,6 +170,7 @@ const smallRoof = (w, d, h, color, over) => ({
 export const SMALL_BUILDINGS = {
   newsstand: {
     match: { shop: ['newsagent', 'kiosk'], building: ['kiosk'] },
+    // height in metres when the map gives none, pitch the gabled roof's share of it in metres
     height: 2.8, pitch: 0, doorway: false,
     parts(w, d, h) {
       const green = 0x35564a, steel = 0xaeb4b8, dark = 0x23282b, under = h - SMALL_ROOF_T;
@@ -290,34 +281,24 @@ export const WILDERNESS_STEPS = [
 ];
 export const LOAD_STEPS_SHOWN = 2;   // rows the loading card shows at once, round the step under way
 
-
 export const LOW_PIXEL_RATIO = 1.5;
-// The WebGL context's GPU request. Always the browser's default, at any saved Graphics choice: the context is made
-// before the start card, is fixed for the page's life, and a 'low-power' request (the integrated GPU on dual-GPU
-// laptops) would stay under a later High pick (the intro card's Quality row or the settings chip).
+// The context is made once before the start card, so 'low-power' would stay in force after a later High pick
 export const POWER_PREFERENCE = 'default';
 export const LOW_RENDER_FPS = 60;
-// FOG: Tinyworld's walk-mode haze, 1 - exp(-FOG_DENSITY * distance), plus a ramp to full fog over the last stretch of
-// the camera's reach (FOG_EDGE: where it starts and ends, as shares of the far plane), so nothing pops at the far plane.
+// The ramp to full fog ends at the far plane so nothing pops there
 export const FOG_DENSITY = 0.00035;
+// Shares of the far plane
 export const FOG_EDGE = [0.75, 1.0];
 export const HIGH_CAMERA_FAR = 2000, LOW_CAMERA_FAR = 600;
-// the camera's vertical fov in degrees, before the aim zoom (the Global view has its own, GLOBAL_VIEW.fov), and its near
-// plane in metres, inside PLAYER_RADIUS; 0.1 would starve depth precision for the ground layers
+// The near plane sits inside PLAYER_RADIUS, and 0.1 would starve depth precision for the ground layers
 export const CAMERA_FOV = 72, CAMERA_NEAR = 0.25;
 export const LOW_NPC_LOD_DIST = 70;
 export const LOW_FAR_STAT_DIST = 120;
 export const HIGH_LABEL_TICKS = 2, LOW_LABEL_TICKS = 4;
 export const HIGH_MORE_INFO_TICKS = 60, LOW_MORE_INFO_TICKS = 120;
 export const LOW_WATER_FPS = 15;
-// AUTO GRAPHICS: with no saved choice, a city load drops to low below AUTO_GRAPHICS_LOW_FPS. Off: the tester in
-// 9-main.js (measureFps, finishLoad) is commented out, so every load starts on high unless the player saved low.
-export const AUTO_GRAPHICS_LOW_FPS = 30;
-export const AUTO_GRAPHICS_SAMPLE_MS = 1500;
-export const AUTO_GRAPHICS_WARMUP_FRAMES = 10;
 export const MSAA_SAMPLES_WANTED = 4;
-// high's MSAA colour target: true RGBA16F (where the GPU renders to half float), false RGBA8 sRGB (half the bytes per
-// sample; with no tone mapping both clip at 1, so the image matches but for edge-resolve rounding)
+// RGBA8 takes half the bytes per sample, and with no tone mapping both clip at 1, so the image matches
 export const MSAA_HALF_FLOAT = false;
 export const GRAPHICS_KEY = 'graphics';
 export const GRAPHICS_LEVELS = ['low', 'high', 'ultra'];
@@ -325,8 +306,7 @@ export const PERF_PROBE_PARAM = 'perf';
 export const PERF_PROBE_WINDOW = 300;
 export const DEBUG_COPY_FEEDBACK_MS = 1500;
 
-// TINYWORLD LIGHT: Tinyworld's day light as it writes it (display values): its sun colour and direction, its sky
-// ambient (no light from below) and its horizon colour. lightUnits (3-gfx-io.js) turns them into three's linear units.
+// Display values as Tinyworld writes them, turned into three's linear units by lightUnits
 export const TINYWORLD_LIGHT = {
   sun: [1.25, 1.15, 0.98], sunDir: [0.55, 0.42, 0.3], ambient: [0.35, 0.42, 0.55], horizon: [0.72, 0.80, 0.88]
 };
@@ -346,7 +326,7 @@ export const MOON_BLEND_DEG = 5;
 
 export const CITY_FILE_DIR = 'maps/';
 export const CITY_FILE_RADIUS = 500;
-// hosted city files, written by tools/pack-maps.mjs
+// Written by tools/pack-maps.mjs
 export const CITY_FILES = {
   'New York, NY': {
     file: 'new-york.json.gz', lat: 40.7127281, lon: -74.0060152,
@@ -378,7 +358,6 @@ export const SHELL_OUT = -1;
 export const SHELL_AMBIG = -2;
 export const SHELL_EPS = 1e-4;
 
-
 export const NPC_TICK_S = 0.016;
 export const DAY_S = 1200;
 export const NPC_CITY_PEOPLE_WEIGHT = 3000;
@@ -392,8 +371,7 @@ export const PLANT_SIGHT_CELL = 15;
 export const NPC_CONTACT_CELL = 1.5;
 export const DEER_CRUISE = 0.3;
 export const DEER_THINK_TICKS = 20;
-// REACTION is the seconds from a rule AI noticing the Survivor player as a threat (in its field of view) to fleeing. Rule AI
-// acts on its next think, so the flee starts up to DEER_THINK_TICKS later than this.
+// The flee can start up to DEER_THINK_TICKS later, since rule AI acts on its next think
 export const NPC_REACT_S = 0.5;
 export const DEER_SPRINT_DIST = 10;
 export const DEER_SPRINT_OVER = 1;
@@ -410,24 +388,18 @@ export const NPC_HIT_NO_EAT_S = 2;
 export const PLANT_MAX_HEALTH = 10;           // a plant's bites when whole
 export const PLANT_BITE_NUTRITION = 5;        // a bite's nutrition per point of the plant's max health
 export const NPC_FIGHT_DAMAGE_PER_S = 24;
-// KNOCKDOWNS (Ecosystem.applyHit): push = fighting mass x NPC_HIT_ACCEL_MS2 x condition; hold = fighting mass x
-// NPC_HOLD_ACCEL_MS2 x condition. Past the hold, down for NPC_DOWN_* seconds.
+// A push past the hold knocks the body down, both being fighting mass x acceleration x condition
 export const NPC_HIT_ACCEL_MS2 = 10;
 export const NPC_HOLD_ACCEL_MS2 = 15;
 export const NPC_DOWN_MIN_S = 1;
 export const NPC_DOWN_S_PER_EXCESS = 1;
 export const NPC_DOWN_MAX_S = 6;
 export const NPC_NEED_FULL = 100;
-// REGEN (regenStep), the player and every animal alike: with food and water both at least REGEN_MIN_SHARE full, the
-// health bar refills at the body's drink rate (the share of the water bar drinking fills per second), and the food and
-// water bars each drop REGEN_COST_SHARE of what the health bar gains.
+// Health refills only while food and water are both at least REGEN_MIN_SHARE full, and costs both bars
 export const REGEN_MIN_SHARE = 0.75;
 export const REGEN_COST_SHARE = 0.5;
 export const NPC_BUMP_CONTACT_S = 0.25;
-// BUMP IMPACTS (Ecosystem.impact): the player's and the car's bumps. A contact's first touching tick is one impact; later
-// touching ticks move the pair together. Both bodies get the same impulse, reduced mass x closing speed x
-// (1 + BUMP_RESTITUTION) (Newton's third law), pushing with it over NPC_BUMP_CONTACT_S. The impact energy, reduced mass x
-// closing speed^2 / 2, past BUMP_SAFE_J costs each body health at its own rate per joule.
+// Only a contact's first touching tick is an impact, and both bodies get the same impulse by Newton's third law
 export const BUMP_RESTITUTION = 0;
 export const BUMP_SAFE_J = 400;
 export const BUMP_HEALTH_PER_J = 0.02;
@@ -435,8 +407,7 @@ export const CORPSE_S = 60;
 export const CORPSE_MAX = 256;
 export const NPC_FALL_S = 0.35;
 export const NPC_GETUP_S = 0.6;
-// FIGHT MOVES (moveS seconds; key t is a share of it). Strikers play theirs on landing a hit; a `flees` species on
-// being hit, then runs. anchor: the leg joint a box rig tips about.
+// Key t is a share of moveS, and anchor is the leg joint a box rig tips about
 export const NPC_FIGHT_HOLD_PAD_S = 0.1;
 export const NPC_FIGHT_MOVES = {
   human: { moveS: 0.4, peak: 0.35, guardEaseS: 0.12, guardShoulder: -0.4, guardElbow: -2.35, punchShoulder: -1.55, punchElbow: -0.05, punchLean: 0.18 },
@@ -513,8 +484,7 @@ export const NPC_SIZE_Z_MAX = 4;
 export const NPC_SIZE_HERITABILITY = 0.8;
 export const NPC_REF_BMI = { male: 24, female: 22 };
 
-// BODY COMPOSITION: Heath-Carter ratings set the lean mass index (fat-free kg/m^2); mass = leanIndex * height^2 / (1 -
-// bodyFat). Fitted to US adults (CDC NHANES 2021 to 2023).
+// Heath-Carter ratings set lean mass per height squared, fitted to US adults (CDC NHANES 2021 to 2023)
 export const NPC_SOMATOTYPES = [
   { name: 'ectomorph', weight: 0.13, ratings: { endo: 2.0, meso: 2.5, ecto: 5.5 }, bodyFat: { male: [0.14, 0.030], female: [0.24, 0.035] } },
   { name: 'balanced', weight: 0.29, ratings: { endo: 3.5, meso: 3.5, ecto: 3.5 }, bodyFat: { male: [0.236, 0.040], female: [0.35, 0.040] } },
@@ -573,17 +543,17 @@ export const NPC_REF_MASS_KG = {
   coyote: { male: 15, female: 13 }
 };
 
-// SPEEDS (Arena units per second): people at half their former 35; deer at DEER_SPEED_PER_HUMAN x people
+// Arena units per second
 const HUMAN_SPEED = 17.5;
 const DEER_SPEED_PER_HUMAN = 2;
-// SPECIES: per-type stats in Arena units; relation fields (hunts, carrion, shootsOnSight, armedStands, crates...) name kinds.
+// Arena units, and relation fields such as hunts and carrion name kinds
 export const SPECIES = {
   human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, shootsOnSight: { zombie: true }, armedStands: { zombie: true, coyote: true }, food: null, grazes: true, crates: true, speed: HUMAN_SPEED, health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: 1, childDrop: 20 },
   coyote: { brain: false, hunts: { deer: true, human: true }, carrion: { deer: true, human: true }, nightPrey: { human: true }, pack: true, food: 'deer', grazes: false, speed: 25, health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 6.5, lift: 11.5, grace: WILDLIFE_GRACE, childDrop: 10 },
   deer: { brain: false, hunts: {}, food: 'plant', grazes: true, speed: HUMAN_SPEED * DEER_SPEED_PER_HUMAN, health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 }
 };
 export const NPC_TYPES = Object.keys(SPECIES);
-// ZOMBIES: a flag on a person (Animal.zombie); a zombie runs the rule AI and relates to others as kind `zombie`.
+// A zombie is a flag on a person, not a species, and relates to others as kind `zombie`
 export const ZOMBIES = {
   peopleCountScale: 5,
   nearestPrey: true,
@@ -593,20 +563,15 @@ export const ZOMBIES = {
   carrion: { human: true, zombie: true },
   food: 'human',
   grazes: false, crates: false,
-  skin: { rgb: 0x7fa05a, share: 0.6 }    // render only: a zombie's skin blends this share of the way to rgb (sRGB)
+  skin: { rgb: 0x7fa05a, share: 0.6 }    // render only, a zombie's skin blends this share of the way to rgb (sRGB)
 };
-// RELATION KINDS: each species plus `zombie`; species kinds share their type ids, so kind id = type id for non-zombies.
+// Species kinds keep their type ids, so kind id equals type id for non-zombies
 export const NPC_KIND_SPECS = { ...SPECIES, zombie: ZOMBIES };
 export const NPC_KINDS = Object.keys(NPC_KIND_SPECS);
 export const NPC_GENE_START = { strength: 1, toughness: 1 };
 export const NPC_FOOD_PER_HEALTH_TICK = 0.000003;
 export const BROKEN_BONE = { sureDamageShare: 0.5, chanceBelowSure: 0.05 };
-// PEOPLE WITHOUT BRAINS: a share of people, rolled at spawn and at birth, run the deer and coyote rules (thinkDeer)
-// instead of a learning brain, hunting `food` as a coyote does. An armed one carries a gun with endless rounds; it never
-// strikes by hand, it shoots: at whoever hit it last (the player included) for foeS, else at the prey it chases.
-// One roll per person splits the people into slices of all people: zombies at world load, armed brainless, and the rest
-// (brained without brainless people, unarmed brainless with them). The Mode row (PLAY_MODES, 9-main) sets these:
-// Observer has every person brained, Zombies every person brainless, with the outbreak.
+// Brainless people run the deer and coyote rules, and one roll per person splits zombies, armed brainless and the rest
 export const RULE_PEOPLE = {
   armedShare: 0.05,
   zombieShare: 0.50,
@@ -618,12 +583,10 @@ export const RULE_PEOPLE = {
   restS: [0.6, 1.4],
   aimHoldS: 1.5,
   huntHungerShare: 0.5,
-  // MARKSMANSHIP: each armed person's group size, minutes of angle across, drawn evenly between a hunter's [0] and an
-  // average shooter's [1] (approximations: an average shooter keeps a pistol's hits in ~60 MOA at 10 m; average
-  // standing groups ~6 MOA). Each shot lands within half of it each way, in yaw and in pitch.
+  // Minutes of angle from a hunter's to an average shooter's (about 60 MOA with a pistol at 10 m), both approximations
   groupMOA: [6, 60],
   fireConeRad: 0.15,
-  foeS: 30,             // seconds an attacker, or a Survivor player aiming at it, stays its target (armed) or threat (unarmed)
+  foeS: 30,             // seconds an attacker or an aiming player stays its target or threat
   looterShare: 0.5,
   lootStandM: 0.8,
   lootRounds: { max: 30, nextShare: 0.95 }
@@ -650,7 +613,6 @@ export const NPC_KIND_IDS = Object.fromEntries(NPC_KINDS.map((k, i) => [k, i]));
 export const NPC_KIND_COUNT = NPC_KINDS.length;
 export const HUMAN_KIND_ID = NPC_KIND_IDS.human;
 export const ZOMBIE_KIND_ID = NPC_KIND_IDS.zombie;
-// bit set of the kinds whose spec field `field` lists as true, per kind
 const kindMask = field => NPC_KINDS.map(h => NPC_KINDS.reduce((m, t, i) => NPC_KIND_SPECS[h][field]?.[t] === true ? m | (1 << i) : m, 0));
 export const HUNTS_MASK = kindMask('hunts');
 export const HUNTED_BY_MASK = NPC_KINDS.map(t => NPC_KINDS.reduce((m, h, i) => NPC_KIND_SPECS[h].hunts[t] === true ? m | (1 << i) : m, 0));
@@ -659,11 +621,10 @@ export const NIGHT_PREY_MASK = kindMask('nightPrey');
 export const SHOOTS_ON_SIGHT_MASK = kindMask('shootsOnSight');
 export const ARMED_STANDS_MASK = kindMask('armedStands');
 export const HUNTS_LIST = NPC_KINDS.map(h => Object.keys(NPC_KIND_SPECS[h].hunts).filter(t => t in NPC_KIND_IDS).map(t => NPC_KIND_IDS[t]));
-export const FOOD_KIND_ID = NPC_KINDS.map(t => NPC_KIND_IDS[NPC_KIND_SPECS[t].food] ?? -1);
 export const WATER_SIGHT_CELL = 20;
 export const HIGH_NPC_LOD_DIST = 120;      // metres to billboard on high (perf.npcLodDist)
 export const HIGH_FAR_STAT_DIST = 240;
-export const NPC_BODY_R = 1.2;     // metres: cull sphere round a body's centre
+export const NPC_BODY_R = 1.2;     // metres round a body's centre
 export const NPC_STATS_R = 0.7;
 export const NPC_STATS_UP = 0.55;
 export const WATER_CELL = 1;
@@ -731,10 +692,7 @@ export const BB_PHASE_K = BB_PHASES / (2 * Math.PI);
 export const BB_MIP_BIAS = -1.5;
 
 export const PLANT_GRID = 3;
-// PLANT LOOK is Tinyverse's plant, two crossed upright quads in Arena units (NPC_UNIT metres each) times scale, and by
-// health.
-// Colours run from base at the ground to top at the tip (Tinyverse's shader values, read as sRGB). The tip sways
-// sway units along x and half that along z, at swayRate radians per sim second, each plant at its own phase.
+// Arena units, with colours from Tinyverse's shader values read as sRGB
 export const PLANT_LOOK = {
   halfWidth: 4, height: 11,
   base: [0.18, 0.32, 0.10], top: [0.40, 0.65, 0.22],
@@ -797,7 +755,6 @@ export const SPAWN_CLEAR = 1.5;
 
 export const STREET_STEP = 2;
 
-
 const YELLOWSTONE_COYOTES = 275;
 const YELLOWSTONE_DEER = 1875;
 
@@ -856,25 +813,18 @@ export const CAT_BODY_H = 0.35;
 export const TPP_BACK = 70 * NPC_UNIT * PLAYER_HS;
 export const TPP_UP = 18 * NPC_UNIT * PLAYER_HS;
 
-// GLOBAL VIEW (Observer only, the View chip's third mode): Tinyworld's orbit camera over the whole loaded world. The
-// camera circles the world's centre at yaw and elevation (radians, elevation within minElev to maxElev), at a distance
-// in shares of the world's half diagonal (distShare at the start, minShare to maxShare by zooming).
-// fov is the vertical fov in degrees, widened in portrait so the horizontal view keeps it. near is the near plane in
-// metres, far enough out for depth precision across the whole world. drag turns the orbit in radians per pointer pixel
-// (mouse look, touch look anywhere on the screen). zoom is the wheel's exponent per deltaY pixel. The move input (keys,
-// stick) is off in the Global view.
+// Angles in radians and distances as shares of the world's half diagonal
 export const GLOBAL_VIEW = {
+  // Near is far enough out for depth precision across the whole world
   fov: 40, near: 2, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5,
   distShare: 1.9, minShare: 0.005, maxShare: 5,
+  // Radians per pointer pixel, and the wheel's exponent per deltaY pixel
   drag: 0.005, zoom: 0.001
 };
 
 export const PLAYER_JOG_ANIM = 0.5;
 
-// GRAPHICS: high and ultra have shadow maps; blobs on all. Two maps: a static one (castStaticShadow: buildings, trees,
-// cabins, lamps, parked cars, pebbles) drawn again only when the sun turns, its box moves or the world changes, and
-// three's own map for the movers, which also redraws as they move. Hills shade every quality from the horizon bake.
-// Per-quality numbers are in SHADOW_BY_LEVEL (after WILD_LOOK).
+// The static casters have their own map so moving animals do not force a redraw of the whole city
 export const STATIC_SHADOW_LAYER = 6;
 export const SHADOW_FOLLOW_STEP = 20;
 const SHADOW_SUN_STEP_DEG = 0.5;
@@ -883,25 +833,19 @@ const SHADOW_ANIMAL_DIST = 60;
 export const SUN_DIST = 300;                // movers' map, box centre to light, inside SHADOW_DEPTH
 export const SHADOWS_ENABLED = true;
 
-// WILD LOOK: Tinyworld's island for the wilderness: its generator, ground colours, baked light, water and pines.
-// The numbers are Tinyworld's CFG; colours are Tinyworld's shader values, read as sRGB.
 export const WILD_LOOK = {
   grid: 512,
-  peakPerHalf: 520 / 1277.5,    // highest peak over the map's half width (Tinyworld: 520 m over a 1277.5 m half)
+  peakPerHalf: 520 / 1277.5,    // Tinyworld's 520 m peak over a 1277.5 m half width
   oceanFloor: -0.25,
   erosion: { dropsPerCell: 0.8, radius: 2, inertia: 0.05, capacity: 4, minCapacity: 0.01,
              erode: 0.3, deposit: 0.3, evaporate: 0.01, gravity: 4, lifetime: 30 },
   shadowSoftness: 8,
-  // hill shadows: horizon slopes baked once per world for `directions` compass directions; `near` cells marched exactly
-  // before the far-field sweep, from `bias` metres above the ground; openSky is the slope stored where nothing rises
-  // (more directions = truer low-sun shadows, a slower bake and more memory: n x n half floats each). sunPath spreads
-  // the directions (sunBins): a year of sun positions every stepDays and stepMinutes, weighted 1 / tan(elevation)
-  // with the elevation held at least lowSunDeg, so the sunrise and sunset arcs get the most
+  // More directions give truer low-sun shadows but a slower bake and n x n more half floats each
   horizon: { directions: 64, near: 2, bias: 1, openSky: -10, sunPath: { stepDays: 5, stepMinutes: 10, lowSunDeg: 2 } },
   ao: { radius: 6, strength: 0.012, min: 0.45 },
   biome: { treeline: 0.42, snowline: 0.55, beach: 4 },
   trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01 },
-  // tree shading (treeLook), the least and the spread of the mottling, and the sky light left at a tree's foot
+  // The least and the spread of the mottling, and the sky light left at a tree's foot
   treeShade: { mottle: [0.75, 0.5], foot: 0.45 },
   sunMatchDeg: [10, 8],         // a directional light this close to the sun (fade from the first to the second) gets the hill shadow
   colors: {
@@ -923,22 +867,14 @@ export const WILD_LOOK = {
   }
 };
 
-// SHADOWS BY GRAPHICS LEVEL. maps: shadow maps on. hillSoftness: the hills' edge sharpness (higher is sharper).
-// boxHalf: half width in metres of the box round the player that the near static map and the movers' map cover.
-// nearMapMax and moverMapMax: texels a side of those two maps. staticHeightM is how far above and below a static map's
-// centre its casters may sit (both static maps reach back toward the sun to the loaded world's farthest corner at this
-// height, so ridges far up-sun still shade the box). worldMapMax: texels a side of a second static map over
-// the whole loaded world (0: none); inside the box the near map
-// alone shades, and the world map takes over past it. Sizes shrink to the GPU's limit; an 8192 map with its depth
-// buffer is about 512 MB of GPU memory, a 4096 one about 128 MB. softness: every map's filter radius in texels (lower
-// is sharper). sunStepDeg: how far the sun turns before the maps redraw (0: on any turn). moverHz and moverDist: the
-// most animal-caused redraws a second, and how near an animal must be to cause one.
+// Map sizes are texels a side and shrink to the GPU's limit, where 8192 costs about 512 MB and 4096 about 128 MB
 const SHADOW_STATIC_HEIGHT_M = 600;   // metres above and below a static map's centre its casters may sit
 export const SHADOW_BY_LEVEL = {
   low: { maps: false, hillSoftness: WILD_LOOK.shadowSoftness },
   high: {
     maps: true, hillSoftness: WILD_LOOK.shadowSoftness, boxHalf: SHADOW_BOX_HALF, nearMapMax: SHADOW_MAP_MAX,
     moverMapMax: SHADOW_MAP_MAX, worldMapMax: 0, staticHeightM: SHADOW_STATIC_HEIGHT_M, softness: SHADOW_SOFTNESS,
+    // Caps on redraws, by sun turn and by animals nearer than moverDist
     sunStepDeg: SHADOW_SUN_STEP_DEG, moverHz: SHADOW_ANIMAL_HZ, moverDist: SHADOW_ANIMAL_DIST
   },
   ultra: {
@@ -948,8 +884,7 @@ export const SHADOW_BY_LEVEL = {
   }
 };
 
-// VIEW BY GRAPHICS LEVEL. far: the camera's far plane in metres, or null to reach the loaded world's far corners
-// (its diagonal plus farMargin). haze: Tinyworld's distance haze and the fog ramp at the far plane.
+// A null far reaches the loaded world's far corners plus farMargin
 export const VIEW_BY_LEVEL = {
   low: { far: LOW_CAMERA_FAR, haze: true },
   high: { far: HIGH_CAMERA_FAR, haze: true },
@@ -970,8 +905,7 @@ export const BLOB_FULL_SUN = 0.84;
 export const BLOB_LIFT = 0.04;
 export const BLOB_SPREAD = 1.25;
 
-// DETAIL: San Andreas-style surface detail. Read by 3-gfx-io.js (detailOn, the ground detail maps), 6-worlds.js (the
-// facade) and 8a-render.js (blobs, people). Lengths in metres.
+// Lengths in metres
 export const DETAIL = {
   on: { ultra: true, high: true, low: true },
   prelit: {
@@ -997,9 +931,7 @@ export const DETAIL = {
   people: { rings: 2, atlas: 2 }
 };
 
-// ICONS: single-colour SVG on a 24-unit grid, all in currentColor (shading by opacity), so every icon takes its button's
-// text colour and a lit button inverts it. Sized where shown by ICON_STYLE (showIcon in 8g-buttons.js). Items name theirs in
-// SURVIVOR_CONFIG.inventory; an item or injury icon may also be plain emoji text.
+// currentColor lets a lit button invert its icon, and an item icon may also be plain emoji text
 export const ICON_STYLE = {
   buttonPx: 24,
   firePx: 26,
@@ -1044,7 +976,7 @@ export const ICONS = {
     '<path d="M11.1 11.2 L10.5 21"/><path d="M13.6 11.2 L14.4 20.6"/><path d="M15.9 10.6 L18.2 17.4"/><path d="M7.9 6.4 L3.4 11.6"/></g>')
 };
 
-// MOVEMENT KEYS: KeyboardEvent.code values by action. In the car jump is the handbrake; flying, jump climbs and run descends.
+// In the car jump is the handbrake, and in flight jump climbs and run descends
 export const KEY_BINDINGS = {
   forward: ['KeyW', 'ArrowUp'],
   back: ['KeyS', 'ArrowDown'],
@@ -1055,12 +987,11 @@ export const KEY_BINDINGS = {
   view: ['KeyV']
 };
 
-// SURVIVOR MODE: rules in SURVIVOR_CONFIG, applied by `game`.
 export const SURVIVOR_CONFIG = {
   maxHealth: 100,
   needs: {
-    foodPerS: 100 / (20 * 60),    // per second: fed to starving in 20 min
-    waterPerS: 100 / (10 * 60),   // per second: watered to parched in 10 min
+    foodPerS: 100 / (20 * 60),    // fed to starving in 20 min
+    waterPerS: 100 / (10 * 60),   // watered to parched in 10 min
     drinkPerS: 10,
     sprintCost: 2,
     starvingPerS: 0.5,
@@ -1068,16 +999,15 @@ export const SURVIVOR_CONFIG = {
   },
   reach: { radius: PLAYER_RADIUS + 0.45, height: 1.5 },   // contact with animals, plants and crates, metres
   squatS: 1,
-  punch: { reachM: 1.1, coneCos: 0.5 },   // attack reach in metres and cone (cos of half angle)
-  fall: { safeM: 3, damagePerM: 10 },                    // unhurt to safeM, then damagePerM per metre (~13 m lethal)
+  punch: { reachM: 1.1, coneCos: 0.5 },   // reach in metres, and the cosine of the cone's half angle
+  fall: { safeM: 3, damagePerM: 10 },                    // harmless to safeM, then damagePerM, so about 13 m is lethal
   plantShare: 0.01,
   meatDeerShare: 0.1,
   flash: { minDamage: 0.5, maxOpacity: 0.3, fullAtDamage: 20, fadeS: 0.9 },
   bodyEmptyShare: 0.3,
-  // START GUN: each run begins with this item in the first slot, a full magazine in it and spareMags more as reserve
+  // A full magazine plus spareMags in reserve
   startGun: { item: 'glock', spareMags: 2 },
-  // INVENTORY: each kind names its action; `loot` is its weight in a box and on a dead person; `icon` is ICONS markup or emoji text.
-  // `ground`: dropped, it stays where the player stood (unrendered) and is picked up with Collect, as a box is; else it is gone.
+  // `ground` items stay where they were dropped for pickup, and others are gone
   inventory: {
     keys: ['Digit1', 'Digit2', 'Digit3'],
     menuKeys: { use: 'Digit1', drop: 'Digit2', close: 'Digit3' },
@@ -1090,10 +1020,9 @@ export const SURVIVOR_CONFIG = {
       glock: { icon: ICONS.gun, label: 'Glock 19', action: 'equip', weapon: 'glock19', loot: 2, ground: true }
     }
   },
-  // INJURIES: a hit or hurting fall may cause one until an item that `cures` it is used; noRun stops sprinting.
-  // One hit or fall of at least sureDamageShare of maxHealth always causes it; a smaller one with chanceBelowSure.
+  // A hit of at least sureDamageShare of maxHealth always injures, and a smaller one by chanceBelowSure
   injuries: {
-    brokenBone: { icon: '🦴', label: 'Broken bone', ...BROKEN_BONE, noRun: true }
+    brokenBone: { icon: '\u{1F9B4}', label: 'Broken bone', ...BROKEN_BONE, noRun: true }
   },
   craft: {
     key: 'Digit4',
@@ -1139,24 +1068,21 @@ export const BAR_H_M = BAR_SPRITE_CANVAS_H * BAR_PX;
 export const LOBE_RADIUS = 0.35;   // far view's lobe balls, in brain units
 export const LOBE_COLS = [0x00e5ff, 0xaaff00];
 
-// BRAIN VIEW (7c-brain-view.js), MAT's look for a person's own network. Lengths are brain units, BRAIN_SCALE metres each.
+// Lengths are brain units of BRAIN_SCALE metres
 export const BRAIN_SCALE = 0.165;
 export const BRAIN_HALF_H = 1.45;
 export const BRAIN_ABOVE = 0.06;
 export const BRAIN_DIM = 0.3;   // a still far lobe ball's brightness
 export const BRAIN_IN_GROUPS = [4, 4, 4, 4, 3];
 
-// VITALS modes. on: brains show over animals that have one. panel: the stats panel shows (stats, then brain,
-// then person; on the head for an animal with no brain). comp: the panel has the body composition row (fat, muscle,
-// body type).
+// Comp is the body composition row
 export const VITALS_MODES = {
   off: { on: false, panel: false, comp: false },
   neural: { on: true, panel: false, comp: false },
   stats: { on: true, panel: true, comp: false },
   comp: { on: true, panel: true, comp: true }
 };
-// The Vitals chip by player side (game.on): its modes in cycle order with their chip labels, and the mode the side
-// starts in. Zombies play as Survivor, where nobody has a brain, so its labels leave Neural out.
+// Nobody has a brain in Zombies, which plays as Survivor, so its labels leave Neural out
 export const VITALS_CYCLES = {
   observer: { start: 'neural', labels: { off: 'Off', neural: 'Neural', stats: 'Neural+Stats', comp: 'Neural+Stats+Comp' } },
   survivor: { start: 'off', labels: { off: 'Off', stats: 'Stats', comp: 'Stats+Comp' } }
@@ -1164,12 +1090,11 @@ export const VITALS_CYCLES = {
 export const BRAIN_GROUP_COLS = [0xe67e22, 0x3498db, 0xe74c3c, 0x9b59b6, 0x2ecc71];
 export const BRAIN_OUT_COL = 0x00ff88;
 export const BRAIN_AXON_COLS = { excites: 0x50a0ff, inhibits: 0xff5050 };   // by the sign of the synapse's weight
-// A human brain's outline. Points are shares of its half sizes (x right, y up, z forward), where length 1 is the surface
-// of the cerebrum and the brainstem hangs below it. A drawing choice only, the network has no such regions
+// Points are shares of the half sizes, x right, y up, z forward. A drawing choice only, the network has no such regions
 export const BRAIN_LAYOUT = {
   halfWidth: 1.20, dome: 1.25, base: 0.75, halfLength: 1.60,   // brain units
   frontTaper: 0.10,                  // share the front end narrows by, and the back end widens by
-  centerY: -0.10,                    // brain units, the middle height of cerebrum and stem, which stands over the head
+  centerY: -0.10,                    // the middle height of cerebrum and stem, which stands over the head
   inputs: { anchor: [0, 0.02, -0.92], spread: 0.55 },   // occipital
   lobes: [                                              // cortex regions of lobes A and B, in that order
     { anchor: [0, 0.30, 0.85], spread: 0.65 },          // prefrontal
@@ -1182,29 +1107,23 @@ export const BRAIN_LAYOUT = {
 // MAT's cell bodies and fibers are about 4 times thicker here, since a whole brain is under a metre long
 export const BRAIN_CELL = { radius: [0.07, 0.10], stretch: [0.1, 0.55], detail: 1 };   // detail 0 is 20 triangles, 1 is 80, 2 is 180
 export const BRAIN_DENDRITE = { inputsPerTrunk: 3, trunk: 0.20, twig: 0.16, trunkRadius: 0.032, twigRadius: 0.018, spread: 0.3 };
-// pieces sets how smooth an axon is. Its middle is lifted by `wrap` toward a depth in `depth` (1 is the surface), so the
-// axons arch along the brain's outline
+// Lifting an axon's middle by `wrap` toward `depth` (1 is the surface) arches it along the brain's outline
 export const BRAIN_AXON = { pieces: 7, bend: 0.16, wrap: 0.85, depth: [0.55, 1], startRadius: 0.022, endRadius: 0.009 };
-// Pulses, seconds and brain units. A person decides about once a second, so one decision's wave ends before the next
+// A person decides about once a second, so one decision's wave ends before the next
 export const BRAIN_SPIKE = { speed: 5, tail: 0.3, cellFadeS: 0.3, layerDelayS: [0, 0.3, 0.45, 0.75] };
-// Glass at rest, solid and near white only where a pulse is. restAlpha is a resting neuron's opacity, rimAlpha the
-// opacity at a resting cell body's outline, so the glass still shows against a bright sky. backFade is
-// the share of its opacity resting glass loses at the brain's far side; firing neurons keep theirs
+// rimAlpha keeps resting glass visible against a bright sky, and backFade thins it at the brain's far side
 export const BRAIN_LIGHT = { restAlpha: 0.2, rimAlpha: 0.6, backFade: 0.8, whiten: 0.75, minCoverage: 0.35, edgeStart: 0.55 };
 export const BRAIN_BUILDS_PER_TICK = 1;   // new brains built per sim tick, so meeting a crowd does not stall a frame
-
 
 export const STICK_RADIUS = 55;
 export const FLICK_RADIUS = 10;
 export const TAP_GAP_MS = 300;
 
-// MULTI-TOUCH BUTTONS: a tap during another touch sends no click, so buttons act on their own pointerup.
+// A tap during another touch sends no click, so buttons act on their own pointerup
 export const TAP_SLOP = 12;
 export const TAP_SWALLOW_MS = 600;
 export const TAP_BUTTONS = '#fly, #car, #gear, #settings button';
 export const HOLD_SAFE = '#fly, #car, #use, .pedal, #aim, #draw, #climb button, #gear';
-
-// CAR: kinematic bicycle model, three collision circles, chase camera.
 
 export const CAR_SCALE = 0.75;
 export const CAR_LEN = 4.3 * CAR_SCALE;
@@ -1225,28 +1144,23 @@ export const CAR_REV_MAX = 6.0;
 export const CAR_REV_ACCEL = 3.0;
 export const CAR_ROLL = 0.15;
 export const CAR_ENGINE_BRK = 0.35;
-// CAR MASS AND DRAG: ~700 kg kei car plus the driver (carMassKg); drag 0.5 x air density x CdA / mass.
+// About a 700 kg kei car plus the driver
 export const CAR_MASS_KG = 700;      // curb kg (Suzuki Kei 710, Cappuccino 700 to 725)
 export const CAR_MAX_HEALTH = 100;
-export const CAR_HEALTH_PER_J = 0.0015;   // placeholder: car health per joule of impact energy past BUMP_SAFE_J
+export const CAR_HEALTH_PER_J = 0.0015;   // placeholder, not measured
 const AIR_DENSITY = 1.225;
 const CAR_CD = 0.35;
 const CAR_FRONTAL_FILL = 0.83;
 const CAR_CDA = CAR_CD * CAR_FRONTAL_FILL * CAR_WID * CAR_TOP;
 export const carDragPerM = massKg => 0.5 * AIR_DENSITY * CAR_CDA / massKg;
 export const CAR_GRIP = 8.8;
-// DRIFT MODE (while the Drift button is held, driving): the tail slides. The body may turn faster than the tyres can bend its
-// path (yawGrip over CAR_GRIP), and the sideways slide the turn leaves bleeds off only at grip (handbrakeGrip with
-// the handbrake), so the car travels at an angle to where it points, up to maxSlideDeg (past it the extra slide scrubs
-// off, so a held turn holds a slide instead of spinning out).
+// The body may turn faster than the tyres bend its path, and past maxSlideDeg the slide scrubs off so it cannot spin out
 export const CAR_DRIFT = { yawGrip: 14, grip: 3.2, handbrakeGrip: 1.4, maxSlideDeg: 40 };
 export const CAR_STEER_MAX = 0.6;
 export const CAR_STEER_FALL = 12;
 export const CAR_STEER_RATE = 2.5;
 export const CAR_G = 9.81;
-// RAGDOLLS (sim, Ecosystem.stepFalls): with ragdolls on, every knocked-down or dying animal gets a Verlet body, at every
-// distance. Its body is where the animal is; it rises where the body lies. Drawn: people near the camera take one of
-// HUMAN_RAG_DRAWN texture rows while one is free, else the lying pose; box rigs always draw from their body.
+// Every fall is simulated at any distance, but only this many people are drawn from their body at once
 export const HUMAN_RAG_DRAWN = 16;
 export const HUMAN_RAG_ROWS = HUMAN_RAG_DRAWN + 1;
 export const RAGDOLL_G = CAR_G;
@@ -1254,8 +1168,8 @@ export const RAGDOLL_DAMP = 0.98;
 export const RAGDOLL_ITERS = 4;
 export const RAGDOLL_FRICTION = 0.4;
 export const RAGDOLL_STATIC_MS = 0.1;
-export const PLAYER_RAGDOLL_ANCHOR_PER_S = 1.5;   // the player's ragdoll only: share per second of drift from the player's position taken back
-export const RAGDOLL_MAX_DV = 4;             // most launch speed, m/s (downDV)
+export const PLAYER_RAGDOLL_ANCHOR_PER_S = 1.5;   // share per second of drift taken back, for the player's ragdoll only
+export const RAGDOLL_MAX_DV = 4;             // m/s
 export const RAGDOLL_TOP_SHARE = 1;
 export const RAGDOLL_BASE_SHARE = 0.3;
 export const RAGDOLL_SOFT_DEG = 25;
@@ -1264,11 +1178,7 @@ export const RAGDOLL_NEUTRAL_DAMPING = 0.8;
 export const RAGDOLL_ARM_SWING = 0.6;
 export const RAGDOLL_LEG_SWING = 0.3;
 export const RAGDOLL_SWING_SPREAD = 0.4;
-// BULLET IMPACTS ON RAGDOLLS (Collision: Ragdoll, Projectiles.strike): a bullet stops in the body and gives all of its
-// momentum (bullet kg x velocity) to the fall particle it hits, whose velocity changes by that over the particle's mass
-// (f = ma over the hit): its share below of the body's mass. Links, hinges and cones then carry the push to the rest of
-// the body. Fall mode has no fall bodies, so bullets push nothing there. Shares sum to 1 per rig: each body segment's
-// mass split between its end particles. People after de Leva's adult segment masses; box rigs are estimates to tune.
+// A bullet gives all its momentum to the particle it hits. People after de Leva's segment masses, box rigs are estimates
 export const RAGDOLL_MASS_SHARES = {
   human: [0.15, 0.2, 0.069, 0.0385, 0.0385, 0.0215, 0.0215, 0.014, 0.014, 0.0885, 0.0885, 0.0925, 0.0925, 0.0355, 0.0355],
   box: [0.25, 0.3, 0.15, 0.04, 0.04, 0.04, 0.04, 0.035, 0.035, 0.035, 0.035]
@@ -1295,24 +1205,22 @@ export const WEAPONS = {
     reserve: 30,
     shotS: 0.1,
     reloadS: 1.5,
-    bulletKg: 0.00804,    // 124 gr 9x19 mm bullet
+    bulletKg: 0.00804,    // 124 gr 9x19 mm
     diameterM: 0.00901,
-    muzzleMS: 350,        // approx. 124 gr from a 4 in barrel (~1150 ft/s)
-    cd: 0.3,              // placeholder drag coefficient, round nose, subsonic
+    muzzleMS: 350,        // about 1150 ft/s from a 4 in barrel
+    cd: 0.3,              // placeholder for a subsonic round nose
     flightS: 3
   }
 };
 export const BULLET_G = CAR_G;
-// 1/m: drag deceleration over speed squared, 0.5 x air density x Cd x area / mass
+// 1/m, 0.5 x air density x Cd x area / mass
 export const bulletDragPerM = w => 0.5 * AIR_DENSITY * w.cd * Math.PI * (w.diameterM / 2) ** 2 / w.bulletKg;
-export const BULLET_MAX = 64;               // bullets in flight at most; the oldest goes past it
+export const BULLET_MAX = 64;               // the oldest is dropped past this
 export const BULLET_GROUND_STEP_M = 0.5;
 export const BULLET_DOWN_HIT_M = 0.35;
-// HIT ZONES (Projectiles.zoneOf): a hit costs this share of the body's full health by where it lands
+// Share of full health
 export const HIT_DAMAGE = { head: 1, body: 1 / 3, limb: 1 / 5 };
-// where a standing body's zones lie: limbs under limbBelow (share of body height); people: head over headAbove within
-// headR, torso within torsoR (rig units across, by the chest width); animals: head the front headFwd share of the radius.
-// A shot at head height past the head misses; a lying body is all body.
+// Shares of body height and rig units, and a shot at head height past the head misses
 export const HIT_ZONES = {
   human: { limbBelow: 0.53, headAbove: 0.864, headR: 1.8, torsoR: 3.75 },
   deer: { limbBelow: 0.5, headFwd: 0.5 },
@@ -1323,8 +1231,7 @@ export const TRACER_M = 1.5;
 export const TRACER_COLOR = 0xffe9a0;
 export const OBSERVER_WEAPON = { item: 'glock', reserve: Infinity };
 export const CHEAT_GUN = { item: 'glock', reserve: Infinity };
-// GUN POSE (iAct.w < 0, humanGunPack): the gun arm (-1 right, as HUMAN_PET's) holds low ready, and the Aim button raises
-// it straight along the view by the aim share; angles as HUMAN_CROUCH's, radians. gripAt: the grip's height up the rig.
+// Radians, and gripAt is the grip's height up the rig
 export const GUN_POSE = {
   arm: -1, holdShoulder: -0.4, holdElbow: -0.9, gripAt: 0.44, gripInward: 0.15,
   aimS: 0.2,      // seconds to raise or lower the gun fully
@@ -1332,19 +1239,9 @@ export const GUN_POSE = {
   twoHand: { gun: 0.3, support: 0.6 }
 };
 export const GUN_WAIST = { side: 0.3, up: 0.5, back: 2.35 };
-// DRAW AND HOLSTER over drawS: the gun arm swings from its pose to `reach` (behind the back, at the gun) and takes the gun
-// at grabAt of the way, then brings it to low ready (holstering runs it backward). reach: shoulder and elbow angles (the
-// elbow bends the arm's other way, which with the turn is the shoulder rolling in), the arm raised out from the side
-// (abduct) and its turn about the shoulder's vertical, both times the arm's side: the elbow goes out and back, and the
-// forearm crosses behind the back. Solved so the hand meets the grip and no part of the arm passes through the torso on
-// the way from hanging or from low ready. Getting in the car holsters first.
+// Solved so the hand meets the grip behind the back and the arm never passes through the torso
 export const GUN_DRAW = { drawS: 0.7, grabAt: 0.45, reach: { shoulder: -0.5, elbow: 1.8, abduct: 0.35, turn: -1.65 } };
-// RELOAD over WEAPONS' reloadS, keyed by t, its share (eased between keys, smoothstep; the shader draws the same keys,
-// gunReloadPose in 8a). Angles as HUMAN_CROUCH's, radians; `inward` turns an arm about its shoulder's vertical toward the
-// centre line. The gun arm brings the gun up and in, muzzle raised, then back to low ready (its ends are GUN_POSE's
-// hold). The support arm, by its weight (0: its own swing, 1: the key), drops to the belt for a fresh magazine, brings
-// it under the grip, seats it and lets go; its keys are solved so the hand meets the belt, then the magazine well
-// (GUN_MAG) with the magazine's top at the well, then the well. Aiming waits for the reload.
+// Keys are solved so the hand meets the belt, then the magazine well. The shader draws the same keys (gunReloadPose)
 export const GUN_RELOAD = {
   gun: [
     [0, GUN_POSE.holdShoulder, GUN_POSE.holdElbow, 0],
@@ -1370,8 +1267,7 @@ export const GUN_RELOAD = {
   ],
   viewMagFromM: 0.3
 };
-// 1st person: the gun's grip in camera space (metres; -z ahead), low ready to aimed (the sights' tops on the eye line,
-// so they sit on the crosshair), and its muzzle-up tilt at low ready, radians (negative: muzzle down)
+// Metres in camera space with -z ahead, aimed so the sights sit on the crosshair
 export const GUN_VIEW = { hold: [0.17, -0.17, -0.38], aim: [0, -0.084, -0.32], holdPitch: -0.12, drawFrom: [0.25, -0.5, -0.3] };
 export const GUN_RECOIL = { kick: 0.06, recoverS: 0.12, backM: 0.03 };
 export const GUN_MODEL = {
@@ -1395,15 +1291,12 @@ export const GUN_BUTTON_FACE = {
   ammoFontPx: 9, ammoTopPx: 1
 };
 
-
-// Time chips set the game clock to their hour (FALLBACK_HOURS), and it keeps running from there; 'Game', the first,
-// leaves the clock where it is. Weather presets replace the game's weather ('Game', the first chip).
+// 'Game' leaves the clock or weather as it is
 export const TIMES = ['Game', 'Dawn', 'Morning', 'Noon', 'Afternoon', 'Sunset', 'Night'];
 export const FALLBACK_HOURS = {
   Dawn: 6, Morning: 9, Noon: 12, Afternoon: 15, Sunset: 18.5, Night: 0
 };
-// The game clock's hour and weather at every world start, New ecosystem included (the Morning chip's hour); the
-// weather changes randomly from there.
+// The Morning chip's hour
 export const GAME_START_HOUR = FALLBACK_HOURS.Morning;
 export const GAME_START_SKY = 'Clear';
 
@@ -1429,8 +1322,7 @@ export const SWIM_DRAG = 4;
 export const NPC_DRINK_SECONDS = 10;
 export const NPC_TICK_SLACK = 0.004;
 
-// Sun altitude (deg), sky and fog colour, sun colour, sun intensity as a share of Tinyworld's sun. null colours are
-// Tinyworld's (its horizon for the sky, its sun for the sun): by day the light is Tinyworld's, the dusk is the game's.
+// Null colours are Tinyworld's, so the day matches it and the dusk is the game's own
 export const SKY = [
   [-12, 0x05070f, 0x2a3a5c, 0.00],
   [-6, 0x101a2e, 0x46587c, 0.00],
@@ -1441,7 +1333,7 @@ export const SKY = [
   [30, null, null, 1.00]
 ];
 
-export const SKY_DIST = 1500;   // inside HIGH_CAMERA_FAR, past the loaded area
+export const SKY_DIST = 1500;
 export const SKY_FAR_FRACTION = 0.9;
 export const SKY_BODY_DEG = 1.6;
 export const SKY_TEX = 128;
@@ -1468,7 +1360,7 @@ export const PICKS = [
   ['The Loop', 'Millennium Park, Chicago, IL'],
   ['Ohio University', '1 Park Place, Athens, OH']
 ];
-// The Custom city page's Random map button picks its address from these.
+// The Custom city page's Random map button picks its address from these
 export const RANDOM_CITIES = [
   'New York, NY', 'Los Angeles, CA', 'Chicago, IL', 'Houston, TX', 'Phoenix, AZ',
   'Philadelphia, PA', 'San Antonio, TX', 'San Diego, CA', 'Dallas, TX', 'Austin, TX',
@@ -1482,23 +1374,21 @@ export const RANDOM_CITIES = [
   'Cincinnati, OH', 'St. Louis, MO', 'Orlando, FL', 'Salt Lake City, UT', 'Honolulu, HI'
 ];
 
-// SOUND (8k-audio.js): playback only. Game code reports events through core's `sound` port; nothing here may change what
-// any creature does, its update rate or its precision. Fitted model data lives in 1b-sound-models.js (tools/sound).
+// Playback only, so nothing here may change what a creature does, its update rate or its precision
 export const SOUND = {
   onAtLoad: false,
   volume: 0.8,
   compressor: { thresholdDb: -12, kneeDb: 6, ratio: 4, attackS: 0.003, releaseS: 0.25 },
   noiseS: 2,
   curveMinStepMs: 1,
-  voices: { high: 16, low: 8 },    // most sounds playing at once, per Graphics quality; the quietest is stolen
+  voices: { high: 16, low: 8 },    // past this the quietest is stolen
   panning: { high: 'HRTF', low: 'equalpower' },
   distance: { model: 'inverse', refM: 1, rolloff: 1, maxM: 1000 },
   cullGain: 0.03,
   stealFadeS: 0.01,
-  randomSeed: 1,                   // audio's own generator (noise, read points), so it never draws from the sim's Math.random
+  randomSeed: 1,                   // audio has its own generator so it never draws from the sim's Math.random
   footstep: { model: 'footstepWalk', massRangeKg: [10, 150], gainAtMinMass: 0.5, gainAtMaxMass: 1.0, outputGain: 1.0125, releaseS: 0.03 },
-  // GUNSHOTS carry far: full loudness within refM, then falling as refM / distance (SOUND.distance's law), so with
-  // cullGain they are heard out to about refM / cullGain, ~330 m (every other sound uses SOUND.distance.refM, ~33 m)
+  // A larger refM than SOUND.distance.refM carries gunshots to about 330 m, against 33 m for other sounds
   gun: { model: 'gunshot', outputGain: 1.0, releaseS: 0.05, refM: 10 },
   car: {
     startModel: 'carStart', idleModel: 'carIdle', shutdownModel: 'carShutdown',

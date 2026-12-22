@@ -1,6 +1,4 @@
-// 8e-survivor.js: GAME, Survivor's rules (needs, injuries, inventory, weapons, field actions), the avatar the sim sees, and dropped
-// items. Draws nothing; it reaches the gun view and HUD through gamePorts.
-// May import 1-config.js to 8d-cat.js and three.
+// Draws nothing, and reaches the gun view and HUD through gamePorts
 import * as THREE from 'three';
 import {
   ICONS, SURVIVOR_CONFIG, RULE_PEOPLE, FOOD_BOX_HEIGHT, FOOD_BOX_REACH, HUMAN_KIND_ID, NPC_GENE_START, NPC_FIGHT_MOVES,
@@ -39,18 +37,17 @@ import {
   petting, cat
 } from './8d-cat.js';
 
-// Item use by kind: run() applies it; `consumed` empties the slot.
+// `consumed` empties the slot
 export const SURVIVOR_ACTIONS = {
   open: { verb: 'Open', consumed: false, run(g, slot) { g.takeItem(g.rollLoot(), slot); } },
   eat: { verb: 'Eat', past: 'Ate', consumed: true, run(g, slot, item) { g.eat(Math.min(item.food, g.foodNeed)); } },
   drink: { verb: 'Drink', past: 'Drank', consumed: true, run(g, slot, item) { g.drink(item.water); } },
   treat: { verb: 'Use', past: 'Used', consumed: true, run(g, slot, item) { g.cure(item.cures); } },
-  // in hand, or back in the slot when it already is
+  // Back in the slot when it is already in hand
   equip: { verb: 'Equip', consumed: false, run(g, slot, item) { if (g.weapon === item && gamePorts.gun.drawDir >= 0) gamePorts.gun.holster(); else gamePorts.gun.draw(item); } }
 };
 
-// Action button choices on foot, first in reach first: find() returns a target; run() acts on press, or each tick for
-// `hold`. The button shows `icon` (ICONS markup) when there is one, else `label`.
+// The first in reach wins, so the order is a priority. run() acts on press, or each tick for `hold`
 export const SURVIVOR_FIELD_ACTIONS = {
   collect: {
     label: 'Collect',
@@ -59,7 +56,7 @@ export const SURVIVOR_FIELD_ACTIONS = {
     find: (g, x, feet, z) => g.inventory.includes(null) ? foodBoxes.touching(g._qb, x, feet, z) : null,
     run: (g, crate) => g.collect(crate)
   },
-  // a dropped `ground` item (groundItems), in the same reach as a box
+  // The same reach as a box
   pickup: {
     label: 'Collect',
     icon: ICONS.harvest,
@@ -74,7 +71,6 @@ export const SURVIVOR_FIELD_ACTIONS = {
     find: (g, x, feet, z) => g.inventory.includes(null) ? g.plantInReach(x, feet, z) : null,
     run: (g, plant) => g.harvest(plant)
   },
-  // a dead animal the player's species eats (SPECIES.human.carrion), cut up into one meat
   carcass: {
     label: 'Harvest',
     icon: ICONS.harvest,
@@ -82,7 +78,7 @@ export const SURVIVOR_FIELD_ACTIONS = {
     find: (g, x, feet, z) => g.inventory.includes(null) ? g.carcassInReach(x, feet, z) : null,
     run: (g, body) => g.butcher(body)
   },
-  // a dead person, searched once: nothing (bodyEmptyShare), else one item drawn like a box's contents (guns drop, dropGunOf)
+  // Searched once, for nothing or one item
   loot: {
     label: 'Loot',
     icon: ICONS.harvest,
@@ -96,16 +92,16 @@ export const SURVIVOR_FIELD_ACTIONS = {
     find: (g, x, feet, z) => g.atWater(x, z) ? true : null,
     run: (g, target, dt) => g.drink(SURVIVOR_CONFIG.needs.drinkPerS * dt)
   },
-  // last, so a plant, box or water by the cat keeps the button
+  // Last, so a plant, box or water by the cat keeps the button
   pet: {
     label: 'Pet',
     find: (g, x, feet, z) => petting.canPet() && g.catInReach(x, feet, z) ? cat : null,
     run: () => petting.start()
   }
 };
-// GUN LOOT: the inventory kind of the gun armed rule people carry (RULE_PEOPLE.weapon)
+// The inventory kind of the gun armed rule people carry
 const RULE_GUN_KIND = Object.keys(SURVIVOR_CONFIG.inventory.items).find(k => SURVIVOR_CONFIG.inventory.items[k].weapon === RULE_PEOPLE.weapon);
-// A dead armed person's rounds: 1 to lootRounds.max, each count nextShare as likely as the count below it.
+// Each count is nextShare as likely as the count below it
 function rollLootRounds() {
   const { max, nextShare } = RULE_PEOPLE.lootRounds;
   let total = 0;
@@ -115,7 +111,6 @@ function rollLootRounds() {
   return max;
 }
 
-// Inside a cabin at (x, y, z).
 function cabinAt(x, y, z) {
   for (const c of shelters.list) {
     const qx = x - c.cx, qz = z - c.cz;
@@ -125,15 +120,15 @@ function cabinAt(x, y, z) {
   return false;
 }
 
-// SIM-TIME STAMPS: each world's sim clock starts at 0, so game.reset puts these back (a stale stamp blocks the gun or fists).
-const GAME_CLOCKS = { nextShotAt: 0, reloadUntil: -1, turnAt: Infinity };   // next shot; magazine change end (-1: none); ZOMBIES turn (Infinity: uninfected)
+// Each world's sim clock starts at 0, so game.reset puts these back, since a stale stamp blocks the gun or fists
+const GAME_CLOCKS = { nextShotAt: 0, reloadUntil: -1, turnAt: Infinity };   // -1 is no reload under way, Infinity is uninfected
 const AVATAR_CLOCKS = { nextAttackAt: 0, moveAt: -Infinity, fightFrom: 0, fightUntil: 0, downAt: -Infinity, downUntil: 0 };
 
-// GROUND ITEMS: dropped `ground` inventory items, each { item, x, y, z } at the player's feet; not drawn. game.reset clears them.
+// { item, x, y, z } each, not drawn
 export const groundItems = {
   list: [],
   put(item, x, y, z) { this.list.push({ item, x, y, z }); },
-  // the first drop within box reach (FOOD_BOX_REACH across, FOOD_BOX_HEIGHT up or down) that `ok` accepts, or null
+  // FOOD_BOX_REACH across and FOOD_BOX_HEIGHT up or down
   touching(x, y, z, ok) {
     for (const d of this.list) {
       if (Math.abs(d.y - y) > FOOD_BOX_HEIGHT) continue;
@@ -141,8 +136,7 @@ export const groundItems = {
     }
     return null;
   },
-  // DROPPED GUNS (ecosystem.onCorpse): in Survivor, an armed person's gun falls beside the body with rollLootRounds
-  // rounds (the magazine first, the rest reserve) and leaves the body, so looting it draws like an unarmed one.
+  // The gun leaves the body, so looting it draws like an unarmed one
   dropGunOf(body) {
     if (body.gun === null) return;
     if (game.on) {
@@ -157,12 +151,12 @@ export const groundItems = {
 
 ecosystem.onCorpse = body => groundItems.dropGunOf(body);
 
-const lootedBodies = new WeakSet();   // dead people already looted (game.loot); a body is never reused, so none are cleared
+const lootedBodies = new WeakSet();   // a body is never reused, so none are cleared
 
-// GAME PORTS: what the rules use from the files above them, filled by those files at load.
+// Filled at load by the files above, which this one may not import
 export const gamePorts = {
-  gun: null,   // gunView (8f-view.js): the gun in hand, drawn, holstered and aimed
-  hud: null    // survivorHud (8h-survivor-hud.js)
+  gun: null,   // gunView in 8f-view.js
+  hud: null    // survivorHud in 8h-survivor-hud.js
 };
 
 export const game = {
@@ -171,76 +165,72 @@ export const game = {
   health: SURVIVOR_CONFIG.maxHealth,
   foodNeed: 0,
   waterNeed: 0,
-  sheltered: false,       // in the car or a cabin: nothing hurts the player
-  fieldHeld: null,        // held field action, or null
-  inventory: new Array(SURVIVOR_CONFIG.inventory.keys.length).fill(null),   // item or null
-  injuries: new Set(),    // injury keys the player has
-  run: null,              // run record: hours, eaten, cause
+  sheltered: false,       // in the car or a cabin, where nothing hurts the player
+  fieldHeld: null,
+  inventory: new Array(SURVIVOR_CONFIG.inventory.keys.length).fill(null),
+  injuries: new Set(),
+  run: null,              // hours, eaten and cause
   _lastHour: null,
   _q: [], _qp: [], _qb: [], _qBump: [],
-  _bumpX: NaN, _bumpZ: NaN,   // position at the last bumpAnimals, for velocity
-  menuSlot: -1,           // SLOT MENU: the slot whose menu is open, -1 for none
-  deathFall: true,        // the Collision mode's: the body goes down at death (main's applyCollision sets it)
-  // WEAPON in hand: an item with `mag` and `reserve` rounds (a Survivor slot's, or Observer's Weapon chip's), or null
+  _bumpX: NaN, _bumpZ: NaN,   // at the last bumpAnimals, for velocity
+  menuSlot: -1,           // -1 for none
+  deathFall: true,        // true lets the body go down at death, set by main's applyCollision
+  // An item with `mag` and `reserve` rounds, or null
   weapon: null,
-  weaponChoice: false,    // Observer's Weapon chip: its gun in hand in Observer, carried into Survivor in a slot and in hand
-  observerGun: null,      // Observer's chosen gun, kept (with its rounds) while the chip is on
-  immune: false,          // the Immunity cheat (9-main): no health loss and no thirst, kept across runs until turned off
-  ...GAME_CLOCKS,         // sim time the next shot may go; sim time a magazine change ends (-1: not changing)
+  weaponChoice: false,    // Observer's Weapon chip, carried into Survivor
+  observerGun: null,      // kept with its rounds while the chip is on
+  immune: false,          // the Immunity cheat, kept across runs until turned off
+  ...GAME_CLOCKS,
   _aimFrom: new THREE.Vector3(), _aimDir: new THREE.Vector3(),
 
-  // The ecosystem's view of the player, alive only in Survivor play.
   avatar: {
     type: 'player', kindId: HUMAN_KIND_ID, alive: false, prey: false, position: new THREE.Vector3(),
-    strength: NPC_GENE_START.strength,   // HERITABLE GENES: the player has none, so a founder's
+    strength: NPC_GENE_START.strength,   // the player has no genes, so a founder's
     startHealth: SURVIVOR_CONFIG.maxHealth, maxHealth: SURVIVOR_CONFIG.maxHealth,   // a bullet's damage is a share of startHealth
-    ...AVATAR_CLOCKS,   // next attack; fight move (drawn on the 3rd-person body); knockdown fall start and hold end
+    ...AVATAR_CLOCKS,
     playing: null, moveSide: 1,
-    // KNOCKDOWNS, as an animal's: heading, launch speed
+    // As an animal's, so the same knockdown code runs on it
     downYaw: 0, downDV: 0,
     isDown(now) { return now < this.downUntil; },
-    get corpse() { return game.on && game.dead; },   // LOOTERS: a dead Survivor player's body lies here
-    // knockable in play in either mode, not in the car or a cabin
+    get corpse() { return game.on && game.dead; },   // a dead Survivor player, for looters
+    // Knockable in either mode, but not in the car or a cabin
     knockable() { return play.active && !game.sheltered && !game.dead; },
     braced() { return player.grounded || player.swimming; },          // no hold mid-jump or falling
-    get facingAngle() { return bodyYaw(); },                  // body facing
+    get facingAngle() { return bodyYaw(); },
     get health() { return game.health; },
-    get look() { return physique.look; },                          // the player's look (the ragdoll's shape)
+    get look() { return physique.look; },
     strike() { startFightMove(this, NPC_FIGHT_MOVES.human, ecosystem.time); },
     bodyHeightM() { return physique.heightM(); },
     bodyMassKg() { return physique.massKg(); },
-    fightMassKg() { return physique.fightMassKg(); },   // Ecosystem.fightHit
-    // condition: health share x energy share
+    fightMassKg() { return physique.fightMassKg(); },
     condition() { return conditionShare(game.health, SURVIVOR_CONFIG.maxHealth, game.foodNeed, game.waterNeed); },
-    // animal `tid` flees the player
+    // Animal `tid` flees the player
     isThreatTo(tid) { return this.alive && (HUNTS_MASK[HUMAN_KIND_ID] & (1 << tid)) !== 0 && !this.isPreyFor(tid); },
-    // animal `tid` hunts the player at night
+    // Animal `tid` hunts the player at night
     isPreyFor(tid) { return this.alive && this.prey && (NIGHT_PREY_MASK[tid] & (1 << HUMAN_KIND_ID)) !== 0; },
-    // a rule AI whose food kind is `foodId` hunts the player by day and night (zombies)
+    // Zombies hunt the player by day and night
     isFoodFor(foodId) { return this.alive && foodId === HUMAN_KIND_ID; },
-    // ZOMBIES: an infecting hit; the run ends ZOMBIES.turnS later (game.update), once per run
+    // Once per run, which ends ZOMBIES.turnS later in game.update
     infect(now) {
       if (!game.on || game.sheltered || game.dead || game.turnAt !== Infinity) return;
       game.turnAt = now + ZOMBIES.turnS;
     },
-    // health only in Survivor; a kill feeds the attacker when `feeds` (false for bump impacts)
+    // Health only in Survivor, and `feeds` is false for bump impacts
     takeHit(attacker, damage, feeds = true) {
       if (!game.on || game.sheltered || game.dead) return;
-      game.hurt(damage, attacker.kind);   // SURVIVOR_CONFIG.causes is keyed by kind
+      game.hurt(damage, attacker.kind);   // causes is keyed by kind
       if (game.dead && feeds) attacker.feedOn(this);
       else game.rollInjuries(damage);
     },
     feedOn(victim) {
-      if (!game.on) return;   // the player eats only in Survivor (an Observer punch can kill)
+      if (!game.on) return;   // the player eats only in Survivor, though an Observer punch can kill
       game.eat(victim.startHealth);
       game.tally(victim.type);
     }
   },
 
-  // ANIMAL DAMAGE: the player's bumps, car hits and punches cost animals health in Survivor, and in Observer with the
-  // Animal damage chip on (9-main); otherwise bumps only push and punches miss. The player (avatar.takeHit) and the car
-  // lose health only in Survivor.
-  animalDamage: false,   // Observer's Animal damage chip
+  // In Observer the player's bumps, car hits and punches cost health only with this on
+  animalDamage: false,
   playerHurtsAnimals() { return this.on || this.animalDamage; },
   carTakesDamage() { return this.on; },
 
@@ -249,7 +239,7 @@ export const game = {
     this.health = SURVIVOR_CONFIG.maxHealth;
     this.foodNeed = 0;
     this.waterNeed = 0;
-    if (this.on) this.equip(null);   // Survivor's gun was a slot's; Observer's chip keeps its own
+    if (this.on) this.equip(null);   // Survivor's gun was a slot's, and Observer's chip keeps its own
     this.inventory.fill(null);
     groundItems.clear();
     if (this.on) this.applyWeaponChoice();   // a new run starts with the chosen gun
@@ -265,7 +255,7 @@ export const game = {
     gamePorts.hud.draw();
   },
 
-  // Health loss; `cause` names it for the run summary. A hit flashes the edge.
+  // `cause` names it for the run summary
   hurt(amount, cause) {
     if (amount <= 0 || this.dead || this.immune) return;
     this.health = Math.max(0, this.health - amount);
@@ -279,34 +269,29 @@ export const game = {
     this.health = Math.min(SURVIVOR_CONFIG.maxHealth, this.health + amount);
   },
 
-  // REGEN by the animals' rule (regenStep) at the player's drink rate; needs run 0 (full) to 100 (empty)
+  // The animals' rule at the player's drink rate
   regen(dt) { regenStep(this, SURVIVOR_CONFIG.maxHealth, 100, SURVIVOR_CONFIG.needs.drinkPerS / 100, dt); },
 
-  // food, with its water
   eat(food) {
     const N = SURVIVOR_CONFIG.needs;
     this.foodNeed = Math.max(0, this.foodNeed - food);
     this.waterNeed = Math.max(0, this.waterNeed - food * DIET_WATER_SHARE * N.waterPerS / N.foodPerS);
   },
 
-  // water need removed
   drink(water) { this.waterNeed = Math.max(0, this.waterNeed - water); },
 
-  // A hit or fall of `damage` health: each missing injury sets in for sure at sureDamageShare of maxHealth or more,
-  // else with chanceBelowSure.
+  // Sure at sureDamageShare of maxHealth or more, else with chanceBelowSure
   rollInjuries(damage) {
     const all = SURVIVOR_CONFIG.injuries;
     for (const id in all) {
-      const d = all[id], sure = damage >= d.sureDamageShare * SURVIVOR_CONFIG.maxHealth;   // true: always; false: chanceBelowSure
+      const d = all[id], sure = damage >= d.sureDamageShare * SURVIVOR_CONFIG.maxHealth;   // true always injures, false rolls chanceBelowSure
       if (!this.injuries.has(id) && (sure || Math.random() < d.chanceBelowSure)) this.injuries.add(id);
     }
     gamePorts.hud.draw();
   },
 
-  // Mend `ids`.
   cure(ids) { for (const id of ids) this.injuries.delete(id); },
 
-  // May sprint: no running-stopping injury (Survivor only).
   canRun() {
     if (!this.on) return true;
     for (const id of this.injuries) if (SURVIVOR_CONFIG.injuries[id].noRun) return false;
@@ -315,17 +300,16 @@ export const game = {
 
   tally(kind) { this.run.eaten[kind] = (this.run.eaten[kind] || 0) + 1; },
 
-  // An item of `kind`; `own` overrides its food and water.
+  // `own` overrides its food and water
   makeItem(kind, own = null) {
-    const def = SURVIVOR_CONFIG.inventory.items[kind], gun = def.weapon ? WEAPONS[def.weapon] : null;   // gun: null unless a weapon
+    const def = SURVIVOR_CONFIG.inventory.items[kind], gun = def.weapon ? WEAPONS[def.weapon] : null;   // null unless a weapon
     return {
       kind, food: def.food ?? 0, water: def.water ?? 0, cures: def.cures ?? [],
       mag: gun ? gun.magazine : 0, reserve: gun ? gun.reserve : 0, ...own
     };
   },
 
-  // WEAPONS: `item` in hand at once (null: bare hands), drawn all the way unless `drawn` is false (gamePorts.gun.draw animates);
-  // a magazine change in progress stops.
+  // At once, since gamePorts.gun.draw is what animates. A magazine change in progress stops
   equip(item, drawn = true) {
     this.weapon = item;
     this.reloadUntil = -1;
@@ -333,9 +317,7 @@ export const game = {
     gamePorts.hud.draw();
   },
 
-  // WEAPON CHOICE (the chip): Observer gets its gun in hand or none; Survivor gets a gun in a slot (an inventory gun, else
-  // a new found-reserve one in the first free slot) in hand, and loses nothing when the choice is off. `animate`: the
-  // chip's own change draws or holsters (in the car, it waits for getting out); mode changes and new runs are instant.
+  // Survivor loses nothing when the choice goes off. Only the chip's own change animates
   chooseWeapon(on) { this.weaponChoice = on; this.applyWeaponChoice(true); },
   applyWeaponChoice(animate = false) {
     if (!this.on) {
@@ -350,12 +332,12 @@ export const game = {
     }
     this.inventory.forEach((item, i) => { if (item === this.observerGun) this.inventory[i] = null; });   // Observer's gun stays behind
     if (this.weapon !== null && !this.inventory.includes(this.weapon)) this.equip(null);
-    if (!this.carriedGun()) this.giveStartGun();   // Survivor always starts armed (reset, and setPlayMode after the world loads)
+    if (!this.carriedGun()) this.giveStartGun();   // Survivor always starts armed
     const gun = this.carriedGun();
     if (this.weaponChoice && gun) this.equip(gun);
   },
 
-  // OBSERVER'S SLOTS hold only its chosen gun, so the item panel (gamePorts.hud) shows it and its slot menu draws or holsters it.
+  // Slotted so the item panel shows it and its slot menu draws or holsters it
   slotObserverGun() {
     this.inventory.fill(null);
     this.inventory[0] = this.carriedGun();
@@ -364,7 +346,6 @@ export const game = {
     gamePorts.hud.draw();
   },
 
-  // START GUN (SURVIVOR_CONFIG.startGun): a full magazine loaded and spareMags magazines of reserve, in the first free slot
   giveStartGun() {
     const S = SURVIVOR_CONFIG.startGun, free = this.inventory.indexOf(null);
     if (free < 0) return;
@@ -372,16 +353,14 @@ export const game = {
     this.inventory[free] = this.makeItem(S.item, { mag: gun.magazine, reserve: gun.magazine * S.spareMags });
   },
 
-  // The gun the player carries (in hand or not), or null: Survivor's first inventory gun, Observer's chosen one.
+  // Survivor's first inventory gun, or Observer's chosen one
   carriedGun() {
     if (this.on) return this.inventory.find(it => it !== null && SURVIVOR_CONFIG.inventory.items[it.kind].weapon) ?? null;
     if (!this.weaponChoice) return null;
     return this.observerGun ??= this.makeItem(OBSERVER_WEAPON.item, { reserve: OBSERVER_WEAPON.reserve });
   },
 
-  // The Gun cheat: the carried gun (Survivor: else a new CHEAT_GUN item in the first free slot) gets a full magazine
-  // and CHEAT_GUN's reserve, and is drawn (in the car, once out). Observer's gun comes from the Weapon chip (9-main).
-  // Returns false with no gun and no free slot.
+  // Returns false with no gun and no free slot
   armCheat() {
     let gun = this.carriedGun();
     if (!gun && this.on) {
@@ -399,49 +378,45 @@ export const game = {
 
   gunOf(item) { return WEAPONS[SURVIVOR_CONFIG.inventory.items[item.kind].weapon]; },
 
-  // A magazine change starts when there are spare rounds and room for them.
   startReload(w, gun, now) { if (w.reserve > 0 && w.mag < gun.magazine) this.reloadUntil = now + gun.reloadS; },
   finishReload(w, gun) {
     const n = Math.min(gun.magazine - w.mag, w.reserve);
     w.mag += n; w.reserve -= n;
     this.reloadUntil = -1;
   },
-  // A magazine change ends once its time is up: each frame (gamePorts.gun.step) and before a shot, so the rounds land as the
-  // reload ring fills, not at the next tap. Returns true while one is still under way.
+  // Checked each frame and before a shot, so the rounds land as the reload ring fills, not at the next tap
   settleReload(now) {
     if (this.reloadUntil < 0) return false;
     if (now < this.reloadUntil) return true;
     this.finishReload(this.weapon, this.gunOf(this.weapon));
     return false;
   },
-  // Share of the magazine change done, 0 to 1, or -1 with none under way: the attack button's reload ring and the
-  // reload animation (gamePorts.gun.reload, GUN_RELOAD's keys) both run on it.
+  // -1 with none under way. The reload ring and the reload animation both run on it
   reloadShare(now) {
     if (this.reloadUntil < 0 || this.weapon === null) return -1;
-    const reloadAnimS = this.gunOf(this.weapon).reloadS;   // the animation's length: the gun's reload time, so they end together
+    const reloadAnimS = this.gunOf(this.weapon).reloadS;   // the gun's reload time, so the animation ends with it
     return Math.max(0, Math.min(1, 1 - (this.reloadUntil - now) / reloadAnimS));
   },
 
-  // FIRE in either mode, once per shotS; an empty magazine changes over reloadS. The bullet leaves the eye toward what
-  // the crosshair covers and costs animals health where the player hurts them (playerHurtsAnimals).
+  // The bullet leaves the eye toward what the crosshair covers
   fire() {
     const w = this.weapon;
     if (!w || !gamePorts.gun.ready || !play.active || this.dead || !ecosystem.ready) return;
     const gun = this.gunOf(w), now = ecosystem.time;
-    if (this.settleReload(now)) return;   // still changing magazines
+    if (this.settleReload(now)) return;
     if (now < this.nextShotAt) return;
     if (w.mag <= 0) { this.startReload(w, gun, now); return; }
     w.mag--;
     this.nextShotAt = now + gun.shotS;
-    // aim: the first thing on the camera's ray, BULLET_AIM_M at most
+    // The first thing on the camera's ray, at most BULLET_AIM_M away
     const from = camera.getWorldPosition(this._aimFrom), dir = camera.getWorldDirection(this._aimDir);
     const hit = ecosystem.projectiles.cast(from.x, from.y, from.z,
       from.x + dir.x * BULLET_AIM_M, from.y + dir.y * BULLET_AIM_M, from.z + dir.z * BULLET_AIM_M, undefined, this.avatar);
     const reach = Math.min(1, hit.t) * BULLET_AIM_M;
-    const ex = player.pos.x, ey = player.pos.y - player.crouchY, ez = player.pos.z;   // the eye
+    const ex = player.pos.x, ey = player.pos.y - player.crouchY, ez = player.pos.z;
     let dx = from.x + dir.x * reach - ex, dy = from.y + dir.y * reach - ey, dz = from.z + dir.z * reach - ez;
     const len = Math.hypot(dx, dy, dz);
-    // an aim point at or behind the eye (something between camera and body): straight along the view
+    // An aim point at or behind the eye (something between camera and body), so shoot straight along the view
     if (len < 1e-3 || dx * dir.x + dy * dir.y + dz * dir.z <= 0) { dx = dir.x; dy = dir.y; dz = dir.z; }
     else { dx /= len; dy /= len; dz /= len; }
     if (dx !== 0 || dz !== 0) player.heading = Math.atan2(-dx, -dz);   // the body faces the shot
@@ -452,20 +427,18 @@ export const game = {
     if (w.mag === 0) this.startReload(w, gun, now);
   },
 
-  // AIMED AT (Survivor, aim held): the first body on the crosshair's ray, a rule person within RULE_PEOPLE.rangeM of the
-  // player who can see the player, is told (aimedAtBy): armed, it shoots back; unarmed, it flees.
+  // An armed person aimed at shoots back, an unarmed one flees
   aimAtPeople() {
     const from = camera.getWorldPosition(this._aimFrom), dir = camera.getWorldDirection(this._aimDir), R = RULE_PEOPLE.rangeM;
     const reach = R + from.distanceTo(player.pos);   // a third-person camera sits behind the player
     const b = ecosystem.projectiles.cast(from.x, from.y, from.z, from.x + dir.x * reach, from.y + dir.y * reach, from.z + dir.z * reach,
       undefined, this.avatar).body;
-    if (!b || b === this.avatar || !b.alive || b.type !== 'human') return;   // a corpse (Collision: Ragdoll) is not told
+    if (!b || b === this.avatar || !b.alive || b.type !== 'human') return;   // a corpse is not told
     const p = player.pos;
     if (Math.hypot(b.position.x - p.x, b.position.z - p.z) > R || !b.inSight(p.x, p.y, p.z)) return;
     b.aimedAtBy(this.avatar, ecosystem.time);
   },
 
-  // The first recipe the inventory holds, with its slots, or null.
   craftable() {
     for (const r of SURVIVOR_CONFIG.craft.recipes) {
       const slots = [];
@@ -479,7 +452,6 @@ export const game = {
     return null;
   },
 
-  // Craft: use the items, put the made one in the first freed slot.
   craft() {
     if (!this.on || this.dead) return;
     const c = this.craftable();
@@ -489,7 +461,6 @@ export const game = {
     gamePorts.hud.draw();
   },
 
-  // A box's contents: one kind by loot weight.
   rollLoot() {
     const items = SURVIVOR_CONFIG.inventory.items;
     let total = 0;
@@ -499,10 +470,10 @@ export const game = {
       const w = items[k].loot ?? 0;
       if (w > 0 && (r -= w) < 0) return this.makeItem(k);
     }
-    return null;   // empty box
+    return null;
   },
 
-  // Landing at impactSpeed: drop height v^2 / 2g, so a teleport never counts as a fall.
+  // From the drop height v^2 / 2g, so a teleport never counts as a fall
   land(impactSpeed) {
     if (!this.on || !play.active || this.dead) return;
     const F = SURVIVOR_CONFIG.fall;
@@ -510,13 +481,12 @@ export const game = {
     if (dropHeight <= F.safeM) return;
     const damage = (dropHeight - F.safeM) * F.damagePerM;
     this.hurt(damage, 'fall');
-    // a hurting fall may injure (rollInjuries: sure past sureDamageShare)
     if (!this.dead) this.rollInjuries(damage);
   },
 
   update(dt) {
     const av = this.avatar;
-    // sheltered in both modes, since knockdowns reach the player in Observer
+    // Checked in both modes, since knockdowns reach the player in Observer
     const px = player.pos.x, pz = player.pos.z;
     const feet = this.placeAvatar();
     this.sheltered = player.inCar || cabinAt(px, feet, pz);
@@ -525,7 +495,6 @@ export const game = {
     const N = SURVIVOR_CONFIG.needs, R = SURVIVOR_CONFIG.reach;
     av.prey = ecosystem.night && !this.sheltered;
 
-    // days survived on the sky's clock
     const hour = simSky.hour;
     if (this._lastHour !== null) this.run.hours += (hour - this._lastHour + 24) % 24;
     this._lastHour = hour;
@@ -541,7 +510,7 @@ export const game = {
     this.regen(dt);
 
     if (gamePorts.gun.aiming) this.aimAtPeople();
-    // drink, harvest and collect use the action button; contact only fights
+    // Drink, harvest and collect use the action button, so contact only fights
     if (!player.inCar) {
       this.touchAnimals(px, pz, R);
       if (this.dead) return;
@@ -550,22 +519,18 @@ export const game = {
     gamePorts.hud.draw();
   },
 
-  // The avatar at the body centre; returns the feet's height.
   placeAvatar() {
     const feet = player.pos.y - EYE_HEIGHT;
     this.avatar.position.set(player.pos.x, feet + (EYE_HEIGHT + HEAD_CLEAR) / 2, player.pos.z);
     return feet;
   },
 
-  // BUMPING with the player: an overlapping animal is moved out to touching; the player is not. A contact's first tick
-  // is one impact (Ecosystem.impact) on both through applyHit: the same push (Newton's third law), so the lighter or
-  // weaker body falls first, or both, and the same damage from the impact energy where it hurts (playerHurtsAnimals; the
-  // player's own share only in Survivor, by avatar.takeHit).
+  // The animal is moved out and the player is not. Both take the same push, so the lighter or weaker body falls first
   bumpAnimals(px, pz, dt, R) {
     const av = this.avatar, now = ecosystem.time, playerKg = av.bodyMassKg();
-    const hurts = this.playerHurtsAnimals();   // true: impacts cost health; false: push only
+    const hurts = this.playerHurtsAnimals();   // true means impacts cost health, false means push only
     const mx = px - this._bumpX, mz = pz - this._bumpZ, moved = Math.hypot(mx, mz);
-    const still = !(moved < HUMAN_GAIT_JUMP) || !(dt > 0);   // no velocity: first call, teleport or no time
+    const still = !(moved < HUMAN_GAIT_JUMP) || !(dt > 0);   // no velocity on a first call, a teleport or no time
     const pvx = still ? 0 : mx / dt, pvz = still ? 0 : mz / dt;
     this._bumpX = px; this._bumpZ = pz;
     const touch = PLAYER_RADIUS + NPC_RADIUS;
@@ -578,10 +543,10 @@ export const game = {
       const dist = Math.sqrt(d2), nx = dist > 1e-6 ? dx / dist : Math.sin(d.heading), nz = dist > 1e-6 ? dz / dist : Math.cos(d.heading);
       const ox = ecosystem.fitX(px + nx * touch), oz = ecosystem.fitZ(pz + nz * touch);
       if (!occ.blockedAt(ox, oz)) ecosystem.shove(d, ox, oz);
-      if (!ecosystem.freshContact(d)) continue;   // still touching: moving together, no new impact
+      if (!ecosystem.freshContact(d)) continue;   // still touching, so moving together with no new impact
       const playerClosing = pvx * nx + pvz * nz;          // m/s into the animal
       const animalClosing = -d.speedAlong(nx, nz, now);   // m/s it moves into the player
-      const closing = playerClosing + animalClosing;      // the pair's closing speed
+      const closing = playerClosing + animalClosing;
       if (closing <= 0) continue;
       const hit = Ecosystem.impact(playerKg, d.bodyMassKg(), closing);   // same push and damage on both
       const damage = hurts ? hit.damage : 0;
@@ -590,15 +555,15 @@ export const game = {
     }
   },
 
-  // Contact: prey that cannot fight back is eaten on touch; people-hunters trade fight hits; zombies strike unanswered.
+  // Prey that cannot fight back is eaten on touch, and zombies strike unanswered
   touchAnimals(px, pz, R) {
     const av = this.avatar, now = ecosystem.time;
     const n = ecosystem.animalGrid.queryInto(this._q, px, pz, R.radius);
     for (let i = 0; i < n; i++) {
       const d = this._q[i];
       if (!d.alive) continue;
-      const playerHunts = (HUNTS_MASK[HUMAN_KIND_ID] & (1 << d.kindId)) !== 0;   // true: the player strikes it on touch
-      const huntsPlayer = (HUNTS_MASK[d.kindId] & (1 << HUMAN_KIND_ID)) !== 0;   // true: it strikes the player on touch
+      const playerHunts = (HUNTS_MASK[HUMAN_KIND_ID] & (1 << d.kindId)) !== 0;   // true means the player strikes it on touch
+      const huntsPlayer = (HUNTS_MASK[d.kindId] & (1 << HUMAN_KIND_ID)) !== 0;   // true means it strikes the player on touch
       if (!playerHunts && !huntsPlayer) continue;
       if (Math.abs(d.position.y - av.position.y) > R.height) continue;
       if (tools.distSq(px, pz, d.position.x, d.position.z) > R.radius * R.radius) continue;
@@ -619,15 +584,14 @@ export const game = {
     }
   },
 
-  // Attack: punches in either mode; lands where the player hurts animals (playerHurtsAnimals), on the nearest animal
-  // ahead (people included), once per cooldown.
+  // The nearest animal ahead, people included, once per cooldown
   punch() {
     const av = this.avatar, now = ecosystem.time;
     av.strike();
     if (!play.active || this.dead || !this.playerHurtsAnimals() || this.sheltered || av.nextAttackAt > now) return;
     const P = SURVIVOR_CONFIG.punch, R = SURVIVOR_CONFIG.reach;
     const px = player.pos.x, pz = player.pos.z;
-    const fx = -Math.sin(player.heading), fz = -Math.cos(player.heading);   // body facing
+    const fx = -Math.sin(player.heading), fz = -Math.cos(player.heading);
     const n = ecosystem.animalGrid.queryInto(this._q, px, pz, P.reachM);
     let target = null, best = P.reachM * P.reachM;
     for (let i = 0; i < n; i++) {
@@ -640,10 +604,9 @@ export const game = {
     }
     if (!target) return;
     av.nextAttackAt = now + NPC_ATTACK_COOLDOWN_S;
-    ecosystem.fightHit(av, target);   // every animal alike: damage from the player's strength
+    ecosystem.fightHit(av, target);   // every animal alike, by the player's strength
   },
 
-  // FIELD ACTIONS: the first entry with a target in reach, or null.
   fieldAction() {
     if (!this.on || this.dead || !play.active || player.inCar || player.flying || !ecosystem.ready) return null;
     const px = player.pos.x, pz = player.pos.z, feet = player.pos.y - EYE_HEIGHT;
@@ -654,7 +617,6 @@ export const game = {
     return null;
   },
 
-  // Action pressed: press actions act now; hold actions tick while in reach.
   pressField() {
     const a = this.fieldAction();
     if (!a) return;
@@ -667,13 +629,11 @@ export const game = {
 
   releaseField() { this.fieldHeld = null; },
 
-  // A held action's tick, while it is the one in reach.
   holdField(dt) {
     const a = this.fieldAction();
     if (a && a.id === this.fieldHeld) SURVIVOR_FIELD_ACTIONS[a.id].run(this, a.target, dt);
   },
 
-  // Nearest live plant in reach, or null.
   plantInReach(px, feet, pz) {
     const R = SURVIVOR_CONFIG.reach;
     const np = ecosystem.plantGrid.queryInto(this._qp, px, pz, R.radius);
@@ -687,7 +647,7 @@ export const game = {
     return best;
   },
 
-  // Nearest dead body in reach that `accept`s, or null; a lying body reaches NPC_RADIUS further.
+  // A lying body reaches NPC_RADIUS further
   corpseInReach(px, feet, pz, accept) {
     const R = SURVIVOR_CONFIG.reach, reach = R.radius + NPC_RADIUS;
     let best = null, bestD2 = reach * reach;
@@ -699,19 +659,16 @@ export const game = {
     return best;
   },
 
-  // Nearest dead body in reach that people eat (CARRION_MASK), or null.
   carcassInReach(px, feet, pz) {
     const mask = CARRION_MASK[HUMAN_KIND_ID];
     return this.corpseInReach(px, feet, pz, c => (mask & (1 << c.kindId)) !== 0);
   },
 
-  // Nearest dead person in reach not yet looted, or null.
   lootableInReach(px, feet, pz) {
     return this.corpseInReach(px, feet, pz, c => c.typeId === HUMAN_TYPE_ID && !lootedBodies.has(c));
   },
 
-  // A dead person searched: nothing with bodyEmptyShare, else one item drawn like a box's (rollLoot), into the first free
-  // slot; the body stays, searched. An armed one's gun is already on the ground (groundItems.dropGunOf).
+  // The body stays, searched. An armed one's gun is already on the ground
   loot(body) {
     if (!this.canLoot()) return;
     const free = this.inventory.indexOf(null);
@@ -720,29 +677,26 @@ export const game = {
     this.takeItem(this.rollLoot(), free);
   },
 
-  // Room to loot a body: a free slot (an armed body's gun is on the ground, dropGunOf).
+  // An armed body's gun is on the ground, so only a free slot matters
   canLoot() { return this.inventory.includes(null); },
-  // Room to take `item`: a free slot, or a gun whose rounds merge into a carried one of its kind (takeItem).
+  // A gun needs no free slot when it merges into a carried one of its kind
   canTake(item) {
     return this.inventory.includes(null) || (!!SURVIVOR_CONFIG.inventory.items[item.kind].weapon && this.carries(item.kind));
   },
-  // A ground item back into the inventory (takeItem: a gun merges into a carried one), off the ground.
   pickUp(drop) {
     if (!this.canTake(drop.item)) return;
     groundItems.take(drop);
     this.takeItem(drop.item, this.inventory.indexOf(null));
   },
-  // Is an item of `kind` in the inventory?
   carries(kind) { return this.inventory.some(it => it !== null && it.kind === kind); },
-  // An item into slot i, except a gun when one of its kind is carried: its rounds join that gun's reserve, slot i left empty.
+  // A gun's rounds join a carried one of its kind, leaving slot i empty
   takeItem(item, i) {
-    const isGun = !!SURVIVOR_CONFIG.inventory.items[item.kind].weapon;   // true: a gun, which merges into a carried one
+    const isGun = !!SURVIVOR_CONFIG.inventory.items[item.kind].weapon;
     const same = isGun ? this.inventory.find((it, k) => it !== null && k !== i && it.kind === item.kind) : undefined;
     if (same) { same.reserve += item.mag + item.reserve; if (i >= 0) this.inventory[i] = null; }
     else this.inventory[i] = item;
   },
 
-  // A dead body into meat in the first free slot; the body is gone.
   butcher(body) {
     const free = this.inventory.indexOf(null);
     if (free < 0) return;
@@ -750,16 +704,13 @@ export const game = {
     this.inventory[free] = this.makeItem('meat');
   },
 
-  // The cat in reach.
   catInReach(px, feet, pz) {
     const R = SURVIVOR_CONFIG.reach, c = cat.position;
     return Math.abs(c.y - feet) <= R.height && tools.distSq(px, pz, c.x, c.z) <= R.radius * R.radius;
   },
 
-  // In water or swimming: can drink.
   atWater(px, pz) { return (player.grounded || player.swimming) && isWaterAt(px, pz); },
 
-  // The plant into the first free slot.
   harvest(p) {
     const free = this.inventory.indexOf(null);
     if (free < 0) return;
@@ -771,7 +722,7 @@ export const game = {
     this.inventory[free] = this.makeItem('plant', { food });
   },
 
-  // The box into the first free slot, closed; the crate moves.
+  // The crate moves elsewhere, as when eaten
   collect(crate) {
     const free = this.inventory.indexOf(null);
     if (free < 0) return;
@@ -779,10 +730,8 @@ export const game = {
     this.inventory[free] = this.makeItem('crate');
   },
 
-  // An item's use verb: its action's, or Holster for the gun in hand.
   verbOf(it) { return it === this.weapon ? 'Holster' : SURVIVOR_ACTIONS[SURVIVOR_CONFIG.inventory.items[it.kind].action].verb; },
 
-  // Use slot i's item: a box opens, food is eaten, water drunk, a gun is drawn or holstered.
   useSlot(i) {
     const item = this.inventory[i];
     if (!item || this.dead) return;
@@ -792,13 +741,13 @@ export const game = {
     gamePorts.hud.draw();
   },
 
-  // SLOT MENU: a slot's key or tap opens its menu, or closes it when it is already open; empty slots have none.
+  // Also closes it when it is already open
   openMenu(i) {
     if (this.dead || !this.inventory[i]) return;
     this.menuSlot = this.menuSlot === i ? -1 : i;
     gamePorts.hud.draw();
   },
-  // SLOT MENU: the open slot's item used ('use'), dropped ('drop') or left ('close'), and the menu closed.
+  // 'use', 'drop' or 'close'
   chooseMenu(choice) {
     const i = this.menuSlot;
     if (i < 0) return;
@@ -807,8 +756,7 @@ export const game = {
     else if (choice === 'drop') this.dropSlot(i);
     gamePorts.hud.draw();
   },
-  // Slot i's item out of the inventory; a gun in hand leaves the hand first. A `ground` kind stays at the player's feet.
-  // Survivor only, since Observer cannot pick items up; there the Weapon chip puts the gun away.
+  // A gun in hand leaves the hand first. Survivor only, since Observer cannot pick items up
   dropSlot(i) {
     const item = this.inventory[i];
     if (!item || !this.on) return;
@@ -820,7 +768,7 @@ export const game = {
   die(cause) {
     this.dead = true;
     this.menuSlot = -1;
-    if (this.deathFall) {   // down for good, as a corpse: a fall already started keeps its direction, else forward
+    if (this.deathFall) {   // a fall already started keeps its direction, else forward
       const av = this.avatar, now = ecosystem.time;
       if (!av.isDown(now)) { av.downAt = now; av.downYaw = av.facingAngle; av.downDV = 0; }
       av.downUntil = Infinity;

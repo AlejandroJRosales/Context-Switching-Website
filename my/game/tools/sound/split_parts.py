@@ -1,6 +1,4 @@
-# split_parts.py: cut the two recordings into labeled parts and draw spectrograms with the cuts.
-# Boundaries come from the loudness/pitch analysis; each cut snaps to the quietest 10 ms frame
-# within +-SNAP_MS so it lands in a gap, not on a transient.
+# Each cut snaps to the quietest frame within SNAP_MS, so it lands in a gap and not on a transient
 import json
 import numpy as np, warnings; warnings.filterwarnings('ignore')
 from scipy.io import wavfile

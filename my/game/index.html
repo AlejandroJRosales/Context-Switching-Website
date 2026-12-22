@@ -6,23 +6,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>Nova Orbis</title>
   <style>
-    /* START SCREEN THEME: one source for the menu's fonts and spacing */
     :root {
       --font-ui: ui-monospace, "SF Mono", Menlo, monospace;
-      --menu-gap: 10px;    /* between option rows */
-      --row-gap: 4px;      /* between the lines of a row that wraps */
-      --label-w: 128px;    /* the option labels' column: every row's first option starts at this edge */
-      --option-cols: repeat(3, 11em);    /* the option columns every row shares, each as wide as the longest option */
-      --btn-pad: 10px;     /* a text button's side padding, its tap area past the word */
+      --menu-gap: 10px;
+      --row-gap: 4px;
+      --label-w: 128px;    /* the option labels' column, every row's first option starts at this edge */
+      --option-cols: repeat(3, 11em);    /* each column is as wide as the longest option, so every row lines up */
+      --btn-pad: 10px;
       --card-w: 860px;     /* the menu's widest, one line for the longest row of choices */
       --text-w: 460px;     /* the widest line of prose, and what the main menu's shade covers */
       --card-left: 48px;   /* the menu's left edge on wide screens */
       --menu-ink: #eef2f0;
-      --menu-ink-soft: #c0c8c8;   /* choices not picked */
-      --menu-ink-dim: #9aa5a6;    /* labels and notes */
-      --menu-line: rgba(238, 242, 240, 0.28);    /* field and switch borders */
-      --menu-shade: rgba(8, 12, 16, 0.72);   /* over the scene, behind the menu */
-      --menu-accent: #ffffff;     /* the lit entry, picked choices, switches and sliders that are on */
+      --menu-ink-soft: #c0c8c8;
+      --menu-ink-dim: #9aa5a6;
+      --menu-line: rgba(238, 242, 240, 0.28);
+      --menu-shade: rgba(8, 12, 16, 0.72);
+      --menu-accent: #ffffff;
       --menu-accent-ink: #0b140a;
       --card-top: 6vh;    /* the menu's top edge, fixed so opening a row or loading never moves the title */
       --panel-gap: 16px;   /* least space between the card and the screen's edges, every side */
@@ -52,7 +51,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      --font-ui: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", Georgia, serif;   /* the menu's own; play keeps the root's */
+      --font-ui: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", Georgia, serif;   /* the menu's own font, while play keeps the root's */
       background: var(--menu-shade);
       font: 400 14px/1.5 var(--font-ui);
       font-variant-numeric: lining-nums;
@@ -71,7 +70,6 @@
       padding: 0 0 20px;
     }
 
-    /* the title, bold capitals */
     #card h1 {
       width: fit-content;
       font: 700 clamp(34px, min(11vw, 15vh), 72px)/1.1 var(--font-ui);   /* shrinks on narrow phones, to stay on one line, and on short ones */
@@ -124,8 +122,7 @@
       border-color: transparent;
     }
 
-    /* MENU ENTRIES. An .item opens a page or acts. The lit one (under the pointer or focused) turns white. With neither in
-       its .menu, the .lead entry is lit. */
+    /* .lead is lit when nothing in its .menu is hovered or focused, so one entry always is */
     .item {
       display: block;
       width: fit-content;
@@ -149,7 +146,6 @@
       color: var(--menu-accent);
     }
 
-    /* the main menu, low on the left */
     #menu,
     #choose {
       margin-top: clamp(16px, 52vh - 150px, 240px);
@@ -239,7 +235,7 @@
       color: var(--menu-ink);
     }
 
-    /* CARD PAGES. A page (.cardpage) takes the main menu's place under the title (showCardPage, 8o-start-screen). */
+    /* a .cardpage takes the main menu's place under the title (showCardPage) */
     .cardpage {
       margin-top: 24px;
     }
@@ -249,7 +245,6 @@
       display: none;
     }
 
-    /* a row's Edit button shows only while the Custom button before it is chosen */
     .sizebtn:not(.on)+.edit {
       display: none;
     }
@@ -262,7 +257,6 @@
       margin-top: 0;
     }
 
-    /* loading page: only the title, the status and the step list */
     #card.loading>:is(#menu, .cardpage) {
       display: none;
     }
@@ -363,10 +357,10 @@
       pointer-events: none;
       z-index: 5;
       display: none;
-      /* one source for the panel's geometry: a full row is icon + gap + bar; the food/water pair shares one row */
+      /* a full row is icon + gap + bar, and the food and water pair shares one row */
       --need-icon-w: 16px;
       --need-gap: 7px;
-      --need-bar-w: 190px;   /* wide enough for the top row: the day and the player's stats, spaced */
+      --need-bar-w: 190px;   /* wide enough for the day and the player's stats in the top row */
     }
 
     #needs.on {
@@ -396,8 +390,7 @@
       width: auto;
     }
 
-    /* top row: the day, then the player's stats (people's label fields, no commas), spread across the bars' width;
-       the body row under it (fat, muscle, body type) is spread the same way */
+    /* the day and stats, and the body row under them, spread across the bars' width */
     #needTop,
     #needBody {
       display: flex;
@@ -435,7 +428,6 @@
       touch-action: manipulation;
     }
 
-    /* the slot whose menu is open */
     #slots button.open {
       border-color: rgba(232, 228, 220, 0.7);
     }
@@ -463,7 +455,6 @@
       cursor: default;
     }
 
-    /* Observer with a gun: only the item slots and their menu, with nothing to craft or drop */
     #needs.items-only > :not(#slots, #slotMenu),
     #needs.items-only .craft,
     #needs.items-only .drop {
@@ -474,17 +465,16 @@
       margin-top: 0;
     }
 
-    /* the craft slot: a placeholder for what the inventory slots combine into */
+    /* what the inventory slots combine into */
     #slots button.craft {
       border-style: dashed;
     }
 
-    /* a preview, not a held item: the result shows faded until crafted */
+    /* faded, since it is a preview until crafted */
     #slots button.craft span {
       opacity: 0.35;
     }
 
-    /* injuries (game.injuries), in line with the slots; shown only while the player has one */
     #injuries {
       display: none;
       align-items: center;
@@ -512,7 +502,6 @@
       color: rgba(232, 228, 220, 0.45);
     }
 
-    /* a gun slot's total rounds (magazine plus reserve), bottom right, opposite the key */
     #slots .rounds {
       position: absolute;
       right: 4px;
@@ -521,7 +510,6 @@
       color: rgba(232, 228, 220, 0.75);
     }
 
-    /* damage: a faint soft red edge (opacity driven by game.flash) */
     #hurtflash {
       position: fixed;
       inset: 0;
@@ -699,8 +687,7 @@
       display: block;
     }
 
-    /* the fly button's slot: the car button takes it when the car is in reach (updateFlyButton), the action button
-       (Collect, Drink, Pet as words; Harvest and Loot as the hand icon) when it is not (updateUseButton); a word grows it left */
+    /* the car button takes the fly button's slot when a car is in reach, else the action button does */
     #car,
     #use {
       position: fixed;
@@ -721,7 +708,7 @@
       display: block;
     }
 
-    /* drift mode while driving, held: above the car button (its 50px plus a gap) */
+    /* sits above the car button, so the offset is its 50px plus a gap */
     #drift {
       position: fixed;
       right: 18px;
@@ -742,7 +729,6 @@
       border-color: transparent;
     }
 
-    /* touch pedals while driving: gas far right, brake beside it */
     .pedal {
       position: fixed;
       bottom: 24px;
@@ -759,7 +745,7 @@
       display: flex;
     }
 
-    /* a pedal that cannot act now (sprint with a running-stopping injury) */
+    /* a pedal that cannot act now, such as sprint with a broken bone */
     .pedal:disabled {
       opacity: 0.45;
       pointer-events: none;
@@ -826,7 +812,6 @@
       height: 26px;
     }
 
-    /* touch sprint on foot: the gas pedal's slot */
     #sprint {
       right: 18px;
       width: 59px;
@@ -839,7 +824,6 @@
       height: 70px;
     }
 
-    /* touch attack on foot: above sprint, in the slot below the fly and car buttons */
     #attack {
       right: 18px;
       bottom: 121px;
@@ -852,7 +836,6 @@
       height: 34px;
     }
 
-    /* flick steering: the floating stick narrows to a horizontal track */
     #stick.flick {
       height: 46px;
       margin-top: -23px;
@@ -887,7 +870,6 @@
       padding: 10px 0;
     }
 
-    /* touch, flying: up takes the gas slot, down the brake slot */
     body.foot-touch #climb button {
       position: fixed;
       bottom: 24px;
@@ -918,7 +900,6 @@
       display: block;
     }
 
-    /* the settings icon; an X while the sheet is open */
     #gear {
       padding: 11px;
     }
@@ -943,7 +924,7 @@
       display: block;
     }
 
-    /* full screen while open (the world is paused behind it); the gear stays above it to close it */
+    /* the world is paused behind it, and the gear stays above it to close it */
     #settings {
       position: fixed;
       inset: 0;
@@ -955,7 +936,7 @@
       display: none;
     }
 
-    /* phones in landscape: content beside the gear */
+    /* phones in landscape, content beside the gear */
     @media (orientation: landscape) and (max-height: 500px) {
       #settings {
         padding: 12px 76px 12px max(18px, calc((100vw - 560px) / 2));
@@ -1024,7 +1005,7 @@
     }
 
 
-    /* START SCREEN: one card, two worlds; rows show for the selected mode. The card scrolls when a phone is short. */
+    /* the card scrolls when a phone is short */
     #panel {
       align-items: flex-start;
       justify-content: flex-start;
@@ -1038,7 +1019,7 @@
       margin: var(--card-top) auto auto;
     }
 
-    /* wide screens and phones in landscape, the menu on the left, its shade fading out past it, the live city in view on the right */
+    /* the shade fades out past the menu so the live city stays in view */
     @media (min-width: 560px) and (orientation: landscape) {
       #panel {
         --shade-w: var(--text-w);
@@ -1072,7 +1053,7 @@
       display: grid;
     }
 
-    /* City off: no Buildings switch */
+    /* no buildings exist with City off */
     #card[data-mode="wilderness"] #more .switch[data-opt="buildings"] {
       display: none;
     }
@@ -1086,7 +1067,6 @@
       padding: 9px 16px;
     }
 
-    /* the seed field sits in its option row at the buttons' size */
     #seed {
       grid-column: 2 / -1;
       justify-self: start;
@@ -1106,7 +1086,7 @@
       border-color: transparent;
     }
 
-    /* one grid for every row, so options in the same column start at the same edge; narrow screens have 2 option columns */
+    /* one grid for every row keeps option columns aligned */
     .sizerow {
       display: grid;
       grid-template-columns: calc(var(--label-w) - var(--btn-pad)) var(--option-cols);
@@ -1160,7 +1140,7 @@
       color: var(--menu-ink-soft);
     }
 
-    /* Custom player: Sex and Body type are chip rows like the size rows, without the sliders' flex */
+    /* chip rows without the sliders' flex */
     .customrow.choices .sizebtn {
       flex: none;
     }
@@ -1175,7 +1155,7 @@
       accent-color: var(--menu-accent);
     }
 
-    /* a choice is a word, and the picked one is white and bold */
+    /* white and bold mark the picked choice */
     .sizebtn {
       padding: 10px var(--btn-pad) 8px;
       background: none;
@@ -1220,7 +1200,6 @@
       outline-offset: 2px;
     }
 
-    /* after loading: only the title and Go */
     #card.choosing>*:not(h1):not(#choose) {
       display: none !important;
     }
@@ -1255,7 +1234,7 @@
       display: block;
     }
 
-    /* Debug readout: selectable text in a game that otherwise blocks selection */
+    /* selectable, in a game that otherwise blocks selection */
     #debuginfo {
       display: block;
       box-sizing: border-box;
@@ -1374,26 +1353,24 @@
       <div id="choose" class="menu">
         <button id="chooseGo" class="item lead">Go</button>
       </div>
-      <!-- the main menu; each entry opens the page named in its data-page -->
       <div id="menu" class="menu">
         <button class="item lead" data-page="playpage">Play</button>
         <button class="item" data-page="optionspage">Options</button>
         <button class="item" data-page="creditspage">Credits</button>
       </div>
-      <!-- the Play page, what the next world is, and Launch -->
       <div id="playpage" class="cardpage menu">
-        <!-- one description per Mode button, by its data-play key; the chosen one shows (setNextMode, 8o-start-screen) -->
+        <!-- keyed by data-play, matching the Mode buttons -->
         <div id="modenotes">
           <p data-mode-note="observer" class="on">People populate the ecosystem with two-lobed, spiking brains with neural plasticity. Local wildlife hunts, eats, drinks, and passes traits to its young.</p>
           <p data-mode-note="zombies">People and zombies have basic AI. Local wildlife, people, and zombies hunt, eat, drink, and pass traits to their young while you try to stay alive.</p>
         </div>
-        <!-- the mode the next world starts in (PLAY_MODES, 9-main): its people, armed share and zombies -->
+        <!-- the modes are PLAY_MODES in 9-main -->
         <div id="moderow" class="sizerow" role="radiogroup" aria-label="Mode">
           <span>Mode</span>
           <button class="sizebtn on" data-play="observer" role="radio" aria-checked="true">Observer</button>
           <button class="sizebtn" data-play="zombies" role="radio" aria-checked="false">Zombies</button>
         </div>
-        <!-- the presets are built from PICKS (9-main) ahead of Custom; Custom's Edit button opens the address page -->
+        <!-- the presets are built from PICKS in 9-main, ahead of Custom -->
         <div id="picks" class="sizerow for-place" role="radiogroup" aria-label="City">
           <span>City</span>
           <button class="sizebtn" data-place="custom" role="radio" aria-checked="false">Custom</button>
@@ -1412,27 +1389,26 @@
           <button class="sizebtn" data-player="custom" role="radio" aria-checked="false">Custom</button>
           <button class="sizebtn edit" data-page="playercustom" aria-label="Edit custom player">Edit</button>
         </div>
-        <!-- Launch starts the chosen world, city or wilderness (startWorld in 9-main) -->
+        <!-- startWorld in 9-main starts the chosen world -->
         <button id="go" class="item lead">Launch</button>
         <button class="item back">Back</button>
       </div>
-      <!-- the Options page, how the game looks and sounds -->
       <div id="optionspage" class="cardpage menu">
-        <!-- the view play starts in, applied at Go (waitForGo, 9-main); Global shows only while the Mode row allows it -->
+        <!-- applied at Go, and Global shows only while the mode allows it -->
         <div id="viewrow" class="sizerow" role="radiogroup" aria-label="View">
           <span>View</span>
           <button class="sizebtn" data-view="1st" role="radio" aria-checked="false">First</button>
           <button class="sizebtn on" data-view="3rd" role="radio" aria-checked="true">Third</button>
           <button class="sizebtn" data-view="global" role="radio" aria-checked="false">Global</button>
         </div>
-        <!-- the Graphics quality (GRAPHICS_LEVELS), applied and saved at Launch (startWorld, 9-main) -->
+        <!-- applied and saved at Launch -->
         <div id="graphicsrow" class="sizerow" role="radiogroup" aria-label="Graphics">
           <span>Graphics</span>
           <button class="sizebtn" data-quality="low" role="radio" aria-checked="false">Low</button>
           <button class="sizebtn" data-quality="high" role="radio" aria-checked="false">High</button>
           <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
         </div>
-        <!-- on or off each, applied at Go, the tap fullscreen and audio need (waitForGo, 9-main) -->
+        <!-- applied at Go, because fullscreen and audio need a tap -->
         <div id="fullscreenrow" class="sizerow" role="radiogroup" aria-label="Fullscreen">
           <span>Fullscreen</span>
           <button class="sizebtn on" data-fullscreen="off" role="radio" aria-checked="true">Off</button>
@@ -1451,7 +1427,6 @@
       </div>
       <p id="status"></p>
       <ol id="steps" hidden></ol>
-      <!-- the Custom city page -->
       <div id="placecustom" class="cardpage menu" data-parent="playpage">
         <p>Enter any address and the game will build it from OpenStreetMap data. This may take a bit longer to load while the
           map data downloads.</p>
@@ -1460,7 +1435,7 @@
         <button id="randomcity" class="sizebtn">Random map</button>
         <button class="item back lead">Back</button>
       </div>
-      <!-- the Custom player page; slider ranges and starts come from PLAYER_CUSTOM (9-main) -->
+      <!-- slider ranges and starts come from PLAYER_CUSTOM in 9-main -->
       <div id="playercustom" class="cardpage menu" data-parent="playpage">
         <div class="customrow choices" role="radiogroup" aria-label="Sex">Sex
           <button class="sizebtn on" data-sex="male" role="radio" aria-checked="true">M</button>
@@ -1477,7 +1452,6 @@
         <label class="customrow">Weight <output id="pWeightOut"></output><input id="pWeight" type="range" step="1"></label>
         <button class="item back lead">Back</button>
       </div>
-      <!-- the World row's Options page -->
       <div id="more" class="cardpage menu" data-parent="playpage">
         <div id="seedrow" class="sizerow">
           <label for="seed">Seed</label>
@@ -1509,18 +1483,16 @@
   <div id="needs">
     <div id="needTop"><span id="needDay" aria-live="polite">Day 1</span><span id="needInfo"></span></div>
     <div id="needBody"></div>
-    <div class="need" aria-hidden="true"><span>❤️</span><i><b id="needHealth"></b></i></div>
-    <!-- the car's health, shown while driving (game.draw) -->
-    <div id="needCarRow" class="need" aria-hidden="true" hidden><span>🚗</span><i><b id="needCar"></b></i></div>
+    <div class="need" aria-hidden="true"><span>&#x2764;&#xFE0F;</span><i><b id="needHealth"></b></i></div>
+    <div id="needCarRow" class="need" aria-hidden="true" hidden><span>&#x1F697;</span><i><b id="needCar"></b></i></div>
     <div class="need-pair" aria-hidden="true">
-      <div class="need"><span>🍽️</span><i><b id="needFood"></b></i></div>
-      <div class="need"><span>💧</span><i><b id="needWater"></b></i></div>
+      <div class="need"><span>&#x1F37D;&#xFE0F;</span><i><b id="needFood"></b></i></div>
+      <div class="need"><span>&#x1F4A7;</span><i><b id="needWater"></b></i></div>
     </div>
     <div id="slots" class="need-pair">
-      <!-- the inventory and craft slot buttons are built from SURVIVOR_CONFIG (slotEls, craftEl) -->
+      <!-- the slot buttons are built from SURVIVOR_CONFIG -->
       <span id="injuries" role="status"></span>
     </div>
-    <!-- the open slot's menu: use and drop (game.draw fills it) -->
     <div id="slotMenu" class="need-pair" hidden></div>
   </div>
   <div id="hurtflash"></div>
@@ -1563,7 +1535,7 @@
       <rect x="10" y="25" width="28" height="13.5" rx="5" />
       <rect x="15" y="39.5" width="18" height="6" rx="1.5" />
     </svg></button>
-  <div id="climb"><button id="up">↑</button><button id="down">↓</button></div>
+  <div id="climb"><button id="up">&#x2191;</button><button id="down">&#x2193;</button></div>
   <button id="gear" aria-label="Settings">
     <svg class="icon-gear" viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="12" cy="12" r="3" />

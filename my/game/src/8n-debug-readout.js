@@ -1,5 +1,3 @@
-// 8n-debug-readout.js: DEBUG READOUT, the settings sheet's copyable report on the GPU, renderers, timings and errors.
-// May import 1-config.js to 8m-load-steps.js and three.
 import * as THREE from 'three';
 import {
   MSAA_HALF_FLOAT, DEBUG_PROBE_LAYER, DEBUG_PROBE_PX, HUMAN_TYPE_ID, NPC_BODY_R, NPC_TYPE_IDS, DEBUG_COPY_FEEDBACK_MS
@@ -20,29 +18,28 @@ import {
   graphics, animalRenderer, npcOnScreen
 } from './8a-render.js';
 
-// DEBUG (settings): a copyable readout of the GPU, the people renderer and recent errors, refreshed each second while shown.
 const debugEl = document.getElementById('debug');
 const debugInfoEl = document.getElementById('debuginfo');
 const debugCopyEl = document.getElementById('debugcopy');
 const settingsEl = document.getElementById('settings');
-const DEBUG_PROBE_BG = new THREE.Color(1, 0, 1);   // magenta clear, so any drawn texel counts
-const debugErrors = [];                            // the last few script errors since load
+const DEBUG_PROBE_BG = new THREE.Color(1, 0, 1);   // magenta, so any drawn texel counts
+const debugErrors = [];
 const debugError = msg => { debugErrors.push(msg); if (debugErrors.length > 5) debugErrors.shift(); };
 const debugReadout = {
   timer: 0,
-  baseRender: null,     // renderer.render as the game set it up; wrapped only while Debug is on
-  mainCalls: -1,        // the last frame's main-scene draw calls and triangles (-1: none drawn yet)
+  baseRender: null,     // renderer.render as the game set it up, wrapped only while Debug is on
+  mainCalls: -1,        // -1 when none are drawn yet
   mainTris: 0,
-  linked: new Map(),    // program id -> { ok, log }
-  battery: null,        // BatteryManager once read, 'reading', 'unavailable', or null (not asked yet)
+  linked: new Map(),    // program id to { ok, log }
+  battery: null,        // a BatteryManager, 'reading', 'unavailable', or null when not asked yet
   probe: null,
 
   show(on) {
     debugInfoEl.hidden = !on;
     debugCopyEl.hidden = !on;
-    // the perf probe runs while Debug is on (and always with ?perf), so the readout has timings to show
+    // The perf probe runs while Debug is on, so the readout has timings to show
     perfProbe.setOn(on || perfProbe.urlOn);
-    // the battery is read once (Chromium only); its level and charging update live on the object
+    // Read once (Chromium only), since its level and charging update live on the object
     if (on && this.battery === null && navigator.getBattery) {
       this.battery = 'reading';
       navigator.getBattery().then(b => { this.battery = b; }, () => { this.battery = 'unavailable'; });
@@ -61,27 +58,23 @@ const debugReadout = {
     this.timer = setInterval(() => this.refresh(), 1000);
   },
 
-  // QUICK PROBE: one line each for CPU, GPU, memory and battery, from the browser's own reports and the perf probe.
-  // Estimates are marked est. Chromium-only reports (JS heap, device memory, battery) say so where missing.
+  // Estimates are marked est, and Chromium-only reports say so where missing
   quickProbe(size) {
-    const P = perfProbe.last;   // the last full perf window, or null
+    const P = perfProbe.last;
     const mb = b => (b / 1048576).toFixed(0);
-    // CPU: cores, and the share of frame time spent in this page's frame JS
     const busy = P && P.mean.interval > 0 ? `${Math.round(100 * P.mean.frame / P.mean.interval)}% of each frame in its JS (mean)` :
       'frame share needs a perf window';
-    // GPU: frame interval minus frame JS (medians): the GPU, display sync, the browser, or idle. Large while the
-    // interval sits above one display refresh points at the GPU; small, or with the interval at one refresh, it is idle.
+    // Large while the interval sits above one display refresh points at the GPU, otherwise it is idle
     const wait = P ? `interval - JS = ${Math.max(0, P.median.interval - P.median.frame).toFixed(1)} ms (median; GPU, display sync or idle)` :
       'interval - JS needs a perf window';
-    // pixels drawn: high draws the scene into the MSAA target, low straight to the canvas
+    // High draws the scene into the MSAA target, low straight to the canvas
     const samples = graphics.highOrUltra ? MSAA_SAMPLES : 1, px = size.x * size.y;
-    // the shadow maps' sides: the movers' (three's) and the near and world static ones, 0 while not made
+    // 0 while a map is not made
     const side = target => renderer.shadowMap.enabled && target ? target.width : 0;
     const moverSide = side(sun.shadow.map), nearSide = side(sunShade.statics.near.target);
     const worldSide = side(sunShade.statics.world.target);
     const shadowPx = moverSide * moverSide + nearSide * nearSide + worldSide * worldSide;
-    // framebuffer memory, est.: canvas (2 buffers x 4 B), the MSAA target's colour and depth per sample plus its
-    // resolved copy, and the shadow maps' packed depth colour and depth buffer (8 B per texel)
+    // Two canvas buffers of 4 B, the MSAA target per sample plus its resolved copy, and shadow maps at 8 B per texel
     const colorB = MSAA_HALF_FLOAT ? 8 : 4;
     const fbBytes = px * 8 + (graphics.highOrUltra ? px * samples * (colorB + 4) + px * colorB : 0) + shadowPx * 8;
     const heap = performance.memory ? `JS heap ${mb(performance.memory.usedJSHeapSize)} of ${mb(performance.memory.jsHeapSizeLimit)} MB` :
@@ -109,7 +102,7 @@ const debugReadout = {
     return out.join(' ') || 'none';
   },
 
-  // link status and logs read from GL once per program, so the game can keep three's own checks off
+  // Read from GL once per program, so the game can keep three's own checks off
   link(p) {
     let r = this.linked.get(p.id);
     if (!r) {
@@ -129,7 +122,6 @@ const debugReadout = {
       Object.entries(p.getAttributes()).map(([k, v]) => `${k}@${v.location}`).join(' ');
   },
 
-  // draw only the detailed (near) people from the live camera into a small target and count what lands
   runProbe(n) {
     if (n === 0) return 'Probe: no detailed people to draw this tick';
     if (renderer.xr.isPresenting) return 'Probe: skipped in VR';
@@ -146,7 +138,7 @@ const debugReadout = {
     cam.copy(camera, false);
     cam.layers.set(DEBUG_PROBE_LAYER);
     cam.updateMatrixWorld();
-    // the same output encoding as the real frame, so the probe uses the same shader variant
+    // The same output encoding as the real frame, so the probe uses the same shader variant
     target.texture.colorSpace = graphics.highOrUltra ? msaa.ensure().texture.colorSpace : THREE.SRGBColorSpace;
     const bg = scene.background, prevTarget = renderer.getRenderTarget();
     scene.background = DEBUG_PROBE_BG;
@@ -162,7 +154,7 @@ const debugReadout = {
   },
 
   refresh() {
-    // only while the settings sheet shows it, and held still while you select
+    // Held still while you select
     if (!settingsEl.classList.contains('on') || document.activeElement === debugInfoEl) return;
     const lines = [];
     try {
@@ -212,10 +204,7 @@ const debugReadout = {
   }
 };
 
-// Copy: the readout's text to the clipboard; where the clipboard API is missing or refused (an http page that is not
-// localhost), the select-and-copy command instead
-// The button then says Copied or Copy failed for DEBUG_COPY_FEEDBACK_MS: writeText resolving, or the copy command
-// returning true, is the check.
+// The clipboard API is missing or refused on an http page that is not localhost, so fall back to the copy command
 const debugCopyLabel = debugCopyEl.textContent;
 let debugCopyTimer = 0;
 function debugCopyDone(ok) {
@@ -224,7 +213,6 @@ function debugCopyDone(ok) {
   debugCopyTimer = setTimeout(() => { debugCopyEl.textContent = debugCopyLabel; }, DEBUG_COPY_FEEDBACK_MS);
 }
 
-// BIND DEBUG: the script error log, the Debug chip and the readout's Copy button.
 export function bindDebugReadout() {
   addEventListener('error', e => debugError(`${e.message} (line ${e.lineno})`));
   addEventListener('unhandledrejection', e => debugError('unhandled: ' + (e.reason && e.reason.message || e.reason)));

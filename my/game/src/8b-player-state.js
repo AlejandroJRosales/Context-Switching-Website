@@ -1,6 +1,4 @@
-// 8b-player-state.js: PLAYER STATE, the player, their body, held keys and controls, stance and the driving camera's follow.
-// Owns no DOM and draws nothing; the other player files read and write it.
-// May import 1-config.js to 8a-render.js.
+// Owns no DOM and draws nothing, and the other player files read and write it
 import * as THREE from 'three';
 import {
   PLAYER_HS, NPC_ADULT_AGE, NPC_SIZE, NPC_SIZE_Z_MAX, NPC_UNIT, NPC_START_AGE, NPC_TICKS_PER_YEAR, EYE_HEIGHT,
@@ -13,16 +11,15 @@ import {
   humanLook, customizeHumanLook, ecosystem, humanMassKg, humanFightMassKg, personInfoKey
 } from './7b-sim.js';
 
-// PHYSIQUE: the player's body, a random person drawn each spawn or the start screen's Custom one; eye and collision stay
-// PLAYER_HEIGHT's.
+// The eye and collision stay at PLAYER_HEIGHT whatever body is drawn
 export const physique = {
   look: null,
   sex: null,
   heightScale: PLAYER_HS,
-  ageBase: NPC_ADULT_AGE,   // years at tick 0, aging on the people's clock
-  mesh: null,               // the drawn body (pov.build)
+  ageBase: NPC_ADULT_AGE,   // at tick 0, aging on the people's clock
+  mesh: null,
 
-  // A new body: null for Random, or Custom with only its looks drawn.
+  // Null for Random, or Custom with only its looks drawn
   draw(custom) {
     this.sex = custom ? custom.sex : (Math.random() < 0.5 ? 'male' : 'female');
     this.look = humanLook(this.sex);
@@ -37,11 +34,10 @@ export const physique = {
   heightM() { return this.heightScale * NPC_SIZE.human.rig * NPC_UNIT; },
   massKg() { return humanMassKg(this.sex, this.look, this.heightM()); },
   fightMassKg() { return humanFightMassKg(this.sex, this.look, this.heightM()); },
-  // stats readout key, or -1 before the first body
   infoKey() { return this.look ? personInfoKey(Math.floor(this.ageYears()), this.sex, this.look, this.heightM()) : -1; }
 };
 
-// The body's facing: the rig faces +z at 0, the camera -z.
+// The rig faces +z at 0, the camera -z
 export const bodyYaw = () => player.heading + Math.PI;
 
 export const player = {
@@ -51,25 +47,23 @@ export const player = {
   pitch: 0,
   heading: 0,        // body facing on foot, turning toward the move
   grounded: true,
-  running: false,    // sprinting this frame
-  inCar: false,      // driving; the cat's is cat.inCar
+  running: false,
+  inCar: false,      // the cat has its own cat.inCar
   flying: false,
-  swimming: false,   // this frame, in deep water
+  swimming: false,
   crouchY: 0,        // metres the eye has dropped into a crouch
-  downY: 0           // DOWN VIEW: metres the 1st-person eye has dropped toward the ground while knocked down or dead
+  downY: 0           // metres the 1st-person eye has dropped while knocked down or dead
 };
-// CONTROLS: input the binds write and playerStep reads.
 export const controls = {
   jumpQueued: false,      // a tap to jump, used by the next step
   attackQueued: false,    // a tap to punch or shoot, used by the next step
-  climb: 0,               // the held climb button while flying, 1 up, -1 down, 0 none
+  climb: 0,               // 1 up, -1 down, 0 none
   stickId: null,          // the pointer on the move stick, or null
   lookId: null,           // the pointer turning the view, or null
-  pointerType: 'mouse'    // the last pointer used, so a tap load skips pointer lock
+  pointerType: 'mouse'    // so a tap load skips pointer lock
 };
-export const keys = new Set();   // KeyboardEvent.code of every key down
-export const held = action => KEY_BINDINGS[action].some(code => keys.has(code));   // true while a key of this KEY_BINDINGS action is down
-// In play: input accepted (active), pointer locked (locked); main sets both.
+export const keys = new Set();   // by KeyboardEvent.code
+export const held = action => KEY_BINDINGS[action].some(code => keys.has(code));
 export const play = {
   active: false,
   locked: false
@@ -77,12 +71,11 @@ export const play = {
 
 export const touchMove = { x: 0, z: 0 };
 
-// STANCE: crouch and sprint exclude each other, latest wins. squat(seconds) holds the body low. `low`: crouched or
-// squatting.
+// Crouch and sprint exclude each other, and the latest wins
 export const stance = {
   crouched: false,
-  squatLeft: 0,           // squat seconds left
-  sprintBlocked: false,   // crouched while sprint was held
+  squatLeft: 0,
+  sprintBlocked: false,   // true when it crouched while sprint was held
   _sprintWas: false,
 
   get squatting() { return this.squatLeft > 0; },
@@ -97,7 +90,6 @@ export const stance = {
   unsquat() { this.squatLeft = 0; },
   tick(dt) { this.squatLeft = Math.max(0, this.squatLeft - dt); },
 
-  // sprint input to running
   sprinting(held) {
     if (held && !this._sprintWas) { this.crouched = false; this.sprintBlocked = false; }
     if (!held) this.sprintBlocked = false;
@@ -105,18 +97,17 @@ export const stance = {
     return held && !this.sprintBlocked;
   }
 };
-// knob offset (px), drawn once per frame
+// Px, drawn once per frame
 export const touchKnob = {
   dx: 0,
   dy: 0,
   dirty: false
 };
 
-// CHASE CAMERA (the car only): driving swings the view behind the heading CAM_LOOK_HOLD after the last look.
+// For the car only, swinging behind the heading CAM_LOOK_HOLD after the last look
 export const chaseCam = {
   camYaw: 0, lookYaw: 0, lookPitch: 0, lookAt: 0, shownYaw: 0, shownPitch: 0, settling: false,
 
-  // behind `heading`
   reset(heading) {
     this.camYaw = heading;
     this.lookYaw = this.lookPitch = this.lookAt = 0;
@@ -124,7 +115,6 @@ export const chaseCam = {
     this.settling = false;
   },
 
-  // Follow `heading`, pitch within [minPitch, maxPitch]; writes player.yaw and pitch.
   step(dt, heading, moving, basePitch, minPitch, maxPitch) {
     const dYaw = player.yaw - this.shownYaw, dPitch = player.pitch - this.shownPitch;
     const now = performance.now();
@@ -148,11 +138,10 @@ export const chaseCam = {
   }
 };
 
-// Face body and view along `yaw`.
 export function facePlayer(yaw, pitch) {
   player.yaw = player.heading = yaw;
   player.pitch = pitch;
   chaseCam.reset(yaw);
 }
-export const pedal = { gas: false, brake: false, sprint: false, jump: false, attack: false, drift: false };   // drift: DRIFT MODE while held
+export const pedal = { gas: false, brake: false, sprint: false, jump: false, attack: false, drift: false };
 export const touchUi = () => matchMedia('(pointer: coarse)').matches || controls.pointerType === 'touch';
