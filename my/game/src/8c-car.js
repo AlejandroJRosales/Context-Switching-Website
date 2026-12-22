@@ -16,7 +16,7 @@ import {
   paintedMaterial
 } from './3b-painted-parts.js';
 import {
-  CAR_SHAPE, CAR_PAINT, CAR_DETAIL, carBodyGeometry, carWheelGeometry
+  TRUCK_SHAPE, CAR_PAINT, CAR_DETAIL, carBodyGeometry, carWheelGeometry
 } from './3c-car-model.js';
 import {
   groundAt, isWaterAt
@@ -52,13 +52,13 @@ export const car = {
 };
 
 {
-  const C = CAR_SHAPE, paint = paintedMaterial();   // also shared by the wheels
+  const C = TRUCK_SHAPE, paint = paintedMaterial();   // also shared by the wheels
   const root = new THREE.Group();
   const g = new THREE.Group();
   g.scale.setScalar(CAR_SCALE);
   root.add(g);
-  g.add(new THREE.Mesh(carBodyGeometry(CAR_PAINT.body, CAR_DETAIL.full), paint));
-  const wheelGeo = carWheelGeometry(CAR_DETAIL.full);
+  g.add(new THREE.Mesh(carBodyGeometry(C, CAR_PAINT.body, CAR_DETAIL.full), paint));
+  const wheelGeo = carWheelGeometry(C, CAR_DETAIL.full);
   for (const [sx, axle] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) {
     const pivot = new THREE.Group();
     pivot.position.set(sx * C.track / 2, C.wheelR, C.axles[axle]);

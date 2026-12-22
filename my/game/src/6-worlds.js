@@ -13,11 +13,11 @@ import {
   PLANT_SPOT_TRIES, DEER_GREEN_SHARE, DEER_AREAS, NPC_UNIT, WATER_CELL, FOOD_BOX_KINDS,
   FOOD_BOX_SIZE, FOOD_BOX_SLOTS, INDOOR_CELL, CURB_PIECE,
   CURB_KINDS, MARK_KINDS, MARK_MAJOR, MARK_MIN_WIDTH, MARK_W, MARK_DASH, MARK_GAP, MARK_Y, MARK_JUNCTION_CLEAR,
-  MARK_WHITE, MARK_YELLOW, LANE_W, PARKING_KINDS, PARK_MIN_HALF, PARK_GAP, PARK_CURB_GAP, PARK_P, PARK_CLEAR,
+  MARK_WHITE, MARK_YELLOW, LANE_W, PARKING_KINDS, PARK_MIN_HALF, PARK_GAP, PARK_CURB_GAP, PARK_P, PARK_TRUCK_SHARE, PARK_CLEAR,
   PARKED_COLORS, LAMP_SPACING, LAMP_H, LAMP_ARM, LAMP_CURB_IN, LAMP_NEAR, LAMP_DOOR_CLEAR, LAMP_POLE_R,
   LAMP_ROAD_REACH, LAMP_REACH, LAMP_MAP_CELL, LAMP_GAIN, CONFIG, DEFAULT_SEED, WILD_FLOAT_DEPTH, COAST_SEA, COAST_LAND,
   COAST_WOBBLE, OCEAN_REACH, CABIN_SCALE, CABIN_M, WILD_LOOK, MIX_BLEND, MIX_RING_MIN, MIX_RING_MAX,
-  MIX_PARK_SHARE, MIX_SINK, CAR_SCALE, CAR_LEN, CAR_WID, CAR_TOP, ZOMBIES
+  MIX_PARK_SHARE, MIX_SINK, CAR_SCALE, CAR_WID, ZOMBIES
 } from './1-config.js';
 import {
   ringArea, bounds, dedupeRing, orientRing, offsetRing, gridOf, hash01, seededRandom, cellKey, pointInRing,
@@ -33,7 +33,7 @@ import {
   PaintedParts, paintedMaterial, softBox, shingle, between
 } from './3b-painted-parts.js';
 import {
-  CAR_SHAPE, CAR_DETAIL, carBodyGeometry, carWheelGeometry
+  SEDAN_SHAPE, TRUCK_SHAPE, CAR_DETAIL, carBodyGeometry, carWheelGeometry
 } from './3c-car-model.js';
 import {
   providers
@@ -2200,16 +2200,17 @@ function haloTexture() {
   return new THREE.CanvasTexture(radialAlphaCanvas(64, [[0, 1], [0.25, 0.55], [1, 0]]));
 }
 
-// The body is white so the instance colour paints it
-let parkedCarGeom = null;
-function parkedCarGeometry() {
-  if (parkedCarGeom) return parkedCarGeom;
-  const C = CAR_SHAPE, wheel = carWheelGeometry(CAR_DETAIL.light);
-  const wheels = [-1, 1].flatMap(side => C.axles.map(z => wheel.clone().translate(side * C.track / 2, C.wheelR, z)));
-  const parts = [carBodyGeometry(0xffffff, CAR_DETAIL.light), ...wheels];
-  parkedCarGeom = mergeGeometries(parts, false);
+// Built once per shape. The body is white so the instance colour paints it
+const parkedGeoms = new Map();
+function parkedGeometry(shape) {
+  if (parkedGeoms.has(shape)) return parkedGeoms.get(shape);
+  const wheel = carWheelGeometry(shape, CAR_DETAIL.light);
+  const wheels = [-1, 1].flatMap(side => shape.axles.map(z => wheel.clone().translate(side * shape.track / 2, shape.wheelR, z)));
+  const parts = [carBodyGeometry(shape, 0xffffff, CAR_DETAIL.light), ...wheels];
+  const geom = mergeGeometries(parts, false).scale(CAR_SCALE, CAR_SCALE, CAR_SCALE);
   for (const g of [wheel, ...parts]) g.dispose();
-  return parkedCarGeom.scale(CAR_SCALE, CAR_SCALE, CAR_SCALE);
+  parkedGeoms.set(shape, geom);
+  return geom;
 }
 
 export const streets = {
@@ -2293,7 +2294,7 @@ export const streets = {
     const open = (x, z) => this.inSquare(x, z, 1) && roadGap(vidx, x, z, 0) >= 0 && shellAt(x, z) < 0 && !smallBuildings.covers(x, z) &&
       !cityWater.wetAt(x, z);
 
-    const cars = [];   // { x, z, yaw }
+    const parked = [];   // { x, z, yaw, shape }
 
     // A piece is clear when its edge points are off other roads, buildings and water
     for (let id = 0; id < roads.length; id++) {
@@ -2315,7 +2316,7 @@ export const streets = {
           const edge = half + 0.03;
           let runStart = -1;
           const endRun = k => {
-            if (parks && runStart >= 0) this.parkRun(cars, vidx, id, r, s, x0, z0, ux, uz, nx, nz, half,
+            if (parks && runStart >= 0) this.parkRun(parked, vidx, id, r, s, x0, z0, ux, uz, nx, nz, half,
               runStart * step, k * step);
             runStart = -1;
           };
@@ -2346,46 +2347,52 @@ export const streets = {
     }
 
     this.buildMarkings(roads, vidx);
-    const carSolids = this.buildCars(cars);
+    const parkedSolids = this.buildParked(parked);
     const lampSolids = this.buildLamps(lamps, h);
-    const solids = carSolids.concat(lampSolids);
+    const solids = parkedSolids.concat(lampSolids);
     addSolids(solids);
     cover.add(solids);
-    return { cars: cars.length, lamps: lamps.length };
+    return { parked: parked.length, lamps: lamps.length };
   },
 
-  parkRun(cars, vidx, id, r, s, x0, z0, ux, uz, nx, nz, half, tA, tB) {
-    const L = CAR_LEN + PARK_GAP;
+  parkRun(parked, vidx, id, r, s, x0, z0, ux, uz, nx, nz, half, tA, tB) {
+    const L = SEDAN_SHAPE.len * CAR_SCALE + PARK_GAP;
     const slots = Math.floor((tB - tA) / L);
     if (slots < 1) return;
     const pad = ((tB - tA) - slots * L) / 2;
-    const off = half - CAR_WID / 2 - PARK_CURB_GAP;
-    // Right-side cars face the way the road runs, left-side cars face back unless the road is one-way
+    // Right-side vehicles face the way the road runs, left-side ones face back unless the road is one-way
     const fx = s > 0 || r.oneway ? ux : -ux, fz = s > 0 || r.oneway ? uz : -uz;
     const yaw = Math.atan2(-fx, -fz);
     for (let j = 0; j < slots; j++) {
       if (Math.random() >= PARK_P) continue;
+      const shape = Math.random() < PARK_TRUCK_SHARE ? TRUCK_SHAPE : SEDAN_SHAPE;
+      const off = half - shape.wid * CAR_SCALE / 2 - PARK_CURB_GAP;
       const t = tA + pad + (j + 0.5) * L;
       const x = x0 + ux * t + nx * off, z = z0 + uz * t + nz * off;
-      if (!this.inSquare(x, z, CAR_LEN) || cityWater.wetAt(x, z) || shellAt(x, z) >= 0 || smallBuildings.covers(x, z)) continue;
+      if (!this.inSquare(x, z, shape.len * CAR_SCALE) || cityWater.wetAt(x, z) || shellAt(x, z) >= 0 || smallBuildings.covers(x, z)) continue;
       if (roadGap(vidx, x, z, PARK_CLEAR, id) < PARK_CLEAR) continue;
-      cars.push({ x, z, yaw });
+      parked.push({ x, z, yaw, shape });
     }
   },
 
-  buildCars(cars) {
+  buildParked(parked) {
+    const material = paintedMaterial();
+    return [SEDAN_SHAPE, TRUCK_SHAPE].flatMap(shape => this.buildParkedShape(shape, parked.filter(v => v.shape === shape), material));
+  },
+
+  buildParkedShape(shape, spots, material) {
     const solids = [];
-    if (!cars.length) return solids;
-    const mesh = new THREE.InstancedMesh(parkedCarGeometry(), paintedMaterial(), cars.length);
+    if (!spots.length) return solids;
+    const mesh = new THREE.InstancedMesh(parkedGeometry(shape), material, spots.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ');
     const p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), col = new THREE.Color();
-    const hl = CAR_LEN / 2, hw = CAR_WID / 2;
-    for (let i = 0; i < cars.length; i++) {
-      const c = cars[i];
+    const len = shape.len * CAR_SCALE, hl = len / 2, hw = shape.wid * CAR_SCALE / 2, roof = shape.roof * CAR_SCALE;
+    for (let i = 0; i < spots.length; i++) {
+      const c = spots[i];
       const fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw), rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw);
       const hf = elevation.at(c.x + fx * hl, c.z + fz * hl), hr = elevation.at(c.x - fx * hl, c.z - fz * hl);
       const y = (hf + hr) / 2;
-      e.set(Math.atan2(hf - hr, CAR_LEN), c.yaw, 0);
+      e.set(Math.atan2(hf - hr, len), c.yaw, 0);
       q.setFromEuler(e);
       mesh.setMatrixAt(i, m.compose(p.set(c.x, y, c.z), q, one));
       mesh.setColorAt(i, col.setHex(PARKED_COLORS[Math.floor(Math.random() * PARKED_COLORS.length)]));
@@ -2393,7 +2400,7 @@ export const streets = {
         [c.x + fx * hl + rx * hw, c.z + fz * hl + rz * hw], [c.x + fx * hl - rx * hw, c.z + fz * hl - rz * hw],
         [c.x - fx * hl - rx * hw, c.z - fz * hl - rz * hw], [c.x - fx * hl + rx * hw, c.z - fz * hl + rz * hw]
       ];
-      solids.push({ pts, ...bounds(pts), base: Math.min(hf, hr) - 0.05, top: Math.max(hf, hr) + CAR_TOP, tags: null });
+      solids.push({ pts, ...bounds(pts), base: Math.min(hf, hr) - 0.05, top: Math.max(hf, hr) + roof, tags: null });
     }
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;

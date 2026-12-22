@@ -822,7 +822,8 @@ export const PARKING_KINDS = new Set(['secondary', 'tertiary', 'residential', 'u
 export const PARK_MIN_HALF = 3.4;
 export const PARK_GAP = 1.6;
 export const PARK_CURB_GAP = 0.2;
-export const PARK_P = 0.1375;             // chance that a parking space holds a car
+export const PARK_P = 0.1375;             // chance that a parking space is taken
+export const PARK_TRUCK_SHARE = 0.2;      // share of the parked vehicles that are 2-door trucks
 export const PARK_CLEAR = 8;
 export const PARKED_COLORS = [0x1c1f24, 0xe4e4e2, 0x9ea3a8, 0x5a5f66, 0x7a1f1f, 0x1f3a6b, 0x2f4a3a, 0xb8a98a, 0x3a3f46, 0xc9c9c4];
 
@@ -889,7 +890,7 @@ export const CABIN_M = NPC_UNIT * PLAYER_HS;
 export const CAT_HEAD_TOP = 0.3;
 export const CAT_SCALE = CAT_HEAD_TOP / 12.5;
 export const CAT_SEAT = { x: 0.3, y: 0.45, z: 0 };
-export const CAT_DOOR = 0.95;
+export const CAT_DOOR = 1;
 export const CAT_RUN_FROM = 25;
 export const CAT_WALK_WITHIN = 4;
 export const CAT_RUN_SPEED = 11;
@@ -1219,14 +1220,15 @@ export const TAP_BUTTONS = '#fly, #car, #gear, #settings button';
 export const HOLD_SAFE = '#fly, #car, #use, .pedal, #aim, #draw, #climb button, #gear';
 
 export const CAR_SCALE = 0.75;
-export const CAR_LEN = 4.3 * CAR_SCALE;
-export const CAR_WID = 1.8 * CAR_SCALE;
-export const CAR_TOP = 1.45 * CAR_SCALE;
-export const CAR_WHEELBASE = 2.6 * CAR_SCALE;
-export const CAR_TRACK = 1.55 * CAR_SCALE;
-export const CAR_WHEEL_R = 0.33 * CAR_SCALE;
-export const CAR_R = 0.9 * CAR_SCALE;
-export const CAR_CIRCLES = [-1.25 * CAR_SCALE, 0, 1.25 * CAR_SCALE];
+// The player's vehicle, a 2-door truck. TRUCK_SHAPE draws it, and the parked trucks, from these sizes
+export const CAR_LEN = 5 * CAR_SCALE;
+export const CAR_WID = 1.92 * CAR_SCALE;
+export const CAR_TOP = 1.76 * CAR_SCALE;
+export const CAR_WHEELBASE = 3.05 * CAR_SCALE;
+export const CAR_TRACK = 1.62 * CAR_SCALE;
+export const CAR_WHEEL_R = 0.37 * CAR_SCALE;
+export const CAR_R = CAR_WID / 2;
+export const CAR_CIRCLES = [-1, -1 / 3, 1 / 3, 1].map(k => k * (CAR_LEN / 2 - CAR_R));   // evenly spaced from bumper to bumper
 export const CAR_STEP_UP = 0.25;
 export const CAR_SUBSTEP = 0.25;    // under CAR_R, so a fast car cannot skip a fence
 export const CAR_ACCEL_MAX = 4.5;
@@ -1280,14 +1282,15 @@ export const FALL_SETTLE_MS = 0.05;
 export const FALL_SETTLE_S = 0.5;
 export const CAR_GLANCE = 0.7;
 export const CAR_ALIGN = 0.3;
-export const CAR_REACH = 3.2 * CAR_SCALE;
-export const CAM_DIST = 6.5 * CAR_SCALE;
-export const CAM_PIVOT = 1.4 * CAR_SCALE;
+export const CAR_REACH = 3.55 * CAR_SCALE;
+export const CAM_DIST = 7.2 * CAR_SCALE;
+export const CAM_PIVOT = 1.7 * CAR_SCALE;
 export const CAM_PITCH = -0.2;
 export const CAM_FOLLOW = 5;
 export const CAM_LOOK_HOLD = 1500;
 
-export const CAR_DOOR_SPOTS = [[-1.6, 0], [1.6, 0], [0, 2.9], [0, -2.9]];
+// [right, ahead] of the middle, in full-size metres. The two doors, then past the front and back
+export const CAR_DOOR_SPOTS = [[-1.66, 0.34], [1.66, 0.34], [0, 3.25], [0, -3.25]];
 export const CAR_TRANSIT = { walkMaxS: 1.5, slideS: 0.5, seat: [-0.3, 0.05], headroomM: 0.1 };
 export const CABIN_CAR_GAP = 1.5;
 export const CABIN_CAR_WALKWAY = 1.2;
