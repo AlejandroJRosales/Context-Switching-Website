@@ -11,12 +11,9 @@ import {
   saveChoice, loadChoice, restoreChoice, radioRow
 } from './8l-saved-choices.js';
 
-// Back returns to the page named in data-parent, or to the main menu without one
 const cardPages = [...document.querySelectorAll('#card .cardpage')];
-export const playPage = document.getElementById('playpage');
-// Null shows the main menu
+export const landingPage = document.getElementById('landingpage');
 export function showCardPage(page) {
-  cardEl.classList.toggle('paged', page !== null);
   for (const p of cardPages) p.classList.toggle('open', p === page);
   cardEl.parentElement.scrollTop = 0;   // the panel scrolls on a short screen, so each page starts at its top
 }
@@ -138,9 +135,8 @@ export function bindStartScreen() {
   for (const opener of document.querySelectorAll('#card [data-page]')) {
     opener.addEventListener('click', () => { showCardPage(document.getElementById(opener.dataset.page)); opener.blur(); });
   }
-  for (const page of cardPages) {
-    const parent = document.getElementById(page.dataset.parent);
-    page.querySelector('.back').addEventListener('click', e => { showCardPage(parent); e.currentTarget.blur(); });
+  for (const backBtn of document.querySelectorAll('#card .cardpage .back')) {
+    backBtn.addEventListener('click', () => { showCardPage(landingPage); backBtn.blur(); });
   }
   document.getElementById('sizerow').addEventListener('click', e => { if (e.target.closest('.sizebtn')) saveWorldSize(); });
   restoreWorldSize();

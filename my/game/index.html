@@ -15,7 +15,7 @@
       --option-cols: repeat(3, 11em);    /* each column is as wide as the longest option, so every row lines up */
       --btn-pad: 10px;
       --card-w: 860px;     /* the menu's widest, one line for the longest row of choices */
-      --text-w: 460px;     /* the widest line of prose, and what the main menu's shade covers */
+      --text-w: 460px;     /* the widest line of prose */
       --card-left: 48px;   /* the menu's left edge on wide screens */
       --menu-ink: #eef2f0;
       --menu-ink-soft: #c0c8c8;
@@ -147,12 +147,8 @@
       color: var(--menu-accent);
     }
 
-    #menu,
-    #choose {
-      margin-top: clamp(16px, 52vh - 150px, 240px);
-    }
-
-    #go {
+    #go,
+    #chooseGo {
       margin-top: 20px;
     }
 
@@ -236,13 +232,13 @@
       color: var(--menu-ink);
     }
 
-    /* a .cardpage takes the main menu's place under the title (showCardPage) */
-    .cardpage {
+    /* one .cardpage is open under the title at a time (showCardPage) */
+    .cardpage,
+    #choose {
       margin-top: 24px;
     }
 
-    .cardpage:not(.open),
-    #card.paged>#menu {
+    .cardpage:not(.open) {
       display: none;
     }
 
@@ -254,13 +250,7 @@
       margin-top: 20px;
     }
 
-    .actions {
-      display: flex;
-      align-items: baseline;
-      gap: 40px;
-    }
-
-    #card.loading>:is(#menu, .cardpage) {
+    #card.loading>.cardpage {
       display: none;
     }
 
@@ -302,6 +292,22 @@
     #steps .time {
       color: var(--menu-ink-dim);
       font-variant-numeric: tabular-nums;
+    }
+
+    /* each digit is a one-line window onto a column of digits that slides past it */
+    #steps .clock {
+      display: flex;
+    }
+
+    #steps .digit {
+      height: 1.35em;   /* one line of #steps */
+      overflow: hidden;
+    }
+
+    #steps .digit>span {
+      display: block;
+      white-space: pre;
+      will-change: transform;
     }
 
     #steps .detail {
@@ -1025,13 +1031,7 @@
     /* the shade fades out past the menu so the live city stays in view */
     @media (min-width: 560px) and (orientation: landscape) {
       #panel {
-        --shade-w: var(--text-w);
-        background: linear-gradient(90deg, var(--menu-shade) calc(var(--card-left) + var(--shade-w) * 0.9), transparent calc(var(--card-left) + var(--shade-w) * 1.8));
-      }
-
-      /* a page's rows reach further right than the main menu */
-      #panel:has(>.paged) {
-        --shade-w: var(--card-w);
+        background: linear-gradient(90deg, var(--menu-shade) calc(var(--card-left) + var(--card-w) * 0.9), transparent calc(var(--card-left) + var(--card-w) * 1.8));
       }
 
       #card {
@@ -1354,14 +1354,34 @@
     <div id="card" data-mode="city">
       <h1>Nova Orbis</h1>
       <div id="choose" class="menu">
+        <!-- applied at Go, and Global shows only while the mode allows it -->
+        <div id="viewrow" class="sizerow" role="radiogroup" aria-label="View">
+          <span>View</span>
+          <button class="sizebtn" data-view="1st" role="radio" aria-checked="false">First</button>
+          <button class="sizebtn on" data-view="3rd" role="radio" aria-checked="true">Third</button>
+          <button class="sizebtn" data-view="global" role="radio" aria-checked="false">Global</button>
+        </div>
+        <!-- applied and saved at Go -->
+        <div id="graphicsrow" class="sizerow" role="radiogroup" aria-label="Graphics">
+          <span>Graphics</span>
+          <button class="sizebtn" data-quality="low" role="radio" aria-checked="false">Low</button>
+          <button class="sizebtn" data-quality="high" role="radio" aria-checked="false">High</button>
+          <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
+        </div>
+        <!-- applied at Go, because fullscreen and audio need a tap -->
+        <div id="fullscreenrow" class="sizerow" role="radiogroup" aria-label="Fullscreen">
+          <span>Fullscreen</span>
+          <button class="sizebtn on" data-fullscreen="off" role="radio" aria-checked="true">Off</button>
+          <button class="sizebtn" data-fullscreen="on" role="radio" aria-checked="false">On</button>
+        </div>
+        <div id="soundrow" class="sizerow" role="radiogroup" aria-label="Sound">
+          <span>Sound</span>
+          <button class="sizebtn on" data-sound="off" role="radio" aria-checked="true">Off</button>
+          <button class="sizebtn" data-sound="on" role="radio" aria-checked="false">On</button>
+        </div>
         <button id="chooseGo" class="item lead">Go</button>
       </div>
-      <div id="menu" class="menu">
-        <button class="item lead" data-page="playpage">Play</button>
-        <button class="item" data-page="optionspage">Options</button>
-        <button class="item" data-page="creditspage">Credits</button>
-      </div>
-      <div id="playpage" class="cardpage menu">
+      <div id="landingpage" class="cardpage menu open">
         <!-- keyed by data-play, matching the Mode buttons -->
         <div id="modenotes">
           <p data-mode-note="observer" class="on">People populate the ecosystem with two-lobed, spiking brains with neural plasticity. Local wildlife hunts, eats, drinks, and passes traits to its young.</p>
@@ -1392,47 +1412,13 @@
           <button class="sizebtn" data-player="custom" role="radio" aria-checked="false">Custom</button>
           <button class="sizebtn edit" data-page="playercustom" aria-label="Edit custom player">Edit</button>
         </div>
-        <div class="actions">
-          <button class="item back">Back</button>
-          <!-- startWorld in 9-main starts the chosen world -->
-          <button id="go" class="item lead">Launch</button>
-        </div>
-      </div>
-      <div id="optionspage" class="cardpage menu">
-        <!-- applied at Go, and Global shows only while the mode allows it -->
-        <div id="viewrow" class="sizerow" role="radiogroup" aria-label="View">
-          <span>View</span>
-          <button class="sizebtn" data-view="1st" role="radio" aria-checked="false">First</button>
-          <button class="sizebtn on" data-view="3rd" role="radio" aria-checked="true">Third</button>
-          <button class="sizebtn" data-view="global" role="radio" aria-checked="false">Global</button>
-        </div>
-        <!-- applied and saved at Launch -->
-        <div id="graphicsrow" class="sizerow" role="radiogroup" aria-label="Graphics">
-          <span>Graphics</span>
-          <button class="sizebtn" data-quality="low" role="radio" aria-checked="false">Low</button>
-          <button class="sizebtn" data-quality="high" role="radio" aria-checked="false">High</button>
-          <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
-        </div>
-        <!-- applied at Go, because fullscreen and audio need a tap -->
-        <div id="fullscreenrow" class="sizerow" role="radiogroup" aria-label="Fullscreen">
-          <span>Fullscreen</span>
-          <button class="sizebtn on" data-fullscreen="off" role="radio" aria-checked="true">Off</button>
-          <button class="sizebtn" data-fullscreen="on" role="radio" aria-checked="false">On</button>
-        </div>
-        <div id="soundrow" class="sizerow" role="radiogroup" aria-label="Sound">
-          <span>Sound</span>
-          <button class="sizebtn on" data-sound="off" role="radio" aria-checked="true">Off</button>
-          <button class="sizebtn" data-sound="on" role="radio" aria-checked="false">On</button>
-        </div>
-        <button class="item back lead">Back</button>
-      </div>
-      <div id="creditspage" class="cardpage menu">
+        <!-- startWorld in 9-main starts the chosen world -->
+        <button id="go" class="item lead">Launch</button>
         <p class="credit">1.0.1.5-opt by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
-        <button class="item back lead">Back</button>
       </div>
       <p id="status"></p>
       <ol id="steps" hidden></ol>
-      <div id="placecustom" class="cardpage menu" data-parent="playpage">
+      <div id="placecustom" class="cardpage menu">
         <p>Enter any address and the game will build it from OpenStreetMap data. This may take a bit longer to load while the
           map data downloads.</p>
         <input id="addr" type="text" value="The Loop, Chicago, IL" placeholder="The Loop, Chicago, IL" spellcheck="false"
@@ -1441,7 +1427,7 @@
         <button class="item back lead">Back</button>
       </div>
       <!-- slider ranges and starts come from PLAYER_CUSTOM in 9-main -->
-      <div id="playercustom" class="cardpage menu" data-parent="playpage">
+      <div id="playercustom" class="cardpage menu">
         <div class="customrow choices" role="radiogroup" aria-label="Sex">Sex
           <button class="sizebtn on" data-sex="male" role="radio" aria-checked="true">M</button>
           <button class="sizebtn" data-sex="female" role="radio" aria-checked="false">F</button>
@@ -1457,7 +1443,7 @@
         <label class="customrow">Weight <output id="pWeightOut"></output><input id="pWeight" type="range" step="1"></label>
         <button class="item back lead">Back</button>
       </div>
-      <div id="more" class="cardpage menu" data-parent="playpage">
+      <div id="more" class="cardpage menu">
         <div id="seedrow" class="sizerow">
           <label for="seed">Seed</label>
           <input id="seed" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12"

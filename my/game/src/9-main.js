@@ -71,7 +71,7 @@ import {
   bindDebugReadout
 } from './8n-debug-readout.js';
 import {
-  playerBodyChoice, nextPlayMode, worldSizeChoice, loadOpts, seedValue, seedEl, bindStartScreen, showCardPage, playPage
+  playerBodyChoice, nextPlayMode, worldSizeChoice, loadOpts, seedValue, seedEl, bindStartScreen, showCardPage, landingPage
 } from './8o-start-screen.js';
 
 // wake() schedules loop.frame
@@ -187,7 +187,7 @@ function returnToIntro() {
   dotEl.classList.remove('on');
   panel.classList.remove('hidden');
   showControls(false);
-  syncLaunchChoices();   // the settings may have changed them during play
+  syncGoChoices();   // the settings may have changed them during play
 }
 
 // While the pointer is locked Esc only releases it, which opens the sheet
@@ -267,7 +267,7 @@ function backToIntro() {
   if (!play.active || busy) return;
   setSettingsOpen(false);
   returnToIntro();
-  showCardPage(null);
+  showCardPage(landingPage);
   loadIntroScene();   // populate resets the game later
 }
 
@@ -1121,29 +1121,29 @@ function setPlayMode(survivor) {
 
 applyCollision();
 
-let launchFs = false, launchSound = false;   // the marked choices, applied at Go
-radioRow('fullscreen', v => { launchFs = v === 'on'; });
-radioRow('sound', v => { launchSound = v === 'on'; });
+let goFullscreen = false, goSound = false;   // the marked choices, applied at Go
+radioRow('fullscreen', v => { goFullscreen = v === 'on'; });
+radioRow('sound', v => { goSound = v === 'on'; });
 const markOnOff = (field, on) => document.querySelector(`.sizebtn[data-${field}="${on ? 'on' : 'off'}"]`).click();
 const viewBtns = [...document.querySelectorAll('#viewrow .sizebtn[data-view]')];
-let launchView = pov.mode;   // a pov.modes key
-radioRow('view', mode => { launchView = mode; });
+let goView = pov.mode;   // a pov.modes key
+radioRow('view', mode => { goView = mode; });
 const markView = mode => viewBtns.find(b => b.dataset.view === mode).click();
 // A marked view the mode lacks (Global in Zombies) becomes Third, as pov.fitMode does
 function fitViewRow() {
   const modes = pov.modes(nextPlayMode().survivor);
   for (const b of viewBtns) b.hidden = !modes.includes(b.dataset.view);
-  if (!modes.includes(launchView)) markView('3rd');
+  if (!modes.includes(goView)) markView('3rd');
 }
 document.getElementById('moderow').addEventListener('click', fitViewRow);   // after the mode buttons' own handlers
 // Shows what is in use, at load and on every return to the intro
-function syncLaunchChoices() {
+function syncGoChoices() {
   markOnOff('fullscreen', !!fullscreenElement());
   markOnOff('sound', audio.enabled);
   markView(pov.mode);
   fitViewRow();
 }
-syncLaunchChoices();
+syncGoChoices();
 
 const chooseGoEl = document.getElementById('chooseGo');
 function waitForGo() {
@@ -1153,9 +1153,10 @@ function waitForGo() {
       cardEl.classList.remove('choosing');
       chooseGoEl.onclick = null;
       // Go is the user gesture fullscreen needs
-      if (launchFs !== !!fullscreenElement()) fsEl.click();
-      if (launchView !== pov.mode) pov.setMode(launchView);
-      if (launchSound !== audio.enabled) setSound(!audio.enabled);   // Go is the tap audio needs
+      if (goFullscreen !== !!fullscreenElement()) fsEl.click();
+      if (goView !== pov.mode) pov.setMode(goView);
+      if (goSound !== audio.enabled) setSound(!audio.enabled);   // Go is the tap audio needs
+      graphics.choose(goQuality);
       resolve();
     };
   });
@@ -1165,9 +1166,9 @@ bindStartScreen();
 
 // Every graphics.apply marks the quality in use, so a settings chip change keeps the row in step
 const qualityBtns = [...document.querySelectorAll('#graphicsrow .sizebtn[data-quality]')];
-let launchQuality = graphics.level;   // a data-quality key
+let goQuality = graphics.level;   // a data-quality key
 function markQuality(level) {
-  launchQuality = level;
+  goQuality = level;
   for (const b of qualityBtns) {
     const on = b.dataset.quality === level;
     b.classList.toggle('on', on);
@@ -1176,7 +1177,7 @@ function markQuality(level) {
 }
 for (const b of qualityBtns) b.addEventListener('click', () => { markQuality(b.dataset.quality); b.blur(); });
 graphics.onApply = () => markQuality(graphics.level);
-markQuality(launchQuality);
+markQuality(goQuality);
 
 const citySwitchEl = document.querySelector('#more .switch[data-opt="city"]');
 function setMode(m) {
@@ -1188,8 +1189,7 @@ function setMode(m) {
   say('');
 }
 function startWorld() {
-  graphics.choose(launchQuality);
-  showCardPage(playPage);   // a failed load shows Launch again
+  showCardPage(landingPage);   // a failed load shows Launch again
   audio.unlock();   // inside the tap, so iOS lets the audio context start
   if (startMode === 'wilderness') loadWilderness(seedValue());
   else loadPlace(addrEl.value);
