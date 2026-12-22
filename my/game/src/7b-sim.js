@@ -112,7 +112,9 @@ class VerletBody {
     this.cDir = Float64Array.from(cones.flatMap(c => [c[3], c[4], c[5]]));  // neutral direction as side, up, forward in the torso frame
     this.cMax = Float64Array.from(cones, c => c[6]);
     this.cLast = new Float64Array(cones.length);        // at the last muscles pass
+    this.cCosClear = this.cMax.map(max => Math.cos(max) + 1e-9);   // a cosine above it is surely inside the cone
     this.frame = frame ? Int32Array.from(frame, i => i * 3) : null;
+    this.frameDirs = new Float64Array(9);   // the torso's side, up and forward, or NaN when it has no length
     this._u = new Float64Array(3); this._w = new Float64Array(3);
     this._n = new Float64Array(3); this._d = new Float64Array(3);
     this._vl = 0;
@@ -145,6 +147,7 @@ class VerletBody {
     }
     // Without this the first step would read the placed pose as spin
     for (let k = 0; k < this.nHinges; k++) this.hLast[k] = this.hingeAngle(k) || 0;
+    if (this.nCones) this.aimFrame();
     for (let k = 0; k < this.nCones; k++) this.cLast[k] = this.coneAngle(k) || 0;
     this.fitBounds();
   }
@@ -190,6 +193,7 @@ class VerletBody {
         pos[b] -= dx * fb; pos[b + 1] -= dy * fb; pos[b + 2] -= dz * fb;
       }
       for (let k = 0; k < this.nHinges; k++) this.solveHinge(k);
+      if (this.nCones) this.aimFrame();
       for (let k = 0; k < this.nCones; k++) this.solveCone(k);
       for (let i = 0, o = 0; i < this.n; i++, o += 3) {
         if (pos[o + 1] >= floor[i]) continue;
@@ -232,6 +236,7 @@ class VerletBody {
       const turn = (this.hNeutral[k] - angle) * pull - spin * (damp + softShare(angle, spin, this.hMin[k], this.hMax[k]));
       this.setHinge(k, angle + turn);
     }
+    if (this.nCones) this.aimFrame();
     for (let k = 0; k < this.nCones; k++) {
       const angle = this.coneAngle(k);
       if (Number.isNaN(angle)) continue;
@@ -290,30 +295,39 @@ class VerletBody {
     if (!Number.isNaN(angle)) this.setHinge(k, Math.min(this.hMax[k], Math.max(this.hMin[k], angle)));
   }
 
-  // NaN when a segment has no length
-  coneAngle(k) {
-    const pos = this.pos, f = this.frame, n = this._n, d = this._d;
+  // Once per pass over the cones, since they turn limbs and never the torso
+  aimFrame() {
+    const pos = this.pos, f = this.frame, out = this.frameDirs;
     let ux = pos[f[1]] - pos[f[0]], uy = pos[f[1] + 1] - pos[f[0] + 1], uz = pos[f[1] + 2] - pos[f[0] + 2];
     const ul = Math.sqrt(ux * ux + uy * uy + uz * uz);
-    if (ul < 1e-9) return NaN;
+    if (ul < 1e-9) { out.fill(NaN); return; }
     ux /= ul; uy /= ul; uz /= ul;
     let sx = pos[f[2]] - pos[f[3]], sy = pos[f[2] + 1] - pos[f[3] + 1], sz = pos[f[2] + 2] - pos[f[3] + 2];
     const along = sx * ux + sy * uy + sz * uz;
     sx -= along * ux; sy -= along * uy; sz -= along * uz;
     const sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
-    if (sl < 1e-9) return NaN;
+    if (sl < 1e-9) { out.fill(NaN); return; }
     sx /= sl; sy /= sl; sz /= sl;
-    const fx = sy * uz - sz * uy, fy = sz * ux - sx * uz, fz = sx * uy - sy * ux;
+    out[0] = sx; out[1] = sy; out[2] = sz;
+    out[3] = ux; out[4] = uy; out[5] = uz;
+    out[6] = sy * uz - sz * uy; out[7] = sz * ux - sx * uz; out[8] = sx * uy - sy * ux;
+  }
+
+  // Of the angle from the cone's neutral line, or NaN when a segment has no length. aimFrame runs first
+  coneCos(k) {
+    const pos = this.pos, n = this._n, d = this._d, t = this.frameDirs;
+    const sx = t[0], sy = t[1], sz = t[2], ux = t[3], uy = t[4], uz = t[5], fx = t[6], fy = t[7], fz = t[8];
     const o = k * 3, lx = this.cDir[o], ly = this.cDir[o + 1], lz = this.cDir[o + 2];
     n[0] = lx * sx + ly * ux + lz * fx; n[1] = lx * sy + ly * uy + lz * fy; n[2] = lx * sz + ly * uz + lz * fz;
     const j = this.cJoint[k], c = this.cChild[k];
     d[0] = pos[c] - pos[j]; d[1] = pos[c + 1] - pos[j + 1]; d[2] = pos[c + 2] - pos[j + 2];
     const dl = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (dl < 1e-9) return NaN;
-    return Math.acos(Math.min(1, Math.max(-1, (d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / dl)));
+    return Math.min(1, Math.max(-1, (d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / dl));
   }
+  coneAngle(k) { return Math.acos(this.coneCos(k)); }
 
-  // Runs after coneAngle, whose _n and _d it reads
+  // Runs after coneCos, whose _n and _d it reads
   turnCone(k, turn) {
     const n = this._n, d = this._d;
     let ax = d[1] * n[2] - d[2] * n[1], ay = d[2] * n[0] - d[0] * n[2], az = d[0] * n[1] - d[1] * n[0];
@@ -335,7 +349,9 @@ class VerletBody {
   }
 
   solveCone(k) {
-    const angle = this.coneAngle(k);
+    const cos = this.coneCos(k);
+    if (cos > this.cCosClear[k]) return;
+    const angle = Math.acos(cos);
     if (angle > this.cMax[k]) this.turnCone(k, angle - this.cMax[k]);
   }
 
@@ -1210,20 +1226,20 @@ export class Animal extends Entity {
     const { predator, mate, packHunter, shootOnSight } = _scan;
     _scan.packKg = this.bodyMassKg(); _scan.packM = this.bodyHeightM();   // the sums start with this animal's own body
     _nPrey = 0;
-    if (grid.cells === null) return;
+    if (grid.blocks === null) return;
 
     // True when no neighbour farther than sqrt(d2) could change a pick
     const settled = d2 => (huntedBy === 0 || predator.d2 < d2) && !wantsPrey && !pack && (sightMask === 0 || shootOnSight.d2 < d2) &&
       mate.d2 < d2;
     const { K, nested } = grid.ringBox(x, z, r);
+    grid.gatherRings();
     const drift = Math.sqrt(ecosystem.drift2);
     for (let k = 0; k <= K; k++) {
       if (k > 0 && nested) {
         const floorM = grid.ringFloor(k) - drift;   // everything in this ring is at least this far
         if (floorM > r || (floorM > 0 && settled(floorM * floorM))) break;
       }
-      const nBuckets = grid.ringInto(k);
-      for (let q = 0; q < nBuckets; q++) {
+      for (let q = grid.ringHead[k]; q >= 0; q = grid.ringNext[q]) {
         const bucket = grid.ringBuckets[q], firstKey = grid.ringKeys[q];
         for (let b = 0; b < bucket.length; b++) {
           const other = bucket[b];
@@ -2358,9 +2374,8 @@ export class Ecosystem {
 
   tryMate(a, px, pz) {
     if (a.sex !== 'male') return;
-    const cg = this.contact, items = cg.items, start = cg.start;
-    const nh = cg.cellsFor(px, pz, this._contactR), hs = cg.hs;
-    for (let q = 0; q < nh; q++) for (let i = start[hs[q]], iEnd = start[hs[q] + 1]; i < iEnd; i++) {
+    const cg = this.contact, items = cg.items, runs = cg.runsFor(px, pz, this._contactR);
+    for (let q = 0; q < runs; q++) for (let i = cg.runStart[q], iEnd = cg.runEnd[q]; i < iEnd; i++) {
       const other = items[i];
       if (other !== a && other.alive && other.kindId === a.kindId &&
         other.sex === 'female' && other.lookForMate &&
@@ -2384,7 +2399,7 @@ export class Ecosystem {
     if (this.ticks % 3 === 0) this.syncPlantGrids();
     // The grid can be 2 ticks old, so the reach grows by the drift
     this._contactR = Ecosystem.CONTACT_DIST + Math.sqrt(this.drift2);
-    const cg = this.contact, items = cg.items, start = cg.start;
+    const cg = this.contact, items = cg.items;
     const now = this.time;
 
     for (const a of this.animals) {
@@ -2397,8 +2412,8 @@ export class Ecosystem {
       // Taken on first use, since most animals neither strike nor bump and can skip groundSpeed
       const vel = this._bumpVel;
       let velocityTaken = false;
-      const nh = cg.cellsFor(px, pz, this._contactR), hs = cg.hs;
-      near: for (let q = 0; q < nh; q++) for (let i = start[hs[q]], iEnd = start[hs[q] + 1]; i < iEnd; i++) {
+      const runs = cg.runsFor(px, pz, this._contactR);
+      near: for (let q = 0; q < runs; q++) for (let i = cg.runStart[q], iEnd = cg.runEnd[q]; i < iEnd; i++) {
         const other = items[i];
         if (other === a || !other.alive) continue;
         const dx = other.position.x - px, dz = other.position.z - pz, d2 = dx * dx + dz * dz;
@@ -2421,7 +2436,9 @@ export class Ecosystem {
       if (!down && a.lookForMate) this.tryMate(a, px, pz);
 
       const canEat = a.noEatUntil <= now;
-      const nPlant = canEat && a.kindSpec.grazes && a.nextBiteAt <= now ? this.plantGrid.queryInto(this._qPlant, px, pz, Ecosystem.PLANT_REACH_QUERY_R) : 0;
+      // The coarse sight grid holds every plant in the fine grid, and its few cells answer most of these from cache
+      const bites = canEat && a.kindSpec.grazes && a.nextBiteAt <= now && this.plantSight.holdsAny(px, pz, Ecosystem.PLANT_REACH_QUERY_R);
+      const nPlant = bites ? this.plantGrid.queryInto(this._qPlant, px, pz, Ecosystem.PLANT_REACH_QUERY_R) : 0;
       for (let i = 0; i < nPlant; i++) {
         const plant = this._qPlant[i];
         if (plant.alive &&
@@ -2536,11 +2553,11 @@ export class Ecosystem {
   }
   // The first hungry, standing animal touching a body eats it whole
   eatCorpses() {
-    const c = this.corpses, cg = this.contact, items = cg.items, start = cg.start, now = this.time;
+    const c = this.corpses, cg = this.contact, items = cg.items, now = this.time;
     for (let i = c.length - 1; i >= 0; i--) {
       const body = c[i], bit = 1 << body.kindId, px = body.position.x, pz = body.position.z;
-      const nh = cg.cellsFor(px, pz, this._contactR), hs = cg.hs;
-      eat: for (let q = 0; q < nh; q++) for (let k = start[hs[q]], kEnd = start[hs[q] + 1]; k < kEnd; k++) {
+      const runs = cg.runsFor(px, pz, this._contactR);
+      eat: for (let q = 0; q < runs; q++) for (let k = cg.runStart[q], kEnd = cg.runEnd[q]; k < kEnd; k++) {
         const a = items[k];
         if (!a.alive || (CARRION_MASK[a.kindId] & bit) === 0 || a.foodNeed <= 0 || a.isDown(now) || a.noEatUntil > now) continue;
         if (tools.distSq(px, pz, a.position.x, a.position.z) >= Ecosystem.CONTACT_DIST_SQ) continue;

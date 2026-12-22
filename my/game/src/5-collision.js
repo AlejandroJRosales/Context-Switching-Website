@@ -1,6 +1,6 @@
 // Walls, shells, occupancy, cover and spawn checks over what the providers built
 import {
-  HEAD_CLEAR, EYE_HEIGHT, PLAYER_RADIUS, GRID_CELL, LAND_EPS, SUBSTEP, STEP_UP, PATH_KINDS, SHELL_CELL,
+  HEAD_CLEAR, EYE_HEIGHT, PLAYER_RADIUS, GRID_CELL, NEAR_WALL_CELL, LAND_EPS, SUBSTEP, STEP_UP, PATH_KINDS, SHELL_CELL,
   SHELL_MAX_CELLS, SHELL_OUT, SHELL_AMBIG, SHELL_EPS, NPC_RADIUS, NPC_COLLIDE_H, OCC_CELL, OCC_INV, OCC_CARVE_KEEP,
   COVER_CELL, OCC_TILE_BITS, OCC_TILE_MASK, OCC_TILE_WORDS, SPAWN_CLEAR, STREET_STEP
 } from './1-config.js';
@@ -40,6 +40,7 @@ function fileWallBoxes() {
     const w = walls[i];
     box[o] = w.minX; box[o + 1] = w.maxX; box[o + 2] = w.minZ; box[o + 3] = w.maxZ; box[o + 4] = w.base; box[o + 5] = w.top;
   }
+  nearWalls.stale = true;
 }
 
 export function buildGrid(solids) {
@@ -83,18 +84,98 @@ export function addSolids(list) {
   fileWallBoxes();
 }
 
+const bitCount = v => {
+  v -= (v >>> 1) & 0x55555555;
+  v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+  return Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
+};
+
+// The walls a circle of NPC_RADIUS centred in each cell could touch. Most creatures are in the open, so one bit clears them
+const nearWalls = {
+  stale: true, x0: 0, z0: 0, cols: 0, rows: 0,
+  bits: new Int32Array(0),    // one per cell, set where the cell has a list
+  rank: new Int32Array(1),    // lists before each word of bits, which numbers the lists without storing empty cells
+  start: new Int32Array(1),   // list n is walls[start[n]] to walls[start[n + 1]]
+  walls: new Int32Array(0),
+
+  build() {
+    this.stale = false;
+    const box = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (const w of collision.gridWalls) {
+      box.minX = Math.min(box.minX, w.minX); box.maxX = Math.max(box.maxX, w.maxX);
+      box.minZ = Math.min(box.minZ, w.minZ); box.maxZ = Math.max(box.maxZ, w.maxZ);
+    }
+    this.cols = this.rows = 0;
+    if (box.minX > box.maxX) return;
+    const cell = NEAR_WALL_CELL, reach = NPC_RADIUS + cell * Math.SQRT1_2 + LAND_EPS;   // from a cell's centre, so its corners are covered
+    this.x0 = Math.floor((box.minX - reach) / cell); this.z0 = Math.floor((box.minZ - reach) / cell);
+    this.cols = Math.floor((box.maxX + reach) / cell) - this.x0 + 1; this.rows = Math.floor((box.maxZ + reach) / cell) - this.z0 + 1;
+
+    const cellOf = [], wallOf = [];   // one entry per wall and cell it is near
+    collision.gridWalls.forEach((w, i) => {
+      const cx1 = Math.floor((w.maxX + reach) / cell), cz1 = Math.floor((w.maxZ + reach) / cell);
+      for (let cz = Math.floor((w.minZ - reach) / cell); cz <= cz1; cz++) {
+        for (let cx = Math.floor((w.minX - reach) / cell); cx <= cx1; cx++) {
+          const x = (cx + 0.5) * cell, z = (cz + 0.5) * cell;
+          if (closestOnRing(w.pts, x, z).d > reach && !pointInRing(w.pts, x, z)) continue;
+          cellOf.push((cz - this.z0) * this.cols + cx - this.x0); wallOf.push(i);
+        }
+      }
+    });
+    const bits = this.bits = new Int32Array((this.cols * this.rows + 31) >>> 5), rank = this.rank = new Int32Array(bits.length + 1);
+    for (const k of cellOf) bits[k >>> 5] |= 1 << (k & 31);
+    for (let i = 0; i < bits.length; i++) rank[i + 1] = rank[i] + bitCount(bits[i]);
+    const start = this.start = new Int32Array(rank[bits.length] + 1), walls = this.walls = new Int32Array(wallOf.length);
+    for (const k of cellOf) start[this.listOf(k) + 1]++;
+    for (let n = 1; n < start.length; n++) start[n] += start[n - 1];
+    const next = start.slice();
+    cellOf.forEach((k, i) => { walls[next[this.listOf(k)]++] = wallOf[i]; });
+  },
+
+  // -1 for a cell with no list
+  listOf(k) {
+    const word = this.bits[k >>> 5], bit = 1 << (k & 31);
+    return (word & bit) === 0 ? -1 : this.rank[k >>> 5] + bitCount(word & (bit - 1));
+  },
+
+  touch(x, z, r, solidFrom, headY) {
+    if (this.stale) this.build();
+    const cx = Math.floor(x / NEAR_WALL_CELL) - this.x0, cz = Math.floor(z / NEAR_WALL_CELL) - this.z0;
+    if (!(cx >= 0 && cz >= 0 && cx < this.cols && cz < this.rows)) return false;
+    const n = this.listOf(cz * this.cols + cx);
+    if (n < 0) return false;
+    for (let i = this.start[n], iEnd = this.start[n + 1]; i < iEnd; i++) if (wallContact(this.walls[i], x, z, r, solidFrom, headY) !== null) return true;
+    return false;
+  }
+};
+
+// The piece's closest point to a circle that touches it, else null. Below solidFrom a body steps onto a piece instead
+function wallContact(idx, x, z, r, solidFrom, headY) {
+  const box = collision.wallBox, o = idx * WALL_BOX_STRIDE;
+  if (solidFrom >= box[o + 5] - LAND_EPS || headY <= box[o + 4]) return null;
+  if (x < box[o] - r || x > box[o + 1] + r || z < box[o + 2] - r || z > box[o + 3] + r) return null;
+  const w = collision.gridWalls[idx];
+  // Most hits are decided by distance, so the crossing test only runs inside the piece's box
+  const inside = x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ && pointInRing(w.pts, x, z);
+  const c = closestOnRing(w.pts, x, z);
+  c.inside = inside;
+  return inside || c.d < r ? c : null;
+}
+
 // Callers substep so thin walls are not skipped
 export function resolveCollisions(pos, r = PLAYER_RADIUS,
   feetY = pos.y - EYE_HEIGHT, headY = pos.y + HEAD_CLEAR, stepUp = 0) {
+  const solidFrom = feetY + stepUp;
   let pushed = false;
-  const box = collision.wallBox;
 
   for (let pass = 0; pass < 4; pass++) {
+    if (r <= NPC_RADIUS && !nearWalls.touch(pos.x, pos.z, r, solidFrom, headY)) break;   // clears most creatures at once
     let moved = false;
     // Solids are filed under every cell they touch, so only the circle's own cells (1 to 4) matter
     const cx0 = Math.floor((pos.x - r) / GRID_CELL), cx1 = Math.floor((pos.x + r) / GRID_CELL);
     const cz0 = Math.floor((pos.z - r) / GRID_CELL), cz1 = Math.floor((pos.z + r) / GRID_CELL);
-    if (++collision.stampNo >= 0xffffffff) { collision.solidStamp.fill(0); collision.stampNo = 1; }
+    const oneCell = cx0 === cx1 && cz0 === cz1;   // true means no solid can come up twice, so none is stamped
+    if (!oneCell && ++collision.stampNo >= 0xffffffff) { collision.solidStamp.fill(0); collision.stampNo = 1; }
 
     for (let gx = cx0; gx <= cx1; gx++) {
       for (let gz = cz0; gz <= cz1; gz++) {
@@ -102,32 +183,18 @@ export function resolveCollisions(pos, r = PLAYER_RADIUS,
         if (!bucket) continue;
 
         for (const idx of bucket) {
-          if (collision.solidStamp[idx] === collision.stampNo) continue;
-          collision.solidStamp[idx] = collision.stampNo;
-          const o = idx * WALL_BOX_STRIDE;
-          // Skip pieces the column is fully above or below, or can step onto
-          if (feetY + stepUp >= box[o + 5] - LAND_EPS || headY <= box[o + 4]) continue;
-          if (pos.x < box[o] - r || pos.x > box[o + 1] + r || pos.z < box[o + 2] - r || pos.z > box[o + 3] + r) continue;
-          const w = collision.gridWalls[idx];
-
-          // Most hits are decided by distance, so the crossing test only runs inside the piece's box
-          const inside = pos.x >= w.minX && pos.x <= w.maxX && pos.z >= w.minZ && pos.z <= w.maxZ &&
-            pointInRing(w.pts, pos.x, pos.z);
-          const c = closestOnRing(w.pts, pos.x, pos.z);
-
-          if (inside) {
-            let dx = c.x - pos.x, dz = c.z - pos.z;
-            const len = Math.hypot(dx, dz) || 1;
-            pos.x = c.x + (dx / len) * r;
-            pos.z = c.z + (dz / len) * r;
-            moved = true;
-          } else if (c.d < r) {
-            let dx = pos.x - c.x, dz = pos.z - c.z;
-            const len = Math.hypot(dx, dz) || 1;
-            pos.x = c.x + (dx / len) * r;
-            pos.z = c.z + (dz / len) * r;
-            moved = true;
+          if (!oneCell) {
+            if (collision.solidStamp[idx] === collision.stampNo) continue;
+            collision.solidStamp[idx] = collision.stampNo;
           }
+          const c = wallContact(idx, pos.x, pos.z, r, solidFrom, headY);
+          if (c === null) continue;
+          // Out through the nearest edge from inside the piece, or straight away from that edge
+          const dx = c.inside ? c.x - pos.x : pos.x - c.x, dz = c.inside ? c.z - pos.z : pos.z - c.z;
+          const len = Math.hypot(dx, dz) || 1;
+          pos.x = c.x + (dx / len) * r;
+          pos.z = c.z + (dz / len) * r;
+          moved = true;
         }
       }
     }
@@ -333,26 +400,36 @@ export function segmentHit(ax, ay, az, bx, by, bz) {
 // Doorways are gaps between wall pieces, so NPCs see through open doors
 export const cover = {
   items: [], grid: new Map(), stamp: new Uint32Array(0), no: 0,
+  // Per piece its base, its top, then each edge's outward normal x and z and offset c, where a point is inside when n . p <= c for every edge.
+  // One array, so blocks() reads two cache lines a piece instead of chasing the piece and its lists
+  pieces: new Float64Array(0),
+  pieceStart: new Int32Array(1),   // piece k is pieces[pieceStart[k]] to pieces[pieceStart[k + 1]]
   // Laid out flat so blocks() indexes an array instead of hashing a key per cell
   flat: [], fx0: 0, fz0: 0, fw: 0, fh: 0,
 
   reset() { this.clear(); },
-  clear() { this.items = []; this.grid = new Map(); this.stamp = new Uint32Array(0); this.no = 0; this.flat = []; this.fw = this.fh = 0; },
+  clear() { this.items = []; this.grid = new Map(); this.stamp = new Uint32Array(0); this.no = 0; this.flat = []; this.fw = this.fh = 0; this.pieces = new Float64Array(0); this.pieceStart = new Int32Array(1); },
 
   add(list) {
     if (!list.length) return;
     const first = this.items.length;
+    const start = new Int32Array(first + list.length + 1);
+    start.set(this.pieceStart);
+    list.forEach((w, i) => { start[first + i + 1] = start[first + i] + 2 + 3 * w.pts.length; });
+    const pieces = new Float64Array(start[start.length - 1]);
+    pieces.set(this.pieces);
+    this.pieces = pieces; this.pieceStart = start;
+    let o = start[first];
     for (const w of list) {
+      pieces[o++] = w.base; pieces[o++] = w.top;
       let cx = 0, cz = 0;
       for (const p of w.pts) { cx += p[0]; cz += p[1]; }
       cx /= w.pts.length; cz /= w.pts.length;
-      // Outward edge normals, where a point is inside when n . p <= c for every edge
-      w.cnx = []; w.cnz = []; w.cc = [];
       for (let i = 0, j = w.pts.length - 1; i < w.pts.length; j = i++) {
         const a = w.pts[j], b = w.pts[i];
         let nx = b[1] - a[1], nz = a[0] - b[0];
         if (nx * (cx - a[0]) + nz * (cz - a[1]) > 0) { nx = -nx; nz = -nz; }
-        w.cnx.push(nx); w.cnz.push(nz); w.cc.push(nx * a[0] + nz * a[1]);
+        pieces[o++] = nx; pieces[o++] = nz; pieces[o++] = nx * a[0] + nz * a[1];
       }
     }
     this.items = this.items.concat(list);
@@ -397,7 +474,7 @@ export const cover = {
     if (this.items.length === 0) return false;
     const dx = bx - ax, dz = bz - az, dy = by - ay;
     if (++this.no >= 0xffffffff) { this.stamp.fill(0); this.no = 1; }
-    const flat = this.flat, fx0 = this.fx0, fz0 = this.fz0, fw = this.fw, fh = this.fh;
+    const flat = this.flat, fx0 = this.fx0, fz0 = this.fz0, fw = this.fw, fh = this.fh, pieces = this.pieces, pieceStart = this.pieceStart;
     const walk = _coverWalk;
     walk.start(ax, az, bx, bz, COVER_CELL);
     do {
@@ -407,18 +484,19 @@ export const cover = {
         for (const k of bucket) {
           if (this.stamp[k] === this.no) continue;
           this.stamp[k] = this.no;
-          const w = this.items[k];
+          const first = pieceStart[k], end = pieceStart[k + 1];
           let t0 = 0, t1 = 1;
-          for (let e = 0; e < w.cc.length && t0 <= t1; e++) {
-            const num = w.cc[e] - (w.cnx[e] * ax + w.cnz[e] * az);
-            const den = w.cnx[e] * dx + w.cnz[e] * dz;
+          for (let e = first + 2; e < end && t0 <= t1; e += 3) {
+            const nx = pieces[e], nz = pieces[e + 1];
+            const num = pieces[e + 2] - (nx * ax + nz * az);
+            const den = nx * dx + nz * dz;
             if (den === 0) { if (num < 0) t1 = -1; }
             else if (den > 0) { const t = num / den; if (t < t1) t1 = t; }
             else { const t = num / den; if (t > t0) t0 = t; }
           }
           if (t0 > t1) continue;
           const y0 = ay + dy * t0, y1 = ay + dy * t1;
-          if (Math.min(y0, y1) < w.top && Math.max(y0, y1) > w.base) return true;
+          if (Math.min(y0, y1) < pieces[first + 1] && Math.max(y0, y1) > pieces[first]) return true;
         }
       }
     } while (walk.advance());
@@ -477,6 +555,7 @@ export const occ = {
 
   build() {
     this.clear();
+    if (nearWalls.stale) nearWalls.build();   // now, while loading, or the first tick would stall on it
     for (const w of collision.gridWalls) {
       if (w.walkable) continue;
       const gp = groundAt((w.minX + w.maxX) / 2, (w.minZ + w.maxZ) / 2);
@@ -534,10 +613,10 @@ export const occ = {
     const r0 = Math.floor((Math.min(z0, z1) - half) * OCC_INV);
     const r1 = Math.floor((Math.max(z0, z1) + half) * OCC_INV);
     for (let r = r0; r <= r1; r++) {
-      const zc = (r + 0.5) * OCC_CELL;
+      const zc = (r + 0.5) * OCC_CELL, along = (zc - z0) * dz;
       for (let c = c0; c <= c1; c++) {
         const xc = (c + 0.5) * OCC_CELL;
-        let t = l2 > 0 ? ((xc - x0) * dx + (zc - z0) * dz) / l2 : 0;
+        let t = l2 > 0 ? ((xc - x0) * dx + along) / l2 : 0;
         t = t < 0 ? 0 : t > 1 ? 1 : t;
         const ex = xc - (x0 + dx * t), ez = zc - (z0 + dz * t);
         if (ex * ex + ez * ez < h2) this.set(c, r);

@@ -34,7 +34,47 @@ function curvesOf(model) {
     }
     return c;
   });
-  return { model, curves, durS: endMs / 1000 };
+  return { model, curves, durS: endMs / 1000, versions: [], nextVersion: 0 };   // versions stay empty until renderVersions finishes
+}
+
+// White noise through one bandpass and one loudness curve per band, all summed into `into`
+function connectBands(ctx, source, played, into, at) {
+  const M = played.model;
+  for (let i = 0; i < M.bandHz.length; i++) {
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = M.bandHz[i]; bp.Q.value = M.bandQ;
+    const env = ctx.createGain();
+    env.gain.setValueCurveAtTime(played.curves[i], at, played.durS);   // holds its last value after the curve ends
+    source.connect(bp); bp.connect(env); env.connect(into);
+  }
+}
+
+// Setting the curves stalls the main thread, so each sound is rendered once at load instead of at every play
+function renderVersions(ctx, noise, played, count, tailS) {
+  const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!Offline) return;   // every play then sets its own curves
+  const rate = ctx.sampleRate, frames = Math.ceil((played.durS + tailS) * rate);
+  const offline = new Offline(count, frames, rate);
+  // One channel per version, each reading the noise from its own random point
+  const from = noise.getChannelData(0), source = offline.createBufferSource();
+  source.buffer = offline.createBuffer(count, from.length, rate);
+  for (let v = 0; v < count; v++) {
+    const start = Math.floor(rand() * from.length), to = source.buffer.getChannelData(v);
+    to.set(from.subarray(start));
+    to.set(from.subarray(0, start), from.length - start);
+  }
+  source.loop = true;
+  connectBands(offline, source, played, offline.destination, 0);
+  source.start(0);
+  // The event, not the promise, since older Safari returns none
+  offline.oncomplete = ({ renderedBuffer }) => {
+    for (let v = 0; v < count; v++) {
+      const version = ctx.createBuffer(1, frames, rate);
+      version.getChannelData(0).set(renderedBuffer.getChannelData(v));
+      played.versions.push(version);
+    }
+  };
+  offline.startRendering();
 }
 
 // Integrated from the node's own frequency response up to 100x its cutoff, where it is below -160 dB
@@ -80,7 +120,13 @@ export const audio = {
       this.noise = ctx.createBuffer(1, frames, ctx.sampleRate);
       const data = this.noise.getChannelData(0);
       for (let i = 0; i < frames; i++) data[i] = rand() * 2 - 1;
-      for (const name in SOUND_MODELS) if (SOUND_MODELS[name].kind === 'bandModel') this.played[name] = curvesOf(SOUND_MODELS[name]);
+      // The rendered tail must outlast the longest release
+      const tailS = Math.max(SOUND.footstep.releaseS, SOUND.gun.releaseS, SOUND.car.releaseS, SOUND.car.startToIdleFadeS);
+      for (const name in SOUND_MODELS) {
+        if (SOUND_MODELS[name].kind !== 'bandModel') continue;
+        this.played[name] = curvesOf(SOUND_MODELS[name]);
+        renderVersions(ctx, this.noise, this.played[name], SOUND.readyVersions[name], tailS);
+      }
     }
     if (!this.paused && this.ctx.state !== 'running') this.ctx.resume();   // a paused world stays silent until setPaused(false)
   },
@@ -211,20 +257,21 @@ export const audio = {
     const out = ctx.createGain();
     out.gain.setValueAtTime(gain, now);
     out.connect(this.panner(x, y, z, refM));
-    const src = ctx.createBufferSource();
-    src.buffer = this.noise;
-    src.loop = true;
-    const M = played.model, lastS = now + played.durS, endS = lastS + releaseS;
-    for (let i = 0; i < M.bandHz.length; i++) {
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass'; bp.frequency.value = M.bandHz[i]; bp.Q.value = M.bandQ;
-      const env = ctx.createGain();
-      env.gain.setValueCurveAtTime(played.curves[i], now, played.durS);   // holds its last value after the curve ends
-      src.connect(bp); bp.connect(env); env.connect(out);
-    }
+    const src = ctx.createBufferSource(), ready = played.versions;
+    const lastS = now + played.durS, endS = lastS + releaseS;
     out.gain.setValueAtTime(gain, lastS);
     out.gain.linearRampToValueAtTime(0, endS);
-    src.start(now, rand() * this.noise.duration);   // a random read point keeps overlapping sounds decorrelated
+    if (ready.length > 0) {
+      // Taken in turn, so overlapping sounds never share a version until all have played
+      src.buffer = ready[played.nextVersion++ % ready.length];
+      src.connect(out);
+      src.start(now);
+    } else {
+      src.buffer = this.noise;
+      src.loop = true;
+      connectBands(ctx, src, played, out, now);
+      src.start(now, rand() * this.noise.duration);   // a random read point keeps overlapping sounds decorrelated
+    }
     src.stop(endS);
     this.voices.push({ endS, priority, out, sources: [src] });
     return lastS;

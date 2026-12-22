@@ -46,7 +46,7 @@ export const foodBoxes = {
 
   touching(out, x, y, z) {
     const grid = this.sight;
-    if (!grid || !this.list.length) return null;
+    if (!grid || !this.list.length || !grid.holdsAny(x, z, FOOD_BOX_REACH)) return null;
     const n = grid.queryInto(out, x, z, FOOD_BOX_REACH);
     for (let i = 0; i < n; i++) {
       const q = out[i].position;

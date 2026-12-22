@@ -27,6 +27,7 @@ export const CROUCH_RATE = 3.0;     // m/s the eye moves into or out of a crouch
 export const DOWN_VIEW = { eyeM: 0.3, rate: 3.0 };   // metres above the feet, and m/s the eye moves
 export const GRAVITY = 22.0;
 export const GRID_CELL = 24;
+export const NEAR_WALL_CELL = 2;   // metres, for the lists of walls near a creature
 export const LAND_EPS = 0.01;
 export const SUBSTEP = 0.25;
 
@@ -1504,6 +1505,8 @@ export const SOUND = {
   compressor: { thresholdDb: -12, kneeDb: 6, ratio: 4, attackS: 0.003, releaseS: 0.25 },
   noiseS: 2,
   curveMinStepMs: 1,
+  // Takes of each sound rendered at load and played in turn, so repeats still vary
+  readyVersions: { footstepWalk: 12, gunshot: 12, carStart: 2, carShutdown: 2 },
   voices: { high: 16, low: 8 },    // past this the quietest is stolen
   panning: { high: 'HRTF', low: 'equalpower' },
   distance: { model: 'inverse', refM: 1, rolloff: 1, maxM: 1000 },

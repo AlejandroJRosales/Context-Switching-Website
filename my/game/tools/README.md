@@ -111,6 +111,24 @@ One Zombies page load (`openGame`'s `mode`), then a second in Observer. It check
 
 Each test is capped at 3 minutes like `zombies.mjs`. `until` polls from the test side, because `waitForFunction`'s own timeout missed on the slow headless page.
 
+## checks/fingerprint.mjs: the simulation gives the same result
+
+```
+node tools/checks/fingerprint.mjs <rootDir> [--three <local three dir>] [--scene observer-city] [--ticks 1200] [--save old.json] [--against old.json]
+```
+
+It runs Observer, Zombies and Apocalypse, each with City on and off, on a Medium world with seeded randomness, a fixed clock and made-up terrain heights (`checks/lib/fixed-run.mjs`). It prints a hash of the finished world and of the final state: every creature's position, heading, health, food, water, targets and brain, plus corpses, plants, crates, bullets and the player. Save the original once with `--save`, then compare a change with `--against`. A difference names the first of 6 checkpoints that differs. It takes about 2.5 minutes, reaches no network, and exits 1 on any difference or script error. Half of each run is night, so night hunting is covered.
+
+## checks/compare-speed.mjs: time two versions against each other
+
+```
+node tools/checks/compare-speed.mjs <oldRoot> <newRoot> [--three <local three dir>] [--mode apocalypse] [--wild] [--loads 8] [--blocks 25] [--steps-only]
+```
+
+It loads both versions with the same seed and alternates short blocks of ticks between them, so each pair of blocks does the same work. It prints the change in the Debug readout's own buckets. `--steps-only` leaves out drawing, which software rendering makes slow. A version timed against itself came out within about 2%, so call anything smaller noise. Both checks need the same result from both versions, so run the fingerprint first.
+
+Both take the browser from `CHROME_PATH` when it is set.
+
 ## sound/: fitted sound models
 
 Python 3 with numpy and scipy (matplotlib for `split_parts.py`'s spectrograms). Each sound the game plays is a model fitted to a recording; no audio ships.

@@ -2666,13 +2666,13 @@ class WildTerrain {
         if (w > 0) { brush.push([ox, oy, w]); wsum += w; }
       }
     }
-    for (const b of brush) b[2] /= wsum;
+    // Flat, since this loop runs millions of times at load
+    const brushX = Int32Array.from(brush, b => b[0]), brushY = Int32Array.from(brush, b => b[1]);
+    const brushAt = Int32Array.from(brush, b => b[1] * n + b[0]), brushShare = Float64Array.from(brush, b => b[2] / wsum), brushN = brush.length;
 
-    const heightGrad = (x, y) => {
+    const heightAt = (x, y) => {
       const i = x | 0, j = y | 0, fx = x - i, fy = y - j, k = j * n + i;
-      const a = map[k], b = map[k + 1], c = map[k + n], d = map[k + n + 1];
-      return { h: a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy,
-               gx: (b - a) * (1 - fy) + (d - c) * fy, gy: (c - a) * (1 - fx) + (d - b) * fx };
+      return map[k] * (1 - fx) * (1 - fy) + map[k + 1] * fx * (1 - fy) + map[k + n] * (1 - fx) * fy + map[k + n + 1] * fx * fy;
     };
 
     const rnd = this.rnd, drops = Math.floor(n * n * E.dropsPerCell);
@@ -2680,14 +2680,14 @@ class WildTerrain {
       let x = rnd() * (n - 1), y = rnd() * (n - 1), dx = 0, dy = 0, speed = 1, water = 1, sed = 0;
       for (let life = 0; life < E.lifetime; life++) {
         const i = x | 0, j = y | 0, fx = x - i, fy = y - j, k = j * n + i;
-        const g = heightGrad(x, y);
-        dx = dx * E.inertia - g.gx * (1 - E.inertia);
-        dy = dy * E.inertia - g.gy * (1 - E.inertia);
+        const h = heightAt(x, y), a = map[k], b = map[k + 1], c = map[k + n], e = map[k + n + 1];
+        dx = dx * E.inertia - ((b - a) * (1 - fy) + (e - c) * fy) * (1 - E.inertia);
+        dy = dy * E.inertia - ((c - a) * (1 - fx) + (e - b) * fx) * (1 - E.inertia);
         const len = Math.hypot(dx, dy);
         if (len === 0) break;
         dx /= len; dy /= len; x += dx; y += dy;
         if (x < 0 || y < 0 || x >= n - 1 || y >= n - 1) break;
-        const dh = heightGrad(x, y).h - g.h;
+        const dh = heightAt(x, y) - h;
         const cap = Math.max(-dh * speed * water * E.capacity, E.minCapacity);
         if (sed > cap || dh > 0) {
           const amt = dh > 0 ? Math.min(dh, sed) : (sed - cap) * E.deposit;
@@ -2696,11 +2696,14 @@ class WildTerrain {
           map[k + n] += amt * (1 - fx) * fy; map[k + n + 1] += amt * fx * fy;
         } else {
           const amt = Math.min((cap - sed) * E.erode, -dh);
-          for (const [ox, oy, w] of brush) {
-            const bi = i + ox, bj = j + oy;
-            if (bi < 0 || bj < 0 || bi >= n || bj >= n) continue;
-            const take = amt * w;   // not clamped to the cell's height, since sea floor heights are negative
-            map[bj * n + bi] -= take; sed += take;
+          const whole = i >= R && j >= R && i + R < n && j + R < n;   // true means no part of the brush is off the map
+          for (let q = 0; q < brushN; q++) {
+            if (!whole) {
+              const bi = i + brushX[q], bj = j + brushY[q];
+              if (bi < 0 || bj < 0 || bi >= n || bj >= n) continue;
+            }
+            const take = amt * brushShare[q];   // not clamped to the cell's height, since sea floor heights are negative
+            map[k + brushAt[q]] -= take; sed += take;
           }
         }
         speed = Math.sqrt(Math.max(0, speed * speed - dh * E.gravity));

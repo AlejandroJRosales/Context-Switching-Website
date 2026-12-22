@@ -123,13 +123,17 @@ export function pointInRing(pts, x, z) {
 export function rowCrossings(pts, z, out) {
   out.length = 0;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const [xi, zi] = pts[i], [xj, zj] = pts[j];
+    const pi = pts[i], pj = pts[j];
+    const xi = pi[0], zi = pi[1], xj = pj[0], zj = pj[1];
     if ((zi > z) !== (zj > z)) out.push(xi + (z - zi) * (xj - xi) / (zj - zi));
   }
-  return out.sort((a, b) => a - b);
+  if (out.length > 2) return out.sort((a, b) => a - b);
+  // A wall crosses a row twice, and a swap costs far less than a sort
+  if (out.length === 2 && out[0] > out[1]) out.push(out.shift());
+  return out;
 }
 
-const near = { x: 0, z: 0, d: 0 };
+const near = { x: 0, z: 0, d: 0, inside: false };   // inside is filled by wallContact in 5-collision
 export function closestOnRing(pts, x, z) {
   let best = Infinity, bx = x, bz = z;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
@@ -191,20 +195,26 @@ class MathTools {
 
 // Tie keys order entries by cell, then by place in the bucket, so this must exceed the fullest bucket's length
 const BUCKET_KEY_SPAN = 1048576;
+const GRID_BLOCK_BITS = 6, GRID_BLOCK = 1 << GRID_BLOCK_BITS;
 
 export class SpatialGrid {
   constructor(worldW, worldH, cellSize) {
     this.cellSize = cellSize;
     this.cols = Math.ceil(worldW / cellSize);
     this.rows = Math.ceil(worldH / cellSize);
-    // Buckets are only emptied on rebuild, so rebuilds allocate nothing
-    this.cells = null;
-    // One bit per cell lets queryInto skip empty cells without reading `cells`
+    // Buckets in blocks of GRID_BLOCK cells, made on first use, since a fine grid over a whole world is nearly all empty.
+    // A bucket is only ever emptied, so moves allocate nothing
+    this.blocks = null;
+    // One bit per cell, set while its bucket holds anything, so a search opens no empty cell
     this.filled = null;
     this.rb = { cx0: 0, cx1: 0, cy0: 0, cy1: 0, ccx: 0, ccy: 0, K: 0, edge: 0, W: 0, nested: false };
     // Reused by every ringInto call
     this.ringBuckets = [];
     this.ringKeys = [];
+    // Filled by gatherRings
+    this.ringHead = [];
+    this.ringTail = [];
+    this.ringNext = [];
     this.nearD2 = Infinity;
   }
 
@@ -217,32 +227,31 @@ export class SpatialGrid {
   }
 
   _alloc() {
-    this.cells = new Array(this.cols * this.rows).fill(null);
+    this.blocks = new Array((this.cols * this.rows + GRID_BLOCK - 1) >>> GRID_BLOCK_BITS).fill(null);
     this.filled = new Int32Array((this.cols * this.rows + 31) >>> 5);
   }
 
+  // Only for a cell whose filled bit is set
+  bucketAt(k) { return this.blocks[k >>> GRID_BLOCK_BITS][k & (GRID_BLOCK - 1)]; }
+
   insert(entity) {
-    if (this.cells === null) this._alloc();
     const k = this._cell(entity.position.x, entity.position.z);
-    let bucket = this.cells[k];
-    if (bucket === null) bucket = this.cells[k] = [];
-    bucket.push(entity);
-    this.filled[k >>> 5] |= 1 << (k & 31);
+    this.place(entity, k);
     return k;
   }
 
   // For a grid kept up to date by moves, where the caller already knows k
   place(entity, k) {
-    if (this.cells === null) this._alloc();
-    let bucket = this.cells[k];
-    if (bucket === null) bucket = this.cells[k] = [];
+    if (this.blocks === null) this._alloc();
+    const block = this.blocks[k >>> GRID_BLOCK_BITS] ??= new Array(GRID_BLOCK).fill(null);
+    const bucket = block[k & (GRID_BLOCK - 1)] ??= [];
     bucket.push(entity);
     this.filled[k >>> 5] |= 1 << (k & 31);
   }
 
   remove(entity, k) {
-    const bucket = this.cells === null ? null : this.cells[k];
-    if (!bucket) return;
+    if (this.blocks === null || (this.filled[k >>> 5] & (1 << (k & 31))) === 0) return;
+    const bucket = this.bucketAt(k);
     const i = bucket.indexOf(entity);
     if (i < 0) return;
     bucket.splice(i, 1);
@@ -264,7 +273,7 @@ export class SpatialGrid {
   ringFloor(k) { return (k - 1) * this.cellSize + this.rb.edge - 1e-6; }
 
   ringInto(k) {
-    const cells = this.cells, cols = this.cols, rows = this.rows;
+    const cols = this.cols, rows = this.rows, filled = this.filled;
     const { cx0, cx1, cy0, cy1, ccx, ccy, W } = this.rb;
     const buckets = this.ringBuckets, keys = this.ringKeys;
     let n = 0;
@@ -276,18 +285,51 @@ export class SpatialGrid {
       const iEnd = Math.min(cx1, ccx + k);
       for (let i = full ? Math.max(cx0, ccx - k) : ccx - k; i <= iEnd; i += step) {
         if (i < cx0) continue;
-        const bucket = cells[row + ((i % cols) + cols) % cols];
-        if (bucket === null) continue;
-        buckets[n] = bucket;
+        const cell = row + ((i % cols) + cols) % cols;
+        if ((filled[cell >>> 5] & (1 << (cell & 31))) === 0) continue;
+        buckets[n] = this.bucketAt(cell);
         keys[n++] = ((j - cy0) * W + (i - cx0)) * BUCKET_KEY_SPAN;
       }
     }
     return n;
   }
 
+  // Every filled bucket of the ring box in one pass over its rows, chained per ring in ringInto's order.
+  // Walk ring k from ringHead[k] by ringNext until -1. Cheaper than ringInto when most rings get visited
+  gatherRings() {
+    const cols = this.cols, rows = this.rows, filled = this.filled;
+    const { cx0, cx1, cy0, cy1, ccx, ccy, K, W } = this.rb;
+    const buckets = this.ringBuckets, keys = this.ringKeys, head = this.ringHead, tail = this.ringTail, next = this.ringNext;
+    for (let k = 0; k <= K; k++) head[k] = -1;
+    const c0 = ((cx0 % cols) + cols) % cols;
+    let n = 0;
+    for (let j = cy0; j <= cy1; j++) {
+      const row = (((j % rows) + rows) % rows) * cols, dj = Math.abs(j - ccy);
+      let c = c0;
+      for (let i = cx0; i <= cx1;) {
+        const k0 = row + c, run = Math.min(32 - (k0 & 31), cols - c, cx1 - i + 1);
+        // The word's bits from this cell on, cut to the run
+        let word = filled[k0 >>> 5] >>> (k0 & 31);
+        if (run < 32) word &= (1 << run) - 1;
+        while (word !== 0) {
+          const b = 31 - Math.clz32(word & -word), at = i + b, ring = Math.max(dj, Math.abs(at - ccx));
+          word &= word - 1;
+          buckets[n] = this.bucketAt(k0 + b);
+          keys[n] = ((j - cy0) * W + (at - cx0)) * BUCKET_KEY_SPAN;
+          next[n] = -1;
+          if (head[ring] < 0) head[ring] = n; else next[tail[ring]] = n;
+          tail[ring] = n++;
+        }
+        i += run;
+        c += run;
+        if (c === cols) c = 0;
+      }
+    }
+  }
+
   nearest(x, z, r, maxD2, live, beat = Infinity) {
     this.nearD2 = beat;
-    if (this.cells === null) return null;
+    if (this.blocks === null) return null;
     const { K, nested } = this.ringBox(x, z, r);
     let best = null, bestD2 = beat, bestKey = -1;
     for (let k = 0; k <= K; k++) {
@@ -311,9 +353,22 @@ export class SpatialGrid {
     return best;
   }
 
+  // False when every cell within r is empty
+  holdsAny(x, z, r) {
+    if (this.blocks === null) return false;
+    const cs = this.cellSize, cols = this.cols, rows = this.rows;
+    const cx0 = Math.floor((x - r) / cs), cx1 = Math.floor((x + r) / cs), cy1 = Math.floor((z + r) / cs);
+    for (let cy = Math.floor((z - r) / cs); cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const k = this._key(((cx % cols) + cols) % cols, ((cy % rows) + rows) % rows);
+        if ((this.filled[k >>> 5] & (1 << (k & 31))) !== 0) return true;
+      }
+    }
+    return false;
+  }
+
   queryInto(out, x, z, r) {
-    const cells = this.cells;
-    if (cells === null) return 0;
+    if (this.blocks === null) return 0;
     let n = 0;
     const cs = this.cellSize, cols = this.cols, rows = this.rows, filled = this.filled;
     const cx0 = Math.floor((x - r) / cs), cx1 = Math.floor((x + r) / cs);
@@ -328,7 +383,7 @@ export class SpatialGrid {
         const word = filled[k0 >>> 5];
         if (word !== 0) for (let k = k0, kEnd = k0 + run; k < kEnd; k++) {
           if ((word & (1 << (k & 31))) === 0) continue;
-          const bucket = cells[k];
+          const bucket = this.bucketAt(k);
           for (let i = 0; i < bucket.length; i++) out[n++] = bucket[i];
         }
         left -= run;
@@ -340,20 +395,24 @@ export class SpatialGrid {
   }
 }
 
-// Collisions only add candidates
+// Cells share slots, which only adds candidates from hundreds of metres away.
+// Neighbours along x take neighbouring slots, so a row of cells is one run of `items`
 export class ContactGrid {
-  constructor(cellSize, bits = 16) {
+  constructor(cellSize, bits = 16, rowBits = 8) {
     this.cellSize = cellSize;
+    this.rowBits = rowBits;
     this.inv = 1 / cellSize;
     this.mask = (1 << bits) - 1;
     this.start = new Int32Array(this.mask + 2);
     this.cursor = new Int32Array(this.mask + 1);
     this.cellOf = new Int32Array(1024);
     this.items = [];
-    this.hs = new Int32Array(64);
+    // Runs of `items`, filled by runsFor
+    this.runStart = [];
+    this.runEnd = [];
   }
 
-  hash(cx, cz) { return (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) & this.mask; }
+  slot(cx, cz) { return ((cz << this.rowBits) + cx) & this.mask; }
 
   rebuild(list) {
     const n = list.length, start = this.start, cursor = this.cursor, inv = this.inv;
@@ -364,7 +423,7 @@ export class ContactGrid {
     for (let i = 0; i < n; i++) {
       const a = list[i];
       if (!a.alive) { cellOf[i] = -1; continue; }
-      const h = this.hash(Math.floor(a.position.x * inv), Math.floor(a.position.z * inv));
+      const h = this.slot(Math.floor(a.position.x * inv), Math.floor(a.position.z * inv));
       cellOf[i] = h; start[h + 1]++; m++;
     }
     const M = this.mask + 1;
@@ -377,22 +436,25 @@ export class ContactGrid {
     }
   }
 
-  cellsFor(x, z, r) {
-    const inv = this.inv;
-    const cx0 = Math.floor((x - r) * inv), cx1 = Math.floor((x + r) * inv);
+  // Lists the runs of `items` that hold everything filed within r, and returns how many
+  runsFor(x, z, r) {
+    const inv = this.inv, slots = this.mask + 1;
+    const cx0 = Math.floor((x - r) * inv), wide = Math.floor((x + r) * inv) - cx0 + 1;
     const cz0 = Math.floor((z - r) * inv), cz1 = Math.floor((z + r) * inv);
-    if ((cx1 - cx0 + 1) * (cz1 - cz0 + 1) > this.hs.length) this.hs = new Int32Array((cx1 - cx0 + 1) * (cz1 - cz0 + 1) * 2);
-    const hs = this.hs;
-    let nh = 0;
+    let n = 0;
     for (let cz = cz0; cz <= cz1; cz++) {
-      for (let cx = cx0; cx <= cx1; cx++) {
-        const h = this.hash(cx, cz);
-        let dup = false;
-        for (let q = 0; q < nh; q++) if (hs[q] === h) { dup = true; break; }
-        if (!dup) hs[nh++] = h;
-      }
+      const first = this.slot(cx0, cz), end = first + wide;
+      n = this.addRun(n, first, Math.min(end, slots));
+      if (end > slots) n = this.addRun(n, 0, end - slots);   // the row passes the last slot and goes on from the first
     }
-    return nh;
+    return n;
+  }
+
+  addRun(n, slot, slotEnd) {
+    const from = this.start[slot], to = this.start[slotEnd];
+    if (from === to) return n;
+    this.runStart[n] = from; this.runEnd[n] = to;
+    return n + 1;
   }
 }
 
