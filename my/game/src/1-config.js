@@ -451,9 +451,7 @@ export const POUNCE_LAND_SHORT = 0.5;
 export const FIGHT_KEY_FIELDS = ['rise', 'lunge', 'pitch', 'head', 'front', 'back'];
 export const NPC_AGE_DEPLETION_RATE = 0;
 export const DEER_REPRO_SHARE = 0.4;
-// SPECIES grace, how many times the base wait of 60 to 120 s each kind takes between young, with zombies counted as people
-const PEOPLE_GRACE = 3;
-const WILDLIFE_GRACE = 3;
+const WILDLIFE_GRACE = 3;   // how many times longer than people deer and coyotes wait between young (SPECIES grace)
 export const MATE_TIME_MULT = 4;
 export const REPRO_NEED_MAX = 100;
 const NPC_DAY_TICKS = Math.round(DAY_S / NPC_TICK_S);
@@ -470,7 +468,7 @@ export const DEER_AREAS = new Set([
   'park', 'garden', 'grass', 'village_green', 'recreation_ground', 'golf_course',
   'forest', 'wood', 'meadow', 'farmland', 'cemetery', 'scrub', 'orchard', 'greenfield', 'wetland'
 ]);
-export const NPC_RIG_TOP = { human: 38.55, deer: 35, coyote: 23 };
+export const NPC_RIG_TOP = { human: 38.55, deer: 34.5, coyote: 23 };
 
 export const NPC_UNIT = 0.045;    // metres per Arena unit
 export const NPC_RADIUS = 0.3;      // under PLAYER_RADIUS so every doorway fits
@@ -551,7 +549,7 @@ const HUMAN_SPEED = 17.5;
 const DEER_SPEED_PER_HUMAN = 2;
 // Arena units, and relation fields such as hunts and carrion name kinds
 export const SPECIES = {
-  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, shootsOnSight: { zombie: true }, armedStands: { zombie: true, coyote: true }, food: null, grazes: true, crates: true, speed: HUMAN_SPEED, health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: PEOPLE_GRACE, childDrop: 20 },
+  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, shootsOnSight: { zombie: true }, armedStands: { zombie: true, coyote: true }, food: null, grazes: true, crates: true, speed: HUMAN_SPEED, health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: 1, childDrop: 20 },
   coyote: { brain: false, hunts: { deer: true, human: true }, carrion: { deer: true, human: true }, nightPrey: { human: true }, pack: true, food: 'deer', grazes: false, speed: 25, health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 6.5, lift: 11.5, grace: WILDLIFE_GRACE, childDrop: 10 },
   deer: { brain: false, hunts: {}, food: 'plant', grazes: true, speed: HUMAN_SPEED * DEER_SPEED_PER_HUMAN, health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 }
 };
@@ -693,104 +691,173 @@ export const BB_BAKED_DIRS = BB_DIRS / 2 + 1;
 export const BB_PHASES = 8;
 export const BB_POSES = BB_PHASES + 1;
 export const BB_BLOCK = BB_BAKED_DIRS * BB_POSES;
-export const BB_FRAME = { human: [40, -22], deer: [50, -15.75], coyote: [40, -12.25] };
+export const BB_FRAME = { human: [40, -22], deer: [40, -15.75], coyote: [40, -12.25] };
 export const BB_FACE_VARIANT = 3;
 export const BB_HUMAN_SWING = Math.min(HUMAN_SWING_MAX, Math.asin(Math.min(1, (HUMAN_STRIDE_BASE + HUMAN_STRIDE_PER_V * SPECIES.human.speed / HUMAN_LEG) / 4)));
 export const BB_STAND_SWING = BB_HUMAN_SWING / 2;
 export const BB_PHASE_K = BB_PHASES / (2 * Math.PI);
 export const BB_MIP_BIAS = -1.5;
 
-// Deer and coyote bodies, in rig units. A spine ring is [y, z, tilt in degrees, half width, back, belly], and
-// a limb point is [x, y, z, half width, half depth], where the first and last points are only the tips. The first `skullRings`
-// rings of a head are the skull for headshots, and the rest are neck. `drawn` lists the rings that are drawn, while hits and paint
-// use all of them, and `open` leaves off an end cap that sits inside the body
-export const QUADRUPED_BODY_HALF = { deer: [5, 5, 13], coyote: [3.5, 3.5, 9] };   // the ragdoll's half width, height and length
-export const QUADRUPED_FOOT_R = { deer: 1.2, coyote: 0.9 };   // also the ragdoll's foot radius
+// Deer and coyote bodies, in rig units. A spine ring is [y, z, tilt in degrees, half width, back, belly, side widths], where
+// the optional side widths are shares of the half width at the upper, middle and lower points of an eight-sided ring. A limb point
+// is [x, y, z, half width, half depth], where the first and last points are only the tips. `cup` scales a limb's front, so a negative one makes it hollow, and `facing`
+// is where that front points. A `mirrored` spine is painted with its inner side toward the body on both the left and right legs.
+// The first `skullRings` rings of a head are the skull for headshots, and the rest are neck. `drawn` lists the rings that are
+// drawn, while hits and paint use all of them, and `open` leaves off an end cap that sits inside the body.
+// `joints` holds the head's joint and the right legs' hips from the body's centre. Sexes that share a part share its mesh
+export const QUADRUPED_BODY_HALF = { deer: [4.3, 5.2, 10.5], coyote: [3.5, 3.5, 9] };   // the ragdoll's half width, height and length
+export const QUADRUPED_FOOT_R = { deer: 0.75, coyote: 0.9 };   // also the ragdoll's foot radius
 export const QUADRUPED_TILE = [256, 256];
-export const QUADRUPED_RECTS = { body: [0, 0, 128, 128], head: [128, 0, 128, 128], tail: [0, 128, 64, 128], leg: [64, 128, 64, 128], ear: [128, 128, 128, 128] };
-export const QUADRUPED_SHAPE = {
-  // The body carries the lower neck, and has the head's side count, so their seam is hidden. Legs end at SPECIES lift
-  deer: {
-    body: {
-      spines: [
-        { paint: 'body', sides: 6, open: 'start', drawn: [0, 3, 6, 7, 9], start: [7.6, 12.3], end: [1.2, -13.6], rings: [
-          [7.2, 12, 54, 2, 2, 2.4], [5.7, 11, 52, 2.45, 2.45, 2.9], [4, 9.4, 46, 3.1, 2.9, 4.3], [2, 7.6, 32, 4, 3.6, 6.1],
-          [0.6, 5, 12, 4.5, 4.4, 5.5], [-0.2, 1.5, 0, 4.8, 4.5, 4.9],
-          [0, -3.5, 0, 5, 4.4, 4.1], [0.2, -8.5, 0, 4.7, 4.7, 4.0], [0.6, -11.8, 0, 3.5, 3.7, 3.6], [1, -13.2, 0, 1.8, 2, 2]] },
-        { paint: 'tail', sides: 4, open: 'start', drawn: [0, 1], start: [3.4, -12.2], end: [-2.6, -15.4], rings: [
-          [2.9, -13, 50, 0.9, 0.5, 0.6], [1, -14.4, 65, 1.25, 0.55, 0.6], [-1.2, -15.1, 75, 0.95, 0.4, 0.45]] }]
-    },
-    head: {
-      spines: [{ paint: 'head', sides: 6, open: 'end', drawn: [0, 2, 4, 6, 8], skullRings: 6, start: [6.2, 12], end: [0, -3], rings: [
-        [6.3, 11.6, 8, 1.05, 0.85, 0.95], [6.6, 10.3, 8, 1.35, 1.2, 1.35], [7.1, 8.5, 10, 1.6, 1.5, 1.85], [7.7, 6.4, 12, 2.1, 1.85, 2.4],
-        [8.1, 4.6, 16, 2.25, 1.95, 2.4], [7.4, 2.4, 38, 2, 1.8, 2.3], [5, 0.7, 55, 2, 2, 2.4], [3.2, -0.4, 53, 2.35, 2.35, 2.8],
-        [1.2, -2, 50, 2.5, 2.5, 3]] }],
-      limbs: [{ paint: 'ear', sides: 3, open: 'end', path: [[5, 11.9, 2.2], [3.1, 10.4, 2.8, 1.15, 0.45], [2, 9.4, 3.1, 0.7, 0.5], [1.4, 8.8, 3.2]] }]
-    },
-    // The main beam, then its three tines, with the top at NPC_RIG_TOP
-    antlers: {
-      limbs: [
-        { paint: 'ear', sides: 3, open: 'start', path: [[1, 9.2, 3.6], [1.2, 10, 3.4, 0.65, 0.65], [4.3, 14.2, 2.3, 0.55, 0.55], [4.5, 15.8, 7.4]] },
-        { paint: 'ear', sides: 3, open: 'start', path: [[1.6, 10.6, 3], [1.65, 10.9, 3.3, 0.45, 0.45], [1.7, 12.6, 4.6]] },
-        { paint: 'ear', sides: 3, open: 'start', path: [[3.6, 13.4, 2.2], [3.7, 14, 2.2, 0.48, 0.48], [3.8, 16.8, 2.7]] },
-        { paint: 'ear', sides: 3, open: 'start', path: [[4.9, 14.8, 4], [4.95, 15.3, 4, 0.45, 0.45], [4.9, 17.4, 4.6]] }]
-    },
-    legF: {
-      spines: [{ paint: 'leg', sides: 4, drawn: [1, 5, 8], start: [9.4, 0], end: [-6.5, 0.3], rings: [
-        [8.6, 0, 90, 1, 1.7, 1.7], [6, 0, 90, 1.5, 2.3, 2.3], [3.4, -0.1, 90, 1.25, 1.6, 1.6], [0.6, 0, 90, 0.95, 1.05, 1.05],
-        [-0.8, 0.1, 90, 0.9, 0.95, 1], [-2.2, 0, 90, 0.62, 0.7, 0.7], [-4.7, 0, 90, 0.68, 0.8, 0.75], [-5.4, 0.2, 90, 0.85, 0.85, 0.95],
-        [-6.5, 0.3, 90, QUADRUPED_FOOT_R.deer, 1.1, 1.4]] }]
-    },
-    legB: {
-      spines: [{ paint: 'leg', sides: 4, drawn: [1, 4, 8], start: [10, 0], end: [-6.5, 0.3], rings: [
-        [9.2, 0, 90, 1, 2.2, 2.2], [6.4, 0.1, 90, 1.75, 3.1, 3], [3.6, 0.5, 90, 1.5, 2.3, 2.3], [1.2, -0.5, 90, 1, 1.35, 1.4],
-        [-0.6, -1.5, 90, 0.8, 1, 0.95], [-2.4, -1.1, 90, 0.65, 0.75, 0.75], [-4.7, -0.3, 90, 0.7, 0.8, 0.75], [-5.4, 0, 90, 0.85, 0.85, 0.95],
-        [-6.5, 0.3, 90, QUADRUPED_FOOT_R.deer, 1.1, 1.4]] }]
-    }
+export const QUADRUPED_RECTS = {
+  // The deer's face gets more texels, for the eye's outline
+  deer: { body: [0, 0, 128, 96], head: [0, 96, 160, 160], tail: [128, 0, 32, 96], leg: [160, 0, 96, 96], ear: [160, 96, 96, 96], antler: [160, 192, 96, 64] },
+  coyote: { body: [0, 0, 128, 128], head: [128, 0, 128, 128], tail: [0, 128, 64, 128], leg: [64, 128, 64, 128], ear: [128, 128, 128, 128] }
+};
+const DEER_TAIL = { paint: 'tail', sides: 4, open: 'start', start: [3, -9.4], end: [-3.4, -11.6], rings: [
+  [2.6, -10, 60, 0.8, 0.5, 0.6], [0.6, -11.1, 74, 1.1, 0.55, 0.6], [-1.8, -11.6, 82, 0.85, 0.4, 0.45]] };
+// Barrel to rump, the same on both sexes
+const DEER_REAR_RINGS = [
+  [0.33, -2.6, 4.6, 4.3, 4.94, 4.94, [0.7, 1, 0.8]],
+  [1.17, -6.22, 5.1, 4.1, 4.25, 4.79, [0.7, 1, 0.86]],
+  [1.43, -8.95, 0.8, 3.1, 3.17, 3.73],
+  [1.44, -10.2, 0, 1.7, 1.67, 2.04]
+];
+const deerBody = (start, frontRings) => ({
+  spines: [{ paint: 'body', sides: 8, open: 'start', start, end: [1.1, -10.7], rings: [...frontRings, ...DEER_REAR_RINGS] }, DEER_TAIL]
+});
+const DEER_LEGS = {
+  legF: {
+    spines: [{ paint: 'leg', sides: 5, open: 'start', mirrored: true, start: [11, 0], end: [-6.5, 0.2], rings: [
+      [10, -0.2, 90, 0.9, 1.6, 1.4], [6.6, -0.1, 90, 1.4, 1.9, 1.7], [3, -0.1, 90, 1.15, 1.35, 1.2], [-0.4, 0.1, 90, 0.72, 0.75, 0.75],
+      [-4.6, 0, 90, 0.5, 0.55, 0.5], [-6.5, 0.2, 90, QUADRUPED_FOOT_R.deer, 0.75, 0.95]] }]
   },
-  coyote: {
-    body: {
-      spines: [
-        { paint: 'body', sides: 6, open: 'start', drawn: [0, 3, 6, 8], start: [4.4, 8], end: [0.8, -9.6], rings: [
-          [4.1, 7.6, 42, 2.1, 1.85, 2.4], [3.6, 7.2, 40, 2.5, 2.2, 2.9], [2.3, 5.8, 32, 3, 2.7, 4], [0.9, 3.9, 16, 3.4, 3.1, 4.3], [0, 0.5, 0, 3.5, 3.2, 3.6],
-          [0.2, -3.5, 0, 3.1, 2.9, 2.5], [0.2, -6.4, 0, 3.1, 3, 2.5], [0.4, -8.4, 0, 2.3, 2.5, 2.4], [0.7, -9.3, 0, 1.2, 1.4, 1.4]] },
-        { paint: 'tail', sides: 4, open: 'start', drawn: [0, 2], start: [2, -8], end: [-6.4, -15], rings: [
-          [1.5, -9, 40, 0.85, 0.8, 0.8], [0.2, -10.6, 50, 1.3, 1.2, 1.2], [-2.2, -12.6, 52, 1.65, 1.5, 1.5], [-4.8, -14.2, 60, 1.15, 1, 1.05]] }]
-    },
-    head: {
-      spines: [{ paint: 'head', sides: 6, open: 'end', drawn: [0, 3, 4, 6, 8], skullRings: 6, start: [3.4, 9], end: [-0.6, -3.6], rings: [
-        [3.5, 8.7, 4, 0.65, 0.6, 0.65], [3.6, 7.8, 5, 0.95, 0.85, 0.95], [3.8, 6.4, 8, 1.2, 1.05, 1.2], [4.4, 5, 14, 1.85, 1.45, 1.55],
-        [4.6, 3.6, 14, 2.15, 1.75, 1.8], [4.1, 1.8, 30, 2.3, 1.75, 2.2], [2.9, 0, 40, 2.4, 2, 2.65], [1.8, -1.1, 42, 2.4, 2.1, 2.75],
-        [0.2, -2.6, 36, 2.5, 2.2, 2.9]] }],
-      limbs: [{ paint: 'ear', sides: 3, open: 'end', path: [[2.1, 9.3, 2.9], [1.65, 7, 3.1, 0.95, 0.42], [1.35, 5.8, 3.2, 1.05, 0.6], [1.2, 5, 3.2]] }]
-    },
-    legF: {
-      spines: [{ paint: 'leg', sides: 4, drawn: [1, 5, 7], start: [7, 0], end: [-5, 0.3], rings: [
-        [6.4, 0, 90, 0.8, 1.2, 1.2], [4.4, 0, 90, 1.15, 1.7, 1.7], [2.2, 0, 90, 1, 1.2, 1.2], [0.2, 0, 90, 0.75, 0.85, 0.85],
-        [-1.6, 0, 90, 0.62, 0.7, 0.7], [-3.6, 0, 90, 0.55, 0.62, 0.62], [-4.3, 0.3, 90, 0.8, 0.8, 1.2], [-5, 0.3, 90, QUADRUPED_FOOT_R.coyote, 0.9, 1.5]] }]
-    },
-    legB: {
-      spines: [{ paint: 'leg', sides: 4, drawn: [1, 4, 7], start: [7.4, 0], end: [-5, 0.3], rings: [
-        [6.8, 0, 90, 0.8, 1.6, 1.6], [4.6, 0.1, 90, 1.3, 2.2, 2.2], [2.4, 0.4, 90, 1.1, 1.6, 1.7], [0.6, -0.4, 90, 0.75, 0.95, 1],
-        [-0.9, -1.2, 90, 0.6, 0.75, 0.7], [-3.4, -0.3, 90, 0.55, 0.62, 0.62], [-4.3, 0.2, 90, 0.8, 0.8, 1.2],
-        [-5, 0.3, 90, QUADRUPED_FOOT_R.coyote, 0.9, 1.5]] }]
-    }
+  legB: {
+    spines: [{ paint: 'leg', sides: 5, open: 'start', mirrored: true, start: [11.6, 0.4], end: [-6.5, -0.7], rings: [
+      [10.6, 0.3, 90, 0.9, 2, 2.2], [7, 0.2, 90, 1.5, 2.9, 2.9], [3, 0, 90, 1.25, 1.75, 1.8], [-0.6, -1.7, 90, 0.65, 0.85, 0.8],
+      [-4.6, -1, 90, 0.5, 0.55, 0.5], [-6.5, -0.7, 90, QUADRUPED_FOOT_R.deer, 0.75, 0.95]] }]
   }
 };
-// Paint over the coat, which takes each animal's own colour. `saddle` is how dark the back gets, `legPale` and `tailPale` are
-// shares of `pale`, `tailTip` and `hoof` are [darkness, v where it starts], `eye` is [head ring, u, half width in u, half height in v],
-// and a null iris leaves the eye all dark
-export const QUADRUPED_LOOK = {
-  deer: {
-    pale: 0xe9dfcd, saddle: 0.3, bellyTo: 0.42, rumpPale: 0.75, legPale: 0, tailPale: 0.95, tailTip: [0, 1],
-    muzzle: { paleRing: 0.7, paleTo: 1.2, noseRing: 0.4 }, eye: [3.5, 0.215, 0.038, 0.02], iris: null,
-    hoof: [0.8, 0.93], earInner: 0xd9c4ae
+// A tine's only ring sits on a beam point, so it always touches the beam
+const DEER_BEAM = [[0.7, 4, 3.2], [0.85, 4.7, 3.1, 0.62, 0.62], [2, 7.5, 1.7, 0.52, 0.52], [3.4, 9.7, 0.3, 0.5, 0.5], [4.1, 10.9, 1.6, 0.46, 0.46],
+  [4.3, 11.5, 3.6, 0.36, 0.36], [3.7, 12.1, 6.3]];
+const deerTine = (beamPoint, tip, r) => {
+  const [x, y, z] = DEER_BEAM[beamPoint];
+  return { paint: 'antler', sides: 3, open: 'start', path: [[x, y - 0.5, z], [x, y, z, r, r], tip] };
+};
+// The eighth head ring only shortens the neck's first hit capsule, so its round end stays off the face
+const DEER_HEAD_DRAWN = [0, 1, 2, 3, 4, 5, 6, 8, 9];
+const DEER_EAR = { paint: 'ear', sides: 4, open: 'end', cup: -0.45, facing: [0.55, 0, 0.83] };
+const COYOTE = {
+  joints: { head: [0, 2, 8.5], legF: [2.2, -1.5, 6.5], legB: [2.2, -1.5, -6.5] },
+  body: {
+    spines: [
+      { paint: 'body', sides: 6, open: 'start', drawn: [0, 3, 6, 8], start: [4.4, 8], end: [0.8, -9.6], rings: [
+        [4.1, 7.6, 42, 2.1, 1.85, 2.4], [3.6, 7.2, 40, 2.5, 2.2, 2.9], [2.3, 5.8, 32, 3, 2.7, 4], [0.9, 3.9, 16, 3.4, 3.1, 4.3], [0, 0.5, 0, 3.5, 3.2, 3.6],
+        [0.2, -3.5, 0, 3.1, 2.9, 2.5], [0.2, -6.4, 0, 3.1, 3, 2.5], [0.4, -8.4, 0, 2.3, 2.5, 2.4], [0.7, -9.3, 0, 1.2, 1.4, 1.4]] },
+      { paint: 'tail', sides: 4, open: 'start', drawn: [0, 2], start: [2, -8], end: [-6.4, -15], rings: [
+        [1.5, -9, 40, 0.85, 0.8, 0.8], [0.2, -10.6, 50, 1.3, 1.2, 1.2], [-2.2, -12.6, 52, 1.65, 1.5, 1.5], [-4.8, -14.2, 60, 1.15, 1, 1.05]] }]
   },
-  coyote: {
-    pale: 0xdccfb8, saddle: 0.45, bellyTo: 0.5, rumpPale: 0, legPale: 0.35, tailPale: 0.4, tailTip: [0.75, 0.7],
-    muzzle: { paleRing: 2.4, paleTo: 0.6, noseRing: 0.3 }, eye: [3.45, 0.19, 0.036, 0.02], iris: 0x8a6420,
-    hoof: [0.6, 0.97], earInner: 0xcdb596
+  head: {
+    spines: [{ paint: 'head', sides: 6, open: 'end', drawn: [0, 3, 4, 6, 8], skullRings: 6, start: [3.4, 9], end: [-0.6, -3.6], rings: [
+      [3.5, 8.7, 4, 0.65, 0.6, 0.65], [3.6, 7.8, 5, 0.95, 0.85, 0.95], [3.8, 6.4, 8, 1.2, 1.05, 1.2], [4.4, 5, 14, 1.85, 1.45, 1.55],
+      [4.6, 3.6, 14, 2.15, 1.75, 1.8], [4.1, 1.8, 30, 2.3, 1.75, 2.2], [2.9, 0, 40, 2.4, 2, 2.65], [1.8, -1.1, 42, 2.4, 2.1, 2.75],
+      [0.2, -2.6, 36, 2.5, 2.2, 2.9]] }],
+    limbs: [{ paint: 'ear', sides: 3, open: 'end', path: [[2.1, 9.3, 2.9], [1.65, 7, 3.1, 0.95, 0.42], [1.35, 5.8, 3.2, 1.05, 0.6], [1.2, 5, 3.2]] }]
+  },
+  legF: {
+    spines: [{ paint: 'leg', sides: 4, drawn: [1, 5, 7], start: [7, 0], end: [-5, 0.3], rings: [
+      [6.4, 0, 90, 0.8, 1.2, 1.2], [4.4, 0, 90, 1.15, 1.7, 1.7], [2.2, 0, 90, 1, 1.2, 1.2], [0.2, 0, 90, 0.75, 0.85, 0.85],
+      [-1.6, 0, 90, 0.62, 0.7, 0.7], [-3.6, 0, 90, 0.55, 0.62, 0.62], [-4.3, 0.3, 90, 0.8, 0.8, 1.2], [-5, 0.3, 90, QUADRUPED_FOOT_R.coyote, 0.9, 1.5]] }]
+  },
+  legB: {
+    spines: [{ paint: 'leg', sides: 4, drawn: [1, 4, 7], start: [7.4, 0], end: [-5, 0.3], rings: [
+      [6.8, 0, 90, 0.8, 1.6, 1.6], [4.6, 0.1, 90, 1.3, 2.2, 2.2], [2.4, 0.4, 90, 1.1, 1.6, 1.7], [0.6, -0.4, 90, 0.75, 0.95, 1],
+      [-0.9, -1.2, 90, 0.6, 0.75, 0.7], [-3.4, -0.3, 90, 0.55, 0.62, 0.62], [-4.3, 0.2, 90, 0.8, 0.8, 1.2],
+      [-5, 0.3, 90, QUADRUPED_FOOT_R.coyote, 0.9, 1.5]] }]
   }
+};
+export const QUADRUPED_SHAPE = {
+  // The head carries the upper neck and the body the lower. They share one ring at the seam, and each runs on just inside the other
+  deer: {
+    male: {
+      ...DEER_LEGS,
+      joints: { head: [0, 4.5, 10.4], legF: [2.5, -2, 6], legB: [2.6, -2, -7] },
+      body: deerBody([8.5, 11.6], [
+        [5.43, 11.07, 22.9, 2.3, 2.74, 2.53],
+        [4.38, 10.46, 27.3, 2.75, 3.4, 3.13],
+        [1.71, 8.63, 29.8, 3.35, 4.89, 4.16, [0.64, 1, 0.74]],
+        [0.23, 6.4, 26.4, 4.1, 5.6, 5.17, [0.66, 1, 0.82]],
+        [-0.05, 2.8, 16.9, 4.35, 5.49, 5.49, [0.7, 1, 0.84]]
+      ]),
+      head: {
+        spines: [{ paint: 'head', sides: 8, open: 'end', drawn: DEER_HEAD_DRAWN, skullRings: 7, start: [1.65, 7.7], end: [-2.5, -1.8], rings: [
+          [1.61, 7.6, -26, 0.62, 0.57, 0.78],
+          [1.91, 6.86, -26, 0.85, 0.76, 0.93, [0.62, 1, 0.7]],
+          [2.29, 5.95, -26, 1, 0.92, 1.13, [0.6, 1, 0.74]],
+          [2.58, 5.08, -26, 1.32, 1.35, 1.65, [0.66, 1, 0.8]],
+          [3.34, 4.19, -26, 1.85, 1.4, 2.6, [0.86, 0.97, 0.82]],
+          [3.42, 2.67, -3.7, 1.95, 1.94, 2.67, [0.8, 1, 0.74]],
+          [2.35, 1.6, 19.2, 2.1, 2.44, 2.44],
+          [1.53, 1.05, 22.6, 2.3, 2.73, 2.73],
+          [-0.12, 0.06, 27.3, 2.75, 3.4, 3.13],
+          [-1.49, -0.91, 26.2, 2.85, 3.94, 3.64]
+        ] }],
+        limbs: [{ ...DEER_EAR, path: [[4.6, 7.4, 0.2], [3.7, 6.7, 0.35, 0.8, 0.5], [2.5, 5.7, 0.8, 1.15, 0.6], [0.8, 3.7, 1.3, 0.8, 0.6], [0.5, 3.3, 1.3]] }]
+      },
+      antlers: {
+        limbs: [
+          { paint: 'antler', sides: 4, open: 'start', path: DEER_BEAM },
+          deerTine(2, [1.7, 9.6, 3.1], 0.36), deerTine(3, [3.7, 13.9, -1], 0.42), deerTine(4, [4.2, 15, 1.7], 0.42), deerTine(5, [4.4, 14.5, 4.4], 0.36)]
+      }
+    },
+    female: {
+      ...DEER_LEGS,
+      joints: { head: [0, 6, 8.9], legF: [2.35, -2, 6], legB: [2.6, -2, -7] },
+      body: deerBody([10, 9.7], [
+        [7.23, 9.4, 33.7, 1.45, 1.89, 1.89],
+        [6, 8.85, 35.4, 1.75, 2.33, 2.33],
+        [3.01, 7.58, 35.3, 2.4, 3.6, 3.32, [0.64, 1, 0.74]],
+        [1.15, 6, 29.6, 3.65, 4.66, 4.66, [0.64, 1, 0.82]],
+        [0.25, 2.7, 17, 4.2, 5.12, 5.12, [0.7, 1, 0.84]]
+      ]),
+      head: {
+        spines: [{ paint: 'head', sides: 8, open: 'end', drawn: DEER_HEAD_DRAWN, skullRings: 7, start: [2.35, 8.1], end: [-2, -1.5], rings: [
+          [2.39, 8.04, -25, 0.55, 0.55, 0.75],
+          [2.66, 7.34, -25, 0.74, 0.78, 0.95, [0.62, 1, 0.7]],
+          [3.21, 6.08, -25, 0.92, 1.08, 1.32, [0.6, 1, 0.74]],
+          [3.71, 4.88, -25, 1.22, 1.49, 1.82, [0.66, 1, 0.8]],
+          [4.45, 3.8, -25, 1.58, 1.42, 2.43, [0.86, 0.97, 0.8]],
+          [4.41, 2.59, -6.9, 1.6, 1.76, 2.42, [0.8, 1, 0.74]],
+          [3.15, 1.53, 29.3, 1.45, 1.89, 1.89],
+          [2.03, 0.97, 31.9, 1.55, 2.03, 2.03],
+          [0, -0.05, 35.4, 1.75, 2.33, 2.33],
+          [-1.25, -0.63, 35.6, 1.85, 2.71, 2.71]
+        ] }],
+        limbs: [{ ...DEER_EAR, path: [[3.9, 8.6, 0.8], [3.1, 7.8, 0.9, 0.85, 0.5], [2, 6.7, 1.2, 1.2, 0.6], [0.6, 4.6, 1.6, 0.8, 0.55], [0.4, 4.2, 1.6]] }]
+      }
+    }
+  },
+  coyote: { male: COYOTE, female: COYOTE }
+};
+// Paint over the coat, which takes each animal's own colour. `saddle` is how dark the back gets, `legPale`, `innerLegPale`, `rumpPale`
+// and `tailPale` are shares of `pale`, and `tailTip` and `hoof` are [darkness, v where it starts]. `shadeAt`, `saddleAt` and `bellyAt`
+// are body rings, `eye` is [head ring, u, half size in u, half size in v], and a null iris leaves a coyote's eye all dark. In `face`,
+// `greyTo`, `band` and `throat` are the head rings each one fades between, and `pad` and `chinTo` are the rings the nose and chin reach
+const DEER_LOOK = {
+  pale: 0xe9dfcd, saddle: 0.22, bellyTo: 0.2, rumpPale: 0.9, legPale: 0, innerLegPale: 0.75, tailPale: 0.95, tailTip: [0, 1],
+  shadeAt: [3.6, 6.6], saddleAt: [1.5, 4], bellyAt: [3.4, 4.2],
+  face: { grey: 0x6a5c4d, greyShare: 0.8, jawPale: 0.35, eyePale: 0.3, greyTo: [2.5, 6], pad: 0.5, band: [0.75, 1.3], chinTo: 2.4, throat: [5.3, 7.3] },
+  hoof: [0.8, 0.94], earInner: 0xd9c4ae, antler: 0xb99a70
+};
+const COYOTE_LOOK = {
+  pale: 0xdccfb8, saddle: 0.45, bellyTo: 0.5, rumpPale: 0, legPale: 0.35, innerLegPale: 0, tailPale: 0.4, tailTip: [0.75, 0.7],
+  shadeAt: [3.7, 6.4], saddleAt: [1.5, 4], bellyAt: [3, 4],
+  muzzle: { paleRing: 2.4, paleTo: 0.6, noseRing: 0.3 }, eye: [3.45, 0.19, 0.036, 0.02], iris: 0x8a6420,
+  hoof: [0.6, 0.97], earInner: 0xcdb596
+};
+export const QUADRUPED_LOOK = {
+  deer: { male: { ...DEER_LOOK, eye: [4, 0.2, 0.022, 0.042] }, female: { ...DEER_LOOK, eye: [4, 0.2, 0.024, 0.044], face: { ...DEER_LOOK.face, grey: 0x7c6957, greyShare: 0.7, greyTo: [1.6, 4.6] } } },
+  coyote: { male: COYOTE_LOOK, female: COYOTE_LOOK }
 };
 
 export const PLANT_GRID = 3;
@@ -1338,9 +1405,6 @@ export const WEAPONS = {
 export const BULLET_G = CAR_G;
 // 1/m, 0.5 x air density x Cd x area / mass
 export const bulletDragPerM = w => 0.5 * AIR_DENSITY * w.cd * Math.PI * (w.diameterM / 2) ** 2 / w.bulletKg;
-// A real 9 mm moves a person about 0.04 m/s, too little to see, so NPCs take its momentum this many times over
-export const BULLET_PUSH_SCALE = 50;
-export const STAGGER_STOP_MS2 = 6;         // how fast the feet of someone still standing stop the slide
 export const BULLET_MAX = 64;               // the oldest is dropped past this
 export const BULLET_GROUND_STEP_M = 0.5;
 export const BULLET_DOWN_HIT_M = 0.35;

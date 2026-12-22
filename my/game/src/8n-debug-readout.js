@@ -193,7 +193,7 @@ const debugReadout = {
           if (!r.ok) { failed++; lines.push(`FAILED program ${prog.id} (${prog.name}): ${r.log}`); }
         }
         lines.push(`Shaders: ${renderer.info.programs.length} programs, ${failed} failed to link`, this.runProbe(n));
-        const rig = t => animalRenderer.meshes[t] ? `near ${animalRenderer.meshes[t].body.count}, billboards ${animalRenderer.passById[NPC_TYPE_IDS[t]].billboarded}` : 'none';
+        const rig = t => animalRenderer.meshes[t] ? `near ${animalRenderer.meshes[t].female.legFL.count}, billboards ${animalRenderer.passById[NPC_TYPE_IDS[t]].billboarded}` : 'none';
         lines.push(`Deer drawn: ${rig('deer')} | Coyotes drawn: ${rig('coyote')}`);
       } else lines.push('World: not loaded yet');
     } catch (e) {

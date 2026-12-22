@@ -49,7 +49,7 @@ import {
 } from './7a-ml.js';
 import {
   humanFightAct, personInfoKey, personInfoFields, personBodyFields, averageHumanLook, plantView, ecosystem,
-  simSky, downShare, HumanFall, registerRig, boxRigPose, legSwingOf, Animal
+  simSky, downShare, HumanFall, registerRigs, boxRigPose, legSwingOf, Animal
 } from './7b-sim.js';
 import {
   BrainView, LOBE_CENTERS
@@ -393,10 +393,11 @@ const ringMarks = spine => {
   return i => { const k = Math.min(vs.length - 2, Math.floor(i)); return vs[k] + (vs[k + 1] - vs[k]) * (i - k); };
 };
 
-// One rigid part of a deer or coyote. Spines are symmetric about x 0, and limbs are mirrored pairs such as ears and antler tines
-function buildQuadrupedPart({ spines = [], limbs = [] }) {
+// One rigid part of a deer or coyote. Spines are symmetric about x 0, and limbs are mirrored pairs such as ears and antler tines.
+// `left` flips the paint of a `mirrored` spine, so the inner side of both legs gets the same paint
+function buildQuadrupedPart({ spines = [], limbs = [] }, rects, left = false) {
   const loft = ringLoft();
-  const place = shape => ({ rect: QUADRUPED_RECTS[shape.paint], tile: QUADRUPED_TILE });
+  const place = shape => ({ rect: rects[shape.paint], tile: QUADRUPED_TILE });
   const caps = (shape, start, end) => ({ capStart: shape.open === 'start' ? undefined : start, capEnd: shape.open === 'end' ? undefined : end });
   for (const spine of spines) {
     const drawn = spine.drawn ?? spine.rings.map((_, i) => i);
@@ -404,24 +405,29 @@ function buildQuadrupedPart({ spines = [], limbs = [] }) {
     const widest = Math.max(...loft.oval(spine.sides, 0, 0, 0, 1, 1).map(([x]) => x));
     // u 0 is the back and u 0.5 the belly, and a tilt of 90 degrees travels straight down with the belly forward
     const rings = drawn.map(i => {
-      const [y, z, tiltDeg, rx, back, belly] = spine.rings[i];
+      const [y, z, tiltDeg, rx, back, belly, sideWidths] = spine.rings[i];
       const c = Math.cos(tiltDeg * Math.PI / 180), s = Math.sin(tiltDeg * Math.PI / 180);
-      return loft.oval(spine.sides, 0, 0, 0, rx / widest, 1).map(([x, , e]) => { const r = e * (e > 0 ? belly : back); return [x, y - r * c, z + r * s]; });
+      return loft.oval(spine.sides, 0, 0, 0, rx / widest, 1).map(([x, , e], k) => {
+        const r = e * (e > 0 ? belly : back), side = sideWidths?.[Math.min(k, spine.sides - k) - 1];   // undefined keeps the oval
+        return [side === undefined ? x : Math.sign(x) * rx * side, y - r * c, z + r * s];
+      });
     });
     const [y0, z0] = spine.start, [y1, z1] = spine.end;
     const shares = lengthShares(spinePath(spine)).slice(1, -1);
-    loft.part({ rings, vs: drawn.map(i => shares[i]), ...caps(spine, [0, y0, z0, 0], [0, y1, z1, 1]), ...place(spine) });
+    loft.part({ rings, vs: drawn.map(i => shares[i]), mirrorU: left && spine.mirrored === true, ...caps(spine, [0, y0, z0, 0], [0, y1, z1, 1]), ...place(spine) });
   }
   const t = new THREE.Vector3(), f = new THREE.Vector3(), w = new THREE.Vector3();
   for (const limb of limbs) for (const side of [1, -1]) {
     const path = limb.path.map(([x, y, z]) => [side * x, y, z]), last = path.length - 1, vs = lengthShares(path);
+    const [facingX, facingY, facingZ] = limb.facing ?? [0, 0, 1], cup = limb.cup ?? 1;
     // The end points are the caps, and every ring between them faces along the path
     const rings = path.slice(1, last).map((c, k) => {
       const [, , , width, depth] = limb.path[k + 1], a = path[k], b = path[k + 2];
       t.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
-      f.set(0, 0, 1).addScaledVector(t, -t.z).normalize();
+      f.set(side * facingX, facingY, facingZ);
+      f.addScaledVector(t, -f.dot(t)).normalize();
       w.crossVectors(f, t);
-      return loft.oval(limb.sides, 0, 0, 0, width, depth).map(([x, , z]) => [c[0] + w.x * x + f.x * z, c[1] + w.y * x + f.y * z, c[2] + w.z * x + f.z * z]);
+      return loft.oval(limb.sides, 0, 0, 0, width, depth).map(([x, y, z]) => [x, y, z > 0 ? z * cup : z]).map(([x, , z]) => [c[0] + w.x * x + f.x * z, c[1] + w.y * x + f.y * z, c[2] + w.z * x + f.z * z]);
     });
     loft.part({ rings, vs: vs.slice(1, last), ...caps(limb, [...path[0], 0], [...path[last], 1]), ...place(limb) });
   }
@@ -660,17 +666,30 @@ function paintHumanAtlas(scale = 1) {
   return { paint: atlas.paint(), mask: atlas.mask() };
 }
 
-// Painters for one species' parts, with `back` 1 along the spine and 0 along the belly, and `at` a ring index as v
-const quadrupedPainters = look => ({
-  body: (u, v, at) => {
-    const back = Math.abs(u - 0.5) * 2, belly = ss(look.bellyTo, look.bellyTo - 0.2, back);
-    tint(0.9 - 0.1 * tent(v - at(3.7), 0.06) * ss(0.85, 0.5, back) - 0.1 * tent(v - at(6.4), 0.06) * ss(0.85, 0.5, back), 0);
-    // The neck stays plain coat, so the two parts meet in one colour
-    shade(1 - look.saddle * ss(0.55, 0.95, back + 0.12 * (blotch(u * 128, v * 128) - 0.5)) * ss(at(1.5), at(4), v));
-    over(look.pale, 0.85 * belly * ss(at(3), at(4), v), 0.86);
-    over(look.pale, look.rumpPale * ss(0.9, 0.97, v), 0.95);
+// Each species' face, with `back` 1 along the spine and 0 along the belly, and `at` a ring index as v
+const QUADRUPED_FACES = {
+  deer: look => (u, v, at) => {
+    const back = Math.abs(u - 0.5) * 2, around = Math.min(u, 1 - u), F = look.face;
+    tint(0.9, 0);
+    const grey = F.greyShare * ss(at(F.greyTo[1]), at(F.greyTo[0]), v);
+    over(F.grey, grey);
+    shade(1 - 0.76 * grey * (1 - grey));   // a half-covered texel is only half tinted by the coat, so it comes out too bright
+    // The jaw is paler than the cheek, and the throat patch is white
+    over(look.pale, F.jawPale * ss(0.45, 0.15, back) * ss(at(F.greyTo[1]), at(F.greyTo[0]), v), 0.9);
+    over(look.pale, 0.95 * ss(0.32, 0.16, back) * ss(at(F.throat[0]), at(F.throat[0] + 0.4), v) * ss(at(F.throat[1]), at(F.throat[1] - 0.6), v), 0.98);
+    // The band thins out before the bridge, so it has no edge there
+    over(look.pale, 0.9 * ss(at(F.band[0] - 0.4), at(F.band[0]), v) * ss(at(F.band[1]), at(F.band[1] - 0.4), v) * ss(0.92, 0.62, back), 0.98);
+    over(look.pale, 0.95 * ss(0.36, 0.2, back) * ss(at(F.chinTo), at(F.chinTo - 0.7), v), 0.98);
+    shade(1 - 0.5 * tent(back - 0.36, 0.06) * ss(at(1.7), at(1.2), v));
+    // The nose's front face is all pad, and only its upper part reaches back
+    shade(1 - 0.92 * Math.max(ss(at(0.3), at(0.12), v), ss(at(F.pad), at(F.pad - 0.3), v) * ss(0.34, 0.46, back)));
+    // Almond eye, tapering to its two corners, with the front corner lower
+    const [ring, eyeU, h, l] = look.eye, dv = (v - at(ring)) / l, du = (around - eyeU) / h + 0.3 * dv;
+    over(look.pale, F.eyePale * ss(2.2, 1.2, Math.hypot(du, dv)), 0.95);
+    if (Math.abs(dv) < 1) shade(1 - 0.92 * ss(1.15, 0.75, Math.abs(du) / (1 - dv * dv)));
+    over(0xf4f0e8, 0.8 * ss(0.3, 0.12, Math.hypot(0.6 * (du + 0.35), dv + 0.15)));
   },
-  head: (u, v, at) => {
+  coyote: look => (u, v, at) => {
     const back = Math.abs(u - 0.5) * 2, around = Math.min(u, 1 - u), M = look.muzzle;
     tint(0.92 - 0.1 * tent(v - at(4.6), 0.05) * ss(0.7, 0.3, back), 0);
     shade(1 - look.saddle * ss(0.6, 0.95, back) * ss(at(3), at(4.5), v) * ss(at(7), at(5.5), v));
@@ -684,7 +703,19 @@ const quadrupedPainters = look => ({
     if (Math.hypot(du + 0.35, dv + 0.25) < 0.2) over(0xe8e4dc);
     if (v < at(1.2) && Math.abs(back - 0.42) < 0.03) shade(0.6);
     shade(1 - 0.88 * ss(at(M.noseRing + 0.25), at(M.noseRing), v) * ss(0.3, 0.45, back));
+  }
+};
+// Painters for one species' parts, with `back` 1 along the spine and 0 along the belly, and `at` a ring index as v
+const quadrupedPainters = (type, look) => ({
+  body: (u, v, at) => {
+    const back = Math.abs(u - 0.5) * 2, belly = ss(look.bellyTo, look.bellyTo - 0.2, back);
+    tint(0.9 - 0.1 * tent(v - at(look.shadeAt[0]), 0.06) * ss(0.85, 0.5, back) - 0.1 * tent(v - at(look.shadeAt[1]), 0.06) * ss(0.85, 0.5, back), 0);
+    // The neck stays plain coat, so the two parts meet in one colour
+    shade(1 - look.saddle * ss(0.55, 0.95, back + 0.12 * (blotch(u * 128, v * 128) - 0.5)) * ss(at(look.saddleAt[0]), at(look.saddleAt[1]), v));
+    over(look.pale, 0.85 * belly * ss(at(look.bellyAt[0]), at(look.bellyAt[1]), v), 0.86);
+    over(look.pale, look.rumpPale * ss(0.95, 0.98, v) * ss(0.65, 0.4, back), 0.95);   // only under the tail
   },
+  head: QUADRUPED_FACES[type](look),
   tail: (u, v) => {
     const back = Math.abs(u - 0.5) * 2;
     tint(0.86, 0);
@@ -695,6 +726,7 @@ const quadrupedPainters = look => ({
     const front = 1 - Math.abs(u - 0.5) * 2;
     tint(0.9 - 0.14 * ss(0.4, 0.75, v) - 0.06 * ss(0.5, 0, front), 0);
     over(look.pale, look.legPale * ss(0.3, 0.7, v), 0.9);
+    over(look.pale, look.innerLegPale * ss(0.2, 0.08, Math.abs(u - 0.75)) * ss(0.1, 0.3, v) * ss(look.hoof[1], look.hoof[1] - 0.04, v), 0.92);
     if (v > look.hoof[1]) shade((1 - look.hoof[0]) * (front > 0.94 ? 0.55 : 1));
   },
   ear: (u, v) => {
@@ -702,14 +734,18 @@ const quadrupedPainters = look => ({
     tint(0.82, 0);
     over(look.earInner, 0.85 * ss(0.45, 0.65, front) * ss(0.05, 0.2, v));
     shade(1 - 0.55 * ss(0.18, 0.04, v));
+  },
+  antler: (u, v) => {
+    tint(0, 0);
+    over(look.antler, 1, 0.78 + 0.3 * v);
   }
 });
 // Alpha is the coat's share, the part of a texel that takes the body's own colour. Darkening uses `shade`, not a dark `over`,
 // because a mip that averages a dark fixed colour with bright coat comes out pale
-function paintQuadrupedAtlas(type) {
-  const atlas = atlasPainter(QUADRUPED_TILE[0], 1, t => t.s), painters = quadrupedPainters(QUADRUPED_LOOK[type]);
-  for (const [name, rect] of Object.entries(QUADRUPED_RECTS)) {
-    const spine = QUADRUPED_SHAPE[type][name]?.spines[0], at = spine && ringMarks(spine);
+function paintQuadrupedAtlas(type, sex) {
+  const atlas = atlasPainter(QUADRUPED_TILE[0], 1, t => t.s), painters = quadrupedPainters(type, QUADRUPED_LOOK[type][sex]);
+  for (const [name, rect] of Object.entries(QUADRUPED_RECTS[type])) {
+    const spine = QUADRUPED_SHAPE[type][sex][name]?.spines[0], at = spine && ringMarks(spine);
     atlas.region(...rect, (u, v) => painters[name](u, v, at));
   }
   return atlas.paint();
@@ -1076,19 +1112,18 @@ class BoxRagdollPose {
   }
 
   // `toStand` blends toward the standing pose
-  pose(fall, rig, im, idx, antlers, aidx, legNames, toStand) {
+  pose(fall, rig, im, torsoSlot, legSlot, legNames, toStand) {
     const body = fall.body, kp = body.kp;
     this.frame(body);
     this._m.makeBasis(this._x, this._y, this._z);
     const bodyQ = this._q.setFromRotationMatrix(this._m), h = rig.head;
     const headPos = this._v.copy(this._c).addScaledVector(this._x, h.x * kp).addScaledVector(this._y, h.y * kp).addScaledVector(this._z, h.z * kp);
-    this.write(im.body, idx, this._c, bodyQ, toStand, kp);
-    this.write(im.head, idx, headPos, bodyQ, toStand, kp);
-    if (antlers) this.write(antlers, aidx, headPos, bodyQ, toStand, kp);
+    this.write(im.body, torsoSlot, this._c, bodyQ, toStand, kp);
+    this.write(im.head, torsoSlot, headPos, bodyQ, toStand, kp);
     for (let l = 0; l < 4; l++) {
       const hip = body.at(3 + l, this._w), dir = body.at(7 + l, this._v).sub(hip).normalize();
       const legQ = this._q.setFromUnitVectors(RAG_DOWN, dir);
-      this.write(im[legNames[l]], idx, hip.addScaledVector(dir, rig.limbHalf * kp), legQ, toStand, kp);
+      this.write(im[legNames[l]], legSlot, hip.addScaledVector(dir, rig.limbHalf * kp), legQ, toStand, kp);
     }
   }
 
@@ -1173,75 +1208,25 @@ class AnimalRenderer {
     this.LIMB_NAMES = ['legFL', 'legFR', 'legBL', 'legBR'];
     this.LIMB_SIGNS = [1, -1, -1, 1];
 
-    // Rig units with the origin at the body's centre and the head at +z
+    this.TORSO_NAMES = ['body', 'head'];
+    this.LIMB_HALF = { deer: 6.5, coyote: 5 };
+    // By type then sex, in rig units with the origin at the body's centre and the head at +z. Sexes with one shape share every entry
     this.GEOMETRIES = {};
     this.MATERIALS = {};
-    for (const type of this.BOX_RIG_TYPES) {
-      const { body, head, legF, legB } = QUADRUPED_SHAPE[type];
-      this.GEOMETRIES[type] = Object.fromEntries(Object.entries({ body, head, legF, legB }).map(([name, part]) => [name, buildQuadrupedPart(part)]));
-      this.MATERIALS[type] = coatMaterial(paintQuadrupedAtlas(type));
-    }
+    this.PART_OFFSETS = {};
+    this.PIVOT_OFFSETS = {};
+    this.REST_BOUNDS = {};
+    for (const type of this.BOX_RIG_TYPES) this.buildSexes(type);
 
     this.SEX_COLORS = {
-      deer: { male: new THREE.Color(0x6f4a2a), female: new THREE.Color(0x93683f) },
+      deer: { male: new THREE.Color(0x8a6b51), female: new THREE.Color(0x9a6744) },
       coyote: { male: new THREE.Color(0x8a7658), female: new THREE.Color(0xa38e6c) }
     };
 
-    // Bucks only
-    this.ANTLERS = {
-      deer: { geom: buildQuadrupedPart(QUADRUPED_SHAPE.deer.antlers), mat: new THREE.MeshLambertMaterial({ color: 0xcbb793 }) }
-    };
-
-    this.PART_OFFSETS = {
-      coyote: {
-        head: new THREE.Vector3(0, 2, 8.5),
-        legFL: new THREE.Vector3(-2.2, -6.5, 6.5),
-        legFR: new THREE.Vector3(2.2, -6.5, 6.5),
-        legBL: new THREE.Vector3(-2.2, -6.5, -6.5),
-        legBR: new THREE.Vector3(2.2, -6.5, -6.5),
-      },
-      deer: {
-        head: new THREE.Vector3(0, 2.5, 11.5),
-        legFL: new THREE.Vector3(-3.2, -8.5, 10),
-        legFR: new THREE.Vector3(3.2, -8.5, 10),
-        legBL: new THREE.Vector3(-3.2, -8.5, -10),
-        legBR: new THREE.Vector3(3.2, -8.5, -10),
-      },
-    };
-
-    this.PIVOT_OFFSETS = {
-      coyote: {
-        legFL: new THREE.Vector3(-2.2, -1.5, 6.5),
-        legFR: new THREE.Vector3(2.2, -1.5, 6.5),
-        legBL: new THREE.Vector3(-2.2, -1.5, -6.5),
-        legBR: new THREE.Vector3(2.2, -1.5, -6.5),
-      },
-      deer: {
-        legFL: new THREE.Vector3(-3.2, -2, 10),
-        legFR: new THREE.Vector3(3.2, -2, 10),
-        legBL: new THREE.Vector3(-3.2, -2, -10),
-        legBR: new THREE.Vector3(3.2, -2, -10),
-      },
-    };
-
-    this.LIMB_HALF = { deer: 6.5, coyote: 5 };
     this.WALK = { deer: 0.45, coyote: 0.55 };   // radians
     this.LEG_LEN = { deer: 13, coyote: 10 };
 
-    this.meshes = {};
-    this.antlers = {};
-    this.renderCache = { deer: null, coyote: null };
-
-    this.REST_BOUNDS = {};
-    for (const type of this.BOX_RIG_TYPES) {
-      const box = new THREE.Box3(), part = new THREE.Box3(), at = this.PART_OFFSETS[type];
-      const add = (geo, offset) => {
-        if (!geo.boundingBox) geo.computeBoundingBox();
-        box.union(part.copy(geo.boundingBox).translate(offset));
-      };
-      for (const name of this.PART_NAMES) add(this.partGeometry(type, name), at[name] ?? new THREE.Vector3());
-      this.REST_BOUNDS[type] = box;
-    }
+    this.meshes = {};   // by type, then sex
 
     this._mat4 = new THREE.Matrix4();
     this._local = new THREE.Vector3();
@@ -1280,13 +1265,13 @@ class AnimalRenderer {
     };
 
     this.passById = NPC_TYPES.map(type => ({
-      type, offsets: this.PART_OFFSETS[type], pivots: this.PIVOT_OFFSETS[type], colors: this.SEX_COLORS[type],
+      type, offsets: this.PART_OFFSETS[type], pivots: this.PIVOT_OFFSETS[type], colors: this.SEX_COLORS[type],   // offsets and pivots by sex
       legLen: this.LEG_LEN[type], limbHalf: this.LIMB_HALF[type],
       cardFrame: BB_FRAME[type], cardLooks: null, cardTints: null,
-      // Also the sim's rig for falls and bullet hits. People lie down in their own shader
-      rig: type === 'human' ? null : registerRig(type, this.simRig(type)),
-      im: null, cache: null, antlers: null,
-      idx: 0, billboarded: 0, aidx: 0, colorsDirty: false, full: false
+      // Also the sim's rigs for falls and bullet hits, by sex. People lie down in their own shader
+      rigs: type === 'human' ? null : registerRigs(type, this.bySex(type, sex => this.simRig(type, sex))),
+      im: null, legs: null, torsos: null,
+      billboarded: 0, full: false
     }));
 
     // Nearer than perf.npcLodDist
@@ -1352,9 +1337,7 @@ class AnimalRenderer {
     for (let outfit = 0; outfit < HUMAN_OUTFITS; outfit++) for (let female = 0; female < 2; female++) looks.push({ type: 'human', outfit, female: female === 1 });
     for (const type of this.BOX_RIG_TYPES) {
       const p = this.passById[NPC_TYPE_IDS[type]], c = this.SEX_COLORS[type];
-      p.cardLooks = { female: looks.length, male: looks.length };
-      looks.push({ type, male: false });
-      if (this.ANTLERS[type]) { p.cardLooks.male = looks.length; looks.push({ type, male: true }); }
+      p.cardLooks = this.bySex(type, sex => looks.push({ type, sex }) - 1);
       p.cardTints = { female: c.female.getHex(), male: c.male.getHex() };
     }
     const grid = new THREE.Vector2(Math.floor(2048 / BB_CELL), 0);
@@ -1447,11 +1430,9 @@ class AnimalRenderer {
     bakeScene.add(hm);
     trash.push(hg, humanBake);
 
-    // `coatMap` null bakes `fixedColor` instead of a painted coat
-    const boxBake = (coatMap, fixedColor) => {
+    const boxBake = coatMap => {
       const m = new THREE.ShaderMaterial({
-        uniforms: { bakeMode: mode, bakeCoat: { value: coatMap }, bakeFixed: { value: fixedColor } },
-        defines: coatMap ? { BAKE_COAT: 1 } : {},
+        uniforms: { bakeMode: mode, bakeCoat: { value: coatMap } },
         vertexShader: `varying vec3 vBakeNormal;
               varying vec2 vBakeUv;
               void main() {
@@ -1460,43 +1441,34 @@ class AnimalRenderer {
                 gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position, 1.0);
               }`,
         fragmentShader: `uniform sampler2D bakeCoat;
-              uniform vec3 bakeFixed;
               varying vec3 vBakeNormal;
               varying vec2 vBakeUv;
               ${BB_BAKE_OUT}
               void main() {
-                #ifdef BAKE_COAT
                 vec4 paint = texture2D(bakeCoat, vBakeUv);
                 gl_FragColor = bakeOut(vec3(dot(paint.rgb, vec3(0.2126, 0.7152, 0.0722)) * paint.a, 0.0, 0.0), paint.rgb * (1.0 - paint.a), 0.0, vBakeNormal);
-                #else
-                gl_FragColor = bakeOut(vec3(0.0), bakeFixed, 0.0, vBakeNormal);
-                #endif
               }`
       });
       trash.push(m);
       return m;
     };
     for (const type of this.BOX_RIG_TYPES) {
-      const p = this.passById[NPC_TYPE_IDS[type]], ant = this.ANTLERS[type], coat = boxBake(this.MATERIALS[type].map, null);
-      const own = looks.flatMap((l, i) => l.type === type ? [i] : []), count = own.length * BB_BLOCK;
-      const parts = {};
-      for (const name of this.PART_NAMES) parts[name] = new THREE.InstancedMesh(this.partGeometry(type, name), coat, count);
-      const antlers = ant ? new THREE.InstancedMesh(ant.geom, boxBake(null, ant.mat.color), count) : null;
-      let i = 0, ai = 0;
-      for (const li of own) for (let d = 0; d < BB_BAKED_DIRS; d++) for (let q = 0; q < BB_POSES; q++, i++) {
-        const [x, y, k] = place(li * BB_BLOCK + d * BB_POSES + q, type);
-        const male = antlers !== null && looks[li].male;
-        this._world.set(x, y, 0);
-        this._quat.setFromAxisAngle(this._yAxis, turn(d));
-        this.poseBoxRig(p, parts, i, male ? antlers : null, ai, k, q ? Math.sin(phase(q)) * p.rig.walkSwing : 0);
-        if (male) ai++;
-      }
-      for (const m of Object.values(parts)) m.count = i;
-      if (antlers) antlers.count = ai;
-      for (const m of antlers ? [...Object.values(parts), antlers] : Object.values(parts)) {
-        m.frustumCulled = false;
-        bakeScene.add(m);
-        trash.push(m);
+      const p = this.passById[NPC_TYPE_IDS[type]];
+      for (const [li, look] of looks.entries()) if (look.type === type) {
+        const { sex } = look, coat = boxBake(this.MATERIALS[type][sex].map);
+        const parts = Object.fromEntries(this.PART_NAMES.map(name => [name, new THREE.InstancedMesh(this.GEOMETRIES[type][sex][name], coat, BB_BLOCK)]));
+        let i = 0;
+        for (let d = 0; d < BB_BAKED_DIRS; d++) for (let q = 0; q < BB_POSES; q++, i++) {
+          const [x, y, k] = place(li * BB_BLOCK + d * BB_POSES + q, type);
+          this._world.set(x, y, 0);
+          this._quat.setFromAxisAngle(this._yAxis, turn(d));
+          this.poseBoxRig(p, sex, parts, i, i, k, q ? Math.sin(phase(q)) * p.rigs[sex].walkSwing : 0);
+        }
+        for (const m of Object.values(parts)) {
+          m.frustumCulled = false;
+          bakeScene.add(m);
+          trash.push(m);
+        }
       }
     }
 
@@ -1534,7 +1506,8 @@ class AnimalRenderer {
   }
 
   // `legSwing` is in radians, and `move` is a fight move's tip, lift and lunge
-  poseBoxRig(p, im, idx, antlers, aidx, kp, legSwing, move = null) {
+  poseBoxRig(p, sex, im, torsoSlot, legSlot, kp, legSwing, move = null) {
+    const offsets = p.offsets[sex], pivots = p.pivots[sex];
     this._scale.set(kp, kp, kp);
     let bodyQ = this._quat, root = this._world, headQ = this._quat;
     if (move) {
@@ -1543,13 +1516,12 @@ class AnimalRenderer {
       root = this._root.set(0, move.up * kp, move.forward * kp).applyQuaternion(this._quat).add(this._world);
     }
     this._mat4.compose(root, bodyQ, this._scale);
-    im.body.setMatrixAt(idx, this._mat4);
+    im.body.setMatrixAt(torsoSlot, this._mat4);
 
-    this._local.copy(p.offsets.head);
+    this._local.copy(offsets.head);
     this._local.multiplyScalar(kp).applyQuaternion(bodyQ).add(root);
     this._mat4.compose(this._local, headQ, this._scale);
-    im.head.setMatrixAt(idx, this._mat4);
-    if (antlers) antlers.setMatrixAt(aidx, this._mat4);
+    im.head.setMatrixAt(torsoSlot, this._mat4);
 
     // Diagonal legs swing opposite, so one sin/cos pair serves the body
     const legS = Math.sin(legSwing / 2), legC = Math.cos(legSwing / 2);
@@ -1563,14 +1535,14 @@ class AnimalRenderer {
       } else this._quatLeg.set(legSign[pi] * legS, 0, 0, legC);
       this._quatFinal.multiplyQuaternions(bodyQ, this._quatLeg);
 
-      this._pivot.copy(p.pivots[part]);
+      this._pivot.copy(pivots[part]);
       this._pivot.multiplyScalar(kp).applyQuaternion(bodyQ).add(root);
 
       this._local.set(0, -p.limbHalf * kp, 0).applyQuaternion(this._quatFinal);
       this._local.add(this._pivot);
 
       this._mat4.compose(this._local, this._quatFinal, this._scale);
-      im[part].setMatrixAt(idx, this._mat4);
+      im[part].setMatrixAt(legSlot, this._mat4);
     }
   }
 
@@ -1600,11 +1572,51 @@ class AnimalRenderer {
     D.bodies.push(g);
   }
 
-  // Left and right legs share one shape, so legFL and legFR are both legF
-  partGeometry(type, name) { return this.GEOMETRIES[type][name.startsWith('leg') ? name.slice(0, 4) : name]; }
+  // `make` runs once when the sexes share one shape, so both keys hold the same thing
+  bySex(type, make) {
+    const { male, female } = QUADRUPED_SHAPE[type], made = make('male');
+    return { male: made, female: male === female ? made : make('female') };
+  }
 
-  restBox(type) {
-    if (type !== 'human') return this.REST_BOUNDS[type];
+  buildSexes(type) {
+    const rects = QUADRUPED_RECTS[type], built = new Map(), half = this.LIMB_HALF[type];
+    // A part both sexes list, such as a leg, is built once
+    const geometryOf = (part, left) => {
+      const key = left && part.spines?.some(s => s.mirrored) ? 'left' : 'right';
+      const sides = built.get(part) ?? built.set(part, {}).get(part);
+      return sides[key] ??= buildQuadrupedPart(part, rects, key === 'left');
+    };
+    this.MATERIALS[type] = this.bySex(type, sex => coatMaterial(paintQuadrupedAtlas(type, sex)));
+    this.GEOMETRIES[type] = this.bySex(type, sex => {
+      const shape = QUADRUPED_SHAPE[type][sex], { head, antlers } = shape;
+      // Antlers are part of the head, so they add no draw call
+      const crowned = antlers ? { spines: head.spines, limbs: [...head.limbs, ...antlers.limbs] } : head;
+      return {
+        body: geometryOf(shape.body), head: geometryOf(crowned),
+        ...Object.fromEntries(this.LIMB_NAMES.map(n => [n, geometryOf(shape[n.slice(0, 4)], n.endsWith('L'))]))
+      };
+    });
+    this.PIVOT_OFFSETS[type] = this.bySex(type, sex => Object.fromEntries(this.LIMB_NAMES.map(n => {
+      const [x, y, z] = QUADRUPED_SHAPE[type][sex].joints[n.slice(0, 4)];
+      return [n, new THREE.Vector3(n.endsWith('L') ? -x : x, y, z)];
+    })));
+    this.PART_OFFSETS[type] = this.bySex(type, sex => ({
+      head: new THREE.Vector3(...QUADRUPED_SHAPE[type][sex].joints.head),
+      ...Object.fromEntries(Object.entries(this.PIVOT_OFFSETS[type][sex]).map(([n, hip]) => [n, new THREE.Vector3(hip.x, hip.y - half, hip.z)]))
+    }));
+    // Without antlers, so they don't widen the shadow or how high a lying body rests
+    this.REST_BOUNDS[type] = this.bySex(type, sex => {
+      const box = new THREE.Box3(), part = new THREE.Box3(), at = this.PART_OFFSETS[type][sex];
+      for (const [name, geo] of Object.entries({ ...this.GEOMETRIES[type][sex], head: geometryOf(QUADRUPED_SHAPE[type][sex].head) })) {
+        geo.computeBoundingBox();
+        box.union(part.copy(geo.boundingBox).translate(at[name] ?? new THREE.Vector3()));
+      }
+      return box;
+    });
+  }
+
+  restBox(type, sex) {
+    if (type !== 'human') return this.REST_BOUNDS[type][sex];
     const g = this.human.rest;
     if (!g.boundingBox) g.computeBoundingBox();
     return g.boundingBox;
@@ -1651,51 +1663,47 @@ class AnimalRenderer {
     B.geometry.instanceCount = 0;
     B.mesh.visible = false;
     for (const type of this.BOX_RIG_TYPES) {
-      if (this.meshes[type]) {
-        for (const part of Object.values(this.meshes[type])) { scene.remove(part); part.dispose(); }
-      }
-      if (this.antlers[type]) { scene.remove(this.antlers[type]); this.antlers[type].dispose(); }
-      const mat = this.MATERIALS[type];
-      this.meshes[type] = Object.fromEntries(this.PART_NAMES.map(name => {
-        const geom = this.partGeometry(type, name);
-        return [name, new THREE.InstancedMesh(name.endsWith('R') ? geometryView(geom, 1) : geom, mat, this.MAX_INSTANCES)];
-      }));
-      for (const mesh of Object.values(this.meshes[type])) {
+      if (this.meshes[type]) for (const mesh of this.meshesOf(type)) { scene.remove(mesh); mesh.dispose(); }
+      const partMesh = (sex, name) => {
+        const geom = this.GEOMETRIES[type][sex][name];
+        return new THREE.InstancedMesh(name.endsWith('R') ? geometryView(geom, 1) : geom, this.MATERIALS[type][sex], this.MAX_INSTANCES);
+      };
+      const group = named => ({ meshes: Object.fromEntries(named), used: 0, colKeys: [], colorsDirty: false });
+      const p = this.passById[NPC_TYPE_IDS[type]];
+      // Both sexes' legs are one set of meshes, so only the torso and head cost a draw call per sex
+      p.legs = group(this.LIMB_NAMES.map(name => [name, partMesh('male', name)]));
+      p.torsos = this.bySex(type, sex => group(this.TORSO_NAMES.map(name => [name, partMesh(sex, name)])));
+      this.meshes[type] = this.bySex(type, sex => ({ ...p.torsos[sex].meshes, ...p.legs.meshes }));
+      for (const mesh of this.meshesOf(type)) {
         mesh.castShadow = mesh.receiveShadow = true;
         mesh.frustumCulled = false;
         scene.add(mesh);
-      }
-      const ant = this.ANTLERS[type];
-      if (ant) {
-        const mesh = new THREE.InstancedMesh(ant.geom, ant.mat, this.MAX_INSTANCES);
-        mesh.castShadow = mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
-        scene.add(mesh);
-        this.antlers[type] = mesh;
       }
     }
   }
 
+  meshesOf(type) { return new Set(Object.values(this.meshes[type]).flatMap(im => Object.values(im))); }
+
   // Rig units
-  simRig(type) {
-    const [halfX, halfY, halfZ] = QUADRUPED_BODY_HALF[type], limbHalf = this.LIMB_HALF[type];
-    const anchor = NPC_FIGHT_MOVES[type].anchor, box = this.REST_BOUNDS[type], hits = this.hitCapsules(type);
-    const hips = this.LIMB_NAMES.map(n => this.PIVOT_OFFSETS[type][n]);
+  simRig(type, sex) {
+    const [halfX, halfY, halfZ] = QUADRUPED_BODY_HALF[type], limbHalf = this.LIMB_HALF[type], pivots = this.PIVOT_OFFSETS[type][sex];
+    const anchor = NPC_FIGHT_MOVES[type].anchor, box = this.REST_BOUNDS[type][sex], hits = this.hitCapsules(type, sex);
+    const hips = this.LIMB_NAMES.map(n => pivots[n]);
     const feet = hips.map(h => new THREE.Vector3(h.x, h.y - 2 * limbHalf, h.z));
     return {
       // The order must match BoxFall's, rear, front, top, hips, feet
       points: [new THREE.Vector3(0, 0, -halfZ), new THREE.Vector3(0, 0, halfZ), new THREE.Vector3(0, halfY, 0), ...hips, ...feet],
-      head: this.PART_OFFSETS[type].head, limbHalf,
+      head: this.PART_OFFSETS[type][sex].head, limbHalf,
       bodyR: Math.min(halfX, halfY), footR: QUADRUPED_FOOT_R[type],
-      walkSwing: this.WALK[type], fightAnchor: anchor ? this.PIVOT_OFFSETS[type][anchor] : null,
+      walkSwing: this.WALK[type], fightAnchor: anchor ? pivots[anchor] : null,
       lieDrop: SPECIES[type].lift - Math.max(box.max.x, -box.min.x),
       hits, hitR: HIT_POSE_ROOM + Math.max(...hits.flatMap(h => [h.from, h.to].map(p => Math.hypot(...p) + h.r)))
     };
   }
 
   // One capsule between each two neighbouring rings of the drawn torso, head and legs. Ears, antlers and tails can't be hit
-  hitCapsules(type) {
-    const shape = QUADRUPED_SHAPE[type], limbTop = HIT_ZONES[type].limbBelow * NPC_SIZE[type].rig - SPECIES[type].lift;
+  hitCapsules(type, sex) {
+    const shape = QUADRUPED_SHAPE[type][sex], limbTop = HIT_ZONES[type].limbBelow * NPC_SIZE[type].rig - SPECIES[type].lift;
     const chain = (spine, at, joint, zoneOf) => {
       const beads = spine.rings.map(([y, z, tiltDeg, rx, back, belly]) => {
         // The ring's middle, since its back and belly reach differ
@@ -1704,14 +1712,14 @@ class AnimalRenderer {
       });
       return beads.slice(1).map((b, i) => ({ from: beads[i].p, to: b.p, r: (beads[i].r + b.r) / 2, joint, zone: zoneOf(i + 1, (beads[i].p[1] + b.p[1]) / 2) }));
     };
-    const head = this.PART_OFFSETS[type].head, skull = shape.head.spines[0].skullRings;
+    const offsets = this.PART_OFFSETS[type][sex], { head } = offsets, skull = shape.head.spines[0].skullRings;
     return [
       ...chain(shape.body.spines[0], new THREE.Vector3(), null, () => 'body'),
       // A sign of 0 marks the head, which nods instead of swinging
       ...chain(shape.head.spines[0], head, { y: head.y, z: head.z, sign: 0, front: false }, ring => ring < skull ? 'head' : 'body'),
       ...this.LIMB_NAMES.flatMap((name, l) => {
-        const hip = this.PIVOT_OFFSETS[type][name], joint = { y: hip.y, z: hip.z, sign: this.LIMB_SIGNS[l], front: this.LIMB_FRONT[l] };
-        return chain(shape[name.slice(0, 4)].spines[0], this.PART_OFFSETS[type][name], joint, (ring, y) => y < limbTop ? 'limb' : 'body');
+        const hip = this.PIVOT_OFFSETS[type][sex][name], joint = { y: hip.y, z: hip.z, sign: this.LIMB_SIGNS[l], front: this.LIMB_FRONT[l] };
+        return chain(shape[name.slice(0, 4)].spines[0], offsets[name], joint, (ring, y) => y < limbTop ? 'limb' : 'body');
       })
     ];
   }
@@ -1750,15 +1758,6 @@ class AnimalRenderer {
     out[0] = 0; out[1] = 0; out[2] = ragdollRise(a, now); out[3] = row + 1;
     this._humanPose.pose(f, row, this.human.ragdoll.image.data, x, y, z, facing);
     this.human.ragdoll.needsUpdate = true;
-  }
-
-  cacheFor(type, im) {
-    let c = this.renderCache[type];
-    if (!c || c.owner !== im) {
-      c = { owner: im, list: Object.values(im), colKeys: [] };
-      this.renderCache[type] = c;
-    }
-    return c;
   }
 
   // Corpses are drawn near only, since billboards have no lying frame
@@ -1809,18 +1808,15 @@ class AnimalRenderer {
     for (const p of this.passById) {
       const im = this.meshes[p.type];
       p.im = im || null;
-      p.idx = 0; p.billboarded = 0; p.aidx = 0;
-      p.colorsDirty = false; p.full = false;
-      if (!im) continue;
-      p.cache = this.cacheFor(p.type, im);
-      p.antlers = this.antlers[p.type];
+      p.billboarded = 0; p.full = false;
+      if (im) for (const g of this.groupsOf(p)) { g.used = 0; g.colorsDirty = false; }
     }
   }
 
   hasRoom(p, human) {
     if (human) return this._draw.people + p.billboarded < this.MAX_INSTANCES;
     if (p.im === null || p.full) return false;
-    p.full = p.idx + p.billboarded >= this.MAX_INSTANCES;
+    p.full = p.legs.used + p.billboarded >= this.MAX_INSTANCES;
     return !p.full;
   }
 
@@ -1831,7 +1827,7 @@ class AnimalRenderer {
     if (human) stepGait(a.gait, a.position.x, a.position.z, deltaTime ? NPC_TICK_S : 0, HUMAN_LEG * kp, HUMAN_GAIT_EASE);
     else if (deltaTime && a.moving) {
       const v = a.stepLength() / NPC_TICK_S;
-      const perCycle = 4 * p.legLen * kp * Math.sin(legSwingOf(a, p.rig));
+      const perCycle = 4 * p.legLen * kp * Math.sin(legSwingOf(a, p.rigs[a.sex]));
       const hz = Math.min(GAIT_MAX_HZ, v / perCycle) * GAIT_CADENCE_SCALE;
       a.animTime += deltaTime * hz * 2 * Math.PI;
     }
@@ -1902,25 +1898,32 @@ class AnimalRenderer {
     d.looksFrom = Math.min(d.looksFrom, n);
   }
 
-  writeBoxRig(a, p, kp, originY) {
-    const now = this._draw.now, im = p.im, idx = p.idx++, color = p.colors[a.sex];
-    if (p.cache.colKeys[idx] !== color) {
-      p.cache.colKeys[idx] = color;
-      for (const part of this.PART_NAMES) im[part].setColorAt(idx, color);
-      p.colorsDirty = true;
+  // Every near animal takes one leg slot, and one torso slot from its shape's group
+  groupsOf(p) { return new Set([p.legs, p.torsos.male, p.torsos.female]); }
+
+  takeSlot(group, color) {
+    const slot = group.used++;
+    if (group.colKeys[slot] !== color) {
+      group.colKeys[slot] = color;
+      for (const name in group.meshes) group.meshes[name].setColorAt(slot, color);
+      group.colorsDirty = true;
     }
+    return slot;
+  }
+
+  writeBoxRig(a, p, kp, originY) {
+    const now = this._draw.now, { sex } = a, im = p.im[sex], rig = p.rigs[sex], color = p.colors[sex];
+    const legSlot = this.takeSlot(p.legs, color), torsoSlot = this.takeSlot(p.torsos[sex], color);
     this._quat.setFromAxisAngle(this._yAxis, a.facingAngle);
     this._world.set(a.position.x, originY, a.position.z);
-    const antlers = p.antlers && a.sex === 'male' ? p.antlers : null;
-    const pose = boxRigPose(a, now, p.rig, this._rigPose);
+    const pose = boxRigPose(a, now, rig, this._rigPose);
     if (pose.roll !== 0) {
       this._quat.multiply(this._quatRoll.setFromAxisAngle(this._zAxis, pose.roll));
       this._world.y -= pose.sink * kp;
     }
-    this.poseBoxRig(p, im, idx, antlers, p.aidx, kp, pose.legSwing, pose.move);
+    this.poseBoxRig(p, sex, im, torsoSlot, legSlot, kp, pose.legSwing, pose.move);
     // A ragdoll overwrites the standing pose, blending back over the rise
-    if (a.fall) this._boxPose.pose(a.fall, p.rig, im, idx, antlers, p.aidx, this.LIMB_NAMES, ragdollRise(a, now));
-    if (antlers) p.aidx++;
+    if (a.fall) this._boxPose.pose(a.fall, rig, im, torsoSlot, legSlot, this.LIMB_NAMES, ragdollRise(a, now));
   }
 
   finishPeople() {
@@ -1952,11 +1955,10 @@ class AnimalRenderer {
     for (const type of this.BOX_RIG_TYPES) {
       const p = this.passById[NPC_TYPE_IDS[type]];
       if (p.im === null) continue;
-      for (const mesh of p.cache.list) {
-        perf.instances(mesh, p.idx);
-        if (p.colorsDirty) perf.instanceColors(mesh, p.idx);
+      for (const g of this.groupsOf(p)) for (const name in g.meshes) {
+        perf.instances(g.meshes[name], g.used);
+        if (g.colorsDirty) perf.instanceColors(g.meshes[name], g.used);
       }
-      if (p.antlers) perf.instances(p.antlers, p.aidx);
     }
   }
 }
@@ -2754,11 +2756,11 @@ class BlobShadows {
     this.playerMesh.visible = false;
     this.playerMesh.frustumCulled = false;
     scene.add(this.playerMesh);
-    // x across, z along
+    // x across, z along, by type then sex
     this.foot = {};
     for (const type of NPC_TYPES) {
-      const bb = animalRenderer.restBox(type);
-      this.foot[type] = { x: bb.max.x - bb.min.x, z: bb.max.z - bb.min.z };
+      const footOf = sex => { const bb = animalRenderer.restBox(type, sex); return { x: bb.max.x - bb.min.x, z: bb.max.z - bb.min.z }; };
+      this.foot[type] = { male: footOf('male'), female: footOf('female') };
     }
     this._m = new THREE.Matrix4();
     this._p = new THREE.Vector3();
@@ -2795,7 +2797,7 @@ class BlobShadows {
 
   placePlayer(x, feetY, z, facing, kp) {
     if (this.applyLight() <= 0) { this.hidePlayer(); return; }
-    this.compose(x, feetY, z, facing, this.foot.human, kp);
+    this.compose(x, feetY, z, facing, this.foot.human.male, kp);   // one body mesh serves every person
     this.playerMesh.matrix.copy(this._m);
     this.playerMesh.matrixWorldNeedsUpdate = true;
     this.playerMesh.visible = true;
@@ -2815,7 +2817,7 @@ class BlobShadows {
       const hs = a.heightScale;
       if (!npcOnScreen(a.position.x, a.position.y, a.position.z, NPC_BODY_R * hs)) continue;
       const kp = a.rigScale();
-      this.compose(a.position.x, a.position.y - a.footLift() * NPC_UNIT, a.position.z, a.facingAngle, this.foot[a.type], kp);
+      this.compose(a.position.x, a.position.y - a.footLift() * NPC_UNIT, a.position.z, a.facingAngle, this.foot[a.type][a.sex], kp);
       mesh.setMatrixAt(n++, this._m);
     }
     perf.instances(mesh, n);
