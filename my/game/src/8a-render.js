@@ -352,13 +352,13 @@ function buildHumanGeometry(rings = 1) {
     part({ rings: [elbowRing, armRing(0.58, 0.9, 0.95), armRing(0.49, 0.6, 0.66)], vs: [0, 0.3, 1], rect: [128, 36, 48, 32], tile: B,
       id: 6 + L, limb: 1, side: s, depth: 2, ringDepth: { 0: seamDepth }, pivot: arm });
     // Vs puts the knuckles at v 0.48
-    part({ rings: [armRing(0.495, 0.4, 0.52), armRing(0.472, 0.4, 0.74), armRing(0.447, 0.36, 0.8, 0.03),
-      armRing(0.418, 0.3, 0.7, 0.12), armRing(0.393, 0.2, 0.5, 0.24)], vs: [0, 0.2, 0.48, 0.75, 0.95], rect: [128, 68, 48, 20], tile: B,
+    part({ rings: [armRing(0.495, 0.4, 0.52), armRing(0.447, 0.36, 0.8, 0.03),
+      armRing(0.418, 0.3, 0.7, 0.12), armRing(0.393, 0.2, 0.5, 0.24)], vs: [0, 0.48, 0.75, 0.95], rect: [128, 68, 48, 20], tile: B,
       id: 12 + L, limb: 1, side: s, depth: 2, pivot: arm, capEnd: [ax(at(0.385)) - s * 0.3, at(0.385), 0, 1] });
     // Skinned from the hand's top rows
     const thumbRing = (f, inward, z, r) => oval(4, ax(at(f)) - s * inward, at(f), z, r, r);
-    part({ rings: [thumbRing(0.478, 0.12, 0.55, 0.24), thumbRing(0.452, 0.16, 0.78, 0.2), thumbRing(0.43, 0.2, 0.86, 0.15)],
-      vs: [0, 0.5, 1], rect: [128, 68, 48, 3], tile: B,
+    part({ rings: [thumbRing(0.478, 0.12, 0.55, 0.24), thumbRing(0.43, 0.2, 0.86, 0.15)],
+      vs: [0, 1], rect: [128, 68, 48, 3], tile: B,
       id: 12 + L, limb: 1, side: s, depth: 2, pivot: arm, capEnd: [ax(at(0.42)) - s * 0.21, at(0.42), 0.88, 1] });
     const legRingAt = (y, rx, rz, cz = 0) => oval(6, lx(y), y, cz, rx, rz);
     const legRing = (f, rx, rz, cz = 0) => legRingAt(at(f), rx, rz, cz);
@@ -400,11 +400,13 @@ function buildQuadrupedPart({ spines = [], limbs = [] }) {
   const caps = (shape, start, end) => ({ capStart: shape.open === 'start' ? undefined : start, capEnd: shape.open === 'end' ? undefined : end });
   for (const spine of spines) {
     const drawn = spine.drawn ?? spine.rings.map((_, i) => i);
+    // A six-sided ring has no point at its widest, so it is stretched to reach the half width the hits use
+    const widest = Math.max(...loft.oval(spine.sides, 0, 0, 0, 1, 1).map(([x]) => x));
     // u 0 is the back and u 0.5 the belly, and a tilt of 90 degrees travels straight down with the belly forward
     const rings = drawn.map(i => {
       const [y, z, tiltDeg, rx, back, belly] = spine.rings[i];
       const c = Math.cos(tiltDeg * Math.PI / 180), s = Math.sin(tiltDeg * Math.PI / 180);
-      return loft.oval(spine.sides, 0, 0, 0, rx, 1).map(([x, , e]) => { const r = e * (e > 0 ? belly : back); return [x, y - r * c, z + r * s]; });
+      return loft.oval(spine.sides, 0, 0, 0, rx / widest, 1).map(([x, , e]) => { const r = e * (e > 0 ? belly : back); return [x, y - r * c, z + r * s]; });
     });
     const [y0, z0] = spine.start, [y1, z1] = spine.end;
     const shares = lengthShares(spinePath(spine)).slice(1, -1);

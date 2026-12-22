@@ -4,7 +4,7 @@ import {
   CAR_LEN, CAR_SCALE, CAR_WID, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, CAR_TOP
 } from './1-config.js';
 import {
-  PaintedParts, softBox, edgedBox, between
+  PaintedParts, softBox, between
 } from './3b-painted-parts.js';
 
 // Full-size metres, scaled by CAR_SCALE. The front is at -z, and the bumpers and wheels keep the sizes the physics uses
@@ -26,11 +26,19 @@ export const CAR_SHAPE = (() => {
   };
 })();
 export const CAR_PAINT = { body: 0x9c2f2a, glass: 0x2c3843, trim: 0x2a2c30, dark: 0x141517, tyre: 0x1d1e20, hub: 0x9a9da0, head: 0xf2ecd8, tail: 0xb3261e };
-// The driven car is full and the parked ones are light. `softTrim` false gives the small parts plain box edges
+// The driven car is full and the parked ones are light. `tyre` and `hub` are [radius, across] outlines of one side of the wheel
 export const CAR_DETAIL = {
-  full: { archSteps: 10, wheelSides: 14, softTrim: true, hubSlots: true },
-  light: { archSteps: 6, wheelSides: 10, softTrim: false, hubSlots: false }
+  full: {
+    archSteps: 10, wheelSides: 12, hubSlots: true,
+    tyre: [[0.2, -0.11], [CAR_SHAPE.wheelR - 0.015, -0.1], [CAR_SHAPE.wheelR, -0.06]], hub: [[0, -0.095], [0.11, -0.075], [0.18, -0.08], [0.215, -0.118]]
+  },
+  light: {
+    archSteps: 5, wheelSides: 8, hubSlots: false,
+    tyre: [[0.2, -0.1], [CAR_SHAPE.wheelR, -0.1]], hub: [[0, -0.095], [0.215, -0.118]]
+  }
 };
+
+const GAP = { width: 0.014, proud: 0.006 };   // the door gaps' strips, in metres
 
 // Linear between [x, value] keys
 function keyed(keys, x) {
@@ -65,11 +73,10 @@ export function carBodyGeometry(paint, detail) {
   const archR = C.wheelR + C.archGap, metal = { grain: [2, 2, 2], mottle: 0.1, takesInstanceColor: true }, plain = { grain: [3, 3, 3], mottle: 0.15 };
   const at = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
   const block = (w, h, d, bevel, color, x, y, z, look = plain) => parts.add(softBox(w, h, d, bevel), color, { matrix: at(x, y, z), ...look });
-  const trimBox = (w, h, d, bevel) => edgedBox(detail.softTrim, w, h, d, bevel);
-  const trim = (w, h, d, bevel, color, x, y, z) => parts.add(trimBox(w, h, d, bevel), color, { matrix: at(x, y, z), ...plain });
-  const bar = (from, to, w, d, color, look = plain) => {
+  const trim = (w, h, d, color, x, y, z) => parts.add(new THREE.BoxGeometry(w, h, d), color, { matrix: at(x, y, z), ...plain });
+  const bar = (from, to, w, d, color, look) => {
     const len = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-    parts.add(trimBox(w, len, d, Math.min(w, d) * 0.3), color, { matrix: between(from, to), ...look });
+    parts.add(new THREE.BoxGeometry(w, len, d), color, { matrix: between(from, to), ...look });
   };
 
   // The side's lower edge follows the sill and climbs over each wheel
@@ -82,7 +89,7 @@ export function carBodyGeometry(paint, detail) {
     return [out * keyed(C.plan, z), low + (keyed(C.top, z) - low) * up, z];
   };
   const stations = [...new Set([...C.top, ...C.plan].map(([z]) => z).filter(z => C.axles.every(c => Math.abs(z - c) > archR + 0.03))
-    .concat([-0.35, 0.05, 0.45], C.axles.flatMap(c => Array.from({ length: detail.archSteps + 1 }, (_, i) => c - archR * Math.cos(i / detail.archSteps * Math.PI)))))].sort((a, b) => a - b);
+    .concat(C.axles.flatMap(c => Array.from({ length: detail.archSteps + 1 }, (_, i) => c - archR * Math.cos(i / detail.archSteps * Math.PI)))))].sort((a, b) => a - b);
   const section = z => {
     const half = [...C.side.map((_, k) => sidePoint(z, k)), ...C.deck.map(([out, lift]) => [out * keyed(C.plan, z), keyed(C.top, z) + lift, z])];
     return [...half, ...half.slice(0, -1).reverse().map(([x, y, w]) => [-x, y, w])];
@@ -94,7 +101,7 @@ export function carBodyGeometry(paint, detail) {
     const across = stations.map(z => { const y = edgeAt(z); return [[s * 0.98 * keyed(C.plan, z), y, z], [s * C.core, y, z], [s * C.core, C.sill, z]]; });
     parts.add(sheet(s > 0 ? across.reverse() : across), K.dark, plain);   // reversed on the right, so both face outward
   }
-  trim(2 * C.core, 0.2, C.len - 0.1, 0.03, K.dark, 0, C.sill + 0.1, 0);
+  trim(2 * C.core, 0.2, C.len - 0.1, K.dark, 0, C.sill + 0.1, 0);
 
   const ring = ([half, front, back, y]) => {
     const c = 0.12;
@@ -110,28 +117,29 @@ export function carBodyGeometry(paint, detail) {
 
   for (const s of [-1, 1]) {
     // The door gaps, laid just proud of the side
-    for (const z of [-0.6, 0.45, 0.86]) for (let k = 0; k + 1 < C.side.length; k++) {
-      const [x0, y0] = sidePoint(z, k), [x1, y1] = sidePoint(z, k + 1);
-      bar([s * x0, y0, z], [s * x1, y1, z], 0.012, 0.014, K.dark);
+    for (const z of [-0.6, 0.45, 0.86]) {
+      const edge = dz => C.side.map((_, k) => { const [x, y] = sidePoint(z, k); return [s * (x + GAP.proud), y, z + dz]; });
+      parts.add(sheet([edge(-s * GAP.width / 2), edge(s * GAP.width / 2)]), K.dark, plain);   // the row order makes both sides face outward
     }
-    for (const z of [0.3, 0.74]) trim(0.03, 0.03, 0.13, 0.01, K.trim, s * 0.885, 0.8, z);
+    for (const z of [0.3, 0.74]) trim(0.03, 0.03, 0.13, K.trim, s * 0.885, 0.8, z);
     block(C.wid + 0.02, 0.17, 0.16, 0.06, K.trim, 0, 0.42, s * (L - 0.02));
-    trim(0.32, 0.15, 0.08, 0.035, K.head, s * 0.57, 0.655, -L + 0.005);
-    trim(0.3, 0.13, 0.08, 0.03, K.tail, s * 0.58, 0.68, L - 0.005);
+    trim(0.32, 0.15, 0.08, K.head, s * 0.57, 0.655, -L + 0.005);
+    trim(0.3, 0.13, 0.08, K.tail, s * 0.58, 0.68, L - 0.005);
   }
-  trim(0.7, 0.11, 0.06, 0.025, K.dark, 0, 0.65, -L);
+  trim(0.7, 0.11, 0.06, K.dark, 0, 0.65, -L);
   return parts.geometry();
 }
 
 export function carWheelGeometry(detail) {
-  const R = CAR_SHAPE.wheelR, K = CAR_PAINT, parts = new PaintedParts(), look = { grain: [4, 4, 4], mottle: 0.15 };
+  const K = CAR_PAINT, parts = new PaintedParts(), look = { grain: [4, 4, 4], mottle: 0.15 };
   const turned = (outline, color) => parts.add(new THREE.LatheGeometry(outline.map(([r, y]) => new THREE.Vector2(r, y)), detail.wheelSides), color, look);
-  turned([[0.2, -0.1], [0.27, -0.12], [R - 0.015, -0.1], [R, -0.06], [R, 0.06], [R - 0.015, 0.1], [0.27, 0.12], [0.2, 0.1]], K.tyre);
-  turned([[0, -0.095], [0.07, -0.095], [0.11, -0.075], [0.18, -0.08], [0.215, -0.118], [0.215, 0.118], [0.18, 0.08], [0.11, 0.075], [0.07, 0.095], [0, 0.095]], K.hub);
+  const mirrored = outline => outline.map(([r, y]) => [r, -y]).reverse();
+  turned([...detail.tyre, ...mirrored(detail.tyre)], K.tyre);
+  for (const outline of [detail.hub, mirrored(detail.hub)]) turned(outline, K.hub);
   // Dark slots, so the wheel can be seen turning
   if (detail.hubSlots) for (let i = 0; i < 5; i++) for (const s of [-1, 1]) {
     const a = i / 5 * 2 * Math.PI;
-    parts.add(new THREE.BoxGeometry(0.045, 0.012, 0.045), K.dark, { matrix: new THREE.Matrix4().makeTranslation(Math.cos(a) * 0.145, s * 0.08, Math.sin(a) * 0.145), ...look });
+    parts.add(new THREE.PlaneGeometry(0.045, 0.045).rotateX(-s * Math.PI / 2), K.dark, { matrix: new THREE.Matrix4().makeTranslation(Math.cos(a) * 0.145, s * 0.086, Math.sin(a) * 0.145), ...look });
   }
   const g = parts.geometry();
   g.rotateZ(Math.PI / 2);
