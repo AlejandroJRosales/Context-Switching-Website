@@ -21,7 +21,7 @@ import {
   RAIN_SPAN, RAIN_HEIGHT, RAIN_FPS_IDLE, RAIN_FADE_S, RAIN_TIME_WRAP, ROOF_MAP_N, ROOF_MAP_SIZE, ROOF_MAP_SNAP,
   RAIN_BY_CODE, SPECIES, NPC_FALL_S, NPC_GETUP_S, HUMAN_RAG_DRAWN, PLAYER_RAGDOLL_ANCHOR_PER_S, HUMAN_RAG_ROWS,
   BULLET_MAX, TRACER_M, TRACER_COLOR, HUMAN_LEAN, HUMAN_BOB, GUN_POSE, GUN_WAIST, GUN_MODEL, GUN_DRAW, GUN_RELOAD, GUN_MAG,
-  RULE_PEOPLE, ZOMBIES
+  RULE_PEOPLE, ZOMBIES, QUADRUPED_SHAPE, QUADRUPED_LOOK, QUADRUPED_BODY_HALF, QUADRUPED_FOOT_R, QUADRUPED_TILE, QUADRUPED_RECTS
 } from './1-config.js';
 import {
   fmt, cellKey, TWO_PI, fightClamp01, fightEase, invalidate, solarVector, moonVector, sound, footfallBetween
@@ -270,55 +270,35 @@ export function writeHumanLook(L, look, shape, o, skin = L.skinRGB) {
 // Cards widen by build alone
 const humanCardWidth = L => L.build / NPC_BUILD_BASE_MEAN[L.female ? 'female' : 'male'];
 
-// Lofted from rings with tile-local uv. `rings` adds sides without changing parts or uvs
-function buildHumanGeometry(rings = 1) {
-  const R = HUMAN_RIG, at = R.at, W = R.widthAt;
-  const pos = [], nrm = [], uv = [], rig = [], piv = [], idx = [];
+// Lofts rings into one geometry with tile-local uv, for people and animals. `detail` adds sides without changing parts or uvs
+function ringLoft(detail = 1) {
+  const pos = [], nrm = [], uv = [], idx = [];
   // Points run from the back centre toward +x, the front (index n / 2), then -x
-  const oval = (n, cx, y, cz, rx, rz) => Array.from({ length: n * rings }, (_, i) => {
-    const a = Math.PI - i * 2 * Math.PI / (n * rings);
+  const oval = (n, cx, y, cz, rx, rz) => Array.from({ length: n * detail }, (_, i) => {
+    const a = Math.PI - i * 2 * Math.PI / (n * detail);
     return [cx + rx * Math.sin(a), y, cz + rz * Math.cos(a)];
   });
-  // A Catmull-Rom curve through the original points
-  const rounder = pts => {
-    if (rings === 1) return pts;
-    const n = pts.length, out = [];
-    for (let i = 0; i < n; i++) {
-      const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
-      out.push(p1);
-      for (let k = 1; k < rings; k++) {
-        const t = k / rings, t2 = t * t, t3 = t2 * t;
-        out.push([0, 1, 2].map(c => 0.5 * (2 * p1[c] + (p2[c] - p0[c]) * t + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t2
-          + (3 * p1[c] - p0[c] - 3 * p2[c] + p3[c]) * t3)));
-      }
-    }
-    return out;
-  };
-  const boxy = (y, cz, rx, rz) => rounder([[0, -rz], [0.62 * rx, -rz], [rx, -0.58 * rz], [rx, 0.58 * rz], [0.62 * rx, rz], [0, rz],
-    [-0.62 * rx, rz], [-rx, 0.58 * rz], [-rx, -0.58 * rz], [-0.62 * rx, -rz]].map(([x, z]) => [x, y, cz + z]));
-  const part = ({ rings, vs, rect, tile, id, limb = 0, side = 0, depth = 0, ringDepth = {}, pivot = [0, 0, 0], capStart, capEnd }) => {
-    // Per-ring overrides for seam rings
-    const depthOf = r => ringDepth[r] ?? depth;
+  // `onVertex` gets each vertex's ring index, for attributes the caller keeps
+  const part = ({ rings, vs, rect, tile, mirrorU = false, capStart, capEnd, onVertex = () => { } }) => {
     const n = rings[0].length, base = pos.length / 3, idx0 = idx.length, mid = rings[rings.length >> 1], us = [0];
     for (let i = 1; i <= n; i++) {
       const a = mid[i - 1], b = mid[i % n];
       us.push(us[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
     }
-    const put = (p, u, v, d) => {
-      if (side < 0) u = 1 - u;   // right limbs mirror, so u 0.25 is the outer side
+    const put = (p, u, v, r) => {
+      if (mirrorU) u = 1 - u;
       pos.push(p[0], p[1], p[2]);
       uv.push((rect[0] + 0.5 + u * (rect[2] - 1)) / tile[0], (rect[1] + 0.5 + v * (rect[3] - 1)) / tile[1]);
-      rig.push(id, limb, side, d);
-      piv.push(pivot[0], pivot[1], pivot[2]);
+      onVertex(r);
     };
-    rings.forEach((ring, r) => { for (let i = 0; i <= n; i++) put(ring[i % n], us[i] / us[n], vs[r], depthOf(r)); });
+    rings.forEach((ring, r) => { for (let i = 0; i <= n; i++) put(ring[i % n], us[i] / us[n], vs[r], r); });
     for (let r = 0; r + 1 < rings.length; r++) for (let i = 0; i < n; i++) {
       const a = base + r * (n + 1) + i, c = a + n + 1;
       idx.push(a, a + 1, c, a + 1, c + 1, c);
     }
     const cap = (c, r, start) => {
       const ci = pos.length / 3, r0 = base + r * (n + 1);
-      put(c, 0.5, c[3] ?? vs[r], depthOf(r));
+      put(c, 0.5, c[3] ?? vs[r], r);
       for (let i = 0; i < n; i++) start ? idx.push(ci, r0 + i + 1, r0 + i) : idx.push(ci, r0 + i, r0 + i + 1);
     };
     if (capStart) cap(capStart, 0, true);
@@ -338,6 +318,42 @@ function buildHumanGeometry(rings = 1) {
       nrm.push(v.x, v.y, v.z);
     }
   };
+  const geometry = () => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    return g;
+  };
+  return { oval, part, geometry };
+}
+
+function buildHumanGeometry(rings = 1) {
+  const R = HUMAN_RIG, at = R.at, W = R.widthAt;
+  const rig = [], piv = [], loft = ringLoft(rings), oval = loft.oval;
+  // A Catmull-Rom curve through the original points
+  const rounder = pts => {
+    if (rings === 1) return pts;
+    const n = pts.length, out = [];
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+      out.push(p1);
+      for (let k = 1; k < rings; k++) {
+        const t = k / rings, t2 = t * t, t3 = t2 * t;
+        out.push([0, 1, 2].map(c => 0.5 * (2 * p1[c] + (p2[c] - p0[c]) * t + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t2
+          + (3 * p1[c] - p0[c] - 3 * p2[c] + p3[c]) * t3)));
+      }
+    }
+    return out;
+  };
+  const boxy = (y, cz, rx, rz) => rounder([[0, -rz], [0.62 * rx, -rz], [rx, -0.58 * rz], [rx, 0.58 * rz], [0.62 * rx, rz], [0, rz],
+    [-0.62 * rx, rz], [-rx, 0.58 * rz], [-rx, -0.58 * rz], [-0.62 * rx, -rz]].map(([x, z]) => [x, y, cz + z]));
+  // `ringDepth` holds per-ring overrides for seam rings, and right limbs mirror so u 0.25 is the outer side
+  const part = ({ id, limb = 0, side = 0, depth = 0, ringDepth = {}, pivot = [0, 0, 0], ...shape }) => loft.part({
+    ...shape, mirrorU: side < 0,
+    onVertex: r => { rig.push(id, limb, side, ringDepth[r] ?? depth); piv.push(pivot[0], pivot[1], pivot[2]); }
+  });
   const F = HUMAN_FACE_TILE, B = HUMAN_BODY_TILE, arm = [R.shoulder, R.elbow, 0], leg = [R.hip, R.knee, R.ankle];
   // v runs with height
   const chin = at(0.864), hv = y => (R.crown - y) / (R.crown - chin);
@@ -390,14 +406,52 @@ function buildHumanGeometry(rings = 1) {
     part({ rings: [shoe(-1.35, 0.9, 1.9), shoe(2.9, 1.2, 1.05), shoe(4.7, 0.85, 0.6)], vs: [0, 0.68, 1], rect: [128, 88, 128, 40], tile: B,
       id: 14 + L, limb: 2, side: s, depth: 3, pivot: leg, capStart: [...toWorld(0, R.foot + 0.9, -1.35), 0], capEnd: [...toWorld(0, R.foot + 0.3, 4.7), 1] });
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  const g = loft.geometry();
   g.setAttribute('rig', new THREE.Float32BufferAttribute(rig, 4));
   g.setAttribute('pivot', new THREE.Float32BufferAttribute(piv, 3));
-  g.setIndex(idx);
   return g;
+}
+
+// Where each ring lies along a loft, 0 to 1, with the caps at the two ends
+const lengthShares = path => {
+  const at = [0];
+  for (let i = 1; i < path.length; i++) at.push(at[i - 1] + Math.hypot(...path[i].map((c, k) => c - path[i - 1][k])));
+  return at.map(d => d / at[at.length - 1]);
+};
+const spinePath = ({ start, rings, end }) => [start, ...rings.map(([y, z]) => [y, z]), end];
+// Ring indices of a spine part as v, so paint follows the shape in QUADRUPED_SHAPE
+const ringMarks = spine => {
+  const vs = lengthShares(spinePath(spine)).slice(1, -1);
+  return i => { const k = Math.min(vs.length - 2, Math.floor(i)); return vs[k] + (vs[k + 1] - vs[k]) * (i - k); };
+};
+
+// One rigid part of a deer or coyote. Spines are symmetric about x 0, and limbs are mirrored pairs such as ears and antler tines
+function buildQuadrupedPart({ spines = [], limbs = [] }) {
+  const loft = ringLoft();
+  const place = shape => ({ rect: QUADRUPED_RECTS[shape.paint], tile: QUADRUPED_TILE });
+  for (const spine of spines) {
+    // u 0 is the back and u 0.5 the belly, and a tilt of 90 degrees travels straight down with the belly forward
+    const rings = spine.rings.map(([y, z, tiltDeg, rx, back, belly]) => {
+      const c = Math.cos(tiltDeg * Math.PI / 180), s = Math.sin(tiltDeg * Math.PI / 180);
+      return loft.oval(spine.sides, 0, 0, 0, rx, 1).map(([x, , e]) => { const r = e * (e > 0 ? belly : back); return [x, y - r * c, z + r * s]; });
+    });
+    const [y0, z0] = spine.start, [y1, z1] = spine.end;
+    loft.part({ rings, vs: lengthShares(spinePath(spine)).slice(1, -1), capStart: [0, y0, z0, 0], capEnd: [0, y1, z1, 1], ...place(spine) });
+  }
+  const t = new THREE.Vector3(), f = new THREE.Vector3(), w = new THREE.Vector3();
+  for (const limb of limbs) for (const side of [1, -1]) {
+    const path = limb.path.map(([x, y, z]) => [side * x, y, z]), last = path.length - 1, vs = lengthShares(path);
+    // The end points are the caps, and every ring between them faces along the path
+    const rings = path.slice(1, last).map((c, k) => {
+      const [, , , width, depth] = limb.path[k + 1], a = path[k], b = path[k + 2];
+      t.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+      f.set(0, 0, 1).addScaledVector(t, -t.z).normalize();
+      w.crossVectors(f, t);
+      return loft.oval(limb.sides, 0, 0, 0, width, depth).map(([x, , z]) => [c[0] + w.x * x + f.x * z, c[1] + w.y * x + f.y * z, c[2] + w.z * x + f.z * z]);
+    });
+    loft.part({ rings, vs: vs.slice(1, last), capStart: [...path[0], 0], capEnd: [...path[last], 1], ...place(limb) });
+  }
+  return loft.geometry();
 }
 
 // The same value for the same (x, y) every time
@@ -581,9 +635,9 @@ const paintShoe = (u, v, k) => {
   if ((k === 0 || k === 4) && Math.abs(f - 0.22) < 0.02 && v > 0.25 && v < 0.6) over(0x7a7d85, 0.8);
 };
 
-// Grey paint, tinted per person by the mask (r skin, g shirt, b pants)
-function paintHumanAtlas(scale = 1) {
-  const S = HUMAN_ATLAS * scale, paint = new Uint8ClampedArray(S * S * 4), mask = new Uint8ClampedArray(S * S * 4);
+// Fills atlas regions with the same grain and mottling on people and animals. `alphaOf` picks what the paint's alpha holds
+function atlasPainter(size, scale = 1, alphaOf = () => 1) {
+  const S = size * scale, paint = new Uint8ClampedArray(S * S * 4), mask = new Uint8ClampedArray(S * S * 4);
   let seed = 7;
   const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;   // one sequence, so the regions' order matters
   // Kept in scale-1 texels so stripes and stains keep their size
@@ -594,10 +648,25 @@ function paintHumanAtlas(scale = 1) {
       paintAt((x + 0.5) / W, (y + 0.5) / H);
       const X = x0 * scale + x, Y = y0 * scale + y, i = (Y * S + X) * 4;
       const k = (1 + (rnd() - 0.5) * 0.07) * (0.96 + 0.08 * blotch(X / scale, Y / scale)) * 255;
-      paint[i] = texel.r * k; paint[i + 1] = texel.g * k; paint[i + 2] = texel.b * k; paint[i + 3] = 255;
+      paint[i] = texel.r * k; paint[i + 1] = texel.g * k; paint[i + 2] = texel.b * k; paint[i + 3] = alphaOf(texel) * 255;
       mask[i] = texel.s * 255; mask[i + 1] = texel.t * 255; mask[i + 2] = texel.p * 255; mask[i + 3] = texel.h * 255;
     }
   };
+  const texture = (data, srgb) => {
+    const t = new THREE.DataTexture(new Uint8Array(data.buffer), S, S, THREE.RGBAFormat);
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    t.needsUpdate = true;
+    return t;
+  };
+  return { region, paint: () => texture(paint, true), mask: () => texture(mask, false) };
+}
+
+// Grey paint, tinted per person by the mask (r skin, g shirt, b pants)
+function paintHumanAtlas(scale = 1) {
+  const atlas = atlasPainter(HUMAN_ATLAS, scale), region = atlas.region;
   for (let f = 0; f < HUMAN_FACE_VARIANTS * 2; f++) {
     const fem = f >= HUMAN_FACE_VARIANTS, v4 = f % HUMAN_FACE_VARIANTS, hair = HUMAN_HAIR[+fem][v4], fx = (f % 2) * 128, fy = (f >> 1) * 64;
     region(fx, fy, 128, 48, (u, v) => paintHead(u, v, fem, v4, hair));
@@ -614,16 +683,71 @@ function paintHumanAtlas(scale = 1) {
     region(ox + 176, oy + 40, 80, 48, (u, v) => paintLowerLeg(u, v, k));
     region(ox + 128, oy + 88, 128, 40, (u, v) => paintShoe(u, v, k));
   });
-  const texture = (data, srgb) => {
-    const t = new THREE.DataTexture(new Uint8Array(data.buffer), S, S, THREE.RGBAFormat);
-    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    t.magFilter = THREE.LinearFilter;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.generateMipmaps = true;
-    t.needsUpdate = true;
-    return t;
+  return { paint: atlas.paint(), mask: atlas.mask() };
+}
+
+// Painters for one species' parts, with `back` 1 along the spine and 0 along the belly, and `at` a ring index as v
+const quadrupedPainters = look => ({
+  body: (u, v, at) => {
+    const back = Math.abs(u - 0.5) * 2, belly = ss(look.bellyTo, look.bellyTo - 0.2, back);
+    tint(0.9 - 0.1 * tent(v - at(3.7), 0.06) * ss(0.85, 0.5, back) - 0.1 * tent(v - at(6.4), 0.06) * ss(0.85, 0.5, back), 0);
+    // The neck stays plain coat, so the two parts meet in one colour
+    shade(1 - look.saddle * ss(0.55, 0.95, back + 0.12 * (blotch(u * 128, v * 128) - 0.5)) * ss(at(1.5), at(4), v));
+    over(look.pale, 0.85 * belly * ss(at(3), at(4), v), 0.86);
+    over(look.pale, look.rumpPale * ss(0.9, 0.97, v), 0.95);
+  },
+  head: (u, v, at) => {
+    const back = Math.abs(u - 0.5) * 2, around = Math.min(u, 1 - u), M = look.muzzle;
+    tint(0.92 - 0.1 * tent(v - at(4.6), 0.05) * ss(0.7, 0.3, back), 0);
+    shade(1 - look.saddle * ss(0.6, 0.95, back) * ss(at(3), at(4.5), v) * ss(at(7), at(5.5), v));
+    over(look.pale, 0.8 * ss(M.paleTo, M.paleTo - 0.2, back) * ss(at(M.paleRing + 1), at(M.paleRing), v), 0.93);
+    over(look.pale, 0.85 * ss(0.4, 0.15, back) * ss(at(4.8), at(5.6), v) * ss(at(6.3), at(5.4), v), 0.9);
+    // The pale eye ring, then the eye and its glint
+    const [ring, eyeU, w, h] = look.eye, du = (around - eyeU) / w, dv = (v - at(ring)) / h, d = Math.hypot(du, dv);
+    over(look.pale, 0.2 * ss(1.7, 1.2, d), 0.9);
+    if (d < 1) shade(0.12);
+    if (look.iris !== null && d < 0.75 && d > 0.4) over(look.iris);
+    if (Math.hypot(du + 0.35, dv + 0.25) < 0.2) over(0xe8e4dc);
+    if (v < at(1.2) && Math.abs(back - 0.42) < 0.03) shade(0.6);
+    shade(1 - 0.88 * ss(at(M.noseRing + 0.25), at(M.noseRing), v) * ss(0.3, 0.45, back));
+  },
+  tail: (u, v) => {
+    const back = Math.abs(u - 0.5) * 2;
+    tint(0.86, 0);
+    over(look.pale, look.tailPale * ss(0.55, 0.35, back), 0.97);
+    shade(1 - look.tailTip[0] * ss(look.tailTip[1], look.tailTip[1] + 0.15, v));
+  },
+  leg: (u, v) => {
+    const front = 1 - Math.abs(u - 0.5) * 2;
+    tint(0.9 - 0.14 * ss(0.4, 0.75, v) - 0.06 * ss(0.5, 0, front), 0);
+    over(look.pale, look.legPale * ss(0.3, 0.7, v), 0.9);
+    if (v > look.hoof[1]) shade((1 - look.hoof[0]) * (front > 0.94 ? 0.55 : 1));
+  },
+  ear: (u, v) => {
+    const front = 1 - Math.abs(u - 0.5) * 2;
+    tint(0.82, 0);
+    over(look.earInner, 0.85 * ss(0.45, 0.65, front) * ss(0.05, 0.2, v));
+    shade(1 - 0.55 * ss(0.18, 0.04, v));
+  }
+});
+// Alpha is the coat's share, the part of a texel that takes the body's own colour. Darkening uses `shade`, not a dark `over`,
+// because a mip that averages a dark fixed colour with bright coat comes out pale
+function paintQuadrupedAtlas(type) {
+  const atlas = atlasPainter(QUADRUPED_TILE[0], 1, t => t.s), painters = quadrupedPainters(QUADRUPED_LOOK[type]);
+  for (const [name, rect] of Object.entries(QUADRUPED_RECTS)) {
+    const spine = QUADRUPED_SHAPE[type][name]?.spines[0], at = spine && ringMarks(spine);
+    atlas.region(...rect, (u, v) => painters[name](u, v, at));
+  }
+  return atlas.paint();
+}
+// Lambert like people, terrain and trees
+function coatMaterial(map) {
+  const m = new THREE.MeshLambertMaterial({ map });
+  m.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(vec3(1.0), vColor, sampledDiffuseColor.a);');
   };
-  return { paint: texture(paint, true), mask: texture(mask, false) };
+  m.customProgramCacheKey = () => 'quadruped-coat';
+  return m;
 }
 
 const HUMAN_TORSO_WIDTH = NPC_TORSO_REGIONS.slice(1).reduce((expr, k, i) => {
@@ -1075,65 +1199,14 @@ class AnimalRenderer {
     this.LIMB_NAMES = ['legFL', 'legFR', 'legBL', 'legBR'];
     this.LIMB_SIGNS = [1, -1, -1, 1];
 
-    const boxAt = (w, h, d, x, y, z, rx = 0, rz = 0) => {
-      const g = new THREE.BoxGeometry(w, h, d);
-      if (rx) g.rotateX(rx);
-      if (rz) g.rotateZ(rz);
-      g.translate(x, y, z);
-      return g;
-    };
-
     // Rig units with the origin at the body's centre and the head at +z
-    const deerHead = mergeGeometries([
-      boxAt(4.5, 8, 5, 0, 3.2, 1.5, 0.45),
-      boxAt(5, 5, 7, 0, 7.8, 5),
-      boxAt(3.4, 3.2, 4.5, 0, 6.9, 10),
-      boxAt(0.9, 3.4, 2, 2.8, 11.2, 3, 0, -0.5),
-      boxAt(0.9, 3.4, 2, -2.8, 11.2, 3, 0, 0.5)
-    ], false);
-    const deerBody = mergeGeometries([
-      boxAt(10, 10, 26, 0, 0, 0),
-      boxAt(3, 4.2, 1.8, 0, 3, -13.7, -0.45)
-    ], false);
-    const antlerSide = s => [
-      boxAt(0.9, 4.5, 0.9, s * 2.1, 12.3, 3.6, 0, -s * 0.45),
-      boxAt(0.8, 0.8, 5.5, s * 3.1, 14.4, 5.6),
-      boxAt(0.7, 2.8, 0.7, s * 3.1, 16, 4.3),
-      boxAt(0.7, 2.8, 0.7, s * 3.1, 16, 7.2)
-    ];
-    const deerAntlers = mergeGeometries([...antlerSide(1), ...antlerSide(-1)], false);
-
-    // Rig units with the origin at the body's centre and the head at +z
-    const coyoteHead = mergeGeometries([
-      boxAt(3.6, 5, 3.6, 0, 1.8, 0.6, 0.6),
-      boxAt(4.6, 4.2, 5, 0, 4.4, 3.6),
-      boxAt(2.2, 2, 4.5, 0, 3.6, 7.8),
-      boxAt(1.4, 3, 0.8, 1.5, 7.8, 3, 0, -0.2),
-      boxAt(1.4, 3, 0.8, -1.5, 7.8, 3, 0, 0.2)
-    ], false);
-    const coyoteBody = mergeGeometries([
-      boxAt(7, 7, 18, 0, 0, 0),
-      boxAt(2.6, 2.6, 8, 0, -2, -12.3, -0.5)
-    ], false);
-
-    this.GEOMETRIES = {
-      deer: {
-        body: deerBody,
-        head: deerHead,
-        leg: new THREE.BoxGeometry(2.4, 13, 2.4)
-      },
-      // Legs reach 11.5 below centre, matching SPECIES.coyote.lift
-      coyote: {
-        body: coyoteBody,
-        head: coyoteHead,
-        leg: new THREE.BoxGeometry(1.8, 10, 1.8)
-      }
-    };
-
-    this.MATERIALS = {
-      deer: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: false }),
-      coyote: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: false })
-    };
+    this.GEOMETRIES = {};
+    this.MATERIALS = {};
+    for (const type of this.BOX_RIG_TYPES) {
+      const { body, head, legF, legB } = QUADRUPED_SHAPE[type];
+      this.GEOMETRIES[type] = Object.fromEntries(Object.entries({ body, head, legF, legB }).map(([name, part]) => [name, buildQuadrupedPart(part)]));
+      this.MATERIALS[type] = coatMaterial(paintQuadrupedAtlas(type));
+    }
 
     this.SEX_COLORS = {
       deer: { male: new THREE.Color(0x6f4a2a), female: new THREE.Color(0x93683f) },
@@ -1142,7 +1215,7 @@ class AnimalRenderer {
 
     // Bucks only
     this.ANTLERS = {
-      deer: { geom: deerAntlers, mat: new THREE.MeshStandardMaterial({ color: 0xcbb793 }) }
+      deer: { geom: buildQuadrupedPart(QUADRUPED_SHAPE.deer.antlers), mat: new THREE.MeshLambertMaterial({ color: 0xcbb793 }) }
     };
 
     this.PART_OFFSETS = {
@@ -1187,14 +1260,12 @@ class AnimalRenderer {
 
     this.REST_BOUNDS = {};
     for (const type of this.BOX_RIG_TYPES) {
-      const box = new THREE.Box3(), part = new THREE.Box3(), g = this.GEOMETRIES[type], at = this.PART_OFFSETS[type];
+      const box = new THREE.Box3(), part = new THREE.Box3(), at = this.PART_OFFSETS[type];
       const add = (geo, offset) => {
         if (!geo.boundingBox) geo.computeBoundingBox();
         box.union(part.copy(geo.boundingBox).translate(offset));
       };
-      add(g.body, new THREE.Vector3());
-      add(g.head, at.head);
-      for (const leg of this.LIMB_NAMES) add(g.leg, at[leg]);
+      for (const name of this.PART_NAMES) add(this.partGeometry(type, name), at[name] ?? new THREE.Vector3());
       this.REST_BOUNDS[type] = box;
     }
 
@@ -1406,30 +1477,41 @@ class AnimalRenderer {
     bakeScene.add(hm);
     trash.push(hg, humanBake);
 
-    const boxBake = (tinted, fixedColor) => {
+    // `coatMap` null bakes `fixedColor` instead of a painted coat
+    const boxBake = (coatMap, fixedColor) => {
       const m = new THREE.ShaderMaterial({
-        uniforms: { bakeMode: mode, bakeTinted: { value: tinted }, bakeFixed: { value: fixedColor } },
+        uniforms: { bakeMode: mode, bakeCoat: { value: coatMap }, bakeFixed: { value: fixedColor } },
+        defines: coatMap ? { BAKE_COAT: 1 } : {},
         vertexShader: `varying vec3 vBakeNormal;
+              varying vec2 vBakeUv;
               void main() {
+                vBakeUv = uv;
                 vBakeNormal = (instanceMatrix * vec4(normal, 0.0)).xyz;
                 gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position, 1.0);
               }`,
-        fragmentShader: `uniform float bakeTinted;
+        fragmentShader: `uniform sampler2D bakeCoat;
               uniform vec3 bakeFixed;
               varying vec3 vBakeNormal;
+              varying vec2 vBakeUv;
               ${BB_BAKE_OUT}
-              void main() { gl_FragColor = bakeOut(vec3(bakeTinted, 0.0, 0.0), bakeFixed * (1.0 - bakeTinted), 0.0, vBakeNormal); }`
+              void main() {
+                #ifdef BAKE_COAT
+                vec4 paint = texture2D(bakeCoat, vBakeUv);
+                gl_FragColor = bakeOut(vec3(dot(paint.rgb, vec3(0.2126, 0.7152, 0.0722)) * paint.a, 0.0, 0.0), paint.rgb * (1.0 - paint.a), 0.0, vBakeNormal);
+                #else
+                gl_FragColor = bakeOut(vec3(0.0), bakeFixed, 0.0, vBakeNormal);
+                #endif
+              }`
       });
       trash.push(m);
       return m;
     };
-    const coat = boxBake(1, new THREE.Color(0x000000));   // the coat colour is each body's own tint
     for (const type of this.BOX_RIG_TYPES) {
-      const p = this.passById[NPC_TYPE_IDS[type]], g = this.GEOMETRIES[type], ant = this.ANTLERS[type];
+      const p = this.passById[NPC_TYPE_IDS[type]], ant = this.ANTLERS[type], coat = boxBake(this.MATERIALS[type].map, null);
       const own = looks.flatMap((l, i) => l.type === type ? [i] : []), count = own.length * BB_BLOCK;
       const parts = {};
-      for (const name of this.PART_NAMES) parts[name] = new THREE.InstancedMesh(name === 'body' ? g.body : name === 'head' ? g.head : g.leg, coat, count);
-      const antlers = ant ? new THREE.InstancedMesh(ant.geom, boxBake(0, ant.mat.color), count) : null;
+      for (const name of this.PART_NAMES) parts[name] = new THREE.InstancedMesh(this.partGeometry(type, name), coat, count);
+      const antlers = ant ? new THREE.InstancedMesh(ant.geom, boxBake(null, ant.mat.color), count) : null;
       let i = 0, ai = 0;
       for (const li of own) for (let d = 0; d < BB_BAKED_DIRS; d++) for (let q = 0; q < BB_POSES; q++, i++) {
         const [x, y, k] = place(li * BB_BLOCK + d * BB_POSES + q, type);
@@ -1556,6 +1638,9 @@ class AnimalRenderer {
     D.bodies.push(g);
   }
 
+  // Left and right legs share one shape, so legFL and legFR are both legF
+  partGeometry(type, name) { return this.GEOMETRIES[type][name.startsWith('leg') ? name.slice(0, 4) : name]; }
+
   restBox(type) {
     if (type !== 'human') return this.REST_BOUNDS[type];
     const g = this.human.rest;
@@ -1608,16 +1693,11 @@ class AnimalRenderer {
         for (const part of Object.values(this.meshes[type])) { scene.remove(part); part.dispose(); }
       }
       if (this.antlers[type]) { scene.remove(this.antlers[type]); this.antlers[type].dispose(); }
-      const geom = this.GEOMETRIES[type];
       const mat = this.MATERIALS[type];
-      this.meshes[type] = {
-        body: new THREE.InstancedMesh(geom.body, mat, this.MAX_INSTANCES),
-        head: new THREE.InstancedMesh(geom.head, mat, this.MAX_INSTANCES),
-        legFL: new THREE.InstancedMesh(geom.leg, mat, this.MAX_INSTANCES),
-        legFR: new THREE.InstancedMesh(geometryView(geom.leg, 1), mat, this.MAX_INSTANCES),
-        legBL: new THREE.InstancedMesh(geometryView(geom.leg, 2), mat, this.MAX_INSTANCES),
-        legBR: new THREE.InstancedMesh(geometryView(geom.leg, 3), mat, this.MAX_INSTANCES),
-      };
+      this.meshes[type] = Object.fromEntries(this.PART_NAMES.map(name => {
+        const geom = this.partGeometry(type, name);
+        return [name, new THREE.InstancedMesh(name.endsWith('R') ? geometryView(geom, 1) : geom, mat, this.MAX_INSTANCES)];
+      }));
       for (const mesh of Object.values(this.meshes[type])) {
         mesh.castShadow = mesh.receiveShadow = true;
         mesh.frustumCulled = false;
@@ -1636,17 +1716,14 @@ class AnimalRenderer {
 
   // Rig units
   ragdollRig(type) {
-    const body = this.GEOMETRIES[type].body, leg = this.GEOMETRIES[type].leg;
-    if (!body.boundingBox) body.computeBoundingBox();
-    if (!leg.boundingBox) leg.computeBoundingBox();
-    const half = body.boundingBox.max, limbHalf = this.LIMB_HALF[type];
+    const [halfX, halfY, halfZ] = QUADRUPED_BODY_HALF[type], limbHalf = this.LIMB_HALF[type];
     const hips = this.LIMB_NAMES.map(n => this.PIVOT_OFFSETS[type][n]);
     const feet = hips.map(h => new THREE.Vector3(h.x, h.y - 2 * limbHalf, h.z));
     return {
       // The order must match BoxFall's, rear, front, top, hips, feet
-      points: [new THREE.Vector3(0, 0, -half.z), new THREE.Vector3(0, 0, half.z), new THREE.Vector3(0, half.y, 0), ...hips, ...feet],
+      points: [new THREE.Vector3(0, 0, -halfZ), new THREE.Vector3(0, 0, halfZ), new THREE.Vector3(0, halfY, 0), ...hips, ...feet],
       head: this.PART_OFFSETS[type].head, limbHalf,
-      bodyR: Math.min(half.x, half.y), footR: leg.boundingBox.max.x
+      bodyR: Math.min(halfX, halfY), footR: QUADRUPED_FOOT_R[type]
     };
   }
 
