@@ -277,6 +277,7 @@ var randomTopics = [
 	"/neuro/multistorememory",
 	"/neuro/thalamicnuclei",
 	"/neuro/topologicalneuroscience",
+	"/neuro/compneuro",
 	"/phys/comptificationandscatteringinads",
 	"/phys/qfandadsmaldacenaconjecture",
 	"/phys/quantummechanics",
