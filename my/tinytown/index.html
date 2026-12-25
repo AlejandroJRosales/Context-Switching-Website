@@ -67,7 +67,7 @@ N=512, // vertices per side of the heightmap
 	cam={dist:3400,minDist:300,maxDist:9000,yaw:-.6,pitch:-.55,minPitch:-1.5,maxPitch:-.05,drag:.005,zoom:.001,
 		fov:40,near:2,far:20000,fog:.00002},
 	WALK={size:55,yaw:PI/4,turn:4,probe:PI/12,pitch:-.6155,dist:160,near:1,far:4000,fog:0,
-		blur:[.3,1.3,.018]}, // start and peak from center to edge, radius
+		blur:[.3,1.3,.018],blurReads:16,blurTurn:.9}, // blur is start and peak from center to edge, then radius, blurTurn rotates the second pass so its reads fall between the first ones
 	BG=[.2,.2,.2],
 	TOUCH={radius:60,rightFrom:.5,doubleTap:300}, // radius in CSS px, rightFrom is the fraction of the screen where the stick side ends and the sprint and jump side starts, doubleTap is the most milliseconds between taps
 	MAX_DPR={mouse:2,touch:1.5}, // lower in touch mode for phone frame rates
@@ -376,10 +376,10 @@ build=seed=>{
 	}
 	const built=bakeSites(sites,lit,shade,SR);
 	// light is read last, just sunward of each tree's own shadow
-	const trees=pines.flatMap(([gx,gz,k,size,tint])=>{
+	const ahead=look(WALK.yaw,WALK.pitch),trees=pines.map(([gx,gz,k,size,tint])=>{
 		const o=crown(size)+tc,light=lit[k*3]*shade[((gz+sdz*o)/tc|0)*SR+((gx+sdx*o)/tc|0)]/255;
 		return[meters(gx),sample(Y,gx,gz)-size*TREE.sink,meters(gz),size,light,tint]
-	});
+	}).sort((a,b)=>dot(a,ahead)-dot(b,ahead)).flat(); // near first from the starting walk view, so fewer trees are shaded and then covered
 
 	upload(Y,nrm,lit,shade,trees,built);
 	return{Y,sites}
@@ -394,7 +394,7 @@ if(!exts.every(Boolean))throw load.textContent='WebGL or a required extension is
 const P={},eye=[0,0,0],fwd=[0,0,0],clip=new Float32Array(16),uni={
 	uVP:clip,uSun:SUN,uEye:eye,uBg:BG,uDepth:BASE,uEdge:EDGE,
 	uFwd:fwd,uTrees:TREELINE,uSnow:BIOME.snowline*H,uBeach:BIOME.beach,uPane:PANE,
-	uFog:0,uHidden:0,uCut:0,uSize:0,uTime:0,uBlur:[0,0,0,0],
+	uFog:0,uHidden:0,uCut:0,uSize:0,uTime:0,uBlur:[0,0,0,0],uTurn:0,
 	uFocus:[0,0,0,0], // the player's feet, then 1 while walking or 0 in orbit
 	uShadow:0, // uShadow is 1 while figures draw as shadows
 },
@@ -478,9 +478,12 @@ SHADERS={
 
 	blur:['','vW=aPos.xzy;gl_Position=vec4(vW,1);',
 	` // vW is in clip space here
-	vec2 reach=vec2(uBlur.z/uBlur.w,uBlur.z)*smoothstep(uBlur.x,uBlur.y,length(vW.xy));vec3 c=vec3(0);
-	for(float k=.5;k<24.;k++)c+=texture2D(uMap,vW.xy*.5+.5+reach*sqrt(k/24.)*vec2(cos(k*2.4),sin(k*2.4))).rgb;
-	gl_FragColor=vec4(c/24.,1);`],
+	vec2 at=vW.xy*.5+.5,reach=vec2(uBlur.z/uBlur.w,uBlur.z)*smoothstep(uBlur.x,uBlur.y,length(vW.xy));
+	if(reach.y==0.){gl_FragColor=vec4(texture2D(uMap,at).rgb,1);return;} // the middle stays sharp
+	vec3 c=vec3(0);
+	const float reads=${WALK.blurReads}.;
+	for(float k=.5;k<reads;k++)c+=texture2D(uMap,at+reach*sqrt(k/reads)*vec2(cos(k*2.4+uTurn),sin(k*2.4+uTurn))).rgb;
+	gl_FragColor=vec4(c/reads,1);`],
 
 	figure:['varying vec3 vColor,vFeet;',` // aInst is feet, then heading, aLimb is swing direction, 1 if it aims, then pivot, aAim is gun yaw and pitch
 	vec3 pivot=vec3(aLimb.zw,0);mat2 tilt=turn(aLimb.x*aSwing+aLimb.y*aAim.y),aim=turn(aLimb.y*aAim.x),face=turn(aInst.w);
@@ -518,7 +521,7 @@ buffer=(data,target=gl.ARRAY_BUFFER)=>{
 },
 // buffers lists [data, attribute names, divisor], interleaved in that order
 drawItem=(prog,buffers,idx)=>{
-	const item={prog,vao:own('VertexArrayOES',vaos),indices:idx.length,copies:1};
+	const item={prog,vao:own('VertexArrayOES',vaos),indices:idx?.length,copies:1};
 	vaos.bindVertexArrayOES(item.vao);
 	for(const[data,attrs,per=0]of buffers){
 		const names=attrs.split(' '),floats=names.reduce((sum,name)=>sum+ATTRS[name],0);let off=0;
@@ -542,14 +545,32 @@ refill=(item,bodies)=>{
 	gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,packed.subarray(0,size),gl.DYNAMIC_DRAW);
 	item.copies=bodies.length
 },
-// unit-height pine, a trunk and two cones
+fillTex=(t,width,height,data,format,type=gl.UNSIGNED_BYTE)=>{
+	const target=gl.TEXTURE_2D;
+	gl.bindTexture(target,t);
+	gl.texImage2D(target,0,format,width,height,0,format,type,data);
+	gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+	for(const axis of'ST')gl.texParameteri(target,gl['TEXTURE_WRAP_'+axis],gl.CLAMP_TO_EDGE);
+	return t
+},
+// the first blur pass draws into a plain texture, so only the scene itself pays for antialiasing
+scene=gl.createTexture(),halfBlurred=gl.createTexture(),blurTarget=gl.createFramebuffer(),
+drawInto=target=>gl.bindFramebuffer(gl.FRAMEBUFFER,target), // null is the screen
+resize=(width,height)=>{
+	assign(canvas,{width,height});
+	for(const t of[scene,halfBlurred])fillTex(t,width,height,null,gl.RGBA)
+},
+// unit-height pine, a trunk and two cones, neighboring sides share their rim corners
 treeMesh=(sides=7)=>{
-	const out=[],turn=2*PI/sides;
-	for(const[r,y0,y1,part]of PINE)for(let s=0;s<sides;s++){
-		const h=y1-y0,a=s*turn,end=a=>[...unit([cos(a)*h,r,sin(a)*h]),part],rim=a=>[cos(a)*r,y0,sin(a)*r,...end(a)];
-		out.push(...rim(a+turn),...rim(a),0,y1,0,...end(a+turn/2))
-	}
-	return out
+	const mesh=[],idx=[],turn=2*PI/sides;
+	PINE.forEach(([r,y0,y1,part],cone)=>{
+		for(let s=0;s<sides;s++){
+			const h=y1-y0,a=s*turn,end=a=>[...unit([cos(a)*h,r,sin(a)*h]),part],rim=s=>2*(cone*sides+s%sides);
+			mesh.push(cos(a)*r,y0,sin(a)*r,...end(a),0,y1,0,...end(a+turn/2));
+			idx.push(rim(s+1),rim(s),rim(s)+1)
+		}
+	});
+	return[mesh,idx]
 },
 // diorama walls, earth below terrain and water down to the seabed
 sidesMesh=Y=>{
@@ -573,6 +594,11 @@ toHalf=floats=>Uint16Array.from(new Int32Array(floats.buffer),bits=>{
 
 let world,G,packed=new Float32Array(0);
 
+resize(1,1);
+drawInto(blurTarget);
+gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,halfBlurred,0);
+drawInto(null);
+
 const modelMesh=model=>model.flatMap(([swing,part,pivot])=>partFaces(part).flatMap(f=>
 	fan(f,([s,t])=>[...onFace(f,s,t),...f.n,...f.paint,swing,+!!pivot,...pivot??[0,part[1][1]+part[2][1]]]))),
 
@@ -581,23 +607,17 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 	const pos=grid(3),idx=[];
 	eachCell((i,j,k)=>{
 		pos.set([meters(i),Y[k],meters(j)],k*3);
-		if(max(i,j)<N-1)idx.push(k,k+N,k+1,k+1,k+N,k+N+1)
+		if(max(i,j)<N-1)idx.push(k+1,k+N,k,k+N+1,k+N,k+1)
 	});
+	idx.reverse(); // terrain draws with LEQUAL, where the last triangle wins a shared ridge
 
 	// square texture, one channel unless told otherwise
-	const tex=(size,data,format=gl.LUMINANCE,type=gl.UNSIGNED_BYTE)=>{
-		const t=own('Texture'),target=gl.TEXTURE_2D;
-		gl.bindTexture(target,t);
-		gl.texImage2D(target,0,format,size,size,0,format,type,data);
-		gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
-		for(const axis of'ST')gl.texParameteri(target,gl['TEXTURE_WRAP_'+axis],gl.CLAMP_TO_EDGE);
-		return t
-	};
+	const tex=(size,data,format=gl.LUMINANCE,type)=>fillTex(own('Texture'),size,size,data,format,type);
 
-	const quad=[[[-1,0,-1,1,0,-1,1,0,1,-1,0,-1,1,0,1,-1,0,1],'aPos']],
+	const[pine,pineIdx]=treeMesh(),indices={terrain:idx,trees:pineIdx},quad=[[[-1,0,-1,1,0,-1,1,0,1,-1,0,-1,1,0,1,-1,0,1],'aPos']],
 		meshes={
 		terrain:[[pos,'aPos'],[nrm,'aNrm'],[lit,'aLit']],
-		trees:[[treeMesh(),'aPos aNrm aPart'],[trees,'aInst aInst2',1]],
+		trees:[[pine,'aPos aNrm aPart'],[trees,'aInst aInst2',1]],
 		buildings:[[built.mesh,'aPos aNrm aPaint aWall']],
 		sides:[[sidesMesh(Y),'aPos aNrm aKind']],
 		water:quad,blur:quad,
@@ -605,11 +625,10 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 	for(const name in MODELS)meshes[name]=[[modelMesh(MODELS[name]),'aPos aNrm aColor aLimb'],[[],'aInst aSwing aAim aGround',1]];
 	G={
 		height:tex(N,toHalf(Y),gl.LUMINANCE,halfFloat.HALF_FLOAT_OES),
-		scene:tex(1,null),
 		shade:tex(N*TREE.shadowRes,shade),
 		light:tex(built.size,built.light,gl.LUMINANCE_ALPHA),
 	};
-	for(const name in meshes)G[name]=drawItem(P[name]??P.figure,meshes[name],name==='terrain'&&idx)
+	for(const name in meshes)G[name]=drawItem(P[name]??P.figure,meshes[name],indices[name])
 },
 
 newBody=(x,y,z,yaw)=>({x,y,z,yaw,vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0}), // gunYaw and gunPitch are measured from pointing straight ahead
@@ -913,7 +932,7 @@ draw=(name,tex=G.shade)=>{ // every texture is read from unit 0
 	const item=G[name];gl.useProgram(item.prog);
 	for(const send of item.prog.sends)send();
 	gl.bindTexture(gl.TEXTURE_2D,tex);vaos.bindVertexArrayOES(item.vao);
-	if(item.indices)gl.drawElements(gl.TRIANGLES,item.indices,gl.UNSIGNED_INT,0);
+	if(item.indices)inst.drawElementsInstancedANGLE(gl.TRIANGLES,item.indices,gl.UNSIGNED_INT,0,item.copies);
 	else inst.drawArraysInstancedANGLE(gl.TRIANGLES,0,item.count,item.copies)
 },
 frame=now=>{
@@ -921,7 +940,7 @@ frame=now=>{
 	if(!G)return;
 	const dt=min((now-last)/1000,.05);last=now;
 	const dpr=min(devicePixelRatio,MAX_DPR[touchMode?'touch':'mouse']),width=round(canvas.clientWidth*dpr),height=round(canvas.clientHeight*dpr);
-	if(canvas.width!==width||canvas.height!==height)assign(canvas,{width,height});
+	if(canvas.width!==width||canvas.height!==height)resize(width,height);
 	const V=walk?WALK:cam,aspect=width/height,
 		half=(walk?V.size/2:tan(V.fov*PI/360))/min(aspect,1); // portrait still fits the same width
 	if(walk){updatePlayer(dt);updateCam(dt)}
@@ -940,10 +959,11 @@ frame=now=>{
 	gl.clearColor(...BG,1);
 	gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);
 	gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
-	draw('terrain');
 	if(walk)for(const name in MODELS)draw(name);
 	draw('trees');
 	draw('buildings',G.light);
+	// terrain has the heaviest shader, so it goes last to skip what these cover, and it wins where depths are equal
+	gl.depthFunc(gl.LEQUAL);draw('terrain');gl.depthFunc(gl.LESS);
 	if(!walk)draw('sides');
 
 	gl.enable(gl.BLEND);
@@ -958,12 +978,11 @@ frame=now=>{
 	draw('water',G.height);
 	if(!V.blur)return;
 	uni.uBlur=[...V.blur,aspect];
-	gl.disable(gl.DEPTH_TEST);
-	gl.bindTexture(gl.TEXTURE_2D,G.scene);
-	for(let pass=2;pass--;){ // twice hides the sample pattern
-		gl.copyTexImage2D(gl.TEXTURE_2D,0,gl.RGB,0,0,width,height,0);
-		draw('blur',G.scene)
-	}
+	gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
+	gl.bindTexture(gl.TEXTURE_2D,scene);
+	gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,width,height);
+	uni.uTurn=0;drawInto(blurTarget);draw('blur',scene);
+	uni.uTurn=WALK.blurTurn;drawInto(null);draw('blur',halfBlurred) // twice hides the sample pattern
 };
 
 function newWorld(){
@@ -977,3 +996,4 @@ function newWorld(){
 
 newWorld();frame();
 </script>
+</body>
