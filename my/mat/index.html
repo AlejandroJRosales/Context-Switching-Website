@@ -490,7 +490,7 @@
   </div>
 
   <br>
-  <h5>0.0.7-ref</h5>
+  <h5>0.0.7-bugs</h5>
 </div>
 
 <div id="tooltip">
@@ -808,7 +808,7 @@ const BOND_PRUNE       = 0.1;    // a synapse whose bond falls below this is rem
 const BOND_MAX         = 0.95;   // below 1, so no synapse becomes permanent
 const BOND_RATE        = 0.5;    // how far one judgement moves a bond, which sets the pace of all rewiring
 const SPROUT_REACH     = 0.36;   // distance at which sprouting falls to 1/e at Scale 1, a tenth of the brain length
-const BIRTH_CHANCE     = 0.02;   // chance that an already wired pair firing together adds a neuron to an empty lobe, falling to 0 in a full one
+const BIRTH_CHANCE     = 0.02;   // chance that an already wired pair firing together adds a neuron to the target's lobe, falling to 0 in a full one, so a lobe with no neurons left cannot regrow
 const UNUSED_LIMIT_MS  = 300000; // simulated time a neuron may go without any established output helping a target fire
 const NEVER            = -1e9;   // tick stored for something that has not happened yet
 
@@ -1345,14 +1345,29 @@ function stopTracks(stream) {
   if (stream) stream.getTracks().forEach(t => t.stop());
 }
 
+const feedTitles = new Map([...document.querySelectorAll('#feed-btn-row .feed-btn')].map(buttonEl => [buttonEl, buttonEl.title]));
+
+// Also restores the title that an earlier error replaced
+function setFeedButtonOn(buttonEl, isOn) {
+  buttonEl.classList.toggle('feed-btn--off', !isOn);
+  buttonEl.title = feedTitles.get(buttonEl);
+}
+
 function setFeedShown(buttonEl, boxEl, shown) {
-  buttonEl.classList.toggle('feed-btn--off', !shown);
+  setFeedButtonOn(buttonEl, shown);
   boxEl.style.display = shown ? 'block' : 'none';
 }
 
 function showFeedError(buttonEl, err) {
   buttonEl.classList.add('feed-btn--off');
   buttonEl.title = err.name === 'NotAllowedError' ? 'Permission denied' : 'Not available';
+}
+
+// Blocks the buttons until action ends, because a second request would replace the first stream without stopping it
+async function whileDisabled(buttonEls, action) {
+  const setDisabled = isDisabled => buttonEls.forEach(buttonEl => { buttonEl.disabled = isDisabled; });
+  setDisabled(true);
+  try { await action(); } finally { setDisabled(false); }
 }
 
 // CAMERA FEED
@@ -1408,21 +1423,18 @@ function updateSwitchButton() {
   document.getElementById('cam-switch-text').textContent = `\u2192 ${short}`;
 }
 
-camPromptEl.addEventListener('click', async () => {
-  if (camActive) {
-    camActive = false;
-    stopCamera();
-    pixelValues.fill(0);
-    setFeedShown(camPromptEl, camContainer, false);
-    updateSwitchButton();
-    return;
-  }
+// Position in videoDevices of the camera now streaming, or the first one if the browser does not name it
+function findCurrentDeviceIdx() {
+  const { deviceId } = camVideo.srcObject.getVideoTracks()[0].getSettings();
+  return Math.max(0, videoDevices.findIndex(device => device.deviceId === deviceId));
+}
 
+async function turnCameraOn() {
   try {
     // First call without deviceId triggers the permission prompt, then device labels become visible
     await startCamera(null);
     await enumerateVideoDevices();
-    currentDeviceIdx = 0;
+    currentDeviceIdx = findCurrentDeviceIdx();
     camActive = true;
     setFeedShown(camPromptEl, camContainer, true);
     updateSwitchButton();
@@ -1430,9 +1442,17 @@ camPromptEl.addEventListener('click', async () => {
   } catch (err) {
     showFeedError(camPromptEl, err);
   }
-});
+}
 
-camSwitchEl.addEventListener('click', async () => {
+function turnCameraOff() {
+  camActive = false;
+  stopCamera();
+  pixelValues.fill(0);
+  setFeedShown(camPromptEl, camContainer, false);
+  updateSwitchButton();
+}
+
+async function switchCamera() {
   if (!camActive || videoDevices.length < 2) return;
   currentDeviceIdx = (currentDeviceIdx + 1) % videoDevices.length;
   try {
@@ -1440,8 +1460,14 @@ camSwitchEl.addEventListener('click', async () => {
     updateSwitchButton(); // drawBW loop is already running and picks up the new srcObject
   } catch (err) {
     console.warn('Camera switch failed:', err);
+    turnCameraOff(); // the old camera has stopped, so its last frame would otherwise stay as input
+    showFeedError(camPromptEl, err);
   }
-});
+}
+
+const camButtons = [camPromptEl, camSwitchEl];
+camPromptEl.addEventListener('click', () => camActive ? turnCameraOff() : whileDisabled(camButtons, turnCameraOn));
+camSwitchEl.addEventListener('click', () => whileDisabled(camButtons, switchCamera));
 
 function drawBW() {
   if (!camActive) return;
@@ -1524,19 +1550,7 @@ function silenceAudioValues() {
 const audioPromptEl  = document.getElementById('audio-prompt');
 const audioContainer = document.getElementById('audio-container');
 
-audioPromptEl.addEventListener('click', async () => {
-  if (audioActive) {
-    audioActive = false;
-    stopTracks(audioStream);
-    audioStream = null;
-    if (audioCtx) { audioCtx.close(); audioCtx = null; }
-    audioAnalyser = null;
-    audioFFTBuf   = null;
-    silenceAudioValues();
-    setFeedShown(audioPromptEl, audioContainer, false);
-    return;
-  }
-
+async function turnMicrophoneOn() {
   try {
     audioStream   = await navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS, video: false });
     audioCtx      = new (window.AudioContext || window.webkitAudioContext)();
@@ -1552,7 +1566,20 @@ audioPromptEl.addEventListener('click', async () => {
   } catch (err) {
     showFeedError(audioPromptEl, err);
   }
-});
+}
+
+function turnMicrophoneOff() {
+  audioActive = false;
+  stopTracks(audioStream);
+  audioStream = null;
+  if (audioCtx) { audioCtx.close(); audioCtx = null; }
+  audioAnalyser = null;
+  audioFFTBuf   = null;
+  silenceAudioValues();
+  setFeedShown(audioPromptEl, audioContainer, false);
+}
+
+audioPromptEl.addEventListener('click', () => audioActive ? turnMicrophoneOff() : whileDisabled([audioPromptEl], turnMicrophoneOn));
 
 // Mini spectrum in the audio feed box, one row per band, RMS on top
 const audioVizCanvas = document.getElementById('audio-canvas');
@@ -1601,20 +1628,24 @@ let toneGains     = [];  // GainNode per tone
 let nextSlotTime  = 0;   // AudioContext time of the next unscheduled slot
 let spokenSlots   = [];  // [start, end] AudioContext times while the own mic is muted
 let toneNeurons = [], driverNeurons = [];
-let tonesFiredInSlot, driversFiredInSlot; // Uint8Array flags latched during the current slot
+const tonesFiredInSlot   = new Uint8Array(SPEAK_TONE_COUNT); // flags latched during the current slot
+const driversFiredInSlot = new Set(); // neurons rather than positions, because a birth or death renumbers the drivers mid-slot
 
 function wireSpeaker(tones, drivers) {
-  toneNeurons        = tones;
-  driverNeurons      = drivers;
-  tonesFiredInSlot   = new Uint8Array(SPEAK_TONE_COUNT);
-  driversFiredInSlot = new Uint8Array(drivers.length);
+  toneNeurons   = tones;
+  driverNeurons = drivers;
+}
+
+function clearSpeechSlot() {
+  tonesFiredInSlot.fill(0);
+  driversFiredInSlot.clear();
 }
 
 // Each sim tick, latch which tones (cerebellar neurons, round-robin) and drivers fired this slot
 function recordSpeakerSpikes() {
   if (!speakerActive) return;
   toneNeurons.forEach((n, i) => { if (n.fired) tonesFiredInSlot[i % SPEAK_TONE_COUNT] = 1; });
-  driverNeurons.forEach((n, i) => { if (n.fired) driversFiredInSlot[i] = 1; });
+  driverNeurons.forEach(n => { if (n.fired) driversFiredInSlot.add(n); });
 }
 
 // Each frame, turn latched spikes into scheduled slots until the queue reaches SCHEDULE_AHEAD_S
@@ -1625,7 +1656,8 @@ function scheduleSpeech() {
   while (nextSlotTime < now + SCHEDULE_AHEAD_S) {
     const start = nextSlotTime, end = start + SYMBOL_S;
     const activeTones = sum(tonesFiredInSlot);
-    const driverFrac  = driverNeurons.length ? sum(driversFiredInSlot) / driverNeurons.length : 0;
+    const driversFired = driverNeurons.filter(n => driversFiredInSlot.has(n)).length;
+    const driverFrac  = driverNeurons.length ? driversFired / driverNeurons.length : 0;
     const speaking    = activeTones > 0 && driverFrac >= SPEAK_THRESHOLD; // the motor cortex's collective decision to speak
     const volume      = speaking ? SPEAK_MAX_GAIN * Math.min(1, driverFrac / FULL_VOLUME_FRAC) : 0;
 
@@ -1636,8 +1668,7 @@ function scheduleSpeech() {
     speakerMaster.gain.setTargetAtTime(0, end - 3 * TONE_RAMP_S, TONE_RAMP_S);
     if (speaking) spokenSlots.push([start, end + MIC_ECHO_TAIL_S]);
 
-    tonesFiredInSlot.fill(0);
-    driversFiredInSlot.fill(0);
+    clearSpeechSlot();
     nextSlotTime = end;
   }
 }
@@ -1659,7 +1690,7 @@ speakPromptEl.addEventListener('click', () => {
     speakerCtx = speakerMaster = null;
     toneGains = [];
     spokenSlots = [];
-    speakPromptEl.classList.add('feed-btn--off');
+    setFeedButtonOn(speakPromptEl, false);
     return;
   }
 
@@ -1677,11 +1708,10 @@ speakPromptEl.addEventListener('click', () => {
       osc.start();
       return gain;
     });
-    tonesFiredInSlot.fill(0);
-    driversFiredInSlot.fill(0);
+    clearSpeechSlot();
     nextSlotTime  = speakerCtx.currentTime;
     speakerActive = true;
-    speakPromptEl.classList.remove('feed-btn--off');
+    setFeedButtonOn(speakPromptEl, true);
   } catch (err) {
     showFeedError(speakPromptEl, err);
   }
@@ -1930,10 +1960,12 @@ const CAMERA_EASE       = 0.1;   // per-frame lerp toward target orbit/zoom
 const ZOOM_MIN          = 5;
 const ZOOM_MAX          = 110;
 const START_FILL        = { width: 0.95, height: 0.75 }; // most of the screen the brain may span at the start
+const DRAG_MIN_PX       = 4;     // mouse travel after which a press counts as a drag and not a click
 const WHEEL_ZOOM_RATE   = 0.04;
 
 let isDragging = false, autoRotate = true;
 let lastMouse = { x: 0, y: 0 };
+let dragTravel = 0; // pixels the mouse has moved since the last press
 let spherical = { theta: INITIAL_THETA, phi: INITIAL_PHI };
 let targetSph = { theta: INITIAL_THETA, phi: INITIAL_PHI };
 let zoomDist, targetZoom;
@@ -1974,6 +2006,7 @@ function updateCamera() {
 
 brainCanvas.addEventListener('mousedown', e => {
   isDragging = true;
+  dragTravel = 0;
   lastMouse = { x: e.clientX, y: e.clientY };
   document.body.classList.add('dragging');
 });
@@ -1983,7 +2016,9 @@ window.addEventListener('mouseup', () => {
 });
 window.addEventListener('mousemove', e => {
   if (!isDragging) return;
-  orbitBy(e.clientX - lastMouse.x, e.clientY - lastMouse.y);
+  const dx = e.clientX - lastMouse.x, dy = e.clientY - lastMouse.y;
+  dragTravel += Math.hypot(dx, dy);
+  orbitBy(dx, dy);
   lastMouse = { x: e.clientX, y: e.clientY };
 });
 brainCanvas.addEventListener('wheel', e => {
@@ -2014,10 +2049,12 @@ window.addEventListener('touchmove', e => {
     targetZoom = clampZoom(pinchZoomStart * (pinchStart / pinchDistance(e.touches)));
   }
 }, { passive: true });
-window.addEventListener('touchend', e => {
+function endTouch(e) {
   isDragging = false;
   if (e.touches.length < 2) pinchStart = null;
-});
+}
+window.addEventListener('touchend', endTouch);
+window.addEventListener('touchcancel', endTouch); // sent instead of touchend when the system interrupts a touch
 
 window.addEventListener('resize', () => {
   const previousFit = startZoom();
@@ -2224,12 +2261,12 @@ const SOMA_SHADER = {
   vertex: `
   ${NEURON_VERTEX_GLSL}
   attribute vec3 position, somaCenter, somaStretch, somaColor;
-  attribute vec2 somaShape; // radius, neuron slot
+  attribute vec3 somaShape; // radius, neuron slot, bump phase
   varying vec3 vColor, vNormal;
   varying float vDepth, vActivity, vGlow;
   void main() {
     vec3 dir   = normalize(position);
-    vec3 phase = dir * 3.0 + somaShape.y;
+    vec3 phase = dir * 3.0 + somaShape.z;
     float bump = 0.14 * (sin(phase.x) + sin(phase.y) + sin(phase.z)); // lumps differ per neuron
     vec3 local = dir * (1.0 + bump) + somaStretch * dot(dir, somaStretch);
     vec4 mv    = uModelView * vec4(somaCenter + local * somaShape.x, 1.0);
@@ -2410,9 +2447,10 @@ function growBranch(random, fibers, neuron, { start, heading, targets, level }) 
   const { points, stoppedEarly } = walkBranch(random, neuron, start, heading, targets);
   const tip   = points[points.length - 1]; // taken before flaring, which must not widen the forks
   const isEnd = stoppedEarly || level === DENDRITE.levels;
-  if (isEnd) tip.radius = AXON.radius; // matches the axon that lands here, so the two read as one connection
+  const isDrawn = points.length > 1; // false when stuck at the start, a point shared with the sibling branch that must stay as it is
+  if (isEnd && isDrawn) tip.radius = AXON.radius; // matches the axon that lands here, so the two read as one connection
   if (level === 1) flareIntoSoma(points, somaRadius);
-  if (points.length > 1) addFiber(fibers, points, neuron, targets, color);
+  if (isDrawn) addFiber(fibers, points, neuron, targets, color);
   if (isEnd) return targets.map(input => ({ input, tip }));
 
   // A branch with one target left carries on toward it without forking
@@ -2565,7 +2603,7 @@ function somaMesh(neurons) {
       perSoma('somaCenter',  3, n => n.pos.toArray()),
       perSoma('somaStretch', 3, n => lookOf(n).somaStretch.toArray()),
       perSoma('somaColor',   3, n => lookOf(n).color),
-      perSoma('somaShape',   2, n => [lookOf(n).somaRadius, slotOf(n)]),
+      perSoma('somaShape',   3, n => [lookOf(n).somaRadius, slotOf(n), n.birthNumber]),
     ],
     makeIndex: () => new Uint32Array(index),
     instanceCount: neurons.length,
@@ -2643,10 +2681,12 @@ function neuronInDirection(direction) {
 const tooltip = document.getElementById('tooltip');
 const TOOLTIP_MARGIN = 8; // smallest gap in pixels between the tooltip and the screen edge
 const keepOnScreen = (pos, size, screenSize) => clamp(pos, TOOLTIP_MARGIN, screenSize - size - TOOLTIP_MARGIN);
+function hideTooltip() { tooltip.style.display = 'none'; }
 brainCanvas.addEventListener('click', e => {
-  const n = neuronInDirection(rayDirectionThrough(e.clientX, e.clientY));
+  const wasDrag = dragTravel >= DRAG_MIN_PX; // browsers also report a click when a drag is released
+  const n = wasDrag ? null : neuronInDirection(rayDirectionThrough(e.clientX, e.clientY));
   if (!n) {
-    tooltip.style.display = 'none';
+    hideTooltip();
     return;
   }
   const { lobeDef, typeDef } = n;
@@ -2897,6 +2937,7 @@ function connectBrain() {
   // Center the brain's vertical extent (cerebrum top to brainstem bottom) on the orbit target
   brainOffset = new Vec3(0, -(BRAIN_TOP + BRAIN_BOTTOM) / 2 * brainScale, 0);
   wireSensorsAndSpeaker();
+  clearSpeechSlot(); // spikes of the previous brain must not speak for this one
   legendCounts.clear(); // changes are counted within one brain, never between two
   removeVisuals([...neuronVisuals.keys()]);
   showTopology();
@@ -2911,6 +2952,7 @@ function startBrain(prepare) {
   simTickMs = 0;
   lastTime  = 0;
   resetInputBuffers();
+  hideTooltip(); // it describes a neuron of the previous brain
   prepare();
   connectBrain();
   resetZoom();
