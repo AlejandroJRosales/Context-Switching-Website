@@ -138,7 +138,6 @@
   .feed-btn--off .icon-slash {
     display: block;
     stroke: rgba(var(--sensor-rgb), 0.7);
-    stroke-width: 2.2;
   }
   .feed-btn--off {
     color: rgba(var(--sensor-rgb), 0.75);
@@ -344,7 +343,7 @@
   }
   .stat-key { color: var(--text-muted); }
 
-  /* BREAKPOINT: 640px, mirrored by NARROW_MAX_WIDTH in JS */
+  /* BREAKPOINT at 640px, mirrored by NARROW_MAX_WIDTH in JS */
   @media (min-width: 640px) {
     :root { --feed-size: 96px; }
     #feed-btn-row { top: 28px; left: 32px; }
@@ -360,7 +359,7 @@
 <div id="feed-btn-row">
   <!-- Vision toggle -->
   <button id="cam-prompt" class="feed-btn feed-btn--off" title="Toggle camera vision -> feeds Thalamus, which relays to Occipital lobe">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
       <ellipse cx="12" cy="12" rx="9" ry="5.5"/>
       <circle cx="12" cy="12" r="2.5"/>
       <line class="icon-slash" x1="3" y1="3" x2="21" y2="21"/>
@@ -368,7 +367,7 @@
   </button>
   <!-- Hearing toggle -->
   <button id="audio-prompt" class="feed-btn feed-btn--off" title="Toggle microphone audio -> feeds Temporal lobe">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
       <path d="M6 9a6 6 0 1 1 12 0c0 4-3 5-3 8H9"/>
       <path d="M9 17a3 3 0 0 0 6 0"/>
       <path d="M12 9a2 2 0 0 0-2 2c0 1.5 2 2 2 4"/>
@@ -377,7 +376,7 @@
   </button>
   <!-- Speaker toggle -->
   <button id="speak-prompt" class="feed-btn feed-btn--off" title="Toggle speaker -> Cerebellum picks tones, Motor Cortex sets volume">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
       <path d="M4 9h4l5-4v14l-5-4H4z"/>
       <path d="M16.5 8.5a5 5 0 0 1 0 7"/>
       <path d="M19 6a8.5 8.5 0 0 1 0 12"/>
@@ -388,7 +387,7 @@
 
 <!-- Live feed panels row -->
 <div id="feed-row">
-  <!-- Camera column: feed box + optional switch button -->
+  <!-- Camera column with feed box + optional switch button -->
   <div id="cam-col">
     <div id="cam-container" class="feed-box">
       <canvas id="cam-canvas"></canvas>
@@ -402,7 +401,7 @@
 
   <!-- Audio visualizer -->
   <div id="audio-container" class="feed-box">
-    <canvas id="audio-canvas" width="34" height="34"></canvas>
+    <canvas id="audio-canvas"></canvas>
     <div class="feed-label">ear</div>
     <div class="feed-dot"></div>
   </div>
@@ -413,7 +412,7 @@
 <button id="panel-toggle" aria-label="Toggle controls">&#9776;</button>
 
 <div id="panel" hidden>
-  <h6><a style="color:var(--text-strong)" class="sp-link-gradient" href="https://www.contextswitching.org/neuro/mat">Read about this simulation</a></h6>
+  <h6><a style="color:var(--text-strong)" href="https://www.contextswitching.org/neuro/mat">Read about this simulation</a></h6>
   <br>
 
   <!-- lobe legend populated by JS -->
@@ -422,9 +421,9 @@
   <div class="panel-divider"></div>
 
   <div class="btn-row">
-    <button id="btn-pause">Pause Rotation</button>
+    <button id="btn-pause"></button>
     <button id="btn-reset">Reset</button>
-    <button id="btn-fullscreen" hidden>Full Screen</button>
+    <button id="btn-fullscreen" hidden></button>
   </div>
   <div class="btn-row">
     <button id="btn-save" disabled>Save Brain</button>
@@ -501,7 +500,8 @@
 
 <script>
 // MATH
-// Methods change the vector in place and return it, so chains start from clone() when the original must survive
+
+// Vector methods change this one in place and return it, except clone and cross, so chains start from clone() when the original must survive
 class Vec3 {
   constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
   clone()    { return new Vec3(this.x, this.y, this.z); }
@@ -563,6 +563,7 @@ const NARROW_MAX_WIDTH = 639; // matches the CSS breakpoint
 const isNarrowScreen   = () => window.innerWidth <= NARROW_MAX_WIDTH;
 
 // SEEDED RANDOMNESS
+
 // Every random draw comes from a seeded generator, because Math.random cannot be seeded
 const DEFAULT_SEED = '03132024';
 let brainRandom; // the brain's own generator, which drawing must never use because that would change what the brain does next
@@ -594,10 +595,9 @@ function makeRNG(seedInt) {
 const seededRandom = seedText => makeRNG(seedToInt(seedText));
 
 // MAT BRAIN CONFIG mirrors yaml structure
-// Anatomically-motivated layout (Y=up, Z=anterior/front, X=right)
-// Anterior (forehead) toward +Z, posterior (occipital) toward -Z, superior = +Y
-// region picks the brain volume a lobe fills; anchor is its center in unit-cerebrum coords (surface = radius 1)
-// baseNeurons is the count at Scale 1; optional fields: input (sensor feeding the lobe), output (speaker role), relayTo (lobe that receives this lobe's strongest projection), inhibFrac (overrides INHIB_FRACTION)
+
+// Anatomically motivated layout, where +X is right, +Y is superior and +Z is anterior toward the forehead
+
 // ntMix is the share of each neurotransmitter among a lobe's excitatory neurons, summing to 1, since inhibitory neurons always release GABA
 const TEMPORAL_NT_MIX = [
   { nt: 'glutamate',      frac: 0.84 },
@@ -605,48 +605,48 @@ const TEMPORAL_NT_MIX = [
   { nt: 'dopamine',       frac: 0.06 },
 ];
 const LOBE_DEFS = [
-  // Prefrontal Cortex: anterior, superior; large frontal mass
+  // Prefrontal Cortex, anterior, superior; large frontal mass
   { name: 'prefrontal',  label: 'Prefrontal Cortex',   task: 'planning / decision',      baseNeurons: 18, connP: 0.25, crossP: 0.12, color: '#2fffa0', region: 'cortex',    anchor: [ 0,     0.35,  0.90 ],
     ntMix: [
       { nt: 'glutamate',      frac: 0.82 },
       { nt: 'dopamine',       frac: 0.10 }, // PFC richly innervated by VTA dopamine
       { nt: 'serotonin',      frac: 0.08 }, // raphe projections
     ] },
-  // Motor Cortex: precentral gyrus; just posterior to prefrontal, still superior
+  // Motor Cortex, precentral gyrus; just posterior to prefrontal, still superior
   { name: 'motor',       label: 'Motor Cortex',         task: 'action control',           baseNeurons: 14, connP: 0.20, crossP: 0.10, color: '#ff6fa0', region: 'cortex',    anchor: [ 0,     0.90,  0.15 ], output: 'driver',
     ntMix: [
       { nt: 'glutamate',      frac: 0.88 },
       { nt: 'dopamine',       frac: 0.08 }, // striatal motor loop
       { nt: 'norepinephrine', frac: 0.04 }, // LC arousal
     ] },
-  // Parietal Lobe: superior, posterior to motor (post-central gyrus and beyond)
+  // Parietal Lobe, superior, posterior to motor (post-central gyrus and beyond)
   { name: 'parietal',    label: 'Parietal Lobe',        task: 'sensory integration',      baseNeurons: 12, connP: 0.18, crossP: 0.09, color: '#a06fff', region: 'cortex',    anchor: [ 0,     0.75, -0.50 ],
     ntMix: [
       { nt: 'glutamate',      frac: 0.86 },
       { nt: 'serotonin',      frac: 0.08 },
       { nt: 'acetylcholine',  frac: 0.06 }, // cholinergic memory routing
     ] },
-  // Occipital Lobe: most posterior; visual cortex at the very back
+  // Occipital Lobe, most posterior; visual cortex at the very back
   { name: 'occipital',   label: 'Occipital Lobe',       task: 'visual processing',        baseNeurons: 16, connP: 0.22, crossP: 0.08, color: '#56b4e9', region: 'cortex',    anchor: [ 0,     0.15, -0.95 ],
     ntMix: [
       { nt: 'glutamate',      frac: 0.92 }, // heavily glutamatergic visual cortex
       { nt: 'serotonin',      frac: 0.05 }, // 5-HT2A modulates visual processing
       { nt: 'norepinephrine', frac: 0.03 },
     ] },
-  // Temporal Lobe (R): right hemisphere (+X side), lateral and inferior
+  // Temporal Lobe (R), right hemisphere (+X side), lateral and inferior
   { name: 'temporal_r',  label: 'Temporal Lobe (R)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', region: 'cortex',    anchor: [ 0.85, -0.50,  0.15 ], input: 'audio',
     ntMix: TEMPORAL_NT_MIX },
-  // Temporal Lobe (L): left hemisphere (-X side), mirror of right
+  // Temporal Lobe (L), left hemisphere (-X side), mirror of right
   { name: 'temporal_l',  label: 'Temporal Lobe (L)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', region: 'cortex',    anchor: [-0.85, -0.50,  0.15 ], input: 'audio',
     ntMix: TEMPORAL_NT_MIX },
-  // Thalamus: deep midline, central relay; neuromodulator-heavy, fewer interneurons
+  // Thalamus, deep midline, central relay; neuromodulator-heavy, fewer interneurons
   { name: 'thalamus',    label: 'Thalamus',             task: 'inter-lobe routing',       baseNeurons:  8, connP: 0.30, crossP: 0.25, color: '#e8e8e8', region: 'deep',      anchor: [ 0,     0,     0    ], inhibFrac: 0.10, input: 'vision', relayTo: 'occipital',
     ntMix: [
       { nt: 'acetylcholine',  frac: 0.60 }, // basal forebrain cholinergic projection hub
       { nt: 'glutamate',      frac: 0.30 }, // thalamocortical relay neurons
       { nt: 'norepinephrine', frac: 0.10 }, // LC modulation of thalamic gating
     ] },
-  // Brainstem: inferior, posterior; neuromodulator-heavy, fewer interneurons
+  // Brainstem, inferior, posterior; neuromodulator-heavy, fewer interneurons
   { name: 'brainstem',   label: 'Brainstem',            task: 'reflex / survival drives', baseNeurons:  6, connP: 0.35, crossP: 0.18, color: '#ff4444', region: 'brainstem', anchor: [ 0,     0,     0    ], inhibFrac: 0.10,
     ntMix: [
       { nt: 'norepinephrine', frac: 0.50 }, // locus coeruleus
@@ -654,7 +654,7 @@ const LOBE_DEFS = [
       { nt: 'dopamine',       frac: 0.10 }, // VTA / SNc
       { nt: 'acetylcholine',  frac: 0.10 }, // pedunculopontine nucleus
     ] },
-  // Cerebellum: posterior-inferior, under the occipital lobe; Purkinje output is GABAergic
+  // Cerebellum, posterior-inferior, under the occipital lobe; Purkinje output is GABAergic
   { name: 'cerebellum',  label: 'Cerebellum',           task: 'motor coordination / timing', baseNeurons: 12, connP: 0.25, crossP: 0.10, color: '#b4ff39', region: 'cerebellum', anchor: [ 0,     0,     0    ], inhibFrac: 0.30, output: 'tones',
     ntMix: [
       { nt: 'glutamate',      frac: 0.88 }, // granule cells
@@ -662,6 +662,7 @@ const LOBE_DEFS = [
       { nt: 'serotonin',      frac: 0.05 }, // raphe input
     ] },
 ];
+// Lobe centers in unit-cerebrum coords, where the brain surface is at radius 1
 const LOBE_ANCHORS = new Map(LOBE_DEFS.map(l => [l, new Vec3(...l.anchor)]));
 
 // Brain volume at Scale 1; every distance below is normalized to the cerebrum ellipsoid unless noted
@@ -676,29 +677,35 @@ const BRAIN = {
 };
 const BRAIN_TOP    = BRAIN.cerebrum.center.y + BRAIN.cerebrum.radii.y;
 const BRAIN_BOTTOM = BRAIN.brainstem.center.y - BRAIN.brainstem.radii.y;
+// The volume that a lobe's region tells it to fill
 const REGION_VOLUME = { cortex: BRAIN.cerebrum, deep: BRAIN.cerebrum, brainstem: BRAIN.brainstem, cerebellum: BRAIN.cerebellum };
 
-const INHIB_FRACTION      = 0.20; // ~20% of cortical neurons are GABAergic interneurons
+const INHIB_FRACTION      = 0.20; // ~20% of cortical neurons are GABAergic interneurons, unless a lobe sets inhibFrac
 const MAX_PLACEMENT_TRIES = 10000; // rejection-sampling cap per neuron
 let neuronScale;                  // set by the Scale slider
-let brainScale;                   // grows as cube-root of scale so density stays constant
+let brainScale;                   // size of the brain relative to Scale 1
+
+const scaleSlider  = document.getElementById('sl-scale');
+const MAX_SCALE    = Number(scaleSlider.max);
+const brainScaleAt = scale => Math.cbrt(scale); // keeps neuron density constant
 
 function applyNeuronScale(scale) {
   neuronScale = scale;
-  brainScale  = Math.cbrt(scale);
+  brainScale  = brainScaleAt(scale);
 }
-// Most neurons that can exist, at the Scale slider's top end; the Neurons Rendered percent is measured against this
-const MAX_NEURON_COUNT = LOBE_DEFS.reduce((total, lobe) => total + lobe.baseNeurons, 0) * Number(document.getElementById('sl-scale').max);
 
-// Turns the percent of MAX_NEURON_COUNT into the fraction of current neurons drawn, and pushes it to the shaders
+const lobeCapacity = lobe => lobe.baseNeurons * MAX_SCALE; // most neurons one lobe can hold
+// Most neurons that can exist, at the Scale slider's top end; the Neurons Rendered percent is measured against this
+const MAX_NEURON_COUNT = LOBE_DEFS.reduce((total, lobe) => total + lobeCapacity(lobe), 0);
+
+// Turns the percent of MAX_NEURON_COUNT into the fraction of current neurons drawn, while the simulation still runs all of them
 function applyRenderFrac() {
   const existing = brainTables.neurons.length || MAX_NEURON_COUNT;
-  renderFrac = Math.min(1, renderPercent / 100 * MAX_NEURON_COUNT / existing);
-  neuronUniforms.uRenderFrac = renderFrac;
+  neuronUniforms.uRenderFrac = Math.min(1, renderPercent / 100 * MAX_NEURON_COUNT / existing);
 }
 const msToTicks       = ms =>Math.round(ms / MS_PER_TICK);
 const hzToTickP       = hz => hz * MS_PER_TICK / 1000; // chance of a spike per tick at a given rate
-const lobeNeuronCount = lobe => Math.max(1, Math.round(lobe.baseNeurons * neuronScale));
+const lobeNeuronCount = lobe => Math.max(1, Math.round(lobe.baseNeurons * neuronScale)); // baseNeurons is the count at Scale 1
 
 const MS_PER_TICK        = 5;    // simulated time per tick; every duration and rate below converts through this
 const REFRACTORY_MS      = 10;   // time a neuron cannot fire after spiking
@@ -712,6 +719,7 @@ const CROSS_FAN_OUT      = 12;   // synapses per source neuron to each other lob
 const RELAY_FAN_OUT      = 20;   // synapses per source neuron to the lobe named by relayTo
 
 // GROWTH AND PRUNING RULES
+
 // Fire together, wire together, and use it or lose it. A bond (0..1) decides whether a synapse survives and never changes its weight, which is left for learning
 const COINCIDENCE_MS   = MEMBRANE_TAU_MS; // two spikes this close count as firing together, since the first is still held in the membrane
 const BOND_START       = 0.2;    // bond of a new synapse, so it must soon prove itself
@@ -723,18 +731,18 @@ const BIRTH_CHANCE     = 0.02;   // chance that an already wired pair firing tog
 const UNUSED_LIMIT_MS  = 300000; // simulated time a neuron may go without any established output helping a target fire
 const NEVER            = -1e9;   // tick stored for something that has not happened yet
 
-// Everything that differs between excitatory and inhibitory neurons: synapse strength, labels, axon color
+// Everything that differs between excitatory and inhibitory neurons, namely synapse strength, labels, axon color
 const NEURON_TYPES = {
   excitatory: {
     inhibitory: false,
     synapticGain: 0.4,
-    label: '⊕ Excitatory', labelColor: '#2fffa0', ntColor: '#aaffcc',
+    label: '\u2295 Excitatory', labelColor: '#2fffa0', ntColor: '#aaffcc',
     axonColor: null,                          // null keeps the neuron's own color
   },
   inhibitory: {
     inhibitory: true,
     synapticGain: 2.4,                        // stronger than excitation so recurrent activity stays bounded
-    label: '⊖ Inhibitory', labelColor: '#ff4422', ntColor: '#ff8866',
+    label: '\u2296 Inhibitory', labelColor: '#ff4422', ntColor: '#ff8866',
     axonColor: hexToRgb('#ff3311'),
   },
 };
@@ -785,11 +793,8 @@ const RESTING_ALPHA     = 0.2;  // opacity of a neuron that is not firing, risin
 const CLICK_RADIUS      = 0.12; // how close to a soma a click must land
 
 // NEUROTRANSMITTER PROFILES, in the order the legend lists them
-// gain         : multiplier on synaptic weight contribution to the target's input
-// refractoryAddMs: added to base REFRACTORY_MS (kinetics speed)
-// spontBoostHz : extra spontaneous firing rate beyond the global spontaneous rate
-// color        : legend swatch color
-// inhibitory   : whether this NT is sign-negative on targets
+
+// Each profile scales synaptic strength, lengthens REFRACTORY_MS and adds a spontaneous rate to the global one
 const NT_PROFILES = {
   // Fast amino acids
   glutamate: {
@@ -800,7 +805,7 @@ const NT_PROFILES = {
     inhibitory: false,
   },
   GABA: {
-    gain: 1.10,         // slightly stronger per synapse (well-coupled Cl⁻ channels)
+    gain: 1.10,         // slightly stronger per synapse (well-coupled chloride channels)
     refractoryAddMs: 5,   // slightly prolonged silence after inhibition
     spontBoostHz: 0.0,
     color: '#ff6fa0',
@@ -830,7 +835,7 @@ const NT_PROFILES = {
     inhibitory: false,
   },
   norepinephrine: {
-    gain: 0.65,         // locus coeruleus: arousal and signal-to-noise amplification
+    gain: 0.65,         // locus coeruleus, arousal and signal-to-noise amplification
     refractoryAddMs: 10,
     spontBoostHz: 1.0,  // highest spontaneous drive (arousal baseline)
     color: '#ff4444',
@@ -850,6 +855,7 @@ function pickNT({ ntMix }) {
 }
 
 // BRAIN DATABASE
+
 // Relational side, fixed tables that say how neurons behave and that every stored neuron must refer to
 const GOVERNING_TABLES = {
   lobes:             new Map(LOBE_DEFS.map(lobe => [lobe.name, lobe])),
@@ -975,7 +981,7 @@ const brainTables = {
   // Neurons go in before synapses, since a synapse may refer to a neuron stored after its source
   fromDocuments(documents) {
     this.clear();
-    for (const document of documents.sort((a, b) => a.birthNumber - b.birthNumber)) this.insertNeuron(document);
+    for (const row of documents.sort((a, b) => a.birthNumber - b.birthNumber)) this.insertNeuron(row);
     for (const { id, synapses } of documents) {
       for (const { target, ...row } of synapses) this.insertSynapse(this.neuronsById.get(id), this.neuronsById.get(target), row);
     }
@@ -1016,7 +1022,7 @@ const brainStorage = {
     transaction.objectStore(STORES.brain).put({ id: BRAIN_KEY, ...brain });
     const neuronStore = transaction.objectStore(STORES.neurons);
     neuronStore.clear();
-    for (const document of neuronDocuments) neuronStore.put(document);
+    for (const neuronDocument of neuronDocuments) neuronStore.put(neuronDocument);
     return finished;
   },
 
@@ -1032,8 +1038,8 @@ const brainStorage = {
 };
 
 // WEBGL RENDERER
-// The only code that talks to WebGL, everything else hands it plain arrays through setState(), replaceMeshes() and draw()
-// onContextRestored must draw everything again, because no copy of the meshes is kept outside the GPU
+
+// The only code that talks to WebGL, where onContextRestored must draw everything again because meshes are kept only on the GPU
 function createRenderer(canvas, background, onContextRestored) {
   const gl = canvas.getContext('webgl', { alpha: false, depth: false, antialias: true }); // no depth buffer, since nothing hides what is behind it
   if (!gl) throw new Error('WebGL is not available');
@@ -1263,7 +1269,6 @@ function rayDirectionThrough(clientX, clientY) {
 }
 
 // SIMULATION STATE
-let simRunning = true;
 let tickCount  = 0;
 let firesThisTick = 0;
 
@@ -1274,7 +1279,6 @@ let membraneNoise;   // std-dev of per-tick Gaussian membrane noise
 let spontRateHz;     // global spontaneous firing rate per neuron
 let synFailP;        // probability a synapse silently fails to transmit
 let renderPercent;   // Neurons Rendered slider value, as a percent of MAX_NEURON_COUNT
-let renderFrac;      // fraction of the neurons that exist right now that get drawn (the simulation still runs all of them)
 const SPONT_MAX_HZ = 3.6; // spontaneous rate at the slider's top end
 
 let spareGauss = null; // second sample of the last Box-Muller pair, null when used up
@@ -1302,7 +1306,7 @@ const VISION_VALUE_COUNT = CAM_RES * CAM_RES;
 let pixelValues;     // greyscale 0..1, one per grid cell
 let camActive = false;
 
-// Audio/hearing input: frequency bands (Hz), each split into AUDIO_COLS values
+// Audio/hearing input as frequency bands (Hz), each split into AUDIO_COLS values
 const AUDIO_BANDS = [
   { name: 'RMS',      lo: 0,    hi: 20000 }, // overall energy row
   { name: 'Sub-bass', lo: 20,   hi: 80    },
@@ -1316,7 +1320,7 @@ const AUDIO_COLS         = 16;  // nodes per band row
 const AUDIO_NODE_COUNT   = AUDIO_BANDS.length * AUDIO_COLS;
 const AUDIO_INPUT_WEIGHT = 0.6; // similar to the camWeight range
 const AUDIO_SMOOTHING    = 0.3; // analyser time smoothing; low so 100 ms speaker symbols don't smear together
-// Browser voice processing off: noise suppression can treat steady tones as noise, AGC distorts levels
+// Browser voice processing is off, because noise suppression can treat steady tones as noise, AGC distorts levels
 const MIC_CONSTRAINTS    = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
 let audioValues;     // [band * AUDIO_COLS + col]
 let audioActive   = false;
@@ -1357,6 +1361,7 @@ function connectBrain() {
   showTopology();
 }
 
+// A lobe's input names the sensor feeding it, and its output names its role in the speaker
 function wireSensorsAndSpeaker() {
   wiredPopulationVersion = brainTables.populationVersion;
   visionFields = buildReceptiveFields(VISION_VALUE_COUNT, neuronsWhere('input', 'vision'));
@@ -1431,7 +1436,7 @@ function regionOf(p) {
   return 'cortex';
 }
 
-// Lobe owning a Scale-1 point: the one in the point's region with the nearest anchor
+// Lobe owning a Scale-1 point, the one in the point's region with the nearest anchor
 function lobeAt(p) {
   const region = regionOf(p);
   const u = toUnit(p, BRAIN.cerebrum);
@@ -1469,7 +1474,7 @@ function spawnNeuron(lobe) {
     position,
     threshold: jitteredThreshold(),
     camWeight: lobe.input === 'vision' ? (brainRandom() * 0.6 + 0.2) : 0,
-    renderRank: 1 - brainRandom(), // in (0,1], the neuron is drawn while this is at most renderFrac, so lowering the slider hides a stable random subset
+    renderRank: 1 - brainRandom(), // in (0,1], the neuron is drawn while this is at most uRenderFrac, so lowering the slider hides a stable random subset
     membranePotential: 0,
     nextTickInput: 0,
     refractoryLeft: 0,
@@ -1501,8 +1506,8 @@ function wireLobes() {
       if (other === lobe) continue;
       const targets      = neuronsInLobe(other);
       const fanOut       = other.name === lobe.relayTo ? RELAY_FAN_OUT : lobe.crossP * CROSS_FAN_OUT;
-      const pairSynapses = Math.max(1, Math.round(members.length * fanOut));
-      for (let i = 0; i < pairSynapses; i++) connect(pick(members), pick(targets));
+      const attempts     = Math.max(1, Math.round(members.length * fanOut));
+      for (let i = 0; i < attempts; i++) connect(pick(members), pick(targets)); // pairs already wired are skipped
     }
   }
 }
@@ -1510,7 +1515,6 @@ function wireLobes() {
 // GROWTH AND PRUNING
 const COINCIDENCE_TICKS  = msToTicks(COINCIDENCE_MS);
 const UNUSED_LIMIT_TICKS = msToTicks(UNUSED_LIMIT_MS);
-const MAX_SCALE          = Number(document.getElementById('sl-scale').max);
 
 // True if the neuron fired shortly before this tick, a spike on this tick being recorded only after the rules have run
 const firedJustBefore = n => tickCount - n.lastFiredTick <= COINCIDENCE_TICKS;
@@ -1530,7 +1534,7 @@ function growFromPair(source, target) {
     if (brainRandom() < Math.exp(-source.pos.distanceTo(target.pos) / (SPROUT_REACH * brainScale))) connect(source, target);
   } else {
     const lobe = target.lobeDef;
-    const fullness = () => neuronsInLobe(lobe).length / (lobe.baseNeurons * MAX_SCALE); // a function, since counting is only needed after the first draw succeeds
+    const fullness = () => neuronsInLobe(lobe).length / lobeCapacity(lobe); // a function, since counting is only needed after the first draw succeeds
     if (brainRandom() < BIRTH_CHANCE && brainRandom() >= fullness()) spawnNeuron(lobe); // starts unconnected and gets its wiring from the same rules
   }
 }
@@ -1570,6 +1574,7 @@ function applyTopologyRules(firing) {
 }
 
 // NEURON DRAWING
+
 // All fibers share one mesh and all somas share another, so the brain takes two draw calls at any size
 const NEURON_SHADING_GLSL = `
   precision highp float;
@@ -1879,8 +1884,7 @@ function bundleInputs({ pos }, inputs) {
   return bundles;
 }
 
-// Grows branches toward the neurons with the strongest synapses onto this one
-// Returns [{ input, tip }], the branch end where each input's axon must land
+// Grows branches toward the strongest inputs, returning [{ input, tip }] with the branch end where each input's axon must land
 function growDendrites(random, fibers, neuron, inputs) {
   const trunkRadius = lookOf(neuron).somaRadius * DENDRITE.trunkRadiusFrac;
   return bundleInputs(neuron, inputs).flatMap(bundle => growBranch(random, fibers, neuron, {
@@ -2066,8 +2070,7 @@ function somaMesh(neurons) {
 let visionFields = [];
 let audioFields  = [];
 
-// Each value index (matching its values array) wires to 1-2 lobe neurons, round-robin with a half-lobe offset for the second
-// Returns [{ neuron, nodeIdxs }], the value indices feeding each wired neuron
+// Wires each value index to 1-2 lobe neurons, round-robin with a half-lobe offset for the second, returning [{ neuron, nodeIdxs }]
 function buildReceptiveFields(valueCount, lobeNeurons) {
   const nodesByNeuron = new Map(); // neuron -> value indices wired to it
   const tgtCount = lobeNeurons.length;
@@ -2097,12 +2100,12 @@ function pollAudio() {
   const binCount = audioAnalyser.frequencyBinCount;
   const binHz    = audioCtx.sampleRate / (binCount * 2); // Hz per bin
 
-  // Band 0: RMS of full FFT magnitude, same value across the whole row
+  // Band 0, RMS of full FFT magnitude, same value across the whole row
   let sumSq = 0;
   for (let i = 0; i < binCount; i++) sumSq += (audioFFTBuf[i] / 255) ** 2;
   audioValues.fill(Math.sqrt(sumSq / binCount), 0, AUDIO_COLS);
 
-  // Bands 1..N: each band's bins split across AUDIO_COLS nodes
+  // Bands 1..N, each band's bins split across AUDIO_COLS nodes
   for (let b = 1; b < AUDIO_BANDS.length; b++) {
     const { lo, hi } = AUDIO_BANDS[b];
     const binLo = Math.max(0,            Math.floor(lo / binHz));
@@ -2111,9 +2114,9 @@ function pollAudio() {
     for (let c = 0; c < AUDIO_COLS; c++) {
       const start = Math.floor(binLo + c * step);
       const end   = Math.min(binCount - 1, Math.floor(binLo + (c + 1) * step));
-      let sum = 0, n = 0;
-      for (let i = start; i <= end; i++) { sum += audioFFTBuf[i] / 255; n++; }
-      audioValues[b * AUDIO_COLS + c] = n > 0 ? sum / n : 0;
+      let total = 0, n = 0;
+      for (let i = start; i <= end; i++) { total += audioFFTBuf[i] / 255; n++; }
+      audioValues[b * AUDIO_COLS + c] = n > 0 ? total / n : 0;
     }
   }
 }
@@ -2123,9 +2126,11 @@ function silenceAudioValues() {
   audioValuesTime = null;
 }
 
-// Mini spectrum in the audio feed box: one row per band, RMS on top
+// Mini spectrum in the audio feed box, one row per band, RMS on top
 const audioVizCanvas = document.getElementById('audio-canvas');
 const audioVizCtx    = audioVizCanvas.getContext('2d');
+const AUDIO_BAR_PX   = 2; // one lit pixel and a gap
+audioVizCanvas.width = audioVizCanvas.height = AUDIO_COLS * AUDIO_BAR_PX + 2; // square like its box, with two spare pixels on the right
 
 let vizTick = null; // tick the spectrum was last drawn for, since the values only change on a tick
 
@@ -2133,20 +2138,20 @@ function drawAudioViz() {
   if (!audioActive || vizTick === tickCount) return;
   vizTick = tickCount;
   const W = audioVizCanvas.width, H = audioVizCanvas.height;
-  const barW = Math.floor(W / AUDIO_COLS);
   const rowH = H / AUDIO_BANDS.length;
   audioVizCtx.clearRect(0, 0, W, H);
   audioVizCtx.fillStyle = SENSOR_CSS;
   for (let b = 0; b < AUDIO_BANDS.length; b++) {
     for (let c = 0; c < AUDIO_COLS; c++) {
       audioVizCtx.globalAlpha = 0.15 + audioValues[b * AUDIO_COLS + c] * 0.85;
-      audioVizCtx.fillRect(c * barW, b * rowH + 1, barW - 1, rowH - 2);
+      audioVizCtx.fillRect(c * AUDIO_BAR_PX, b * rowH + 1, AUDIO_BAR_PX - 1, rowH - 2);
     }
   }
   audioVizCtx.globalAlpha = 1;
 }
 
 // Lobe Legend
+
 // One legend line, with color only in the dot so every name stays equally readable
 function addLegendRow(parentEl, { color, name, valueHtml, change, title = '' }) {
   const changeClass = change > 0 ? 'legend-change--gain' : 'legend-change--loss';
@@ -2213,9 +2218,9 @@ const statEls = {
 // Each wired neuron gets the mean of its receptive field (keeps input in 0..1 however many values feed it), scaled by weightOf(neuron)
 function injectSensor(fields, values, weightOf) {
   for (const { neuron, nodeIdxs } of fields) {
-    let sum = 0;
-    for (const k of nodeIdxs) sum += values[k];
-    neuron.nextTickInput += weightOf(neuron) * sum / nodeIdxs.length;
+    let total = 0;
+    for (const k of nodeIdxs) total += values[k];
+    neuron.nextTickInput += weightOf(neuron) * total / nodeIdxs.length;
   }
 }
 
@@ -2307,6 +2312,7 @@ function showTickStats() {
 }
 
 // RENDER UPDATE
+
 // Visual activity 0..1; magnitude so inhibited (negative) neurons still show activity
 const activityLevel = (smoothPotential, threshold) => Math.min(Math.abs(smoothPotential) / threshold, 1.0);
 
@@ -2343,12 +2349,11 @@ let spherical = { theta: INITIAL_THETA, phi: INITIAL_PHI };
 let targetSph = { theta: INITIAL_THETA, phi: INITIAL_PHI };
 let zoomDist, targetZoom;
 
-const clampZoom = z => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
+const clampZoom = z => clamp(z, ZOOM_MIN, ZOOM_MAX);
 
-// Closest distance at which the brain stays within START_FILL on both axes, so narrow and wide screens each get a fitting view
-// Sized for the default Scale, so raising the Scale slider still makes the brain look bigger
+// Closest distance that fits a default Scale brain in START_FILL on both axes, so raising the Scale slider still looks bigger
 function startZoom() {
-  const defaultBrainScale = Math.cbrt(Number(document.getElementById('sl-scale').defaultValue));
+  const defaultBrainScale = brainScaleAt(Number(scaleSlider.defaultValue));
   const halfHeight = (BRAIN_TOP - BRAIN_BOTTOM) / 2 * defaultBrainScale;
   const halfLength = BRAIN.cerebrum.radii.z * defaultBrainScale; // front to back, the widest the brain gets while rotating
   const fitHeight  = halfHeight / (TAN_HALF_FOV * START_FILL.height);
@@ -2363,7 +2368,7 @@ function resetZoom() {
 
 function orbitBy(dx, dy) {
   targetSph.theta -= dx * ORBIT_SENSITIVITY;
-  targetSph.phi = Math.max(PHI_MARGIN, Math.min(Math.PI - PHI_MARGIN, targetSph.phi - dy * ORBIT_SENSITIVITY));
+  targetSph.phi = clamp(targetSph.phi - dy * ORBIT_SENSITIVITY, PHI_MARGIN, Math.PI - PHI_MARGIN);
 }
 
 brainCanvas.addEventListener('mousedown', e => {
@@ -2384,7 +2389,7 @@ brainCanvas.addEventListener('wheel', e => {
   targetZoom = clampZoom(targetZoom + e.deltaY * WHEEL_ZOOM_RATE);
 }, { passive: true });
 
-// Touch: one finger orbits, two fingers pinch-zoom
+// Touch, where one finger orbits, two fingers pinch-zoom
 let pinchStart = null, pinchZoomStart = null;
 const pinchDistance = touches =>
   Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
@@ -2432,7 +2437,7 @@ function neuronInDirection(direction) {
     const toSoma = n.pos.clone().add(brainOffset).sub(camera.position);
     const dist   = toSoma.length();
     const missBy = toSoma.addScaled(direction, -toSoma.dot(direction)).length();
-    if (n.renderRank <= renderFrac && dist < bestDist && missBy < CLICK_RADIUS) { best = n; bestDist = dist; }
+    if (n.renderRank <= neuronUniforms.uRenderFrac && dist < bestDist && missBy < CLICK_RADIUS) { best = n; bestDist = dist; }
   }
   return best;
 }
@@ -2440,8 +2445,7 @@ function neuronInDirection(direction) {
 // CLICK -> TOOLTIP
 const tooltip = document.getElementById('tooltip');
 const TOOLTIP_MARGIN = 8; // smallest gap in pixels between the tooltip and the screen edge
-const keepOnScreen = (pos, size, screenSize) =>
-  Math.max(TOOLTIP_MARGIN, Math.min(pos, screenSize - size - TOOLTIP_MARGIN));
+const keepOnScreen = (pos, size, screenSize) => clamp(pos, TOOLTIP_MARGIN, screenSize - size - TOOLTIP_MARGIN);
 brainCanvas.addEventListener('click', e => {
   const n = neuronInDirection(rayDirectionThrough(e.clientX, e.clientY));
   if (!n) {
@@ -2521,8 +2525,8 @@ function updateSwitchButton() {
   if (!multiCam) return;
   const nextIdx = (currentDeviceIdx + 1) % videoDevices.length;
   const label   = videoDevices[nextIdx].label || `Camera ${nextIdx + 1}`;
-  const short   = label.length > 20 ? label.slice(0, 18) + '…' : label;
-  document.getElementById('cam-switch-text').textContent = `→ ${short}`;
+  const short   = label.length > 20 ? label.slice(0, 18) + '\u2026' : label;
+  document.getElementById('cam-switch-text').textContent = `\u2192 ${short}`;
 }
 
 camPromptEl.addEventListener('click', async () => {
@@ -2611,6 +2615,7 @@ audioPromptEl.addEventListener('click', async () => {
 });
 
 // SPEAKER OUTPUT
+
 // Cerebellum picks which tones sound (one per listener Mid-row column); motor cortex gates speech and sets the master volume
 const SPEAK_BAND       = AUDIO_BANDS.find(b => b.name === 'Mid'); // listener row the tones land on
 const SPEAK_TONE_COUNT = AUDIO_COLS;
@@ -2642,14 +2647,14 @@ function wireSpeaker(tones, drivers) {
   driversFiredInSlot = new Uint8Array(drivers.length);
 }
 
-// Each sim tick: latch which tones (cerebellar neurons, round-robin) and drivers fired this slot
+// Each sim tick, latch which tones (cerebellar neurons, round-robin) and drivers fired this slot
 function recordSpeakerSpikes() {
   if (!speakerActive) return;
   toneNeurons.forEach((n, i) => { if (n.fired) tonesFiredInSlot[i % SPEAK_TONE_COUNT] = 1; });
   driverNeurons.forEach((n, i) => { if (n.fired) driversFiredInSlot[i] = 1; });
 }
 
-// Each frame: turn latched spikes into scheduled slots until the queue reaches SCHEDULE_AHEAD_S
+// Each frame, turn latched spikes into scheduled slots until the queue reaches SCHEDULE_AHEAD_S
 function scheduleSpeech() {
   if (!speakerActive) return;
   const now = speakerCtx.currentTime;
@@ -2778,7 +2783,7 @@ function animate(time) {
   if (!isDragging && autoRotate) targetSph.theta += dt * AUTO_ROTATE_SPEED;
   updateCamera();
 
-  if (simRunning) runTicks(dt);
+  runTicks(dt);
   const drawStart = performance.now();
   showTickStats();
 
@@ -2796,6 +2801,7 @@ function animate(time) {
 }
 
 // UI BINDINGS
+
 // apply(value) sets sim state and returns the readout text; onInput runs only on user changes
 const SLIDERS = [
   { id: 'sl-speed',  out: 'vb-speed',  apply: v => { simSpeed = v; return v === MAX_SPEED ? 'Max' : v; } },
@@ -2851,6 +2857,7 @@ async function shareSettings() {
 }
 
 // STARTING, SAVING AND LOADING
+
 // Restarts everything around the brain that prepare() builds or loads
 function startBrain(prepare) {
   stopLoop();
@@ -2945,10 +2952,13 @@ async function enableStorageButtons() {
   }
 }
 
-document.getElementById('btn-pause').addEventListener('click', function() {
+const pauseBtn = document.getElementById('btn-pause');
+function showPauseLabel() { pauseBtn.textContent = autoRotate ? 'Pause Rotation' : 'Resume Rotation'; }
+pauseBtn.addEventListener('click', () => {
   autoRotate = !autoRotate;
-  this.textContent = autoRotate ? 'Pause Rotation' : 'Resume Rotation';
+  showPauseLabel();
 });
+showPauseLabel();
 document.getElementById('btn-reset').addEventListener('click', birthBrain);
 
 // FULL SCREEN
@@ -2965,10 +2975,10 @@ fullscreenBtn.addEventListener('click', () => {
   const change = document.fullscreenElement ? document.exitFullscreen() : enterFullscreen();
   change.catch(err => console.warn('Full screen change failed', err));
 });
-// Follows the real state, because Escape and the back gesture also leave full screen
-document.addEventListener('fullscreenchange', () => {
-  fullscreenBtn.textContent = document.fullscreenElement ? 'Exit Full Screen' : 'Full Screen';
-});
+// Reads the real state, because Escape and the back gesture also leave full screen
+function showFullscreenLabel() { fullscreenBtn.textContent = document.fullscreenElement ? 'Exit Full Screen' : 'Full Screen'; }
+document.addEventListener('fullscreenchange', showFullscreenLabel);
+showFullscreenLabel();
 
 const panelEl       = document.getElementById('panel');
 const panelToggleEl = document.getElementById('panel-toggle');
