@@ -52,7 +52,7 @@ const CFG={
 	trees:{max:30000,perCell:1.2,minSize:9,maxSize:18,scattered:.01,sink:.03,shadow:.4,shadowRes:4}, // shadow is sun left under a tree, shadowRes is texels per cell
 	buildings:{count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // meters, maxHeight is a fraction of heightScale, knee is the wall height left while indoors
 		bake:{tile:160,rays:24,reach:30}}, // lightmap texels, sky rays, shadow length
-	player:{walk:12,run:24,gravity:20,turn:12,wade:1.2,swing:.7,cadence:1.2, // wade is floating depth
+	player:{walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swing:.7,cadence:1.2, // jump is takeoff speed, wade is floating depth
 		radius:.4,height:1.9,step:.7,stride:.25},
 	zombies:{every:15,first:3,more:1,max:200,speed:15,screenEdge:1.1,searchStep:4}, // a wave each `every` seconds, each has `more` than the last, screenEdge 1 is the exact edge
 	gun:{shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,range:200,step:.5,hitRadius:1,turn:30,tolerance:.1,hold:.5}, // shoulder is right, up, the gun pivots there and bullets start muzzle meters ahead of it, spread is how far to each side the gun looks for a target, hold is seconds spent facing the target, a mouse takes over right after the shot
@@ -63,7 +63,7 @@ const CFG={
 			blur:[.3,1.3,.018]}, // start and peak from center to edge, radius
 	},
 	background:[.2,.2,.2],
-	touch:{stickRadius:60,sprintFrom:.5}, // radius in CSS px, a finger right of this fraction of the screen sprints, left of it is the stick
+	touch:{stickRadius:60,rightFrom:.5,doubleTap:300}, // radius in CSS px, rightFrom is the fraction of the screen where the stick side ends and the sprint and jump side starts, doubleTap is the most milliseconds between taps
 	maxDpr:{mouse:2,touch:1.5}, // lower on phones for frame rate
 };
 
@@ -633,7 +633,7 @@ function upload(w){
 }
 
 const cam={...ORBIT,walking:false},
-	newBody=(x,y,z,yaw)=>({x,y,z,yaw,vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,indoors:false}), // gunYaw and gunPitch are measured from pointing straight ahead
+	newBody=(x,y,z,yaw)=>({x,y,z,yaw,vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,ceiling:Infinity,indoors:false}), // gunYaw and gunPitch are measured from pointing straight ahead
 	me=newBody(0,0,0,0),
 	iso={yaw:0,goalYaw:0,moveYaw:0}, // yaw eases to goalYaw, moveYaw is what W means until the player lets go
 	newFight=()=>({zombies:[],bullets:[],wait:0,waves:0,target:null,hold:0,shotQueued:false}), // wait is seconds to the next wave, target is null when the shot goes straight, shotQueued fires once the player faces the target
@@ -665,7 +665,7 @@ const isTouch=matchMedia('(pointer: coarse)').matches,walkSwitch=byId('chipWalk'
 
 on(window,'keydown',e=>{
 	keys[e.code]=true;
-	({KeyV:toggleMode,KeyR:newWorld})[e.code]?.();
+	({KeyV:toggleMode,KeyR:newWorld,Space:()=>e.repeat||jump()})[e.code]?.();
 });
 on(window,'keyup',e=>{keys[e.code]=false;});
 
@@ -689,10 +689,11 @@ onPress(fullButton,async()=>{
 });
 on(doc,'fullscreenchange webkitfullscreenchange',()=>{if(!isFull())screen.orientation?.unlock?.();});
 
-// orbit pointers by id, while walking the left side is the stick and the right side sprints
+// orbit pointers by id, while walking the left side is the stick, the right side sprints while held and jumps on a double tap
 const pointers=new Map(),
 	stick={id:null,dx:0,dy:0}; // dx, dy in [-1, 1], screen down = +dy
 let sprintFinger=null, // pointer id held on the right side
+	lastTap=-Infinity, // when the right side was last touched
 	mouse=null; // last position in CSS px, stays null on touch devices
 on(window,'pointermove',({pointerType,clientX:x,clientY:y})=>{if(pointerType==='mouse'&&!isTouch)mouse={x,y};});
 
@@ -700,12 +701,15 @@ const fingerSpan=()=>{const[a,b]=pointers.values();return max(hypot(a.x-b.x,a.y-
 	zoomTo=dist=>{cam.dist=clamp(dist,ORBIT.minDist,ORBIT.maxDist);},
 	dropStick=()=>Object.assign(stick,{id:null,dx:0,dy:0});
 
-on(canvas,'pointerdown',({pointerId:id,clientX:x,clientY:y,pointerType,button})=>{
+on(canvas,'pointerdown',({pointerId:id,clientX:x,clientY:y,pointerType,button,timeStamp})=>{
 	canvas.setPointerCapture(id);
 	if(!cam.walking){pointers.set(id,{x,y});return;}
 	if(pointerType==='mouse'){if(button===0)shoot();return;} // left click shoots, only touch uses the stick
-	if(x>canvas.clientWidth*TOUCH.sprintFrom)sprintFinger??=id;
-	else if(stick.id===null)Object.assign(stick,{id,x0:x,y0:y});
+	if(x>canvas.clientWidth*TOUCH.rightFrom){
+		sprintFinger??=id;
+		if(timeStamp-lastTap<TOUCH.doubleTap)jump();
+		lastTap=timeStamp;
+	}else if(stick.id===null)Object.assign(stick,{id,x0:x,y0:y});
 });
 on(canvas,'pointermove',({pointerId:id,clientX:x,clientY:y})=>{
 	if(id===stick.id){
@@ -731,7 +735,7 @@ on(canvas,'wheel',e=>{
 	zoomTo(cam.dist*exp(e.deltaY*ORBIT.zoom));
 },{passive:false});
 
-// pushes a body out of walls, returns the floor under it
+// pushes a body out of walls, lowers its ceiling to what is overhead, returns the floor under it
 function enterBuilding({design,x,y,z,inward,outward},body){
 	if(hypot(body.x-x,body.z-z)>design.radius+MOVE.radius)return-Infinity;
 	const p=inward(body.x-x,0,body.z-z);
@@ -739,7 +743,8 @@ function enterBuilding({design,x,y,z,inward,outward},body){
 	for(const[,at,size,,,room]of design.parts){
 		if(room&&abs(p[0]-room[0])<room[2]/2&&abs(p[2]-room[1])<room[3]/2)body.indoors=true;
 		const base=y+at[1],top=base+size[1],[inX,inZ]=[0,2].map(k=>size[k]/2+MOVE.radius-abs(p[k]-at[k]));
-		if(min(inX,inZ)<=0||base>body.y+MOVE.height)continue;
+		if(min(inX,inZ)<=0)continue;
+		if(base>body.y+MOVE.height){body.ceiling=min(body.ceiling,base);continue;}
 		if(top<=body.y+MOVE.step){floorY=max(floorY,top);continue;}
 		const k=inX<inZ?0:2;p[k]+=min(inX,inZ)*(p[k]<at[k]?-1:1);
 	}
@@ -755,11 +760,13 @@ function moveBody(body,dirX,dirZ,distance,dt){
 	for(let k=0;k<steps;k++){ // short strides so running never skips a wall
 		body.x=onMap(body.x+dirX*stride);
 		body.z=onMap(body.z+dirZ*stride);
-		body.indoors=false; // enterBuilding sets it
+		body.indoors=false;body.ceiling=Infinity; // enterBuilding sets them
 		ground=max(...world.sites.map(site=>enterBuilding(site,body)),groundAt(body.x,body.z));
 	}
 	body.ground=ground;
 	body.vy-=MOVE.gravity*dt;body.y+=body.vy*dt;
+	const highest=body.ceiling-MOVE.height-.01; // the gap keeps a roof from counting as a wall
+	if(body.y>highest){body.y=highest;body.vy=0;}
 	if(body.y<=ground){body.y=ground;body.vy=0;}
 }
 
@@ -767,6 +774,11 @@ function moveBody(body,dirX,dirZ,distance,dt){
 function groundPlane({x,z,ground=0}){
 	const slope=[0,0],onFloor=ground>sample(world.Y,cells(x),cells(z),slope)+.01;
 	return[...onFloor?[0,1,0]:norm3([-slope[0]/CELL,1,-slope[1]/CELL]),ground];
+}
+
+// jumps from the ground, or just above it since running downhill leaves the ground for moments
+function jump(){
+	if(cam.walking&&me.vy<=0&&me.y-me.ground<MOVE.step)me.vy=MOVE.jump;
 }
 
 function updatePlayer(dt){
