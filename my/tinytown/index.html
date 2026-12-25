@@ -20,12 +20,14 @@ svg{display:block;width:var(--knob)}
 	&[aria-pressed=true] i{background:#6fc283;&::after{left:calc(100% + var(--overhang) - var(--knob))}}}
 @media (max-width:600px){#hud{left:8px;top:8px}}
 #shoot{right:calc(24px + env(safe-area-inset-right));bottom:calc(28px + env(safe-area-inset-bottom));width:76px;height:76px;border-radius:50%;background:#0006;font:inherit;font-size:15px}
+#version{left:calc(8px + env(safe-area-inset-left));bottom:calc(6px + env(safe-area-inset-bottom));font-size:10px;line-height:1;color:#888;pointer-events:none}
 #load{inset:0;display:grid;place-content:center;background:#282828bf}
 </style>
 <canvas id=c></canvas>
 <div id=hud><button id=chipWalk class=chip aria-pressed=false><i></i></button><button id=refresh class=icon aria-label="New world"><svg viewBox="0 0 24 24"><path fill=none stroke=currentColor stroke-width=2.9 d="M19.42 4.58A10.5 10.5 0 1 0 21.87 15.59"/><path fill=currentColor d="M24 0V10.6H13.5Z"/></svg></button></div>
 <button id=fullscreen class=icon aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3m7 0h3a2 2 0 0 1 2 2v3m0 7v3a2 2 0 0 1-2 2h-3m-7 0h-3a2 2 0 0 1-2-2v-3"/></svg></button>
 <button id=shoot class=icon hidden>Shoot</button>
+<div id=version>0.0.1</div>
 <div id=load>Generating world...</div>
 <script type="module">
 
@@ -68,7 +70,7 @@ N=512, // vertices per side of the heightmap
 		blur:[.3,1.3,.018]}, // start and peak from center to edge, radius
 	BG=[.2,.2,.2],
 	TOUCH={radius:60,rightFrom:.5,doubleTap:300}, // radius in CSS px, rightFrom is the fraction of the screen where the stick side ends and the sprint and jump side starts, doubleTap is the most milliseconds between taps
-	MAX_DPR={mouse:2,touch:1.5}, // lower on phones for frame rate
+	MAX_DPR={mouse:2,touch:1.5}, // lower in touch mode for phone frame rates
 
 HALF=(N-1)/2,EDGE=HALF*CELL,LIMIT=EDGE-CELL,
 	BASE=-SEABED*H*1.3, // diorama base below sea level
@@ -383,7 +385,7 @@ build=seed=>{
 	return{Y,sites}
 },
 
-[canvas,walkBtn,refresh,fullBtn,shootBtn,load]=doc.querySelectorAll('canvas,button,#load'),gl=canvas.getContext('webgl',{stencil:true}),
+[canvas,walkBtn,refresh,fullBtn,shootBtn,versionLabel,load]=doc.querySelectorAll('canvas,button,#version,#load'),gl=canvas.getContext('webgl',{stencil:true}),
 // asking for an extension enables it
 exts=['ANGLE_instanced_arrays','OES_vertex_array_object','OES_texture_half_float','OES_texture_half_float_linear','OES_element_index_uint'].map(name=>gl?.getExtension(name)),
 	[inst,vaos,halfFloat]=exts;
@@ -625,11 +627,17 @@ toggle=()=>{
 	walk=!walk;
 	drags.clear();letGo();runFinger=null;
 	if(walk)land();
-	walkBtn.ariaPressed=walk;
-	shootBtn.hidden=!(walk&&isTouch) // a mouse shoots with left click
+	walkBtn.ariaPressed=versionLabel.hidden=walk;
+	showShoot()
 },
+showShoot=()=>{shootBtn.hidden=!(walk&&touchMode)}; // a mouse shoots with left click
 
-isTouch=matchMedia('(pointer: coarse)').matches;
+let touchMode=matchMedia('(pointer: coarse)').matches; // phones start in it, elsewhere the first touch turns it on
+window.onpointerdown=({pointerType})=>{
+	if(touchMode||pointerType!=='touch')return;
+	touchMode=true;mouse=null; // a leftover mouse position would keep steering the gun
+	showShoot()
+};
 
 window.onkeydown=e=>{
 	keys[e.code]=1;
@@ -652,7 +660,7 @@ onPress(fullBtn,async()=>{
 	try{
 		if(isFull())return await exitFull.call(doc);
 		await goFull.call(root);
-		if(isTouch)await screen.orientation?.lock?.('landscape')
+		if(touchMode)await screen.orientation?.lock?.('landscape')
 	}catch{} // a refused lock leaves things as they are
 });
 doc.onfullscreenchange=doc.onwebkitfullscreenchange=()=>isFull()||screen.orientation?.unlock?.();
@@ -666,8 +674,8 @@ span=()=>{const[a,b]=drags.values();return max(len(a.x-b.x,a.y-b.y),1)},
 letGo();
 let runFinger=null, // pointer id held on the right side
 	lastTap=-Infinity, // when the right side was last touched
-	mouse=null; // last position in CSS px, stays null on touch devices
-window.onpointermove=({pointerType,clientX:x,clientY:y})=>{if(pointerType==='mouse'&&!isTouch)mouse={x,y}};
+	mouse=null; // last position in CSS px, null in touch mode
+window.onpointermove=({pointerType,clientX:x,clientY:y})=>{if(pointerType==='mouse'&&!touchMode)mouse={x,y}};
 
 canvas.onpointerdown=({pointerId:id,clientX:x,clientY:y,pointerType,button:btn,timeStamp})=>{
 	canvas.setPointerCapture(id);
@@ -899,7 +907,7 @@ frame=now=>{
 	requestAnimationFrame(frame);
 	if(!G)return;
 	const dt=min((now-last)/1000,.05);last=now;
-	const dpr=min(devicePixelRatio,MAX_DPR[isTouch?'touch':'mouse']),width=round(canvas.clientWidth*dpr),height=round(canvas.clientHeight*dpr);
+	const dpr=min(devicePixelRatio,MAX_DPR[touchMode?'touch':'mouse']),width=round(canvas.clientWidth*dpr),height=round(canvas.clientHeight*dpr);
 	if(canvas.width!==width||canvas.height!==height)assign(canvas,{width,height});
 	const V=walk?WALK:cam,aspect=width/height,
 		half=(walk?V.size/2:tan(V.fov*PI/360))/min(aspect,1); // portrait still fits the same width
