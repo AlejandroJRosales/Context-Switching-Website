@@ -60,7 +60,7 @@ N=512, // vertices per side of the heightmap
 		bake:{tile:160,rays:24,reach:30}}, // lightmap texels, sky rays, shadow length
 	MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swing:.7,pace:1.2, // jump is takeoff speed, wade is floating depth
 		radius:.4,height:1.9,step:.7,stride:.25},
-	ZOMBIE={every:15,first:3,more:1,max:200,speed:15,screenEdge:1.1,probe:4}, // a wave each `every` seconds, each has `more` than the last, screenEdge 1 is the exact edge
+	ZOMBIE={every:15,first:3,more:1,max:200,speed:15,screenEdge:1.1,probe:4}, // a wave each `every` seconds after a quiet start just as long, each has `more` than the last, screenEdge 1 is the exact edge
 	GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,range:200,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5}, // shoulder is right, up, the gun pivots there and bullets start muzzle meters ahead of it, spread is how far to each side the gun looks for a target, hold is seconds spent facing the target, a mouse takes over right after the shot
 	cam={dist:3400,minDist:300,maxDist:9000,yaw:-.6,pitch:-.55,minPitch:-1.5,maxPitch:-.05,drag:.005,zoom:.001,
 		fov:40,near:2,far:20000,fog:.00002},
@@ -103,6 +103,8 @@ roofed=(body,sweep,paint,roof,[x,y,z],[w,h,d],rise,eave=1)=>{
 	return[...body(paint,[x,y,z],[w,h,d]),[paint,[x,top,z],[w,rise,d],{shape:GABLE,sweep}],
 		...SLOPES.map(shape=>[roof,[x,top-rise*(grow-1),z],[w+2*eave,rise*grow*1.25,d+2*eave],{shape,sweep}])]
 },
+// stands on [x, y, z], sized by its height, the bar is thicker than the post so their faces never flicker
+cross=([x,y,z],h)=>[[slate,[x,y,z],[.35,h,.35]],[slate,[x,y+h*.65,z],[h*.55,.4,.4]]],
 // each design is [width, depth, parts, floor height]
 DESIGNS=[
 	[31,21,[ // lodge
@@ -117,7 +119,7 @@ DESIGNS=[
 		...roofed(room,alongZ,teal,rust,[-3,0,-2],[6.5,12.5,7],3),
 		...roofed(room,alongX,teal,orange,[5.9,0,1],[8.9,5.5,8],2.4,1.2),
 		...flatTop(room,teal,[-8.9,0,2],[5,3.6,8]),
-		[slate,[-7,4,-1],[.35,16,.35]],[slate,[-7,18.5,-1],[6,.5,.5]]]],
+		...cross([-3,16,-2],3.2)]], // on the tower's ridge, sunk slightly into the roof
 	[29,17,[ // mill
 		...flatTop(room,grey,[0,0,0],[25,5.5,12]),
 		...flatTop(block,teal,[-8.5,6,-2],[6,8.5,6.5]),
@@ -616,7 +618,7 @@ const onMap=m=>clamp(m,-LIMIT,LIMIT),yAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cell
 land=()=>{
 	isoYaw=goalYaw=WALK.yaw;
 	me=newBody(0,yAt(0,0),0,isoYaw+PI);
-	zombies=[];bullets=[];wait=waves=hold=0;target=null;queued=false
+	zombies=[];bullets=[];waves=hold=0;wait=ZOMBIE.every;target=null;queued=false
 },
 
 toggle=()=>{
