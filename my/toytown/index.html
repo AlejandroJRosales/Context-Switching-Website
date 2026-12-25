@@ -55,7 +55,7 @@ const CFG = {
 	orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
 	view: {
 		orbit: { fov: 40, near: 2, far: 20000, fog: 0.00002 },
-		walk: { size: 110, yaw: PI / 4, pitch: -0.6155, dist: 160, near: 1, far: 4000, fog: 0, cutaway: 9,
+		walk: { size: 55, yaw: PI / 4, pitch: -0.6155, dist: 160, near: 1, far: 4000, fog: 0, cutaway: 0.082,
 			blur: [0.3, 1.3, 0.018] }, // start and peak from center to edge, radius
 	},
 	background: [0.2, 0.2, 0.2],
@@ -865,7 +865,7 @@ function frame(now) {
 	const walking = cam.mode === 'walk', V = CFG.view[cam.mode], aspect = canvas.width / canvas.height;
 	const halfView = (walking ? V.size / 2 : tan(V.fov * PI / 360)) / min(aspect, 1); // portrait still fits the same width
 	if (walking) updatePlayer(dt);
-	uniforms.uFocus = [player.x, player.y, player.z, walking ? V.cutaway : 0]; uniforms.uPose = [player.yaw, player.swing];
+	uniforms.uFocus = [player.x, player.y, player.z, walking ? V.cutaway * V.size : 0]; uniforms.uPose = [player.yaw, player.swing];
 	aimCamera(...walking ? [uniforms.uFocus, V.yaw, V.pitch, V.dist] : [[0, 0, 0], -cam.yaw, -cam.elev, cam.dist], halfView, aspect, V);
 	uniforms.uHill = hillDistance(V.dist);
 	uniforms.uFog = V.fog;
