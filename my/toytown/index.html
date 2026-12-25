@@ -1,0 +1,904 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Tinyworld</title>
+<style>
+:root{--track-w:30px;--track-h:14px;--knob:20px;--overhang:2px}
+html,body{margin:0;height:100%;background:#333;overflow:hidden;overscroll-behavior:none;font:13px/1.5 system-ui,sans-serif;color:#eee;-webkit-user-select:none;user-select:none}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:fixed;left:12px;top:10px;pointer-events:none;display:flex;align-items:center;gap:14px}
+.icon,.chip{pointer-events:auto;cursor:pointer;color:inherit;background:none;border:0;touch-action:manipulation}
+.icon svg{display:block}
+#fullscreen{position:fixed;top:calc(8px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));padding:4px}
+#fullscreen svg{width:23px;height:23px}
+#refresh{padding:1px}
+#refresh svg{width:var(--knob);height:var(--knob)}
+.chip{font:inherit;padding:0 2px;display:inline-flex;align-items:center;gap:10px;
+	i{position:relative;width:var(--track-w);height:var(--track-h);border-radius:calc(var(--track-h)/2);background:rgba(255,255,255,.35);transition:background .15s;
+	&::after{content:'';position:absolute;top:calc((var(--track-h) - var(--knob))/2);left:calc(-1*var(--overhang));width:var(--knob);height:var(--knob);border-radius:50%;background:#fff;transition:transform .15s}}
+	&[aria-pressed=true] i{background:#6fc283;&::after{transform:translateX(calc(var(--track-w) - var(--knob) + 2*var(--overhang)))}}}
+@media (max-width:600px){#hud{font-size:11px;left:8px;top:8px}}
+#load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:20px;background:rgba(40,40,40,.75)}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><button id="chipWalk" class="chip" aria-pressed="false"><span></span><i></i></button><button id="refresh" class="icon" aria-label="New world"><svg viewBox="0 0 24 24"><path d="M19.42 4.58A10.5 10.5 0 1 0 21.87 15.59" fill="none" stroke="currentColor" stroke-width="2.9"/><path d="M24 0V10.6H13.5Z" fill="currentColor"/></svg></button></div>
+<button id="fullscreen" class="icon" aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5V5.5a2 2 0 0 1 2-2h3M15.5 3.5h3a2 2 0 0 1 2 2v3M20.5 15.5v3a2 2 0 0 1-2 2h-3M8.5 20.5h-3a2 2 0 0 1-2-2v-3"/></svg></button>
+<div id="load">Generating world...</div>
+<script type="module">
+
+const { PI, abs, atan2, ceil, cos, exp, floor, imul, max, min, random, round, sin, sqrt, tan } = Math;
+const byId = id => document.getElementById(id);
+const hypot = (x, y, z = 0) => sqrt(x * x + y * y + z * z); // far cheaper than Math.hypot
+// every tunable number lives here
+const CFG = {
+	grid: 512, // vertices per side of the heightmap
+	cell: 5, // meters between vertices
+	heightScale: 520, // meters at the highest peak
+	oceanFloor: -0.25, // normalized height of open ocean floor
+	erosion: { dropsPerCell: 0.8, radius: 2, inertia: 0.05, capacity: 4, minCapacity: 0.01,
+		erode: 0.3, deposit: 0.3, evaporate: 0.01, gravity: 4, lifetime: 30 },
+	smoothPasses: 1, // 3x3 blur passes after erosion, more is rounder
+	sun: [0.55, 0.42, 0.3], // direction toward the sun
+	shadowSoftness: 8, // higher = sharper shadow edges
+	shadowBias: 1,
+	ao: { radius: 6, strength: 0.012, min: 0.45 },
+	biome: { treeline: 0.42, snowline: 0.55, beach: 4, forestFlatness: [0.8, 0.9] }, // fractions of heightScale, beach in meters
+	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4 }, // shadow is sun left under a tree, shadowRes is texels per cell
+	buildings: { count: 30, tries: 20000, spacing: 120, maxDrop: 5, maxHeight: 0.3, windowPitch: 3, sill: 0.9, slab: 0.5, wall: 0.3, door: [1.6, 2.2], // meters, maxHeight is a fraction of heightScale
+		bake: { tile: 160, rays: 24, reach: 30 } }, // lightmap texels per side, sky rays per texel, shadow length
+	player: { walk: 12, run: 24, jump: 8, gravity: 20, turn: 12, wade: 1.2, swing: 0.7, cadence: 1.2, // wade is floating depth
+		radius: 0.4, height: 1.9, step: 0.7, stride: 0.25 }, // stride is the longest unchecked move
+	orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
+	view: {
+		orbit: { fov: 40, near: 2, far: 20000, fog: 0.00002 },
+		walk: { size: 110, yaw: PI / 4, pitch: -0.6155, dist: 160, near: 1, far: 4000, fog: 0, cutaway: 9, // isometric, cutaway is a radius
+			blur: [0.3, 1.3, 0.018] }, // start and peak from center 0 to edge 1, radius per screen height
+	},
+	background: [0.2, 0.2, 0.2],
+	touch: { stickRadius: 60, runAt: 0.85, // radius in CSS px, push beyond runAt to run
+		doubleTapMs: 300, doubleTapPx: 60 }, // a second tap this soon and close jumps
+	maxPixelRatio: { mouse: 2, touch: 1.5 }, // lower on phones for frame rate
+};
+
+const N = CFG.grid, HALF = (N - 1) / 2, H = CFG.heightScale, MAP_HALF = HALF * CFG.cell, WALK_LIMIT = MAP_HALF - CFG.cell;
+const OCEAN_DEPTH = -CFG.oceanFloor * H * 1.3; // diorama base below sea level
+const meters = cells => (cells - HALF) * CFG.cell; // grid units to world position
+const cells = m => m / CFG.cell + HALF; // and back
+const BIOME = CFG.biome, TREELINE = BIOME.treeline * H;
+const PINE_CONES = [[0.07, 0, 0.3, 0], [0.36, 0.15, 0.72, 1], [0.25, 0.45, 1, 1]]; // [radius, bottom, top, part] at unit height, trunk then foliage
+const PINE_RADIUS = max(...PINE_CONES.map(c => c[0]));
+
+// convex outlines swept along one axis to fill a unit cube on y = 0
+const alongZ = (a, b, c) => [a, b, c], alongX = (a, b, c) => [c, b, -a], alongY = (a, b, c) => [a, c + 0.5, 0.5 - b];
+const GABLE = [[0, 1], [-0.5, 0], [0.5, 0]], ROOF_HALVES = [[[0, 1], [-0.5, 0.2], [-0.5, 0], [0, 0.8]], [[0, 1], [0, 0.8], [0.5, 0], [0.5, 0.2]]];
+const BOX = { outline: [[0.5, 1], [-0.5, 1], [-0.5, 0], [0.5, 0]] };
+const BARN_ROOF = { outline: [[0, 1], [-0.3, 0.78], [-0.5, 0], [0.5, 0], [0.3, 0.78]] };
+const ROUND = { outline: [...Array(10).keys()].map(k => [cos(k * PI / 5) / 2, sin(k * PI / 5) / 2 + 0.5]), sweep: alongY };
+// percent of red, green and blue
+const PAINT = { orange: [74, 25, 12], rust: [50, 17, 11], brick: [45, 17, 12], timber: [27, 19, 16], teal: [15, 34, 37],
+	skin: [80, 58, 43], weathered: [52, 45, 37], slate: [27, 29, 31], metal: [58, 63, 65], stack: [45, 64, 68], white: [70, 72, 74] };
+
+// parts are [paint, base center, [width, height, depth], solid, has windows] in meters
+const block = (paint, at, size) => [[paint, at, size, BOX, true]];
+const room = (paint, [x, y, z], [w, h, d]) => {
+	const { wall: t, door: [doorW, doorH] } = CFG.buildings, front = z + (d - t) / 2, side = (w - doorW) / 2;
+	return [[paint, [x, y, z - (d - t) / 2], [w, h, t], BOX, true], [paint, [x, y + doorH, front], [doorW, h - doorH, t]],
+		...[-1, 1].flatMap(k => [[paint, [x + k * (w - t) / 2, y, z], [t, h, d - 2 * t], BOX, true], [paint, [x + k * (side + doorW) / 2, y, front], [side, h, t], BOX, true]])];
+};
+const flatRoofed = (body, wall, [x, y, z], [w, h, d]) => [...body(wall, [x, y, z], [w, h, d]), ['slate', [x, y + h, z], [w + 0.8, 0.6, d + 0.8]]];
+const roofed = (body, sweep, wall, roof, [x, y, z], [w, h, d], rise, eave = 1) => {
+	const top = y + h, grow = 1 + 2 * eave / (sweep === alongX ? d : w);
+	return [...body(wall, [x, y, z], [w, h, d]), [wall, [x, top, z], [w, rise, d], { outline: GABLE, sweep }],
+		...ROOF_HALVES.map(outline => [roof, [x, top - rise * (grow - 1), z], [w + 2 * eave, rise * grow * 1.25, d + 2 * eave], { outline, sweep }])];
+};
+const { windowPitch, sill, door } = CFG.buildings, PANE = [0.6, sill, door[1]].map(m => m / windowPitch);
+const BUILDINGS = [
+	{ size: [31, 21], parts: [ // lodge
+		...roofed(room, alongX, 'brick', 'orange', [0, 0, 0], [26, 6, 15], 1.6, 1.3),
+		...roofed(block, alongX, 'timber', 'orange', [-5, 7, 0], [11, 5.5, 8], 1.3),
+		...roofed(block, alongZ, 'rust', 'rust', [4, 6.7, -3], [6, 5.5, 6], 3, 0.4),
+		['stack', [9, 0, 1], [2.8, 17, 2.8], ROUND], ['white', [9, 17, 1], [3.6, 1, 3.6], ROUND]] },
+	{ size: [19, 20], parts: [ // barn
+		['white', [0, 0, 0], [15, 0.6, 16]], ...room('brick', [0, 0.6, 0], [10, 6, 12]),
+		['metal', [0, 6.6, 0], [11.4, 6, 13.2], BARN_ROOF], ['teal', [0, 8, 6.6], [2, 2.2, 0.3]]] },
+	{ size: [23, 17], parts: [ // lookout tower
+		...roofed(room, alongZ, 'teal', 'rust', [-3, 0, -2], [6.5, 12.5, 7], 3),
+		...roofed(room, alongX, 'teal', 'orange', [5.9, 0, 1], [8.9, 5.5, 8], 2.4, 1.2),
+		...flatRoofed(room, 'teal', [-8.9, 0, 2], [5, 3.6, 8]),
+		['slate', [-7, 4, -1], [0.35, 16, 0.35]], ['slate', [-7, 18.5, -1], [6, 0.5, 0.5]]] },
+	{ size: [29, 17], parts: [ // weathered mill
+		...flatRoofed(room, 'weathered', [0, 0, 0], [25, 5.5, 12]),
+		...flatRoofed(block, 'teal', [-8.5, 6, -2], [6, 8.5, 6.5]),
+		...flatRoofed(block, 'weathered', [-2.5, 6, -2.5], [6, 6, 5]),
+		...roofed(block, alongZ, 'timber', 'slate', [5, 6, -1.5], [7, 3.5, 7], 3, 0.6)] },
+	{ size: [11, 13], parts: roofed(room, alongZ, 'timber', 'rust', [0, 0, 0], [7, 3.6, 9], 3) }, // cabin
+].map(({ size: [w, d], parts }) => ({ radius: hypot(w, d) / 2, parts: [['white', [0, -4, 0], [w, 4, d]], ...parts] }));
+
+// [swing direction, part], limbs hang from their top
+const BODY = [...[-1, 1].flatMap(k => [[-k, ['slate', [k * 0.14, 0, 0], [0.22, 0.85, 0.26]]], [k, ['orange', [k * 0.36, 0.8, 0], [0.15, 0.62, 0.2]]]]),
+	[0, ['orange', [0, 0.8, 0], [0.56, 0.65, 0.32]]], [0, ['teal', [0, 0.9, 0.26], [0.42, 0.5, 0.22]]],
+	[0, ['skin', [0, 1.45, 0], [0.32, 0.36, 0.32]]], [0, ['timber', [0, 1.72, 0.04], [0.36, 0.18, 0.36]]]];
+
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm3 = v => { const l = hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+const SUN = norm3(CFG.sun);
+
+function mulberry32(a) {
+	return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = imul(a ^ a >>> 15, 1 | a);
+		t = t + imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+
+function makeNoise(rnd) {
+	const perm = [...Array(256).keys()];
+	for (let i = 255; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; [perm[i], perm[j]] = [perm[j], perm[i]]; }
+	const p = new Uint8Array([...perm, ...perm]);
+	const GX = [1, -1, 1, -1, 1, -1, 0, 0], GY = [1, 1, -1, -1, 0, 0, 1, -1];
+	const grad = (h, x, y) => GX[h & 7] * x + GY[h & 7] * y;
+	const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
+	return (x, y) => {
+		const xi = floor(x), yi = floor(y), xf = x - xi, yf = y - yi, X = xi & 255, Y = yi & 255;
+		const a = grad(p[p[X] + Y], xf, yf), b = grad(p[p[X + 1] + Y], xf - 1, yf);
+		const c = grad(p[p[X] + Y + 1], xf, yf - 1), d = grad(p[p[X + 1] + Y + 1], xf - 1, yf - 1);
+		const u = fade(xf), v = fade(yf), top = a + u * (b - a);
+		return top + v * (c + u * (d - c) - top);
+	};
+}
+function fbm(n, x, y, oct) {
+	let s = 0, amp = 1, f = 1, total = 0;
+	for (let o = 0; o < oct; o++) { s += amp * n(x * f, y * f); total += amp; f *= 2; amp *= 0.5; }
+	return s / total;
+}
+// ridges where noise crosses zero, octaves weighted by the last so valleys stay smooth
+function ridged(n, x, y, oct) {
+	let s = 0, amp = 0.5, f = 1, w = 1;
+	for (let o = 0; o < oct; o++) {
+		let r = 1 - abs(n(x * f, y * f)); r *= r * w;
+		w = clamp(r * 2, 0, 1); s += r * amp; f *= 2; amp *= 0.5;
+	}
+	return s;
+}
+
+// normalized height at u,v in [-1,1], an island with one dominant mountain range
+function shape(nz, u, v) {
+	const x = u + 0.45 * fbm(nz.warp, u * 1.2 + 3.1, v * 1.2 - 1.7, 4);
+	const y = v + 0.45 * fbm(nz.warp, u * 1.2 - 5.3, v * 1.2 + 2.9, 4);
+	const r = hypot(x, y * 1.1) + 0.35 * fbm(nz.coast, u * 2.5, v * 2.5, 5);
+	const land = 1 - smooth(0.7, 1.05, r);
+	const hills = fbm(nz.coast, x * 4, y * 4, 6) + 0.5;
+	const range = smooth(0.0, 0.35, fbm(nz.range, x * 1.3 + 7, y * 1.3 - 3, 3));
+	const h = 0.02 + 0.12 * hills * hills + 0.9 * range * ridged(nz.range, x * 2.2, y * 2.2, 7);
+	return land * h + (1 - land) * CFG.oceanFloor;
+}
+
+// rescale land to peak at 1 so snow and tree lines stay meaningful
+function normalizePeak(map) {
+	const peak = map.reduce((a, b) => max(a, b));
+	for (let i = 0; i < N * N; i++) if (map[i] > 0) map[i] /= peak;
+}
+
+function sample(A, x, z, gradOut = null) {
+	x = clamp(x, 0, N - 1.001); z = clamp(z, 0, N - 1.001);
+	const i = x | 0, j = z | 0, fx = x - i, fz = z - j, k = j * N + i;
+	const a = A[k], b = A[k + 1], c = A[k + N], d = A[k + N + 1];
+	if (gradOut) { gradOut[0] = (b - a) * (1 - fz) + (d - c) * fz; gradOut[1] = (c - a) * (1 - fx) + (d - b) * fx; }
+	return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz;
+}
+
+const treeHabitat = (y, up) => smooth(BIOME.beach, BIOME.beach * 2, y) * (1 - smooth(TREELINE * 0.8, TREELINE, y))
+	* smooth(BIOME.forestFlatness[0], BIOME.forestFlatness[1], up);
+
+// droplet erosion (after Sebastian Lague / Hans Beyer)
+function erode(map, rnd) {
+	const E = CFG.erosion, R = E.radius, offsets = [], weights = [];
+	for (let oy = -R; oy <= R; oy++) for (let ox = -R; ox <= R; ox++) {
+		const w = R - hypot(ox, oy); if (w > 0) { offsets.push(ox, oy); weights.push(w); }
+	}
+	const wsum = weights.reduce((s, w) => s + w, 0);
+	const brushOffset = new Int32Array(offsets), brushWeight = new Float32Array(weights.map(w => w / wsum));
+	const grad = new Float32Array(2);
+
+	const drops = floor(N * N * E.dropsPerCell);
+	for (let n = 0; n < drops; n++) {
+		let x = rnd() * (N - 1), y = rnd() * (N - 1), dx = 0, dy = 0, speed = 1, water = 1, sed = 0;
+		for (let life = 0; life < E.lifetime; life++) {
+			const i = x | 0, j = y | 0, fx = x - i, fy = y - j, k = j * N + i;
+			const h = sample(map, x, y, grad);
+			dx = dx * E.inertia - grad[0] * (1 - E.inertia);
+			dy = dy * E.inertia - grad[1] * (1 - E.inertia);
+			const len = hypot(dx, dy);
+			if (len === 0) break;
+			dx /= len; dy /= len; x += dx; y += dy;
+			if (x < 0 || y < 0 || x >= N - 1 || y >= N - 1) break;
+			const dh = sample(map, x, y) - h;
+			const cap = max(-dh * speed * water * E.capacity, E.minCapacity);
+			if (sed > cap || dh > 0) {
+				const amt = dh > 0 ? min(dh, sed) : (sed - cap) * E.deposit;
+				sed -= amt;
+				map[k] += amt * (1 - fx) * (1 - fy); map[k + 1] += amt * fx * (1 - fy);
+				map[k + N] += amt * (1 - fx) * fy; map[k + N + 1] += amt * fx * fy;
+			} else {
+				const amt = min((cap - sed) * E.erode, -dh);
+				for (let b = 0; b < brushWeight.length; b++) {
+					const bi = i + brushOffset[2 * b], bj = j + brushOffset[2 * b + 1];
+					if (bi < 0 || bj < 0 || bi >= N || bj >= N) continue;
+					const take = amt * brushWeight[b]; // no clamp to zero, ocean floor is negative
+					map[bj * N + bi] -= take; sed += take;
+				}
+			}
+			speed = sqrt(max(0, speed * speed - dh * E.gravity));
+			water *= 1 - E.evaporate;
+		}
+	}
+}
+
+function boxBlur(src, r) {
+	const tmp = new Float32Array(N * N), out = new Float32Array(N * N);
+	const pass = (a, b, step, stride) => {
+		for (let line = 0; line < N; line++) for (let p = 0; p < N; p++) {
+			let s = 0, c = 0;
+			for (let o = -r; o <= r; o++) { const q = p + o; if (q >= 0 && q < N) { s += a[line * stride + q * step]; c++; } }
+			b[line * stride + p * step] = s / c;
+		}
+	};
+	pass(src, tmp, 1, N); pass(tmp, out, N, 1);
+	return out;
+}
+
+// vertex attributes as [name, size]
+const POS = ['aPos', 3], NRM = ['aNrm', 3], BUILDING_ATTRS = [POS, NRM, ['aPaint', 3], ['aWall', 4]];
+const floatsPerVertex = attrs => attrs.reduce((sum, [, size]) => sum + size, 0);
+
+function chooseSites(Y, rnd) {
+	const B = CFG.buildings, sites = [], groundAt = (x, z) => sample(Y, cells(x), cells(z));
+	for (let n = 0; n < B.tries && sites.length < B.count; n++) {
+		const design = BUILDINGS[sites.length % BUILDINGS.length], x = (rnd() * 2 - 1) * WALK_LIMIT, z = (rnd() * 2 - 1) * WALK_LIMIT, y = groundAt(x, z);
+		if (y < BIOME.beach * 2 || y > B.maxHeight * H || hypot(x, z) < B.spacing) continue;
+		if (sites.some(s => hypot(s.x - x, s.z - z) < B.spacing)) continue;
+		let drop = 0;
+		for (let a = 0; a < 2 * PI; a += PI / 4) drop = max(drop, abs(groundAt(x + cos(a) * design.radius, z + sin(a) * design.radius) - y));
+		if (drop > B.maxDrop) continue;
+		const yaw = rnd() * 2 * PI, c = cos(yaw), s = sin(yaw);
+		sites.push({ design, x, y: y + B.slab, z, inward: (a, b, d) => [a * c - d * s, b, a * s + d * c], outward: ([a, b, d]) => [a * c + d * s, b, d * c - a * s] });
+	}
+	return sites;
+}
+
+// flattens the ground under each site, returns a mask
+function levelSites(Y, sites) {
+	const plot = new Float32Array(N * N);
+	for (const { design, x, y, z } of sites) {
+		const flat = design.radius + CFG.cell, reach = flat * 1.8, r = reach / CFG.cell, gx = cells(x), gz = cells(z);
+		for (let j = max(0, floor(gz - r)); j <= min(N - 1, gz + r); j++) for (let i = max(0, floor(gx - r)); i <= min(N - 1, gx + r); i++) {
+			const k = j * N + i, w = 1 - smooth(flat, reach, hypot(meters(i) - x, meters(j) - z));
+			Y[k] += (y - CFG.buildings.slab - Y[k]) * w; plot[k] = max(plot[k], w);
+		}
+	}
+	return plot;
+}
+
+// a point on a face is o + s * u + t * v, st lists its corners
+function partFaces([paint, at, size, { outline, sweep = alongZ } = BOX, glazed]) {
+	const place = (a, b, c) => sweep(a, b, c).map((v, k) => at[k] + v * size[k]);
+	const face = (st, o, uEnd, vEnd) => {
+		const u = uEnd.map((v, k) => v - o[k]), v = vEnd.map((v, k) => v - o[k]), lengths = [hypot(...u), hypot(...v)];
+		const n = norm3([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]);
+		return { st, o, u, v, n, d: dot(n, o), paint: PAINT[paint].map(v => v / 100), lengths, base: at[1], columns: glazed && abs(n[1]) < 0.5 ? round(lengths[0] / windowPitch) : 0 };
+	};
+	return [...[0.5, -0.5].map(c => face(outline.map(([a, b]) => [0.5 + 2 * a * c, b]), place(-c, 0, c), place(c, 0, c), place(-c, 1, c))),
+		...outline.map(([a, b], i) => face([[0, 0], [1, 0], [1, 1], [0, 1]], place(a, b, 0.5), place(a, b, -0.5), place(...outline[(i + 1) % outline.length], 0.5)))];
+}
+const fan = (f, corner) => f.st.slice(2).flatMap((_, k) => [0, k + 1, k + 2].flatMap(v => corner(f.st[v])));
+const pointOn = ({ o, u, v }, s, t) => o.map((x, k) => x + s * u[k] + t * v[k]);
+
+const windowCell = (f, s, y) => [s * f.columns, (y - f.base) / windowPitch];
+
+// whether a ray leaves the building, through panes too
+function escapes(solids, p, dir) {
+	for (const faces of solids) {
+		let near = 0, far = Infinity, entry = null;
+		for (const f of faces) {
+			const above = dot(f.n, p) - f.d, slope = dot(f.n, dir), t = -above / slope;
+			if (slope < 0) { if (t > near) { near = t; entry = f; } } else if (slope > 0) far = min(far, t); else if (above > 0) far = -1;
+		}
+		if (near >= far) continue;
+		if (!entry?.columns || far - near > 1) return false; // too thick for a wall
+		const hit = p.map((x, k) => x + dir[k] * near - entry.o[k]), [column, row] = windowCell(entry, dot(hit, entry.u) / entry.lengths[0] ** 2, hit[1] + entry.o[1]);
+		if (abs(column % 1 - 0.5) > PANE[0] || row % 1 < PANE[1] || row % 1 > PANE[2]) return false;
+	}
+	return true;
+}
+
+// packs faces into a lightmap tile and bakes open sky, once since yaw never changes it
+function bakeDesign(design) {
+	const { tile, rays } = CFG.buildings.bake, solids = design.parts.map(partFaces), faces = solids.flat(), texels = [], sky = new Uint8Array(tile * tile);
+	for (let texel = 0.2, bottom = Infinity; bottom > tile; texel *= 1.05) {
+		let x = 0, y = 0; bottom = 0;
+		for (const f of faces) {
+			const [w, h] = f.lengths.map(l => min(tile, ceil(l / texel) + 1));
+			if (x + w > tile) { x = 0; y = bottom; }
+			f.chart = [x, y, w, h]; x += w; bottom = max(bottom, y + h);
+		}
+	}
+	const sphere = [...Array(rays).keys()].map(k => { const y = 1 - (2 * k + 1) / rays, r = sqrt(1 - y * y); return [r * cos(k * 2.4), y, r * sin(k * 2.4)]; });
+	for (const f of faces) {
+		const [x, y, w, h] = f.chart, dirs = sphere.map(q => norm3(q.map((v, k) => v + f.n[k])));
+		for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+			const p = pointOn(f, clamp(i / (w - 1), 0.02, 0.98), clamp(j / (h - 1), 0.02, 0.98)).map((v, k) => v + f.n[k] * 0.02), at = (y + j) * tile + x + i;
+			texels.push({ p, at, n: f.n }); sky[at] = 255 * dirs.filter(dir => escapes(solids, p, dir)).length / rays;
+		}
+	}
+	Object.assign(design, { solids, faces, texels, sky });
+}
+
+// meshes buildings, bakes sun and ground shadows
+function bakeBuildings(sites, sunAt, shade, SR) {
+	const { tile, reach } = CFG.buildings.bake, across = ceil(sqrt(CFG.buildings.count)), size = across * tile, light = new Uint8Array(size * size * 2), mesh = [];
+	sites.forEach(({ design, x, y, z, inward, outward }, index) => {
+		if (!design.sky) bakeDesign(design);
+		const left = index % across * tile, top = floor(index / across) * tile;
+		const sun = inward(...SUN), open = 255 * sunAt(x, z);
+		for (const { p, at, n } of design.texels)
+			light.set([dot(n, sun) > 0 && escapes(design.solids, p, sun) ? open : 0, design.sky[at]], ((top + floor(at / tile)) * size + left + at % tile) * 2);
+		for (const f of design.faces) {
+			const [cx, cy, w, h] = f.chart, n = outward(f.n), corner = ([s, t]) => {
+				const at = pointOn(f, s, t), p = outward(at);
+				return [x + p[0], y + p[1], z + p[2], ...n, ...f.paint, ...windowCell(f, s, at[1]), (left + cx + 0.5 + s * (w - 1)) / size, (top + cy + 0.5 + t * (h - 1)) / size];
+			};
+			mesh.push(...fan(f, corner));
+		}
+		const texel = 2 * MAP_HALF / SR, r = (design.radius + reach) / texel, gx = (x + MAP_HALF) / texel, gz = (z + MAP_HALF) / texel;
+		for (let j = max(0, floor(gz - r)); j < min(SR, gz + r); j++) for (let i = max(0, floor(gx - r)); i < min(SR, gx + r); i++) {
+			let lit = 0;
+			for (const [a, b] of [[0, 0.25], [0.75, 0], [0.25, 1], [1, 0.75]]) lit += escapes(design.solids, inward((i + a - gx) * texel, 0, (j + b - gz) * texel), sun);
+			shade[j * SR + i] = min(shade[j * SR + i], 255 * lit / 4);
+		}
+	});
+	return { mesh: new Float32Array(mesh), light, size };
+}
+
+function generate(seed) {
+	const rnd = mulberry32(seed), nz = { warp: makeNoise(rnd), coast: makeNoise(rnd), range: makeNoise(rnd), forest: makeNoise(rnd) };
+	const map = new Float32Array(N * N);
+	for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) map[j * N + i] = shape(nz, i / HALF - 1, j / HALF - 1);
+	normalizePeak(map);
+	erode(map, rnd);
+	for (let pass = 0; pass < CFG.smoothPasses; pass++) map.set(boxBlur(map, 1));
+	normalizePeak(map);
+
+	const Y = map.map(h => h * H); // heights in meters
+	const sites = chooseSites(Y, rnd), plot = levelSites(Y, sites);
+	const nrm = new Float32Array(N * N * 3), c2 = 2 * CFG.cell;
+	for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+		nrm.set(norm3([(Y[j * N + max(i - 1, 0)] - Y[j * N + min(i + 1, N - 1)]) / c2, 1, (Y[max(j - 1, 0) * N + i] - Y[min(j + 1, N - 1) * N + i]) / c2]), (j * N + i) * 3);
+	}
+
+	// per-vertex triples of soft sun shadow, cavity occlusion and forest density
+	const lit = new Float32Array(N * N * 3);
+	const hl = hypot(SUN[0], SUN[2]), sdx = SUN[0] / hl, sdz = SUN[2] / hl, rise = CFG.cell * SUN[1] / hl;
+	const avg = boxBlur(Y, CFG.ao.radius), habitat = k => treeHabitat(Y[k], nrm[k * 3 + 1]) * (1 - plot[k]);
+	for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+		const k = j * N + i, h0 = Y[k] + CFG.shadowBias;
+		let res = 1, x = i, z = j;
+		for (let t = 1; ; t++) {
+			x += sdx; z += sdz;
+			if (x < 0 || z < 0 || x > N - 1 || z > N - 1) break;
+			const ry = h0 + rise * t; if (ry > H) break;
+			res = min(res, CFG.shadowSoftness * (ry - sample(Y, x, z)) / (t * CFG.cell));
+			if (res <= 0) { res = 0; break; }
+		}
+		lit.set([res * res * (3 - 2 * res), clamp(1 - (avg[k] - Y[k]) * CFG.ao.strength, CFG.ao.min, 1),
+			smooth(0.02, 0.2, fbm(nz.forest, i / HALF * 6, j / HALF * 6, 4)) * habitat(k)], k * 3);
+	}
+
+	// trees follow the ground shader's forest mask
+	const T = CFG.trees, placed = []; // [gx, gz, k, size, tint] per tree, in grid units
+	for (let n = 0; n < N * N * T.candidatesPerCell && placed.length < T.max; n++) {
+		const gx = rnd() * (N - 1), gz = rnd() * (N - 1), k = round(gz) * N + round(gx);
+		if (rnd() > lit[k * 3 + 2] * 0.9 + T.scattered * habitat(k)) continue;
+		placed.push([gx, gz, k, T.minSize + rnd() * (T.maxSize - T.minSize), rnd()]);
+	}
+
+	// tree shadows, finer than the terrain grid
+	const SR = N * T.shadowRes, tc = (N - 1) / SR, shade = new Uint8Array(SR * SR).fill(255); // tc is cells per texel
+	const shadeAt = (x, z) => shade[(z / tc | 0) * SR + (x / tc | 0)];
+	const crown = size => PINE_RADIUS * size / CFG.cell; // canopy radius in cells
+	for (const [gx, gz, , size] of placed) {
+		const len = size / rise, ex = -sdx * len, ez = -sdz * len, r = crown(size), reach = len / 2 + r; // tip offset in cells, away from the sun
+		const cx = gx + ex / 2, cz = gz + ez / 2;
+		for (let tj = max(0, (cz - reach) / tc | 0); tj <= min(SR - 1, (cz + reach) / tc); tj++)
+			for (let ti = max(0, (cx - reach) / tc | 0); ti <= min(SR - 1, (cx + reach) / tc); ti++) {
+				const px = (ti + 0.5) * tc - gx, pz = (tj + 0.5) * tc - gz;
+				const f = clamp((px * ex + pz * ez) / (len * len), 0, 1), w = r * (1 - f); // nearest shadow point, cone width there
+				const d = hypot(px - ex * f, pz - ez * f), m = tj * SR + ti;
+				if (d < w + tc) shade[m] = min(shade[m], 255 * (T.shadow + (1 - T.shadow) * smooth(w - tc, w + tc, d)));
+			}
+	}
+	const buildings = bakeBuildings(sites, (x, z) => lit[(round(cells(z)) * N + round(cells(x))) * 3], shade, SR);
+	// light is read last, just sunward of each tree's own shadow
+	const trees = new Float32Array(placed.flatMap(([gx, gz, k, size, tint]) => {
+		const o = crown(size) + tc, light = lit[k * 3] * shadeAt(gx + sdx * o, gz + sdz * o) / 255;
+		return [meters(gx), sample(Y, gx, gz) - size * T.sink, meters(gz), size, light, tint];
+	}));
+
+	return { Y, nrm, lit, shade, trees, sites, buildings };
+}
+
+const canvas = byId('c');
+const gl = canvas.getContext('webgl', { antialias: true });
+// asking for an extension enables it
+const extensions = ['ANGLE_instanced_arrays', 'OES_vertex_array_object', 'OES_texture_half_float',
+	'OES_texture_half_float_linear', 'OES_element_index_uint'].map(name => gl?.getExtension(name));
+const [instancing, vertexArrays, halfFloat] = extensions, canRender = extensions.every(Boolean);
+const load = byId('load');
+if (!canRender) load.textContent = 'WebGL or a required extension is not available in this browser.';
+
+const GLSL_HEAD = `precision highp float; varying vec3 vW, vN; // world position and normal
+`;
+const VERT = `${GLSL_HEAD}uniform mat4 uVP; attribute vec3 aPos, aNrm;
+void place(vec3 w) { vW = w; gl_Position = uVP * vec4(w, 1); }
+`;
+const FRAG = `${GLSL_HEAD}uniform vec3 uSun, uEye, uBg, uFwd; uniform sampler2D uMap; uniform float uFog, uDepth, uMapHalf; uniform vec4 uFocus; // the player's feet and cutaway radius, 0 in orbit
+const vec3 SUNC = vec3(1.25, 1.15, 0.98), AMB = vec3(0.35, 0.42, 0.55);
+const vec3 WATER_SHALLOW = vec3(0.22, 0.72, 0.70), WATER_DEEP = vec3(0.03, 0.17, 0.34);
+vec3 waterColor(float depth) { return mix(WATER_SHALLOW, WATER_DEEP, 1.0 - exp(-depth * 0.05)); }
+// cuts away what hides the player, wider toward the eye
+void openView(float spread) {
+	vec3 d = vW - uFocus.xyz; float before = -dot(d, uFwd);
+	if (d.y > 1.3 && before > 1.0 && length(d + uFwd * before) < min(uFocus.w, before * spread)) discard;
+}
+vec4 finish(vec3 c, float alpha) {
+	vec3 d = vW - uFocus.xyz;
+	if (uFocus.w > 0.0 && d.y < 0.2) c *= 0.45 + 0.55 * smoothstep(0.2, 0.8, length(d.xz)); // player's shadow
+	return vec4(mix(c, uBg, 1.0 - exp(-length(vW - uEye) * uFog)), alpha);
+}
+vec2 tileUV() { return vW.xz / (2.0 * uMapHalf) + 0.5; }
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vnoise(vec2 p) {
+	vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.0), f.x), f.y);
+}
+`;
+
+const SHADERS = {
+	terrain: [`${VERT}attribute vec3 aLit; varying vec3 vL;
+void main() { place(aPos); vN = aNrm; vL = aLit; }`,
+	`${FRAG}uniform float uTreeline, uSnowline, uBeach; varying vec3 vL;
+void main() {
+	if (uFocus.w > 0.0 && !gl_FrontFacing && dot(vW - uFocus.xyz, uFwd) < 0.0) discard; // far side of a hill in front
+	openView(0.4);
+	vec3 n = normalize(vN);
+	float y = vW.y, slope = 1.0 - n.y;
+	float d = vnoise(vW.xz * 2.0) * 0.15 + vnoise(vW.xz * 0.35) * 0.35 + vnoise(vW.xz * 0.06) * 0.3 + vnoise(vW.xz * 0.012) * 0.2;
+	vec3 grass = vec3(0.36, 0.50, 0.20), dry = vec3(0.56, 0.55, 0.31), forest = vec3(0.15, 0.28, 0.11);
+	vec3 sand = vec3(0.78, 0.71, 0.52), seabed = vec3(0.45, 0.42, 0.32), rock = vec3(0.42, 0.39, 0.36), snow = vec3(0.95, 0.96, 1.0);
+	vec3 c = mix(grass, dry, smoothstep(0.45, 0.8, d) * 0.8);
+	c = mix(c, forest, vL.z);
+	c = mix(c, sand, 1.0 - smoothstep(uBeach * 0.5, uBeach + d * 3.0, y));
+	c = mix(c, seabed, 1.0 - smoothstep(-4.0, 0.0, y));
+	float alpine = smoothstep(uTreeline * 0.85, uTreeline * 1.2, y + d * 40.0);
+	c = mix(c, rock * (0.75 + 0.5 * d), max(smoothstep(0.28, 0.45, slope + d * 0.1), alpine * 0.7));
+	c = mix(c, snow, smoothstep(uSnowline, uSnowline * 1.12, y + d * 60.0) * (1.0 - smoothstep(0.45, 0.65, slope)));
+	vec3 light = SUNC * max(dot(n, uSun), 0.0) * vL.x * texture2D(uMap, tileUV()).r + AMB * (0.5 + 0.5 * n.y) * vL.y;
+	gl_FragColor = finish(c * light, 1.0);
+}`],
+
+	trees: [`${VERT}attribute float aPart; attribute vec4 aInst; attribute vec2 aInst2;
+varying float vPart, vSh, vTint, vY;
+void main() {
+	float a = aInst2.y * 6.3; mat2 r = mat2(cos(a), sin(a), -sin(a), cos(a)); // tint doubles as yaw so facets never line up
+	place(aInst.xyz + vec3(r * aPos.xz, aPos.y).xzy * aInst.w); vN = vec3(r * aNrm.xz, aNrm.y).xzy; vPart = aPart; vSh = aInst2.x; vTint = aInst2.y; vY = aPos.y;
+}`,
+	`${FRAG}varying float vPart, vSh, vTint, vY;
+void main() {
+	openView(9.0);
+	vec3 n = normalize(vN);
+	vec3 c = mix(vec3(0.25, 0.17, 0.10), mix(vec3(0.09, 0.20, 0.08), vec3(0.19, 0.31, 0.11), vTint), vPart) * (0.75 + 0.5 * vnoise(vW.xz * 2.0 + vW.y)); // same mottling as terrain rock
+	vec3 light = SUNC * max(dot(n, uSun), 0.0) * vSh + AMB * (0.6 + 0.4 * n.y) * (0.45 + 0.55 * vY); // darker toward the base, like terrain AO
+	gl_FragColor = finish(c * light, 1.0);
+}`],
+
+	buildings: [`${VERT}attribute vec3 aPaint; attribute vec4 aWall; varying vec3 vPaint; varying vec4 vWall; // aWall is window cell, then lightmap position
+void main() { place(aPos); vN = aNrm; vPaint = aPaint; vWall = aWall; }`,
+	`${FRAG}uniform vec3 uPane; varying vec3 vPaint; varying vec4 vWall;
+void main() {
+	openView(9.0);
+	vec3 n = normalize(vN);
+	float x = abs(fract(vWall.x) - 0.5), y = fract(vWall.y), pane = step(x, uPane.x) * step(uPane.y, y) * step(y, uPane.z) * step(0.025, x);
+	vec2 baked = texture2D(uMap, vWall.zw).ra; // sun, sky
+	vec3 light = SUNC * max(dot(n, uSun), 0.0) * baked.x + AMB * (0.8 + 0.2 * n.y) * (0.7 + 0.6 * baked.y)
+		+ vec3(0.24, 0.20, 0.15) * (1.0 - baked.y);
+	gl_FragColor = finish(mix(vPaint * light, vec3(0.86, 0.87, 0.74), pane), 1.0);
+}`],
+
+	sides: [`${VERT}attribute float aKind; varying float vKind;
+void main() { place(aPos); vN = aNrm; vKind = aKind; }`,
+	`${FRAG}varying float vKind;
+void main() {
+	float t = clamp(-vW.y / uDepth, 0.0, 1.0);
+	vec3 earth = mix(vec3(0.36, 0.27, 0.18), vec3(0.14, 0.11, 0.09), t);
+	vec3 water = mix(vec3(0.16, 0.52, 0.62), vec3(0.04, 0.16, 0.32), t);
+	vec3 c = mix(earth, water, vKind) * (0.7 + 0.45 * max(dot(normalize(vN), uSun), 0.0));
+	gl_FragColor = finish(c, 1.0);
+}`],
+
+	water: [`${VERT}uniform float uExtent;
+void main() { place(aPos * uExtent); }`,
+	`${FRAG}uniform float uTime;
+vec2 wave(vec2 dir, float freq, float speed, float amp) { return dir * cos(dot(vW.xz, dir) * freq + uTime * speed) * amp; }
+void main() {
+	vec2 uv = tileUV();
+	bool inside = all(greaterThan(uv, vec2(0))) && all(lessThan(uv, vec2(1)));
+	float ground = inside ? texture2D(uMap, uv).r : -uDepth, depth = max(0.0, -ground);
+	if (ground > 1.0) { gl_FragColor = vec4(0.17, 0.13, 0.10, 1); return; } // cut through a hill in front
+	vec2 g = wave(vec2(0.8, 0.6), 0.12, 1.1, 0.5) + wave(vec2(-0.5, 0.85), 0.21, 1.5, 0.35)
+		+ wave(vec2(0.3, -0.95), 0.43, 2.1, 0.2) + wave(vec2(-0.9, -0.4), 0.9, 2.8, 0.1);
+	vec3 n = normalize(vec3(-g.x * 0.25, 1.0, -g.y * 0.25));
+	vec3 v = normalize(uEye - vW);
+	vec3 c = waterColor(depth);
+	float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+	vec3 mirrored = reflect(-v, n);
+	c = mix(c, uBg + 0.15, fres * 0.8);
+	c += SUNC * pow(max(dot(mirrored, uSun), 0.0), 180.0) * 1.5;
+	c = mix(c, vec3(0.92), (1.0 - smoothstep(0.0, 1.2, depth)) * (0.55 + 0.45 * sin(depth * 8.0 - uTime * 2.0)) * 0.5);
+	gl_FragColor = finish(c, mix(0.35, 0.94, 1.0 - exp(-depth * 0.15)));
+}`],
+
+	blur: [`${VERT}void main() { vW = aPos; gl_Position = vec4(aPos, 1); }`,
+	`${FRAG}uniform vec4 uBlur; // vW is in clip space here
+void main() {
+	vec2 reach = vec2(uBlur.z / uBlur.w, uBlur.z) * smoothstep(uBlur.x, uBlur.y, length(vW.xy)); vec3 c = vec3(0);
+	for (float k = 0.5; k < 24.0; k++) c += texture2D(uMap, vW.xy * 0.5 + 0.5 + reach * sqrt(k / 24.0) * vec2(cos(k * 2.4), sin(k * 2.4))).rgb;
+	gl_FragColor = vec4(c / 24.0, 1);
+}`],
+
+	player: [`${VERT}attribute vec3 aPaint; attribute vec2 aLimb; uniform vec4 uFocus; uniform vec2 uPose; varying vec3 vPaint; // uPose is heading and swing
+mat2 turn(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
+void main() {
+	vec3 p = aPos, n = aNrm; mat2 swing = turn(aLimb.x * uPose.y), yaw = turn(uPose.x);
+	p.y -= aLimb.y; p.yz = swing * p.yz; p.y += aLimb.y; n.yz = swing * n.yz; p.xz = yaw * p.xz; n.xz = yaw * n.xz;
+	place(uFocus.xyz + p); vN = n; vPaint = aPaint;
+}`,
+	`${FRAG}varying vec3 vPaint;
+void main() {
+	vec3 n = normalize(vN);
+	gl_FragColor = finish(vPaint * (SUNC * max(dot(n, uSun), 0.0) * texture2D(uMap, uFocus.xz / (2.0 * uMapHalf) + 0.5).r + AMB * (1.4 + 0.4 * n.y)), 1.0);
+}`],
+};
+
+function program(sources) {
+	const p = gl.createProgram();
+	sources.forEach((src, k) => {
+		const s = gl.createShader(k ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s);
+		if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) + '\n' + src);
+	});
+	gl.linkProgram(p);
+	if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+	const used = Object.keys(uniforms).map(name => [name, gl.getUniformLocation(p, name)]).filter(([, location]) => location);
+	return { p, used };
+}
+
+// GL objects of this world, released on regenerate
+let owned = [];
+const own = kind => { const o = gl[`create${kind}`](); owned.push(() => gl[`delete${kind}`](o)); return o; };
+function buffer(data, target = gl.ARRAY_BUFFER) {
+	const b = own('Buffer'); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW);
+	return b;
+}
+// buffers lists [data, [[attribute, size], ...], divisor], interleaved in that order
+function drawItem(prog, buffers, index) {
+	const v = vertexArrays.createVertexArrayOES(); vertexArrays.bindVertexArrayOES(v); owned.push(() => vertexArrays.deleteVertexArrayOES(v));
+	for (const [data, attrs, divisor = 0] of buffers) {
+		const stride = floatsPerVertex(attrs) * 4; let offset = 0;
+		buffer(data);
+		for (const [name, size] of attrs) {
+			const loc = gl.getAttribLocation(prog.p, name);
+			if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, offset); instancing.vertexAttribDivisorANGLE(loc, divisor); }
+			offset += size * 4;
+		}
+	}
+	if (index) buffer(index, gl.ELEMENT_ARRAY_BUFFER);
+	vertexArrays.bindVertexArrayOES(null);
+	return { vao: v, indexCount: index?.length, count: buffers[0][0].length / floatsPerVertex(buffers[0][1]) };
+}
+
+// unit-height pine, a trunk and two cones
+function treeMesh(sides = 7) {
+	const out = [];
+	for (const [r, y0, y1, part] of PINE_CONES) {
+		const h = y1 - y0, nrm = a => norm3([cos(a) * h, r, sin(a) * h]);
+		for (let s = 0; s < sides; s++) {
+			const turn = 2 * PI / sides, a = s * turn, rim = a => [cos(a) * r, y0, sin(a) * r, ...nrm(a), part];
+			out.push(...rim(a + turn), ...rim(a), 0, y1, 0, ...nrm(a + turn / 2), part);
+		}
+	}
+	return new Float32Array(out);
+}
+
+// diorama walls, earth below terrain and water down to the seabed
+function sidesMesh(Y) {
+	const out = [], base = -OCEAN_DEPTH;
+	const edges = [[k => [k, 0], [0, 0, -1]], [k => [k, N - 1], [0, 0, 1]], [k => [0, k], [-1, 0, 0]], [k => [N - 1, k], [1, 0, 0]]];
+	for (const [at, n] of edges) for (let k = 0; k < N - 1; k++) {
+		const a = at(k), b = at(k + 1), ya = Y[a[1] * N + a[0]], yb = Y[b[1] * N + b[0]];
+		const quad = (topA, topB, botA, botB, kind) => {
+			for (const [[i, j], y] of [[a, botA], [b, botB], [b, topB], [a, botA], [b, topB], [a, topA]]) out.push(meters(i), y, meters(j), ...n, kind);
+		};
+		quad(ya, yb, base, base, 0);
+		if (ya < 0 || yb < 0) quad(0, 0, min(ya, 0), min(yb, 0), 1);
+	}
+	return new Float32Array(out);
+}
+
+// WebGL 1 takes half floats as raw bits, heights under 0.06 mm become zero
+function toHalfFloats(floats) {
+	return Uint16Array.from(new Int32Array(floats.buffer), bits => {
+		const sign = bits >> 16 & 0x8000, magnitude = bits & 0x7FFFFFFF;
+		return magnitude < 0x38800000 ? sign : sign | (magnitude - 0x38000000 + 0x1000) >> 13;
+	});
+}
+
+let world, G;
+
+const bodyMesh = () => new Float32Array(BODY.flatMap(([swing, part]) => partFaces(part).flatMap(f =>
+	fan(f, ([s, t]) => [...pointOn(f, s, t), ...f.n, ...f.paint, swing, part[1][1] + part[2][1]]))));
+
+function upload(w) {
+	owned.forEach(f => f()); owned = [];
+	const pos = new Float32Array(N * N * 3);
+	for (let k = 0; k < N * N; k++) pos.set([meters(k % N), w.Y[k], meters((k / N | 0))], k * 3);
+	const idx = new Uint32Array((N - 1) ** 2 * 6); let p = 0;
+	for (let j = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++)
+		for (const v of [0, N, 1, 1, N, N + 1]) idx[p++] = j * N + i + v;
+
+	// square texture, one channel unless told otherwise
+	const texture = (size, type, data, format = gl.LUMINANCE) => {
+		const t = own('Texture');
+		gl.bindTexture(gl.TEXTURE_2D, t);
+		gl.texImage2D(gl.TEXTURE_2D, 0, format, size, size, 0, format, type, data);
+		for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]])
+			gl.texParameteri(gl.TEXTURE_2D, k, v);
+		return t;
+	};
+
+	G = {
+		terrain: drawItem(P.terrain, [[pos, [POS]], [w.nrm, [NRM]], [w.lit, [['aLit', 3]]]], idx),
+		trees: { ...drawItem(P.trees, [[treeMesh(), [POS, NRM, ['aPart', 1]]], [w.trees, [['aInst', 4], ['aInst2', 2]], 1]]), instances: w.trees.length / 6 },
+		buildings: drawItem(P.buildings, [[w.buildings.mesh, BUILDING_ATTRS]]),
+		sides: drawItem(P.sides, [[sidesMesh(w.Y), [POS, NRM, ['aKind', 1]]]]),
+		water: drawItem(P.water, [[new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, -1, 1, 0, 1, -1, 0, 1]), [POS]]]),
+		blur: drawItem(P.blur, [[new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), [POS]]]),
+		player: drawItem(P.player, [[bodyMesh(), [POS, NRM, ['aPaint', 3], ['aLimb', 2]]]]),
+		height: texture(N, halfFloat.HALF_FLOAT_OES, toHalfFloats(w.Y)),
+		scene: texture(1, gl.UNSIGNED_BYTE, null),
+		shade: texture(N * CFG.trees.shadowRes, gl.UNSIGNED_BYTE, w.shade),
+		light: texture(w.buildings.size, gl.UNSIGNED_BYTE, w.buildings.light, gl.LUMINANCE_ALPHA),
+	};
+}
+
+const cam = { ...CFG.orbit, mode: 'orbit' };
+const player = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, walked: 0, swing: 0, jumpQueued: false }; // jumpQueued is set by a double tap
+const keys = {}, held = code => keys[code] ? 1 : 0;
+
+const heightAt = (x, z) => sample(world.Y, cells(x), cells(z));
+
+// walking starts at the map center
+function land() {
+	player.x = player.z = player.vy = 0; player.y = heightAt(0, 0);
+	player.yaw = CFG.view.walk.yaw + PI;
+}
+
+function toggleMode() {
+	const walking = cam.mode === 'orbit';
+	cam.mode = walking ? 'walk' : 'orbit';
+	pointers.clear(); releaseStick();
+	if (walking) land();
+	walkSwitch.setAttribute('aria-pressed', walking);
+}
+
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+const walkSwitch = byId('chipWalk');
+
+addEventListener('keydown', e => {
+	keys[e.code] = true;
+	({ KeyV: toggleMode, KeyR: newWorld, Space: () => e.preventDefault() })[e.code]?.();
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+
+const onPress = (button, action) => { button.onclick = () => { action(); button.blur(); }; }; // blur so Space jumps, not presses again
+onPress(walkSwitch, toggleMode);
+onPress(byId('refresh'), newWorld);
+
+// browsers only allow the landscape lock while fullscreen
+const fullscreenButton = byId('fullscreen'), root = document.documentElement;
+const requestFullscreen = root.requestFullscreen || root.webkitRequestFullscreen; // prefixed on older iPad Safari
+const exitFullscreen = document.exitFullscreen || document.webkitExitFullscreen;
+const fullscreenActive = () => document.fullscreenElement || document.webkitFullscreenElement;
+if (!requestFullscreen) fullscreenButton.style.display = 'none'; // iPhone Safari has none
+onPress(fullscreenButton, async () => {
+	try {
+		if (fullscreenActive()) return await exitFullscreen.call(document);
+		await requestFullscreen.call(root);
+		if (TOUCH) await screen.orientation?.lock?.('landscape');
+	} catch {} // a refused lock leaves things as they are
+});
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange'])
+	document.addEventListener(ev, () => { if (!fullscreenActive()) screen.orientation?.unlock?.(); });
+
+// orbit pointers by id, while walking the first pointer down is the stick
+const pointers = new Map();
+const stick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0 }; // dx, dy in [-1, 1], screen down = +dy
+let lastTap = { t: -Infinity }; // last touch down in walk mode
+
+const fingerSpan = () => { const [a, b] = pointers.values(); return max(hypot(a.x - b.x, a.y - b.y), 1); };
+const zoomTo = dist => { cam.dist = clamp(dist, CFG.orbit.minDist, CFG.orbit.maxDist); };
+const releaseStick = () => Object.assign(stick, { id: null, dx: 0, dy: 0 });
+
+canvas.addEventListener('pointerdown', ({ pointerId: id, clientX: x, clientY: y, timeStamp: t }) => {
+	canvas.setPointerCapture(id);
+	if (cam.mode === 'orbit') { pointers.set(id, { x, y }); return; }
+	const isDoubleTap = t - lastTap.t < CFG.touch.doubleTapMs && hypot(x - lastTap.x, y - lastTap.y) < CFG.touch.doubleTapPx;
+	if (isDoubleTap) { player.jumpQueued = true; lastTap.t = -Infinity; } // a third tap starts a new pair
+	else lastTap = { t, x, y };
+	if (stick.id === null) Object.assign(stick, { id, x0: x, y0: y });
+});
+canvas.addEventListener('pointermove', ({ pointerId, clientX: x, clientY: y }) => {
+	if (pointerId === stick.id) {
+		const dx = x - stick.x0, dy = y - stick.y0, reach = max(hypot(dx, dy), CFG.touch.stickRadius);
+		stick.dx = dx / reach; stick.dy = dy / reach;
+	}
+	const p = pointers.get(pointerId); if (!p) return;
+	const dx = x - p.x, dy = y - p.y, pinching = pointers.size === 2, oldSpan = pinching && fingerSpan();
+	p.x = x; p.y = y;
+	if (pinching) zoomTo(cam.dist * oldSpan / fingerSpan());
+	else if (pointers.size === 1) {
+		cam.yaw -= dx * CFG.orbit.drag;
+		cam.elev = clamp(cam.elev + dy * CFG.orbit.drag, CFG.orbit.minElev, CFG.orbit.maxElev);
+	}
+});
+for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, ({ pointerId }) => {
+	if (pointerId === stick.id) releaseStick();
+	pointers.delete(pointerId);
+});
+canvas.addEventListener('wheel', e => {
+	e.preventDefault();
+	zoomTo(cam.dist * exp(e.deltaY * CFG.orbit.zoom));
+}, { passive: false });
+
+// pushes the player out of walls, returns the floor
+function enterBuilding({ design, x, y, z, inward, outward }) {
+	const C = CFG.player, p = inward(player.x - x, 0, player.z - z);
+	let floorY = -Infinity;
+	for (const [, at, size] of design.parts) {
+		const base = y + at[1], top = base + size[1], [inX, inZ] = [0, 2].map(k => size[k] / 2 + C.radius - abs(p[k] - at[k]));
+		if (inX <= 0 || inZ <= 0 || base > player.y + C.height) continue;
+		if (top <= player.y + C.step) { floorY = max(floorY, top); continue; }
+		const k = inX < inZ ? 0 : 2; p[k] += min(inX, inZ) * (p[k] < at[k] ? -1 : 1);
+	}
+	const [dx, , dz] = outward(p); player.x = x + dx; player.z = z + dz;
+	return floorY;
+}
+
+function updatePlayer(dt) {
+	const C = CFG.player, { yaw } = CFG.view.walk, fwdX = sin(yaw), fwdZ = -cos(yaw);
+	// keys and stick share a move vector capped at length 1
+	const fw = held('KeyW') - held('KeyS') - stick.dy, st = held('KeyD') - held('KeyA') + stick.dx, push = hypot(fw, st);
+	const running = keys.ShiftLeft || keys.ShiftRight || hypot(stick.dx, stick.dy) > CFG.touch.runAt;
+	const distance = (running ? C.run : C.walk) * dt * min(push, 1), steps = ceil(distance / C.stride) || 1, stride = distance / steps / (push || 1);
+	if (distance) {
+		const turn = atan2(fwdX * fw - fwdZ * st, -fwdZ * fw - fwdX * st) - player.yaw;
+		player.yaw += atan2(sin(turn), cos(turn)) * min(1, C.turn * dt);
+	}
+	player.walked += distance; player.swing = distance && C.swing * sin(player.walked * C.cadence);
+	let ground;
+	for (let k = 0; k < steps; k++) { // short strides so running never skips a wall
+		player.x = clamp(player.x + (fwdX * fw - fwdZ * st) * stride, -WALK_LIMIT, WALK_LIMIT);
+		player.z = clamp(player.z + (fwdZ * fw + fwdX * st) * stride, -WALK_LIMIT, WALK_LIMIT);
+		ground = max(...world.sites.map(enterBuilding), heightAt(player.x, player.z), -C.wade);
+	}
+	player.vy -= C.gravity * dt; player.y += player.vy * dt;
+	if (player.y <= ground) { player.y = ground; player.vy = keys.Space || player.jumpQueued ? C.jump : 0; }
+	player.jumpQueued = false;
+}
+
+function resize() {
+	const dpr = min(devicePixelRatio, CFG.maxPixelRatio[TOUCH ? 'touch' : 'mouse']), w = round(canvas.clientWidth * dpr), h = round(canvas.clientHeight * dpr);
+	if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
+}
+
+let last = performance.now();
+const eye = [0, 0, 0], right = [0, 0, 0], up = [0, 0, 0], fwd = [0, 0, 0], viewProj = new Float32Array(16);
+
+// yaw 0 faces -z, positive pitch looks up. rows are scaled camera axes, so one matrix does view and projection
+// halfView is a tangent, or meters when flat
+function aimCamera(target, yaw, pitch, dist, halfView, aspect, { near, far, size: flat }) {
+	const sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch), depth = far - near;
+	fwd[0] = sy * cp; fwd[1] = sp; fwd[2] = -cy * cp;
+	right[0] = cy; right[2] = sy;
+	up[0] = -sy * sp; up[1] = cp; up[2] = cy * sp;
+	for (let k = 0; k < 3; k++) eye[k] = target[k] - fwd[k] * dist;
+	clipRow(0, right, 1 / halfView / aspect, 0); clipRow(1, up, 1 / halfView, 0);
+	clipRow(2, fwd, (flat ? 2 : far + near) / depth, (flat ? -far - near : -2 * far * near) / depth); clipRow(3, fwd, +!flat, +!!flat);
+}
+function clipRow(row, axis, scale, offset) {
+	for (let k = 0; k < 3; k++) { const v = viewProj[k * 4 + row] = axis[k] * scale; offset -= v * eye[k]; }
+	viewProj[12 + row] = offset;
+}
+const uniforms = {
+	uVP: viewProj, uSun: SUN, uEye: eye, uBg: CFG.background, uFog: 0, uDepth: OCEAN_DEPTH, uMapHalf: MAP_HALF,
+	uFwd: fwd, uFocus: 0, uPose: 0, uBlur: 0, uExtent: 0, uTime: 0,
+	uTreeline: TREELINE, uSnowline: BIOME.snowline * H, uBeach: BIOME.beach, uPane: PANE,
+};
+const P = {};
+if (canRender) for (const name in SHADERS) P[name] = program(SHADERS[name]);
+function draw(name) {
+	const prog = P[name], item = G[name]; gl.useProgram(prog.p);
+	for (const [key, location] of prog.used) {
+		const v = uniforms[key];
+		if (v.length === 16) gl.uniformMatrix4fv(location, false, v);
+		else if (v.length) gl[`uniform${v.length}fv`](location, v); else gl.uniform1f(location, v);
+	}
+	vertexArrays.bindVertexArrayOES(item.vao);
+	if (item.indexCount) gl.drawElements(gl.TRIANGLES, item.indexCount, gl.UNSIGNED_INT, 0);
+	else if (item.instances) instancing.drawArraysInstancedANGLE(gl.TRIANGLES, 0, item.count, item.instances);
+	else gl.drawArrays(gl.TRIANGLES, 0, item.count);
+}
+function frame(now) {
+	requestAnimationFrame(frame);
+	if (!G) return;
+	const dt = min((now - last) / 1000, 0.05); last = now;
+	resize();
+	const walking = cam.mode === 'walk', V = CFG.view[cam.mode], aspect = canvas.width / canvas.height;
+	const halfView = (walking ? V.size / 2 : tan(V.fov * PI / 360)) / min(aspect, 1); // portrait still fits the same width
+	if (walking) updatePlayer(dt);
+	uniforms.uFocus = [player.x, player.y, player.z, walking ? V.cutaway : 0]; uniforms.uPose = [player.yaw, player.swing];
+	aimCamera(...walking ? [uniforms.uFocus, V.yaw, V.pitch, V.dist] : [[0, 0, 0], -cam.yaw, -cam.elev, cam.dist], halfView, aspect, V);
+	uniforms.uFog = V.fog;
+
+	gl.viewport(0, 0, canvas.width, canvas.height);
+	gl.clearColor(...CFG.background, 1);
+	gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+	gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+	gl.bindTexture(gl.TEXTURE_2D, G.shade); // every texture is read from unit 0
+	draw('terrain');
+	if (walking) draw('player');
+	draw('trees');
+	gl.bindTexture(gl.TEXTURE_2D, G.light);
+	draw('buildings');
+	if (!walking) draw('sides');
+
+	gl.enable(gl.BLEND);
+	gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+	uniforms.uExtent = walking ? V.far : MAP_HALF; uniforms.uTime = now / 1000;
+	gl.bindTexture(gl.TEXTURE_2D, G.height);
+	draw('water');
+	if (!V.blur) return;
+	uniforms.uBlur = [...V.blur, aspect];
+	gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+	gl.bindTexture(gl.TEXTURE_2D, G.scene);
+	for (let pass = 0; pass < 2; pass++) { // twice hides the sample pattern
+		gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 0, 0, canvas.width, canvas.height, 0);
+		draw('blur');
+	}
+}
+
+function newWorld() {
+	load.style.display = 'flex';
+	setTimeout(() => { // lets the overlay paint first
+		world = generate((random() * 1e9) | 0);
+		upload(world);
+		world = { Y: world.Y, sites: world.sites }; // the rest is on the GPU
+		if (cam.mode === 'walk') land();
+		load.style.display = 'none';
+	}, 30);
+}
+
+if (canRender) { newWorld(); requestAnimationFrame(frame); }
+</script>
+</body>
+</html>
