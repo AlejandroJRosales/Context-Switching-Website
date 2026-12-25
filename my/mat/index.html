@@ -491,7 +491,7 @@
   </div>
 
   <br>
-  <h5>v0.0.6-beta</h5>
+  <h5>v0.0.7-augmentation</h5>
 </div>
 
 <div id="tooltip">
@@ -2578,7 +2578,7 @@ speakPromptEl.addEventListener('click', () => {
 const SIM_INTERVAL_MS = 60; // tick interval at MIN_SPEED
 const MIN_SPEED = Number(document.getElementById('sl-speed').min);
 const MAX_SPEED = Number(document.getElementById('sl-speed').max); // runs as many ticks as the device can
-const TARGET_FPS = 30;      // frame cap saves significant battery vs uncapped 120 Hz
+const TARGET_FPS = 60;      // frame cap saves significant battery vs uncapped 120 Hz
 const FRAME_MS   = 1000 / TARGET_FPS;
 const REDRAW_INTERVAL_S = 5; // shortest time between rebuilds of the meshes, which cost far more than a frame
 let lastTime = 0;
