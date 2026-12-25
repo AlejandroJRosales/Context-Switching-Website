@@ -1228,7 +1228,11 @@ export class Animal extends Entity {
     return dx * dx + dz * dz;
   }
 
+  // Squared metres within which it flees a person, while other predators are fled at full sight range
+  fleePeopleD2() { return this.visionDistSq / (this.kindSpec.peopleCloseness ?? 1) ** 2; }
+
   scanNeighbours(grid, quarryMask) {
+    const fleePeopleD2 = this.fleePeopleD2();
     const x = this.position.x, z = this.position.z, r = this.visionDistance, vd = this.visionDistSq;
     const food = this.food, foodId = this.foodId, kind = this.kindId, sex = this.sex;
     // An armed animal stands against some kinds it would otherwise flee
@@ -1268,7 +1272,9 @@ export class Animal extends Entity {
           const key = firstKey + b;
           if ((quarryMask & kindBit) !== 0 || oid === foodId) addPrey(other, d2, key, 1);
           else if ((sightMask & kindBit) !== 0) this.takeIfSeen(shootOnSight, other, d2, key);
-          else if ((huntedBy & kindBit) !== 0) this.takeIfSeen(predator, other, d2, key);
+          else if ((huntedBy & kindBit) !== 0) {
+            if (oid !== HUMAN_KIND_ID || d2 <= fleePeopleD2) this.takeIfSeen(predator, other, d2, key);
+          }
           else if (oid === kind) {
             if (pack) { _scan.packKg += other.bodyMassKg(); _scan.packM += other.bodyHeightM(); }
             if (joins && other.priority === 'hunt' && this.canHunt(other.quarry)) this.takeIfSeen(packHunter, other, d2, key);
@@ -1296,12 +1302,12 @@ export class Animal extends Entity {
       if (inRange) addPrey(player, d2, -1, 1);   // the avatar never wins a tie
       return;
     }
-    // After a reaction delay it flees for as long as the threat stays in sight
+    // After a reaction delay it flees for as long as the threat stays in sight and too close
     const visible = inRange && this.inSight(at.x, at.y, at.z);
     if (!visible) this.playerNoticedAt = NaN;
     else if (Number.isNaN(this.playerNoticedAt) && this.inFov(at.x, at.y, at.z)) this.playerNoticedAt = now;
     const reacted = now >= this.playerNoticedAt + NPC_REACT_S;   // false while playerNoticedAt is NaN
-    if (visible && reacted && d2 <= predatorD2) { this.seen(this.targets.predator, at); this.avoidNeed = Infinity; }
+    if (visible && reacted && d2 <= this.fleePeopleD2() && d2 <= predatorD2) { this.seen(this.targets.predator, at); this.avoidNeed = Infinity; }
   }
 
   // Aiming alone makes the player or an armed person a threat, after the reaction delay
