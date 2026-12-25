@@ -20,6 +20,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 	&::after{content:'';position:absolute;top:calc(50% - var(--knob)/2);left:calc(-1*var(--overhang));width:var(--knob);height:var(--knob);border-radius:50%;background:#fff;transition:left .15s}}
 	&[aria-pressed=true] i{background:#6fc283;&::after{left:calc(100% + var(--overhang) - var(--knob))}}}
 @media (max-width:600px){#hud{font-size:11px;left:8px;top:8px}}
+#shoot{position:fixed;right:calc(24px + env(safe-area-inset-right));bottom:calc(28px + env(safe-area-inset-bottom));width:76px;height:76px;border-radius:50%;background:#0006;font:inherit;font-size:15px}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:20px;background:#282828bf}
 </style>
 </head>
@@ -27,10 +28,11 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 <canvas id="c"></canvas>
 <div id="hud"><button id="chipWalk" class="chip" aria-pressed="false"><i></i></button><button id="refresh" class="icon" aria-label="New world"><svg viewBox="0 0 24 24"><path d="M19.42 4.58A10.5 10.5 0 1 0 21.87 15.59" fill="none" stroke="currentColor" stroke-width="2.9"/><path d="M24 0V10.6H13.5Z" fill="currentColor"/></svg></button></div>
 <button id="fullscreen" class="icon" aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5V5.5a2 2 0 0 1 2-2h3M15.5 3.5h3a2 2 0 0 1 2 2v3M20.5 15.5v3a2 2 0 0 1-2 2h-3M8.5 20.5h-3a2 2 0 0 1-2-2v-3"/></svg></button>
+<button id="shoot" class="icon" hidden>Shoot</button>
 <div id="load">Generating world...</div>
 <script type="module">
 
-const{PI,abs,atan2,ceil,cos,exp,floor,imul,max,min,random,round,sin,sqrt,tan}=Math,
+const{PI,abs,asin,atan2,ceil,cos,exp,floor,imul,max,min,random,round,sin,sqrt,tan}=Math,
 	doc=document,byId=id=>doc.getElementById(id),upTo=n=>[...Array(n).keys()],
 	hypot=(x,y,z=0)=>sqrt(x*x+y*y+z*z); // far cheaper than Math.hypot
 // every tunable number lives here
@@ -50,8 +52,10 @@ const CFG={
 	trees:{max:30000,perCell:1.2,minSize:9,maxSize:18,scattered:.01,sink:.03,shadow:.4,shadowRes:4}, // shadow is sun left under a tree, shadowRes is texels per cell
 	buildings:{count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // meters, maxHeight is a fraction of heightScale, knee is the wall height left while indoors
 		bake:{tile:160,rays:24,reach:30}}, // lightmap texels, sky rays, shadow length
-	player:{walk:12,run:24,jump:8,gravity:20,turn:12,wade:1.2,swing:.7,cadence:1.2, // wade is floating depth
+	player:{walk:12,run:24,gravity:20,turn:12,wade:1.2,swing:.7,cadence:1.2, // wade is floating depth
 		radius:.4,height:1.9,step:.7,stride:.25},
+	zombies:{every:15,first:3,more:1,max:200,speed:15,screenEdge:1.1,searchStep:4}, // a wave each `every` seconds, each has `more` than the last, screenEdge 1 is the exact edge
+	gun:{shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,range:200,step:.5,hitRadius:1,turn:30,tolerance:.1,hold:.5}, // shoulder is right, up, the gun pivots there and bullets start muzzle meters ahead of it, spread is how far to each side the gun looks for a target, hold is seconds spent facing the target
 	orbit:{dist:3400,minDist:300,maxDist:9000,yaw:.6,elev:.55,minElev:.05,maxElev:1.5,drag:.005,zoom:.001},
 	view:{
 		orbit:{fov:40,near:2,far:20000,fog:.00002},
@@ -59,12 +63,11 @@ const CFG={
 			blur:[.3,1.3,.018]}, // start and peak from center to edge, radius
 	},
 	background:[.2,.2,.2],
-	touch:{stickRadius:60,runAt:.85, // radius in CSS px, push beyond runAt to run
-		tapMs:300,tapPx:60}, // a second tap this soon and close jumps
+	touch:{stickRadius:60,runAt:.85}, // radius in CSS px, push beyond runAt to run
 	maxDpr:{mouse:2,touch:1.5}, // lower on phones for frame rate
 };
 
-const{grid:N,cell:CELL,heightScale:H,biome:BIOME,buildings:SITE,trees:TREE,player:MOVE,orbit:ORBIT,touch:TOUCH,view:{walk:WALK}}=CFG,
+const{grid:N,cell:CELL,heightScale:H,biome:BIOME,buildings:SITE,trees:TREE,player:MOVE,zombies:ZOMBIE,gun:GUN,orbit:ORBIT,touch:TOUCH,view:{walk:WALK}}=CFG,
 	HALF=(N-1)/2,MAP_HALF=HALF*CELL,LIMIT=MAP_HALF-CELL,
 	SEA_DEPTH=-CFG.oceanFloor*H*1.3, // diorama base below sea level
 	meters=cells=>(cells-HALF)*CELL, // grid units to world position
@@ -81,7 +84,8 @@ const alongZ=(a,b,c)=>[a,b,c],alongX=(a,b,c)=>[c,b,-a],alongY=(a,b,c)=>[a,c+.5,.
 	ROUND={outline:upTo(10).map(k=>[cos(k*PI/5)/2,sin(k*PI/5)/2+.5]),sweep:alongY};
 // percent of red, green and blue
 const orange=[74,25,12],rust=[50,17,11],brick=[45,17,12],timber=[27,19,16],teal=[15,34,37],skin=[80,58,43],
-	weathered=[52,45,37],slate=[27,29,31],metal=[58,63,65],stack=[45,64,68],white=[70,72,74];
+	weathered=[52,45,37],slate=[27,29,31],metal=[58,63,65],stack=[45,64,68],white=[70,72,74],
+	moss=[32,56,22],bark=[22,30,17],tracer=[150,140,95];
 
 // parts are [paint, base center, [width, height, depth], solid, has windows, footprint of the room they start] in meters
 const{bay,sill,door:[doorW,doorH],wall}=SITE,PANE=[.6,sill,doorH].map(m=>m/bay),
@@ -120,15 +124,23 @@ const DESIGNS=[
 	[11,13,roofed(room,alongZ,timber,rust,[0,0,0],[7,3.6,9],3)], // cabin
 ].map(([w,d,parts,floor=0])=>({radius:hypot(w,d)/2,floor,parts:[[white,[0,-4,0],[w,4,d]],...parts]}));
 
-// [swing direction, part], limbs hang from their top
-const BODY=[...[-1,1].flatMap(k=>[[-k,[slate,[k*.14,0,0],[.22,.85,.26]]],[k,[orange,[k*.36,.8,0],[.15,.62,.2]]]]),
-	[0,[orange,[0,.8,0],[.56,.65,.32]]],[0,[teal,[0,.9,.26],[.42,.5,.22]]],
-	[0,[skin,[0,1.45,0],[.32,.36,.32]]],[0,[timber,[0,1.72,.04],[.36,.18,.36]]]];
+// [swing direction, part, pivot of parts that aim], other limbs hang from their top, -z is forward
+const arm=(k,sleeve)=>[k,[sleeve,[k*.36,.8,0],[.15,.62,.2]]],
+	GUN_ARM=[[0,[orange,[.36,1.24,-.26],[.15,.18,.62]],GUN.shoulder],[0,[metal,[.36,1.27,-.85],[.1,.14,.7]],GUN.shoulder],[0,[slate,[.36,1.06,-.62],[.1,.24,.14]],GUN.shoulder]],
+	figure=(skin,shirt,leftArm,rightArm)=>[...[-1,1].map(k=>[-k,[slate,[k*.14,0,0],[.22,.85,.26]]]),leftArm,...rightArm,
+		[0,[shirt,[0,.8,0],[.56,.65,.32]]],[0,[teal,[0,.9,.26],[.42,.5,.22]]],
+		[0,[skin,[0,1.45,0],[.32,.36,.32]]],[0,[timber,[0,1.72,.04],[.36,.18,.36]]]],
+	MODELS={ // everything the figure shader draws, by draw name
+		player:figure(skin,orange,arm(-1,orange),GUN_ARM),
+		zombies:figure(moss,bark,arm(-1,moss),[arm(1,moss)]),
+		bullets:[[1,[tracer,[0,0,0],[.14,.14,2]]]],
+	};
 
 const clamp=(x,a,b)=>x<a?a:x>b?b:x,
 	smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);},
 	dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
-	turnToward=(from,to,amount)=>from+atan2(sin(to-from),cos(to-from))*min(1,amount), // the short way around
+	angleTo=(from,to)=>atan2(sin(to-from),cos(to-from)), // the short way around
+	turnToward=(from,to,amount)=>from+angleTo(from,to)*min(1,amount),
 	along=(p,dir,t)=>p.map((x,k)=>x+dir[k]*t),
 	norm3=v=>{const l=hypot(...v);return v.map(x=>x/l);},
 	SUN=norm3(CFG.sun);
@@ -236,7 +248,7 @@ function boxBlur(src,r){
 }
 
 // vertex attributes as name and size
-const ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:2};
+const ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:4,aSwing:1,aAim:2,aGround:4};
 
 function pickSites(Y,rnd){
 	const sites=[],anywhere=()=>(rnd()*2-1)*LIMIT;
@@ -401,7 +413,7 @@ function generate(seed){
 	return{Y,nrm,lit,shade,trees,sites,buildings};
 }
 
-const canvas=byId('c'),load=byId('load'),gl=canvas.getContext('webgl');
+const canvas=byId('c'),load=byId('load'),gl=canvas.getContext('webgl',{stencil:true});
 // asking for an extension enables it
 const extensions=['ANGLE_instanced_arrays','OES_vertex_array_object','OES_texture_half_float','OES_texture_half_float_linear','OES_element_index_uint'].map(name=>gl?.getExtension(name)),
 	[instancer,arrays,halfFloat]=extensions,canRender=extensions.every(Boolean);
@@ -409,8 +421,8 @@ if(!canRender)load.textContent='WebGL or a required extension is not available i
 
 const GLSL_HEAD=`precision highp float;varying vec3 vW,vN; // world position and normal
 uniform mat4 uVP;uniform sampler2D uMap;uniform vec4 uBlur,uFocus; // the player's feet, then 1 while walking or 0 in orbit
-uniform vec3 uSun,uEye,uBg,uFwd,uPane;uniform vec2 uPose; // uPose is heading and swing
-uniform float uFog,uDepth,uMapHalf,uHidden,uTreeline,uSnowline,uBeach,uWallTop,uExtent,uTime;
+uniform vec3 uSun,uEye,uBg,uFwd,uPane;
+uniform float uFog,uDepth,uMapHalf,uHidden,uTreeline,uSnowline,uBeach,uWallTop,uExtent,uTime,uShadow; // uShadow is 1 while figures draw as shadows
 `;
 const VERT=`${Object.entries(ATTRS).map(([name,size])=>`attribute ${size>1?'vec'+size:'float'} ${name};`).join('')}
 mat2 turn(float a){return mat2(cos(a),sin(a),-sin(a),cos(a));}
@@ -418,12 +430,11 @@ void place(vec3 w,vec3 n){vW=w;vN=n;gl_Position=uVP*vec4(w,1);}
 `;
 const FRAG=`const vec3 SUNC=vec3(1.25,1.15,.98),AMB=vec3(.35,.42,.55),EARTH=vec3(.17,.13,.1);
 void finish(vec3 c){
-	vec3 d=vW-uFocus.xyz;
-	if(uFocus.w>0.&&d.y<.2)c*=.45+.55*smoothstep(.2,.8,length(d.xz)); // player's shadow
 	gl_FragColor=vec4(mix(c,uBg,1.-exp(-length(vW-uEye)*uFog)),1);
 }
 vec3 sunlight(vec3 n){return SUNC*max(dot(n,uSun),0.);}
 vec2 tileUV(vec3 p){return p.xz/(2.*uMapHalf)+.5;}
+vec3 builtLight(vec3 n,float sun,float sky){return sunlight(n)*sun+AMB*(.8+.2*n.y)*(.7+.6*sky)+vec3(.24,.2,.15)*(1.-sky);} // buildings and figures, sun and sky run from 0 to 1
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float vnoise(vec2 p){
 	vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -467,8 +478,7 @@ const SHADERS={
 	vec3 n=gl_FrontFacing?normalize(vN):vec3(0,1,0); // the inside of a cut wall passes for its top
 	float x=abs(fract(vWall.x)-.5),y=fract(vWall.y),pane=step(x,uPane.x)*step(uPane.y,y)*step(y,uPane.z)*step(.025,x);
 	vec2 baked=texture2D(uMap,vWall.zw).ra;
-	vec3 light=sunlight(n)*baked.x+AMB*(.8+.2*n.y)*(.7+.6*baked.y)+vec3(.24,.2,.15)*(1.-baked.y);
-	finish(mix(vPaint.rgb*light,vec3(.86,.87,.74),pane));`],
+	finish(mix(vPaint.rgb*builtLight(n,baked.x,baked.y),vec3(.86,.87,.74),pane));`],
 
 	sides:['varying float vKind;','place(aPos,aNrm);vKind=aKind;',
 	`
@@ -496,13 +506,16 @@ const SHADERS={
 	for(float k=.5;k<24.;k++)c+=texture2D(uMap,vW.xy*.5+.5+reach*sqrt(k/24.)*vec2(cos(k*2.4),sin(k*2.4))).rgb;
 	gl_FragColor=vec4(c/24.,1);`],
 
-	player:['varying vec3 vColor;',`
-	vec3 pivot=vec3(0,aLimb.y,0);mat2 swing=turn(aLimb.x*uPose.y),heading=turn(uPose.x);
-	vec3 p=aPos-pivot,n=aNrm;p.yz=swing*p.yz;p.xz=heading*p.xz;n.yz=swing*n.yz;n.xz=heading*n.xz;
-	place(uFocus.xyz+p+pivot,n);vColor=aColor;`,
+	figure:['varying vec3 vColor,vFeet;',` // aInst is feet, then heading, aLimb is swing direction, 1 if it aims, then pivot, aAim is gun yaw and pitch
+	vec3 pivot=vec3(aLimb.zw,0);mat2 tilt=turn(aLimb.x*aSwing+aLimb.y*aAim.y),aim=turn(aLimb.y*aAim.x),heading=turn(aInst.w);
+	vec3 p=aPos-pivot,n=aNrm;p.yz=tilt*p.yz;p.xz=aim*p.xz;p.xz=heading*(p.xz+pivot.xz);n.yz=tilt*n.yz;n.xz=heading*(aim*n.xz);
+	vec3 w=aInst.xyz+p+vec3(0,pivot.y,0);
+	if(uShadow>0.){w-=uSun*dot(w-vec3(aInst.x,aGround.w,aInst.z),aGround.xyz)/max(dot(uSun,aGround.xyz),.25);w.y+=.08;} // slides along the sun onto the ground
+	place(w,n);vColor=aColor;vFeet=aInst.xyz;`,
 	`
-	vec3 n=normalize(vN);
-	finish(vColor*(sunlight(n)*texture2D(uMap,tileUV(uFocus.xyz)).r+AMB*(1.4+.4*n.y)));`],
+	float sun=texture2D(uMap,tileUV(vFeet)).r;
+	if(uShadow>0.){gl_FragColor=vec4(0,0,0,.6*sun);return;}
+	finish(vColor*builtLight(normalize(vN),sun,1.));`],
 };
 
 function program([shared,vertex,fragment]){
@@ -519,7 +532,9 @@ function program([shared,vertex,fragment]){
 let owned=[];
 const own=(kind,api=gl)=>{const o=api['create'+kind]();owned.push(()=>api['delete'+kind](o));return o;};
 function buffer(data,target=gl.ARRAY_BUFFER){
-	gl.bindBuffer(target,own('Buffer'));gl.bufferData(target,data,gl.STATIC_DRAW);
+	const handle=own('Buffer');
+	gl.bindBuffer(target,handle);gl.bufferData(target,data,gl.STATIC_DRAW);
+	return handle;
 }
 // buffers lists [data, attribute names, divisor], interleaved in that order
 function drawItem(prog,buffers,index){
@@ -527,7 +542,8 @@ function drawItem(prog,buffers,index){
 	arrays.bindVertexArrayOES(vao);
 	for(const[data,attributes,divisor=0]of buffers){
 		const names=attributes.split(' '),floats=names.reduce((sum,name)=>sum+ATTRS[name],0);let offset=0;
-		buffer(new Float32Array(data));item[divisor?'instances':'count']=data.length/floats;
+		const handle=buffer(new Float32Array(data));item[divisor?'instances':'count']=data.length/floats;
+		if(divisor)Object.assign(item,{handle,floats});
 		for(const name of names){
 			const loc=gl.getAttribLocation(prog.p,name),size=ATTRS[name];
 			gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,floats*4,offset);instancer.vertexAttribDivisorANGLE(loc,divisor);
@@ -537,6 +553,12 @@ function drawItem(prog,buffers,index){
 	if(index)buffer(new Uint32Array(index),gl.ELEMENT_ARRAY_BUFFER);
 	arrays.bindVertexArrayOES(null);
 	return item;
+}
+
+// replaces the per-instance data of things that move
+function setInstances(item,data){
+	gl.bindBuffer(gl.ARRAY_BUFFER,item.handle);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.DYNAMIC_DRAW);
+	item.instances=data.length/item.floats;
 }
 
 // unit-height pine, a trunk and two cones
@@ -571,8 +593,8 @@ const toHalfFloats=floats=>Uint16Array.from(new Int32Array(floats.buffer),bits=>
 
 let world,G;
 
-const bodyMesh=()=>BODY.flatMap(([swing,part])=>partFaces(part).flatMap(f=>
-	fan(f,([s,t])=>[...onFace(f,s,t),...f.n,...f.paint,swing,part[1][1]+part[2][1]])));
+const modelMesh=model=>model.flatMap(([swing,part,aimPivot])=>partFaces(part).flatMap(f=>
+	fan(f,([s,t])=>[...onFace(f,s,t),...f.n,...f.paint,swing,+!!aimPivot,...aimPivot??[0,part[1][1]+part[2][1]]])));
 
 function upload(w){
 	owned.forEach(release=>release());owned=[];
@@ -599,8 +621,8 @@ function upload(w){
 		buildings:[[w.buildings.mesh,'aPos aNrm aPaint aWall']],
 		sides:[[sidesMesh(w.Y),'aPos aNrm aKind']],
 		water:quad,blur:quad,
-		player:[[bodyMesh(),'aPos aNrm aColor aLimb']],
 	};
+	for(const name in MODELS)meshes[name]=[[modelMesh(MODELS[name]),'aPos aNrm aColor aLimb'],[[],'aInst aSwing aAim aGround',1]];
 	G={
 		height:texture(N,toHalfFloats(w.Y),gl.LUMINANCE,halfFloat.HALF_FLOAT_OES),
 		scene:texture(1,null),
@@ -611,17 +633,23 @@ function upload(w){
 }
 
 const cam={...ORBIT,walking:false},
-	me={x:0,y:0,z:0,vy:0,yaw:0,walked:0,swing:0,indoors:false,jumpQueued:false}, // jumpQueued is set by a double tap
+	newBody=(x,y,z,yaw)=>({x,y,z,yaw,vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,indoors:false}), // gunYaw and gunPitch are measured from pointing straight ahead
+	me=newBody(0,0,0,0),
 	iso={yaw:0,goalYaw:0,moveYaw:0}, // yaw eases to goalYaw, moveYaw is what W means until the player lets go
+	newFight=()=>({zombies:[],bullets:[],wait:0,waves:0,target:null,hold:0,shotQueued:false}), // wait is seconds to the next wave, target is null when the shot goes straight, shotQueued fires once the player faces the target
 	keys={},held=code=>+!!keys[code];
 
-const onMap=m=>clamp(m,-LIMIT,LIMIT),heightAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cells(z));
+let fight=newFight();
+
+const onMap=m=>clamp(m,-LIMIT,LIMIT),heightAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cells(z)),
+	groundAt=(x,z)=>max(heightAt(x,z),-MOVE.wade); // bodies float in deep water
 
 // walking starts at the map center
 function land(){
 	const yaw=WALK.startYaw;
 	Object.assign(me,{x:0,y:heightAt(0,0),z:0,vy:0,yaw:yaw+PI});
 	iso.yaw=iso.goalYaw=yaw;
+	fight=newFight();
 }
 
 function toggleMode(){
@@ -629,20 +657,22 @@ function toggleMode(){
 	pointers.clear();dropStick();
 	if(cam.walking)land();
 	walkSwitch.setAttribute('aria-pressed',cam.walking);
+	shootButton.hidden=!cam.walking;
 }
 
-const isTouch=matchMedia('(pointer: coarse)').matches,walkSwitch=byId('chipWalk'),
+const isTouch=matchMedia('(pointer: coarse)').matches,walkSwitch=byId('chipWalk'),shootButton=byId('shoot'),
 	on=(target,events,action,options)=>{for(const name of events.split(' '))target.addEventListener(name,action,options);};
 
 on(window,'keydown',e=>{
 	keys[e.code]=true;
-	({KeyV:toggleMode,KeyR:newWorld,Space:()=>e.preventDefault()})[e.code]?.();
+	({KeyV:toggleMode,KeyR:newWorld})[e.code]?.();
 });
 on(window,'keyup',e=>{keys[e.code]=false;});
 
-const onPress=(button,action)=>{button.onclick=()=>{action();button.blur();};}; // blur so Space jumps, not presses again
+const onPress=(button,action)=>{button.onclick=()=>{action();button.blur();};}; // blur so Space does not press it again
 onPress(walkSwitch,toggleMode);
 onPress(byId('refresh'),newWorld);
+on(shootButton,'pointerdown',shoot); // click misses a second finger while the first is on the stick
 
 // browsers only allow the landscape lock while fullscreen
 const fullButton=byId('fullscreen'),root=doc.documentElement,
@@ -659,21 +689,18 @@ onPress(fullButton,async()=>{
 });
 on(doc,'fullscreenchange webkitfullscreenchange',()=>{if(!isFull())screen.orientation?.unlock?.();});
 
-// orbit pointers by id, while walking the first pointer down is the stick
+// orbit pointers by id, while walking the first finger down is the stick
 const pointers=new Map(),
 	stick={id:null,dx:0,dy:0}; // dx, dy in [-1, 1], screen down = +dy
-let lastTap={t:-Infinity}; // last touch down in walk mode
 
 const fingerSpan=()=>{const[a,b]=pointers.values();return max(hypot(a.x-b.x,a.y-b.y),1);},
 	zoomTo=dist=>{cam.dist=clamp(dist,ORBIT.minDist,ORBIT.maxDist);},
 	dropStick=()=>Object.assign(stick,{id:null,dx:0,dy:0});
 
-on(canvas,'pointerdown',({pointerId:id,clientX:x,clientY:y,timeStamp:t})=>{
+on(canvas,'pointerdown',({pointerId:id,clientX:x,clientY:y,pointerType,button})=>{
 	canvas.setPointerCapture(id);
 	if(!cam.walking){pointers.set(id,{x,y});return;}
-	const isDoubleTap=t-lastTap.t<TOUCH.tapMs&&hypot(x-lastTap.x,y-lastTap.y)<TOUCH.tapPx;
-	if(isDoubleTap){me.jumpQueued=true;lastTap.t=-Infinity;} // a third tap starts a new pair
-	else lastTap={t,x,y};
+	if(pointerType==='mouse'){if(button===0)shoot();return;} // left click shoots, only touch uses the stick
 	if(stick.id===null)Object.assign(stick,{id,x0:x,y0:y});
 });
 on(canvas,'pointermove',({pointerId:id,clientX:x,clientY:y})=>{
@@ -699,19 +726,42 @@ on(canvas,'wheel',e=>{
 	zoomTo(cam.dist*exp(e.deltaY*ORBIT.zoom));
 },{passive:false});
 
-// pushes the player out of walls
-function enterBuilding({design,x,y,z,inward,outward}){
-	const p=inward(me.x-x,0,me.z-z);
+// pushes a body out of walls, returns the floor under it
+function enterBuilding({design,x,y,z,inward,outward},body){
+	if(hypot(body.x-x,body.z-z)>design.radius+MOVE.radius)return-Infinity;
+	const p=inward(body.x-x,0,body.z-z);
 	let floorY=-Infinity;
 	for(const[,at,size,,,room]of design.parts){
-		if(room&&abs(p[0]-room[0])<room[2]/2&&abs(p[2]-room[1])<room[3]/2)me.indoors=true;
+		if(room&&abs(p[0]-room[0])<room[2]/2&&abs(p[2]-room[1])<room[3]/2)body.indoors=true;
 		const base=y+at[1],top=base+size[1],[inX,inZ]=[0,2].map(k=>size[k]/2+MOVE.radius-abs(p[k]-at[k]));
-		if(min(inX,inZ)<=0||base>me.y+MOVE.height)continue;
-		if(top<=me.y+MOVE.step){floorY=max(floorY,top);continue;}
+		if(min(inX,inZ)<=0||base>body.y+MOVE.height)continue;
+		if(top<=body.y+MOVE.step){floorY=max(floorY,top);continue;}
 		const k=inX<inZ?0:2;p[k]+=min(inX,inZ)*(p[k]<at[k]?-1:1);
 	}
-	const[dx,,dz]=outward(p);me.x=x+dx;me.z=z+dz;
+	const[dx,,dz]=outward(p);body.x=x+dx;body.z=z+dz;
 	return floorY;
+}
+
+// moves a body along a unit direction, over ground and around walls
+function moveBody(body,dirX,dirZ,distance,dt){
+	const steps=ceil(distance/MOVE.stride)||1,stride=distance/steps;
+	body.walked+=distance;body.swing=distance&&MOVE.swing*sin(body.walked*MOVE.cadence);
+	let ground;
+	for(let k=0;k<steps;k++){ // short strides so running never skips a wall
+		body.x=onMap(body.x+dirX*stride);
+		body.z=onMap(body.z+dirZ*stride);
+		body.indoors=false; // enterBuilding sets it
+		ground=max(...world.sites.map(site=>enterBuilding(site,body)),groundAt(body.x,body.z));
+	}
+	body.ground=ground;
+	body.vy-=MOVE.gravity*dt;body.y+=body.vy*dt;
+	if(body.y<=ground){body.y=ground;body.vy=0;}
+}
+
+// normal and height of the surface under a body, its shadow falls there
+function groundPlane({x,z,ground=0}){
+	const slope=[0,0],onFloor=ground>sample(world.Y,cells(x),cells(z),slope)+.01;
+	return[...onFloor?[0,1,0]:norm3([-slope[0]/CELL,1,-slope[1]/CELL]),ground];
 }
 
 function updatePlayer(dt){
@@ -720,19 +770,114 @@ function updatePlayer(dt){
 	if(!push)iso.moveYaw=iso.yaw; // held input keeps its direction while the camera turns
 	const fwdX=sin(iso.moveYaw),fwdZ=-cos(iso.moveYaw),moveX=fwdX*fw-fwdZ*st,moveZ=fwdZ*fw+fwdX*st,
 		running=keys.ShiftLeft||keys.ShiftRight||hypot(stick.dx,stick.dy)>TOUCH.runAt,
-		distance=(running?MOVE.run:MOVE.walk)*dt*min(push,1),steps=ceil(distance/MOVE.stride)||1,stride=distance/steps/(push||1);
-	if(distance)me.yaw=turnToward(me.yaw,atan2(moveX,-moveZ),MOVE.turn*dt);
-	me.walked+=distance;me.swing=distance&&MOVE.swing*sin(me.walked*MOVE.cadence);
-	let ground;
-	for(let k=0;k<steps;k++){ // short strides so running never skips a wall
-		me.x=onMap(me.x+moveX*stride);
-		me.z=onMap(me.z+moveZ*stride);
-		me.indoors=false; // enterBuilding sets it
-		ground=max(...world.sites.map(enterBuilding),heightAt(me.x,me.z),-MOVE.wade);
+		distance=(running?MOVE.run:MOVE.walk)*dt*min(push,1),
+		aiming=fight.hold>0,facing=aiming?yawToAim(fight.target):distance?atan2(moveX,-moveZ):me.yaw; // aiming wins over the walking direction
+	me.yaw=turnToward(me.yaw,facing,(aiming?GUN.turn:MOVE.turn)*dt);
+	moveBody(me,moveX/(push||1),moveZ/(push||1),distance,dt);
+	aimGun(aiming?fight.target:null,dt);
+	fight.hold-=dt;
+	if(fight.shotQueued&&(!fight.target||abs(angleTo(me.yaw,facing))<GUN.tolerance))fire();
+}
+
+const gap=(a,b)=>hypot(a.x-b.x,a.z-b.z),yawTo=(from,to)=>atan2(to.x-from.x,from.z-to.z),
+	chest=body=>[body.x,body.y+MOVE.height/2,body.z];
+
+// where the gun pivots
+function gunShoulder(){
+	const[right,up]=GUN.shoulder;
+	return{x:me.x+cos(me.yaw)*right,y:me.y+up,z:me.z+sin(me.yaw)*right};
+}
+// angles the gun from straight ahead to the center of the target's body, or back when there is none
+function aimGun(target,dt){
+	let yaw=0,pitch=0;
+	if(target){
+		const shoulder=gunShoulder();
+		yaw=angleTo(me.yaw,yawTo(shoulder,target));
+		pitch=atan2(chest(target)[1]-shoulder.y,gap(shoulder,target));
 	}
-	me.vy-=MOVE.gravity*dt;me.y+=me.vy*dt;
-	if(me.y<=ground){me.y=ground;me.vy=keys.Space||me.jumpQueued?MOVE.jump:0;}
-	me.jumpQueued=false;
+	const amount=target||fight.shotQueued?1:GUN.turn*dt; // a shot needs the exact angle, otherwise the gun eases back
+	me.gunYaw=turnToward(me.gunYaw,yaw,amount);
+	me.gunPitch=turnToward(me.gunPitch,pitch,amount);
+}
+// the heading that points the straight gun at a body, allowing for the gun being held to the right
+const yawToAim=body=>yawTo(me,body)-asin(min(1,GUN.shoulder[0]/gap(me,body)));
+
+// the zombie closest in angle to where the gun points, or null when none is within the spread
+function zombieInSpread(){
+	const shoulder=gunShoulder();
+	let best=null,bestAngle=Infinity;
+	for(const zombie of fight.zombies){
+		const far=gap(shoulder,zombie),angle=abs(angleTo(me.yaw,yawTo(shoulder,zombie))),halfWidth=asin(min(1,MOVE.radius/far));
+		if(far<GUN.range&&angle<GUN.spread+halfWidth&&angle<bestAngle){best=zombie;bestAngle=angle;}
+	}
+	return best;
+}
+
+// picks a target, updatePlayer then turns the player and fires
+function shoot(){
+	const target=zombieInSpread();
+	Object.assign(fight,{target,hold:target?GUN.hold:0,shotQueued:true});
+}
+
+function fire(){
+	const yaw=me.yaw+me.gunYaw,pitch=me.gunPitch,dir=lookAlong(yaw,pitch),{x,y,z}=gunShoulder(); // bullets leave along the gun
+	fight.bullets.push({...newBody(...along([x,y,z],dir,GUN.muzzle),yaw),dir,swing:pitch,range:GUN.range}); // swing tilts a bullet up or down
+	fight.shotQueued=false;
+}
+
+const isInWall=p=>world.sites.some(({design,x,y,z,inward})=>{
+	if(hypot(p.x-x,p.z-z)>design.radius)return false;
+	const q=inward(p.x-x,p.y-y,p.z-z);
+	return design.parts.some(([,at,size])=>abs(q[0]-at[0])<size[0]/2&&abs(q[2]-at[2])<size[2]/2&&q[1]>at[1]&&q[1]<at[1]+size[1]);
+});
+
+// moves a bullet in short steps so it never skips a target, returns whether it still flies
+function flyBullet(bullet,dt){
+	const{zombies}=fight;
+	for(let left=GUN.speed*dt;left>0;left-=GUN.step){
+		const at=[bullet.x,bullet.y,bullet.z],hit=zombies.findIndex(zombie=>hypot(...along(chest(zombie),at,-1))<GUN.hitRadius);
+		if(hit>=0){zombies.splice(hit,1);return false;}
+		if(bullet.range<=0||bullet.y<heightAt(bullet.x,bullet.z)||isInWall(bullet))return false;
+		[bullet.x,bullet.y,bullet.z]=along(at,bullet.dir,GUN.step);bullet.range-=GUN.step;
+	}
+	return true;
+}
+
+// the walk camera is orthographic, so clip space needs no divide
+const isOnScreen=(x,y,z)=>[0,1].every(row=>abs(viewProj[row]*x+viewProj[4+row]*y+viewProj[8+row]*z+viewProj[12+row])<ZOMBIE.screenEdge);
+
+// steps away from the player until off screen, tries another direction if the map ends first
+function spawnZombie(){
+	for(let tries=0;tries<50;tries++){
+		const angle=random()*2*PI;
+		for(let reach=0;;reach+=ZOMBIE.searchStep){
+			const x=me.x+sin(angle)*reach,z=me.z-cos(angle)*reach,y=groundAt(x,z);
+			if(max(abs(x),abs(z))>LIMIT)break;
+			if(isOnScreen(x,y,z))continue;
+			fight.zombies.push({...newBody(x,y,z,angle+PI),walked:random()*2*PI}); // out of step with each other
+			return;
+		}
+	}
+}
+
+function updateZombies(dt){
+	const{zombies}=fight,touching=2*MOVE.radius;
+	fight.wait-=dt;
+	if(fight.wait<=0){
+		const wave=min(ZOMBIE.first+ZOMBIE.more*fight.waves++,ZOMBIE.max-zombies.length);
+		for(let k=0;k<wave;k++)spawnZombie();
+		fight.wait+=ZOMBIE.every;
+	}
+	zombies.forEach((zombie,index)=>{
+		const far=gap(zombie,me),yaw=yawTo(zombie,me);
+		zombie.yaw=turnToward(zombie.yaw,yaw,MOVE.turn*dt);
+		moveBody(zombie,sin(yaw),-cos(yaw),clamp(far-touching,0,ZOMBIE.speed*dt),dt);
+		for(let k=-1;k<index;k++){ // keeps the crowd from merging into one body
+			const other=zombies[k]??me,apart=gap(zombie,other),push=touching-apart;
+			if(push<=0||!apart)continue;
+			zombie.x+=(zombie.x-other.x)/apart*push;zombie.z+=(zombie.z-other.z)/apart*push;
+		}
+	});
 }
 
 // yaw 0 faces -z, positive pitch looks up
@@ -777,10 +922,13 @@ function clipRow(row,axis,scale,offset){
 }
 const uniforms={
 	uVP:viewProj,uSun:SUN,uEye:eye,uBg:CFG.background,uDepth:SEA_DEPTH,uMapHalf:MAP_HALF,
-	uFwd:fwd,uTreeline:TREELINE,uSnowline:BIOME.snowline*H,uBeach:BIOME.beach,uPane:PANE,
+	uFwd:fwd,uTreeline:TREELINE,uSnowline:BIOME.snowline*H,uBeach:BIOME.beach,uPane:PANE,uShadow:0,
 };
 const P={};
-if(canRender)for(const name in SHADERS)P[name]=program(SHADERS[name]);
+if(canRender){
+	for(const name in SHADERS)P[name]=program(SHADERS[name]);
+	for(const name in MODELS)P[name]=P.figure;
+}
 function draw(name,texture=G.shade){ // every texture is read from unit 0
 	const prog=P[name],item=G[name];gl.useProgram(prog.p);
 	for(const[key,location]of prog.used){
@@ -790,8 +938,16 @@ function draw(name,texture=G.shade){ // every texture is read from unit 0
 	}
 	gl.bindTexture(gl.TEXTURE_2D,texture);arrays.bindVertexArrayOES(item.vao);
 	if(item.indices)gl.drawElements(gl.TRIANGLES,item.indices,gl.UNSIGNED_INT,0);
-	else if(item.instances)instancer.drawArraysInstancedANGLE(gl.TRIANGLES,0,item.count,item.instances);
+	else if(item.handle)instancer.drawArraysInstancedANGLE(gl.TRIANGLES,0,item.count,item.instances);
 	else gl.drawArrays(gl.TRIANGLES,0,item.count);
+}
+// the stencil darkens each pixel once however many parts overlap
+function drawShadows(){
+	uniforms.uShadow=1;
+	gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,1);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);gl.depthMask(false);
+	draw('player');draw('zombies');
+	gl.depthMask(true);gl.disable(gl.STENCIL_TEST);
+	uniforms.uShadow=0;
 }
 function frame(now){
 	requestAnimationFrame(frame);
@@ -803,21 +959,28 @@ function frame(now){
 	if(walking){updatePlayer(dt);updateCam(dt);}
 	const uFocus=[me.x,me.y,me.z,+walking];
 	aimCamera(...walking?[uFocus,iso.yaw,V.pitch,V.dist]:[[0,0,0],-cam.yaw,-cam.elev,cam.dist],halfView,aspect,V);
-	Object.assign(uniforms,{uFocus,uPose:[me.yaw,me.swing],uHidden:+(walking&&isHidden(iso.yaw)),
+	if(walking){ // after aimCamera, spawning needs this frame's view
+		updateZombies(dt);
+		fight.bullets=fight.bullets.filter(bullet=>flyBullet(bullet,dt));
+		for(const[name,bodies]of Object.entries({player:[me],zombies:fight.zombies,bullets:fight.bullets}))
+			setInstances(G[name],bodies.flatMap(body=>[body.x,body.y,body.z,body.yaw,body.swing,body.gunYaw,body.gunPitch,...groundPlane(body)]));
+	}
+	Object.assign(uniforms,{uFocus,uHidden:+(walking&&isHidden(iso.yaw)),
 		uWallTop:walking&&me.indoors?SITE.knee:1e3,uFog:V.fog,uExtent:walking?V.far:MAP_HALF,uTime:now/1000});
 
 	gl.viewport(0,0,width,height);
 	gl.clearColor(...CFG.background,1);
-	gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+	gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);
 	gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
 	draw('terrain');
-	if(walking)draw('player');
+	if(walking)for(const name in MODELS)draw(name);
 	draw('trees');
 	draw('buildings',G.light);
 	if(!walking)draw('sides');
 
 	gl.enable(gl.BLEND);
 	gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+	if(walking)drawShadows();
 	draw('water',G.height);
 	if(!V.blur)return;
 	uniforms.uBlur=[...V.blur,aspect];
