@@ -48,7 +48,7 @@ const CFG = {
 	ao: { radius: 6, strength: 0.012, min: 0.45 },
 	biome: { treeline: 0.42, snowline: 0.55, beach: 4, forestFlatness: [0.8, 0.9] }, // fractions of heightScale, beach in meters
 	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4 }, // shadow is sun left under a tree, shadowRes is texels per cell
-	buildings: { count: 30, tries: 20000, spacing: 120, maxDrop: 5, maxHeight: 0.3, windowPitch: 3, sill: 0.9, slab: 0.5, wall: 0.3, door: [1.6, 2.2], // meters, maxHeight is a fraction of heightScale
+	buildings: { count: 30, tries: 20000, spacing: 120, maxDrop: 5, maxHeight: 0.3, windowPitch: 3, sill: 0.9, slab: 0.5, wall: 0.3, knee: 0.5, door: [1.6, 2.2], // meters, maxHeight is a fraction of heightScale, knee is the wall height left while indoors
 		bake: { tile: 160, rays: 24, reach: 30 } }, // lightmap texels, sky rays, shadow length
 	player: { walk: 12, run: 24, jump: 8, gravity: 20, turn: 12, wade: 1.2, swing: 0.7, cadence: 1.2, // wade is floating depth
 		radius: 0.4, height: 1.9, step: 0.7, stride: 0.25 },
@@ -82,11 +82,11 @@ const ROUND = { outline: [...Array(10).keys()].map(k => [cos(k * PI / 5) / 2, si
 const PAINT = { orange: [74, 25, 12], rust: [50, 17, 11], brick: [45, 17, 12], timber: [27, 19, 16], teal: [15, 34, 37],
 	skin: [80, 58, 43], weathered: [52, 45, 37], slate: [27, 29, 31], metal: [58, 63, 65], stack: [45, 64, 68], white: [70, 72, 74] };
 
-// parts are [paint, base center, [width, height, depth], solid, has windows] in meters
+// parts are [paint, base center, [width, height, depth], solid, has windows, footprint of the room they start] in meters
 const block = (paint, at, size) => [[paint, at, size, BOX, true]];
 const room = (paint, [x, y, z], [w, h, d]) => {
 	const { wall: t, door: [doorW, doorH] } = CFG.buildings, front = z + (d - t) / 2, side = (w - doorW) / 2;
-	return [[paint, [x, y, z - (d - t) / 2], [w, h, t], BOX, true], [paint, [x, y + doorH, front], [doorW, h - doorH, t]],
+	return [[paint, [x, y, z - (d - t) / 2], [w, h, t], BOX, true, [x, z, w, d]], [paint, [x, y + doorH, front], [doorW, h - doorH, t]],
 		...[-1, 1].flatMap(k => [[paint, [x + k * (w - t) / 2, y, z], [t, h, d - 2 * t], BOX, true], [paint, [x + k * (side + doorW) / 2, y, front], [side, h, t], BOX, true]])];
 };
 const flatRoofed = (body, wall, at, [w, h, d]) => [...body(wall, at, [w, h, d]), ['slate', [at[0], at[1] + h, at[2]], [w + 0.8, 0.6, d + 0.8]]];
@@ -102,7 +102,7 @@ const BUILDINGS = [
 		...roofed(block, alongX, 'timber', 'orange', [-5, 7, 0], [11, 5.5, 8], 1.3),
 		...roofed(block, alongZ, 'rust', 'rust', [4, 6.7, -3], [6, 5.5, 6], 3, 0.4),
 		['stack', [9, 0, 1], [2.8, 17, 2.8], ROUND], ['white', [9, 17, 1], [3.6, 1, 3.6], ROUND]] },
-	{ size: [19, 20], parts: [ // barn
+	{ size: [19, 20], floor: 0.6, parts: [ // barn
 		['white', [0, 0, 0], [15, 0.6, 16]], ...room('brick', [0, 0.6, 0], [10, 6, 12]),
 		['metal', [0, 6.6, 0], [11.4, 6, 13.2], BARN_ROOF], ['teal', [0, 8, 6.6], [2, 2.2, 0.3]]] },
 	{ size: [23, 17], parts: [ // lookout tower
@@ -116,7 +116,7 @@ const BUILDINGS = [
 		...flatRoofed(block, 'weathered', [-2.5, 6, -2.5], [6, 6, 5]),
 		...roofed(block, alongZ, 'timber', 'slate', [5, 6, -1.5], [7, 3.5, 7], 3, 0.6)] },
 	{ size: [11, 13], parts: roofed(room, alongZ, 'timber', 'rust', [0, 0, 0], [7, 3.6, 9], 3) }, // cabin
-].map(({ size: [w, d], parts }) => ({ radius: hypot(w, d) / 2, parts: [['white', [0, -4, 0], [w, 4, d]], ...parts] }));
+].map(({ size: [w, d], floor = 0, parts }) => ({ radius: hypot(w, d) / 2, floor, parts: [['white', [0, -4, 0], [w, 4, d]], ...parts] }));
 
 // [swing direction, part], limbs hang from their top
 const BODY = [...[-1, 1].flatMap(k => [[-k, ['slate', [k * 0.14, 0, 0], [0.22, 0.85, 0.26]]], [k, ['orange', [k * 0.36, 0.8, 0], [0.15, 0.62, 0.2]]]]),
@@ -252,7 +252,7 @@ function boxBlur(src, r) {
 }
 
 // vertex attributes as [name, size]
-const POS = ['aPos', 3], NRM = ['aNrm', 3], BUILDING_ATTRS = [POS, NRM, ['aPaint', 3], ['aWall', 4]];
+const POS = ['aPos', 3], NRM = ['aNrm', 3];
 const floatsPerVertex = attrs => attrs.reduce((sum, [, size]) => sum + size, 0);
 
 function chooseSites(Y, rnd) {
@@ -270,15 +270,20 @@ function chooseSites(Y, rnd) {
 	return sites;
 }
 
+// visits the cells of a size x size grid within r of x, z
+function eachNear(x, z, r, size, visit) {
+	for (let j = max(0, floor(z - r)); j <= min(size - 1, z + r); j++) for (let i = max(0, floor(x - r)); i <= min(size - 1, x + r); i++) visit(i, j);
+}
+
 // flattens each site, returns a mask
 function levelSites(Y, sites) {
 	const plot = new Float32Array(N * N);
 	for (const { design, x, y, z } of sites) {
 		const flat = design.radius + CFG.cell, reach = flat * 1.8, r = reach / CFG.cell, gx = cells(x), gz = cells(z);
-		for (let j = max(0, floor(gz - r)); j <= min(N - 1, gz + r); j++) for (let i = max(0, floor(gx - r)); i <= min(N - 1, gx + r); i++) {
+		eachNear(gx, gz, r, N, (i, j) => {
 			const k = j * N + i, w = 1 - smooth(flat, reach, hypot(meters(i) - x, meters(j) - z));
 			Y[k] += (y - CFG.buildings.slab - Y[k]) * w; plot[k] = max(plot[k], w);
-		}
+		});
 	}
 	return plot;
 }
@@ -348,16 +353,16 @@ function bakeBuildings(sites, sunAt, shade, SR) {
 		for (const f of design.faces) {
 			const [cx, cy, w, h] = f.chart, n = outward(f.n), corner = ([s, t]) => {
 				const at = pointOn(f, s, t), p = outward(at);
-				return [x + p[0], y + p[1], z + p[2], ...n, ...f.paint, ...windowCell(f, s, at[1]), (left + cx + 0.5 + s * (w - 1)) / size, (top + cy + 0.5 + t * (h - 1)) / size];
+				return [x + p[0], y + p[1], z + p[2], ...n, ...f.paint, at[1] - design.floor, ...windowCell(f, s, at[1]), (left + cx + 0.5 + s * (w - 1)) / size, (top + cy + 0.5 + t * (h - 1)) / size];
 			};
 			mesh.push(...fan(f, corner));
 		}
 		const texel = 2 * MAP_HALF / SR, r = (design.radius + reach) / texel, gx = (x + MAP_HALF) / texel, gz = (z + MAP_HALF) / texel;
-		for (let j = max(0, floor(gz - r)); j < min(SR, gz + r); j++) for (let i = max(0, floor(gx - r)); i < min(SR, gx + r); i++) {
+		eachNear(gx, gz, r, SR, (i, j) => {
 			let lit = 0;
 			for (const [a, b] of [[0, 0.25], [0.75, 0], [0.25, 1], [1, 0.75]]) lit += escapes(design.solids, inward((i + a - gx) * texel, 0, (j + b - gz) * texel), sun);
 			shade[j * SR + i] = min(shade[j * SR + i], 255 * lit / 4);
-		}
+		});
 	});
 	return { mesh: new Float32Array(mesh), light, size };
 }
@@ -411,13 +416,12 @@ function generate(seed) {
 	for (const [gx, gz, , size] of placed) {
 		const len = size / rise, ex = -sdx * len, ez = -sdz * len, r = crown(size), reach = len / 2 + r; // tip offset in cells, away from the sun
 		const cx = gx + ex / 2, cz = gz + ez / 2;
-		for (let tj = max(0, (cz - reach) / tc | 0); tj <= min(SR - 1, (cz + reach) / tc); tj++)
-			for (let ti = max(0, (cx - reach) / tc | 0); ti <= min(SR - 1, (cx + reach) / tc); ti++) {
-				const px = (ti + 0.5) * tc - gx, pz = (tj + 0.5) * tc - gz;
-				const f = clamp((px * ex + pz * ez) / (len * len), 0, 1), w = r * (1 - f); // nearest shadow point, cone width there
-				const d = hypot(px - ex * f, pz - ez * f), m = tj * SR + ti;
-				if (d < w + tc) shade[m] = min(shade[m], 255 * (T.shadow + (1 - T.shadow) * smooth(w - tc, w + tc, d)));
-			}
+		eachNear(cx / tc, cz / tc, reach / tc, SR, (ti, tj) => {
+			const px = (ti + 0.5) * tc - gx, pz = (tj + 0.5) * tc - gz;
+			const f = clamp((px * ex + pz * ez) / (len * len), 0, 1), w = r * (1 - f); // nearest shadow point, cone width there
+			const d = hypot(px - ex * f, pz - ez * f), m = tj * SR + ti;
+			if (d < w + tc) shade[m] = min(shade[m], 255 * (T.shadow + (1 - T.shadow) * smooth(w - tc, w + tc, d)));
+		});
 	}
 	const buildings = bakeBuildings(sites, (x, z) => lit[(round(cells(z)) * N + round(cells(x))) * 3], shade, SR);
 	// light is read last, just sunward of each tree's own shadow
@@ -445,8 +449,7 @@ void place(vec3 w) { vW = w; gl_Position = uVP * vec4(w, 1); }
 `;
 const FRAG = `${GLSL_HEAD}uniform vec3 uSun, uEye, uBg, uFwd; uniform sampler2D uMap; uniform float uFog, uDepth, uMapHalf; uniform vec4 uFocus; // the player's feet, then 1 while walking or 0 in orbit
 const vec3 SUNC = vec3(1.25, 1.15, 0.98), AMB = vec3(0.35, 0.42, 0.55);
-const vec3 WATER_SHALLOW = vec3(0.22, 0.72, 0.70), WATER_DEEP = vec3(0.03, 0.17, 0.34), EARTH = vec3(0.17, 0.13, 0.10);
-vec3 waterColor(float depth) { return mix(WATER_SHALLOW, WATER_DEEP, 1.0 - exp(-depth * 0.05)); }
+const vec3 EARTH = vec3(0.17, 0.13, 0.10);
 vec4 finish(vec3 c, float alpha) {
 	vec3 d = vW - uFocus.xyz;
 	if (uFocus.w > 0.0 && d.y < 0.2) c *= 0.45 + 0.55 * smoothstep(0.2, 0.8, length(d.xz)); // player's shadow
@@ -499,16 +502,17 @@ void main() {
 	gl_FragColor = finish(c * light, 1.0);
 }`],
 
-	buildings: [`${VERT}attribute vec3 aPaint; attribute vec4 aWall; varying vec3 vPaint; varying vec4 vWall; // aWall is window cell, then lightmap position
+	buildings: [`${VERT}attribute vec4 aPaint, aWall; varying vec4 vPaint, vWall; // aPaint ends in height above the floor, aWall is window cell, then lightmap position
 void main() { place(aPos); vN = aNrm; vPaint = aPaint; vWall = aWall; }`,
-	`${FRAG}uniform vec3 uPane; varying vec3 vPaint; varying vec4 vWall;
+	`${FRAG}uniform vec3 uPane; uniform float uWallTop; varying vec4 vPaint, vWall;
 void main() {
-	vec3 n = normalize(vN);
+	if (vPaint.a > uWallTop) discard;
+	vec3 n = gl_FrontFacing ? normalize(vN) : vec3(0, 1, 0); // the inside of a cut wall passes for its top
 	float x = abs(fract(vWall.x) - 0.5), y = fract(vWall.y), pane = step(x, uPane.x) * step(uPane.y, y) * step(y, uPane.z) * step(0.025, x);
 	vec2 baked = texture2D(uMap, vWall.zw).ra;
 	vec3 light = SUNC * max(dot(n, uSun), 0.0) * baked.x + AMB * (0.8 + 0.2 * n.y) * (0.7 + 0.6 * baked.y)
 		+ vec3(0.24, 0.20, 0.15) * (1.0 - baked.y);
-	gl_FragColor = finish(mix(vPaint * light, vec3(0.86, 0.87, 0.74), pane), 1.0);
+	gl_FragColor = finish(mix(vPaint.rgb * light, vec3(0.86, 0.87, 0.74), pane), 1.0);
 }`],
 
 	sides: [`${VERT}attribute float aKind; varying float vKind;
@@ -535,7 +539,7 @@ void main() {
 		+ wave(vec2(0.3, -0.95), 0.43, 2.1, 0.2) + wave(vec2(-0.9, -0.4), 0.9, 2.8, 0.1);
 	vec3 n = normalize(vec3(-g.x * 0.25, 1.0, -g.y * 0.25));
 	vec3 v = normalize(uEye - vW);
-	vec3 c = waterColor(depth);
+	vec3 c = mix(vec3(0.22, 0.72, 0.70), vec3(0.03, 0.17, 0.34), 1.0 - exp(-depth * 0.05));
 	float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
 	vec3 mirrored = reflect(-v, n);
 	c = mix(c, uBg + 0.15, fres * 0.8);
@@ -665,7 +669,7 @@ function upload(w) {
 	G = {
 		terrain: drawItem(P.terrain, [[pos, [POS]], [w.nrm, [NRM]], [w.lit, [['aLit', 3]]]], idx),
 		trees: { ...drawItem(P.trees, [[treeMesh(), [POS, NRM, ['aPart', 1]]], [w.trees, [['aInst', 4], ['aInst2', 2]], 1]]), instances: w.trees.length / 6 },
-		buildings: drawItem(P.buildings, [[w.buildings.mesh, BUILDING_ATTRS]]),
+		buildings: drawItem(P.buildings, [[w.buildings.mesh, [POS, NRM, ['aPaint', 4], ['aWall', 4]]]]),
 		sides: drawItem(P.sides, [[sidesMesh(w.Y), [POS, NRM, ['aKind', 1]]]]),
 		water: drawItem(P.water, quad),
 		blur: drawItem(P.blur, quad),
@@ -678,7 +682,7 @@ function upload(w) {
 }
 
 const cam = { ...CFG.orbit, mode: 'orbit' };
-const player = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, walked: 0, swing: 0, jumpQueued: false }; // jumpQueued is set by a double tap
+const player = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, walked: 0, swing: 0, indoors: false, jumpQueued: false }; // jumpQueued is set by a double tap
 const walkCam = { yaw: 0, goalYaw: 0, moveYaw: 0 }; // yaw eases to goalYaw, moveYaw is what W means until the player lets go
 const keys = {}, held = code => keys[code] ? 1 : 0;
 
@@ -772,7 +776,8 @@ canvas.addEventListener('wheel', e => {
 function enterBuilding({ design, x, y, z, inward, outward }) {
 	const C = CFG.player, p = inward(player.x - x, 0, player.z - z);
 	let floorY = -Infinity;
-	for (const [, at, size] of design.parts) {
+	for (const [, at, size, , , room] of design.parts) {
+		if (room && abs(p[0] - room[0]) < room[2] / 2 && abs(p[2] - room[1]) < room[3] / 2) player.indoors = true;
 		const base = y + at[1], top = base + size[1], [inX, inZ] = [0, 2].map(k => size[k] / 2 + C.radius - abs(p[k] - at[k]));
 		if (inX <= 0 || inZ <= 0 || base > player.y + C.height) continue;
 		if (top <= player.y + C.step) { floorY = max(floorY, top); continue; }
@@ -786,7 +791,7 @@ function updatePlayer(dt) {
 	const C = CFG.player;
 	// keys and stick share a move vector capped at length 1
 	const fw = held('KeyW') - held('KeyS') - stick.dy, st = held('KeyD') - held('KeyA') + stick.dx, push = hypot(fw, st);
-	if (!push) walkCam.moveYaw = walkCam.yaw; // held input keeps its direction, or a turning camera would walk the player back over the ridge
+	if (!push) walkCam.moveYaw = walkCam.yaw; // held input keeps its direction while the camera turns
 	const fwdX = sin(walkCam.moveYaw), fwdZ = -cos(walkCam.moveYaw), moveX = fwdX * fw - fwdZ * st, moveZ = fwdZ * fw + fwdX * st;
 	const running = keys.ShiftLeft || keys.ShiftRight || hypot(stick.dx, stick.dy) > CFG.touch.runAt;
 	const distance = (running ? C.run : C.walk) * dt * min(push, 1), steps = ceil(distance / C.stride) || 1, stride = distance / steps / (push || 1);
@@ -796,6 +801,7 @@ function updatePlayer(dt) {
 	for (let k = 0; k < steps; k++) { // short strides so running never skips a wall
 		player.x = clamp(player.x + moveX * stride, -WALK_LIMIT, WALK_LIMIT);
 		player.z = clamp(player.z + moveZ * stride, -WALK_LIMIT, WALK_LIMIT);
+		player.indoors = false; // enterBuilding sets it
 		ground = max(...world.sites.map(enterBuilding), heightAt(player.x, player.z), -C.wade);
 	}
 	player.vy -= C.gravity * dt; player.y += player.vy * dt;
@@ -847,19 +853,19 @@ function clipRow(row, axis, scale, offset) {
 }
 const uniforms = {
 	uVP: viewProj, uSun: SUN, uEye: eye, uBg: CFG.background, uFog: 0, uDepth: OCEAN_DEPTH, uMapHalf: MAP_HALF,
-	uFwd: fwd, uFocus: 0, uHillHides: 0, uPose: 0, uBlur: 0, uExtent: 0, uTime: 0,
+	uFwd: fwd, uFocus: 0, uHillHides: 0, uWallTop: 0, uPose: 0, uBlur: 0, uExtent: 0, uTime: 0,
 	uTreeline: TREELINE, uSnowline: BIOME.snowline * H, uBeach: BIOME.beach, uPane: PANE,
 };
 const P = {};
 if (canRender) for (const name in SHADERS) P[name] = program(SHADERS[name]);
-function draw(name) {
+function draw(name, texture = G.shade) { // every texture is read from unit 0
 	const prog = P[name], item = G[name]; gl.useProgram(prog.p);
 	for (const [key, location] of prog.used) {
 		const v = uniforms[key];
 		if (v.length === 16) gl.uniformMatrix4fv(location, false, v);
 		else if (v.length) gl[`uniform${v.length}fv`](location, v); else gl.uniform1f(location, v);
 	}
-	vertexArrays.bindVertexArrayOES(item.vao);
+	gl.bindTexture(gl.TEXTURE_2D, texture); vertexArrays.bindVertexArrayOES(item.vao);
 	if (item.indexCount) gl.drawElements(gl.TRIANGLES, item.indexCount, gl.UNSIGNED_INT, 0);
 	else if (item.instances) instancing.drawArraysInstancedANGLE(gl.TRIANGLES, 0, item.count, item.instances);
 	else gl.drawArrays(gl.TRIANGLES, 0, item.count);
@@ -875,32 +881,30 @@ function frame(now) {
 	uniforms.uFocus = [player.x, player.y, player.z, +walking]; uniforms.uPose = [player.yaw, player.swing];
 	aimCamera(...walking ? [uniforms.uFocus, walkCam.yaw, V.pitch, V.dist] : [[0, 0, 0], -cam.yaw, -cam.elev, cam.dist], halfView, aspect, V);
 	uniforms.uHillHides = +(walking && hillHidesPlayer(walkCam.yaw));
+	uniforms.uWallTop = walking && player.indoors ? CFG.buildings.knee : 1e3;
 	uniforms.uFog = V.fog;
 
 	gl.viewport(0, 0, canvas.width, canvas.height);
 	gl.clearColor(...CFG.background, 1);
 	gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 	gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
-	gl.bindTexture(gl.TEXTURE_2D, G.shade); // every texture is read from unit 0
 	draw('terrain');
 	if (walking) draw('player');
 	draw('trees');
-	gl.bindTexture(gl.TEXTURE_2D, G.light);
-	draw('buildings');
+	draw('buildings', G.light);
 	if (!walking) draw('sides');
 
 	gl.enable(gl.BLEND);
 	gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 	uniforms.uExtent = walking ? V.far : MAP_HALF; uniforms.uTime = now / 1000;
-	gl.bindTexture(gl.TEXTURE_2D, G.height);
-	draw('water');
+	draw('water', G.height);
 	if (!V.blur) return;
 	uniforms.uBlur = [...V.blur, aspect];
 	gl.disable(gl.DEPTH_TEST);
 	gl.bindTexture(gl.TEXTURE_2D, G.scene);
 	for (let pass = 0; pass < 2; pass++) { // twice hides the sample pattern
 		gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 0, 0, canvas.width, canvas.height, 0);
-		draw('blur');
+		draw('blur', G.scene);
 	}
 }
 
