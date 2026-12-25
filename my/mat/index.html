@@ -14,6 +14,8 @@
     --accent:     #86d4b0;
     --accent-bg:  rgba(134, 212, 176, 0.12);
     --alert:      #e59ab2;
+    --gain:       #4ade80;
+    --loss:       #ff5c5c;
     --text:       #d6dfdb;
     --text-muted: #a3b3ac;
     --text-strong:#f1f5f3;
@@ -45,29 +47,12 @@
   #brain-canvas { position: fixed; top: 0; left: 0; }
   canvas { display: block; }
 
-  /* TITLE */
-  #title {
-    position: fixed;
-    top: 20px; left: 20px;
-    pointer-events: none;
-    z-index: 10;
-  }
-  #title h1 {
-    font-weight: 800;
-    font-size: 1.5rem;
-    letter-spacing: 0.06em;
-    color: var(--text-strong);
-    text-transform: uppercase;
-    line-height: 1;
-  }
-  #title h1 span { color: var(--accent); }
-
   @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.5} }
 
-  /* FEED BUTTON ROW, toggles under the title */
+  /* FEED BUTTON ROW, toggles in the top left corner */
   #feed-btn-row {
     position: fixed;
-    top: 72px; left: 20px;
+    top: 20px; left: 20px;
     z-index: 21;
     display: flex;
     flex-direction: row;
@@ -266,6 +251,12 @@
     text-align: right;
     color: var(--text-muted);
   }
+  .legend-change {
+    min-width: 2em;
+    text-align: right;
+  }
+  .legend-change--gain { color: var(--gain); }
+  .legend-change--loss { color: var(--loss); }
 
   /* DIVIDER */
   .panel-divider {
@@ -292,6 +283,9 @@
     border-color: var(--accent);
     background: var(--accent-bg);
   }
+
+  .btn-row button:disabled { opacity: 0.4; pointer-events: none; }
+  .btn-row + .btn-row { margin-top: 8px; }
 
   /* SLIDERS */
   .slider-group { display: flex; flex-direction: column; }
@@ -353,9 +347,7 @@
   /* BREAKPOINT: 640px, mirrored by NARROW_MAX_WIDTH in JS */
   @media (min-width: 640px) {
     :root { --feed-size: 96px; }
-    #title { top: 28px; left: 32px; }
-    #title h1 { font-size: 1.8rem; }
-    #feed-btn-row { top: 96px; left: 32px; }
+    #feed-btn-row { top: 28px; left: 32px; }
     #feed-row { bottom: 28px; left: 32px; }
   }
 </style>
@@ -363,11 +355,6 @@
 <body>
 
 <canvas id="brain-canvas"></canvas>
-
-<div id="title">
-  <h1>MAT</h1>
-  <h5>Modular-Network of Adaptive Topologies</h5>
-</div>
 
 <!-- Feed toggle button row -->
 <div id="feed-btn-row">
@@ -439,6 +426,10 @@
     <button id="btn-reset">Reset</button>
     <button id="btn-fullscreen" hidden>Full Screen</button>
   </div>
+  <div class="btn-row">
+    <button id="btn-save" disabled>Save Brain</button>
+    <button id="btn-load" disabled>Load Brain</button>
+  </div>
 
   <div class="panel-divider"></div>
 
@@ -448,7 +439,7 @@
       <span class="slider-name">Speed</span>
       <span class="slider-val" id="vb-speed"></span>
     </label>
-    <input type="range" id="sl-speed" min="1" max="20" value="5">
+    <input type="range" id="sl-speed" min="1" max="20" value="1">
 
     <label class="slider-label">
       <span class="slider-name">Fire Threshold</span>
@@ -586,20 +577,30 @@ function seedToInt(str) {
   return h >>> 0;
 }
 
-// Mulberry32, returns a function giving values in [0, 1) like Math.random
+// Mulberry32, returns a function giving values in [0, 1) like Math.random, whose state can be saved and passed back in to continue
 function makeRNG(seedInt) {
-  let a = seedInt >>> 0;
-  return function () {
-    a = (a + 0x6D2B79F5) >>> 0;
-    let t = a;
+  const next = () => {
+    next.state = (next.state + 0x6D2B79F5) >>> 0;
+    let t = next.state;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+  next.state = seedInt >>> 0;
+  return next;
 }
 
 function initSeed(seedText) {
   random = makeRNG(seedToInt(seedText || DEFAULT_SEED));
+}
+
+// Runs a drawing function on its own generator, so drawing never changes what the brain does next
+function withSeed(seedText, draw) {
+  const brainRandom = random;
+  initSeed(seedText);
+  const result = draw();
+  random = brainRandom;
+  return result;
 }
 
 // MAT BRAIN CONFIG mirrors yaml structure
@@ -657,7 +658,7 @@ const MAX_NEURON_COUNT = LOBE_DEFS.reduce((total, lobe) => total + lobe.baseNeur
 
 // Turns the percent of MAX_NEURON_COUNT into the fraction of current neurons drawn, and pushes it to the shaders
 function applyRenderFrac() {
-  const existing = neurons.length || MAX_NEURON_COUNT;
+  const existing = brainTables.neurons.length || MAX_NEURON_COUNT;
   renderFrac = Math.min(1, renderPercent / 100 * MAX_NEURON_COUNT / existing);
   neuronUniforms.uRenderFrac = renderFrac;
 }
@@ -675,6 +676,18 @@ const WEIGHT_MIN         = 0.05; // |synaptic weight| is drawn from [WEIGHT_MIN,
 const WEIGHT_SPAN        = 0.5;
 const CROSS_FAN_OUT      = 12;   // synapses per source neuron to each other lobe, multiplied by the lobe's crossP
 const RELAY_FAN_OUT      = 20;   // synapses per source neuron to the lobe named by relayTo
+
+// GROWTH AND PRUNING RULES
+// Fire together, wire together, and use it or lose it. A bond (0..1) decides whether a synapse survives and never changes its weight, which is left for learning
+const COINCIDENCE_MS   = MEMBRANE_TAU_MS; // two spikes this close count as firing together, since the first is still held in the membrane
+const BOND_START       = 0.2;    // bond of a new synapse, so it must soon prove itself
+const BOND_PRUNE       = 0.1;    // a synapse whose bond falls below this is removed
+const BOND_MAX         = 0.95;   // below 1, so no synapse becomes permanent
+const BOND_RATE        = 0.5;    // how far one judgement moves a bond, which sets the pace of all rewiring
+const SPROUT_REACH     = 0.36;   // distance at which sprouting falls to 1/e at Scale 1, a tenth of the brain length
+const BIRTH_CHANCE     = 0.02;   // chance that an already wired pair firing together adds a neuron to an empty lobe, falling to 0 in a full one
+const UNUSED_LIMIT_MS  = 300000; // simulated time a neuron may go without any established output helping a target fire
+const NEVER            = -1e9;   // tick stored for something that has not happened yet
 
 // Everything that differs between excitatory and inhibitory neurons: synapse strength, labels, axon color
 const NEURON_TYPES = {
@@ -853,6 +866,180 @@ function pickNT(lobeName) {
   }
   return dist[dist.length - 1].nt;
 }
+
+// BRAIN DATABASE
+// Relational side, fixed tables that say how neurons behave and that every stored neuron must refer to
+const GOVERNING_TABLES = {
+  lobes:             new Map(LOBE_DEFS.map(lobe => [lobe.name, lobe])),
+  neuronTypes:       new Map(Object.entries(NEURON_TYPES)),
+  neurotransmitters: new Map(Object.entries(NT_PROFILES)),
+};
+const isNumber    = Number.isFinite;
+const isText      = value => typeof value === 'string' && value !== '';
+const isPoint     = value => Array.isArray(value) && value.length === 3 && value.every(isNumber);
+const isBetween   = (lo, hi) => value => isNumber(value) && value >= lo && value <= hi;
+const isKeyOf     = table => value => GOVERNING_TABLES[table].has(value);
+
+// Column rules, which also define what gets saved
+const NEURON_COLUMNS = {
+  id:                isText,
+  birthNumber:       isNumber, // storage returns neurons sorted by id, so this restores the order the simulation visits them in
+  lobe:              isKeyOf('lobes'),
+  type:              isKeyOf('neuronTypes'),
+  neurotransmitter:  isKeyOf('neurotransmitters'),
+  position:          isPoint,
+  threshold:         isNumber,
+  camWeight:         isNumber,
+  renderRank:        isBetween(0, 1),
+  membranePotential: isNumber, // leaky accumulated input, compared with threshold
+  nextTickInput:     isNumber, // synaptic input sent this tick, delivered on the next one
+  refractoryLeft:    isNumber, // ticks remaining in absolute refractory period
+  lastFiredTick:     isNumber,
+  lastUsedTick:      isNumber, // last tick an established output of this neuron helped its target fire
+};
+const SYNAPSE_COLUMNS = {
+  weight: isNumber,                       // signed by the source neuron, fixed at birth
+  bond:   isBetween(BOND_PRUNE, BOND_MAX), // how well established the synapse is
+};
+
+function requireValid(condition, message) {
+  if (!condition) throw new Error(`Brain database rejected ${message}`);
+}
+function requireColumns(columns, row, rowName) {
+  for (const [name, isValid] of Object.entries(columns)) requireValid(isValid(row[name]), `${rowName}, column ${name}, value ${row[name]}`);
+}
+const pickColumns = (columns, row) => Object.fromEntries(Object.keys(columns).map(name => [name, row[name]]));
+
+// Relational manager, the only code that adds or removes neurons and synapses, so no synapse can point at a missing neuron
+const brainTables = {
+  neurons: [],
+  neuronsById: new Map(),
+
+  clear() {
+    this.neurons = [];
+    this.neuronsById.clear();
+  },
+
+  insertNeuron(row) {
+    requireColumns(NEURON_COLUMNS, row, `neuron ${row.id}`);
+    requireValid(!this.neuronsById.has(row.id), `a second neuron with id ${row.id}`);
+    const lobeDef   = GOVERNING_TABLES.lobes.get(row.lobe);
+    const typeDef   = GOVERNING_TABLES.neuronTypes.get(row.type);
+    const ntProfile = GOVERNING_TABLES.neurotransmitters.get(row.neurotransmitter);
+    requireValid(typeDef.inhibitory === ntProfile.inhibitory, `neuron ${row.id}, whose type and neurotransmitter disagree`);
+    const neuron = {
+      ...pickColumns(NEURON_COLUMNS, row),
+      lobeDef, typeDef,
+      pos: new Vec3(...row.position),
+      ntGain: ntProfile.gain,                 // synaptic strength multiplier
+      refractoryTicks: msToTicks(REFRACTORY_MS + ntProfile.refractoryAddMs), // kinetics-adjusted refractory length
+      ntSpontBoostHz: ntProfile.spontBoostHz, // per-NT spontaneous drive
+      inputs: new Map(),                      // source neuron -> synapse
+      outputs: new Map(),                     // target neuron -> the same synapse object
+      tickInput: 0,                           // input arriving this tick
+      smoothPotential: 0,                     // EMA for visuals
+      fired: false,
+      look: neuronLook(row.id, lobeDef),
+      slot: null,                             // column in the state texture, set when drawn
+      spikeSlot: 0,                           // next spike time channel to overwrite
+    };
+    this.neurons.push(neuron);
+    this.neuronsById.set(row.id, neuron);
+    return neuron;
+  },
+
+  // Each pair has at most one synapse per direction
+  insertSynapse(source, target, row) {
+    const rowName = `synapse ${source?.id} to ${target?.id}`;
+    requireValid(this.has(source) && this.has(target), `${rowName}, which needs two existing neurons`);
+    requireValid(source !== target && !source.outputs.has(target), `${rowName}, a duplicate or a self connection`);
+    requireColumns(SYNAPSE_COLUMNS, row, rowName);
+    requireValid((row.weight < 0) === source.typeDef.inhibitory, `${rowName}, whose weight has the wrong sign`);
+    const synapse = { source, target, ...pickColumns(SYNAPSE_COLUMNS, row) };
+    source.outputs.set(target, synapse);
+    target.inputs.set(source, synapse);
+  },
+
+  deleteSynapse({ source, target }) {
+    source.outputs.delete(target);
+    target.inputs.delete(source);
+  },
+
+  // Cascades to every synapse of the neuron
+  deleteNeuron(neuron) {
+    for (const synapse of [...neuron.inputs.values(), ...neuron.outputs.values()]) this.deleteSynapse(synapse);
+    this.neurons.splice(this.neurons.indexOf(neuron), 1);
+    this.neuronsById.delete(neuron.id);
+    neuron.fired = false;
+  },
+
+  has(neuron) { return neuron !== undefined && this.neuronsById.get(neuron.id) === neuron; },
+
+  toDocuments() {
+    return this.neurons.map(neuron => ({
+      ...pickColumns(NEURON_COLUMNS, neuron),
+      synapses: [...neuron.outputs.values()].map(synapse => ({ target: synapse.target.id, ...pickColumns(SYNAPSE_COLUMNS, synapse) })),
+    }));
+  },
+
+  // Neurons go in before synapses, since a synapse may refer to a neuron stored after its source
+  fromDocuments(documents) {
+    this.clear();
+    for (const document of documents.sort((a, b) => a.birthNumber - b.birthNumber)) this.insertNeuron(document);
+    for (const { id, synapses } of documents) {
+      for (const { target, ...row } of synapses) this.insertSynapse(this.neuronsById.get(id), this.neuronsById.get(target), row);
+    }
+  },
+};
+
+// Non-relational side, IndexedDB holding one document per neuron with its outgoing synapses inside, plus one for the whole brain
+const STORAGE_NAME    = 'mat-brain';
+const STORAGE_VERSION = 1; // raise when a stored document changes shape
+const STORES          = { brain: 'brain', neurons: 'neurons' };
+const BRAIN_KEY       = 'mat';
+
+const requestResult = request => new Promise((resolve, reject) => {
+  request.onsuccess = () => resolve(request.result);
+  request.onerror   = () => reject(request.error);
+});
+
+const brainStorage = {
+  database: null,
+
+  async open() {
+    const request = indexedDB.open(STORAGE_NAME, STORAGE_VERSION);
+    request.onupgradeneeded = () => {
+      for (const store of Object.values(STORES)) {
+        if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store, { keyPath: 'id' });
+      }
+    };
+    this.database = await requestResult(request);
+  },
+
+  // One transaction, so an interrupted save leaves the previous brain whole
+  write({ brain, neuronDocuments }) {
+    const transaction = this.database.transaction(Object.values(STORES), 'readwrite');
+    const finished = new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onabort    = () => reject(transaction.error);
+    });
+    transaction.objectStore(STORES.brain).put({ id: BRAIN_KEY, ...brain });
+    const neuronStore = transaction.objectStore(STORES.neurons);
+    neuronStore.clear();
+    for (const document of neuronDocuments) neuronStore.put(document);
+    return finished;
+  },
+
+  // Returns { brain, neuronDocuments }, with brain undefined when nothing was saved yet
+  async read() {
+    const transaction = this.database.transaction(Object.values(STORES), 'readonly');
+    const [brain, neuronDocuments] = await Promise.all([
+      requestResult(transaction.objectStore(STORES.brain).get(BRAIN_KEY)),
+      requestResult(transaction.objectStore(STORES.neurons).getAll()),
+    ]);
+    return { brain, neuronDocuments };
+  },
+};
 
 // WEBGL RENDERER
 // The only code that talks to WebGL, everything else hands it plain arrays through setContent() and draw()
@@ -1126,33 +1313,51 @@ function resetInputBuffers() {
   camCanvas.width = camCanvas.height = CAM_RES;
 }
 
-let neurons = [];
 let brainOffset = new Vec3(); // where the brain sits in the scene
+let nextNeuronNumber = 0;     // never reused, so an id always means the same neuron
+let topologyChanged  = false; // true when the drawing is older than the wiring
 
 // BUILD BRAIN
 function buildBrain() {
-  // Center the brain's vertical extent (cerebrum top to brainstem bottom) on the orbit target
-  brainOffset = new Vec3(0, -(BRAIN_TOP + BRAIN_BOTTOM) / 2 * brainScale, 0);
-  neurons = [];
-
-  const lobeNeuronMap = {}; // lobeName -> array of neuron indices
-  for (const lobe of LOBE_DEFS) lobeNeuronMap[lobe.name] = spawnLobe(lobe);
-  wireLobes(lobeNeuronMap);
-  drawNeurons();
-
-  statEls.lobes.textContent   = LOBE_DEFS.length;
-  statEls.neurons.textContent = neurons.length;
-  statEls.conns.textContent   = neurons.reduce((sum, n) => sum + n.connections.length, 0);
-  buildLobeLegend(lobeNeuronMap);
-
-  visionFields = buildReceptiveFields(VISION_VALUE_COUNT, neuronIdxsWhere(lobeNeuronMap, 'input', 'vision'));
-  audioFields  = buildReceptiveFields(AUDIO_NODE_COUNT, neuronIdxsWhere(lobeNeuronMap, 'input', 'audio'));
-  wireSpeaker(neuronIdxsWhere(lobeNeuronMap, 'output', 'tones'), neuronIdxsWhere(lobeNeuronMap, 'output', 'driver'));
+  brainTables.clear();
+  nextNeuronNumber = 0;
+  for (const lobe of LOBE_DEFS) {
+    for (let i = 0; i < lobeNeuronCount(lobe); i++) spawnNeuron(lobe);
+  }
+  wireLobes();
 }
 
-// Neuron indices of every lobe whose field (e.g. input, output) equals value
-const neuronIdxsWhere = (lobeNeuronMap, field, value) =>
-  LOBE_DEFS.filter(l => l[field] === value).flatMap(l => lobeNeuronMap[l.name]);
+// Prepares everything that is derived from the neurons, for a brain that was just built or loaded
+function connectBrain() {
+  // Center the brain's vertical extent (cerebrum top to brainstem bottom) on the orbit target
+  brainOffset = new Vec3(0, -(BRAIN_TOP + BRAIN_BOTTOM) / 2 * brainScale, 0);
+  wireSensorsAndSpeaker();
+  legendCounts.clear(); // changes are counted within one brain, never between two
+  showTopology();
+}
+
+function wireSensorsAndSpeaker() {
+  visionFields = buildReceptiveFields(VISION_VALUE_COUNT, neuronsWhere('input', 'vision'));
+  audioFields  = buildReceptiveFields(AUDIO_NODE_COUNT, neuronsWhere('input', 'audio'));
+  wireSpeaker(neuronsWhere('output', 'tones'), neuronsWhere('output', 'driver'));
+}
+
+// Brings the drawing, legend and counts up to date with the current wiring
+function showTopology() {
+  const { neurons } = brainTables;
+  topologyChanged = false;
+  applyRenderFrac();
+  drawNeurons();
+  statEls.lobes.textContent   = LOBE_DEFS.length;
+  statEls.neurons.textContent = neurons.length;
+  statEls.conns.textContent   = neurons.reduce((total, n) => total + n.outputs.size, 0);
+  buildLobeLegend();
+}
+
+const neuronsInLobe = lobe => brainTables.neurons.filter(n => n.lobeDef === lobe);
+
+// Neurons of every lobe whose field (e.g. input, output) equals value
+const neuronsWhere = (field, value) => brainTables.neurons.filter(n => n.lobeDef[field] === value);
 
 function randomPointInSphere(radius) {
   const r     = radius * Math.cbrt(random());
@@ -1205,76 +1410,115 @@ function randomPointInLobe(lobe) {
   return p.scale(brainScale);
 }
 
-// Spawns one lobe's neurons and returns their indices
-function spawnLobe(lobe) {
-  const inhibFrac = lobe.inhibFrac ?? INHIB_FRACTION;
-  const count     = lobeNeuronCount(lobe);
-  const idxs = [];
-
-  for (let i = 0; i < count; i++) {
-    const pos     = randomPointInLobe(lobe);
-    const typeDef = random() < inhibFrac ? NEURON_TYPES.inhibitory : NEURON_TYPES.excitatory;
-    const nt      = typeDef.inhibitory ? 'GABA' : pickNT(lobe.name);
-    const ntProfile = NT_PROFILES[nt];
-    const nid     = neurons.length;
-
-    neurons.push({
-      id: `${lobe.name}_${i}`,
-      idx: nid,             // position in the neurons array
-      lobeDef: lobe,
-      typeDef,
-      membranePotential: 0, // leaky accumulated input, compared with threshold
-      tickInput: 0,         // input arriving this tick
-      nextTickInput: 0,     // synaptic input sent this tick, delivered on the next one
-      smoothPotential: 0,   // EMA for visuals
-      threshold: jitteredThreshold(),
-      neurotransmitter: nt,
-      ntGain: ntProfile.gain,                               // synaptic strength multiplier
-      refractoryTicks: msToTicks(REFRACTORY_MS + ntProfile.refractoryAddMs), // kinetics-adjusted refractory length
-      ntSpontBoostHz: ntProfile.spontBoostHz,               // per-NT spontaneous drive
-      connections: [],   // indices of target neurons
-      weights: [],       // corresponding synaptic weights
-      camWeight: lobe.input === 'vision' ? (random() * 0.6 + 0.2) : 0,
-      refractoryLeft: 0, // ticks remaining in absolute refractory period
-      renderRank: 1 - random(), // in (0,1], the neuron is drawn while this is at most renderFrac, so lowering the slider hides a stable random subset
-      pos,
-      color: neuronColor(lobe),
-      somaRadius: 0,     // set when the neuron is drawn
-      spikeSlot: 0,      // next spike time channel to overwrite
-      fired: false,
-    });
-    idxs.push(nid);
-  }
-  return idxs;
+// Adds one unconnected neuron to a lobe
+function spawnNeuron(lobe) {
+  const birthNumber = nextNeuronNumber++;
+  const position = randomPointInLobe(lobe).toArray();
+  const type     = random() < (lobe.inhibFrac ?? INHIB_FRACTION) ? 'inhibitory' : 'excitatory';
+  return brainTables.insertNeuron({
+    id: `${lobe.name}_${birthNumber}`,
+    birthNumber,
+    lobe: lobe.name,
+    type,
+    neurotransmitter: NEURON_TYPES[type].inhibitory ? 'GABA' : pickNT(lobe.name),
+    position,
+    threshold: jitteredThreshold(),
+    camWeight: lobe.input === 'vision' ? (random() * 0.6 + 0.2) : 0,
+    renderRank: 1 - random(), // in (0,1], the neuron is drawn while this is at most renderFrac, so lowering the slider hides a stable random subset
+    membranePotential: 0,
+    nextTickInput: 0,
+    refractoryLeft: 0,
+    lastFiredTick: NEVER,
+    lastUsedTick: tickCount, // starts its grace period
+  });
 }
 
 const pick = arr => arr[Math.floor(random() * arr.length)];
 
-// Adds a synapse; inhibitory sources release GABA, so their weights are negative
-function connect(src, tgt) {
-  const sign = neurons[src].typeDef.inhibitory ? -1 : 1;
-  neurons[src].connections.push(tgt);
-  neurons[src].weights.push(sign * (WEIGHT_MIN + random() * WEIGHT_SPAN));
+// Adds a synapse unless the pair already has one; inhibitory sources release GABA, so their weights are negative
+function connect(source, target) {
+  if (source === target || source.outputs.has(target)) return;
+  const sign = source.typeDef.inhibitory ? -1 : 1;
+  brainTables.insertSynapse(source, target, { weight: sign * (WEIGHT_MIN + random() * WEIGHT_SPAN), bond: BOND_START });
 }
 
-function wireLobes(lobeNeuronMap) {
+function wireLobes() {
   for (const lobe of LOBE_DEFS) {
-    const idxs = lobeNeuronMap[lobe.name];
+    const members = neuronsInLobe(lobe);
 
-    for (const src of idxs) {
-      for (const tgt of idxs) {
-        if (src !== tgt && random() < lobe.connP) connect(src, tgt);
+    for (const source of members) {
+      for (const target of members) {
+        if (source !== target && random() < lobe.connP) connect(source, target);
       }
     }
 
     for (const other of LOBE_DEFS) {
       if (other === lobe) continue;
-      const targetIdxs   = lobeNeuronMap[other.name];
+      const targets      = neuronsInLobe(other);
       const fanOut       = other.name === lobe.relayTo ? RELAY_FAN_OUT : lobe.crossP * CROSS_FAN_OUT;
-      const pairSynapses = Math.max(1, Math.round(idxs.length * fanOut));
-      for (let i = 0; i < pairSynapses; i++) connect(pick(idxs), pick(targetIdxs));
+      const pairSynapses = Math.max(1, Math.round(members.length * fanOut));
+      for (let i = 0; i < pairSynapses; i++) connect(pick(members), pick(targets));
     }
   }
+}
+
+// GROWTH AND PRUNING
+const COINCIDENCE_TICKS  = msToTicks(COINCIDENCE_MS);
+const UNUSED_LIMIT_TICKS = msToTicks(UNUSED_LIMIT_MS);
+const MAX_SCALE          = Number(document.getElementById('sl-scale').max);
+
+// True if the neuron fired shortly before this tick, a spike on this tick being recorded only after the rules have run
+const firedJustBefore = n => tickCount - n.lastFiredTick <= COINCIDENCE_TICKS;
+
+// Moves a synapse's bond, chance being how often two unrelated neurons would coincide, so on average only better than chance gains
+function judgeSynapse(synapse, firedTogether, chance) {
+  const change = firedTogether ? 1 - chance : -chance;
+  synapse.bond = Math.min(BOND_MAX, synapse.bond + (1 - synapse.bond) * BOND_RATE * change); // strong bonds resist change
+  if (firedTogether && synapse.bond > BOND_START) synapse.source.lastUsedTick = tickCount;
+  if (synapse.bond < BOND_PRUNE) {
+    brainTables.deleteSynapse(synapse);
+    topologyChanged = true;
+  }
+}
+
+// Source fired just before target, so an unwired pair may wire, and a wired pair may recruit a new neuron
+function growFromPair(source, target) {
+  if (source === target) return;
+  if (!source.outputs.has(target)) {
+    if (random() >= Math.exp(-source.pos.distanceTo(target.pos) / (SPROUT_REACH * brainScale))) return;
+    connect(source, target);
+  } else {
+    const lobe = target.lobeDef;
+    const fullness = () => neuronsInLobe(lobe).length / (lobe.baseNeurons * MAX_SCALE); // a function, since counting is only needed after the first draw succeeds
+    if (random() >= BIRTH_CHANCE || random() < fullness()) return;
+    spawnNeuron(lobe); // starts unconnected and gets its wiring from the same rules
+    wireSensorsAndSpeaker();
+  }
+  topologyChanged = true;
+}
+
+// Runs every tick, though only spikes cause any change
+function applyTopologyRules() {
+  const { neurons } = brainTables;
+  const firing      = neurons.filter(n => n.fired);
+  const firedBefore = neurons.filter(firedJustBefore);
+  const chance      = firedBefore.length / neurons.length;
+
+  for (const n of firing) {
+    for (const synapse of n.inputs.values()) judgeSynapse(synapse, firedJustBefore(synapse.source), chance);
+    // Inhibition delays its target, so its synapses count spikes in either order, as reported by D'amour and Froemke 2015
+    if (n.typeDef.inhibitory) {
+      for (const synapse of n.outputs.values()) judgeSynapse(synapse, firedJustBefore(synapse.target), chance);
+    }
+    if (firedBefore.length > 0) growFromPair(pick(firedBefore), n);
+  }
+  for (const n of firing) n.lastFiredTick = tickCount;
+
+  const unused = neurons.filter(n => tickCount - n.lastUsedTick > UNUSED_LIMIT_TICKS);
+  if (unused.length === 0) return;
+  for (const n of unused) brainTables.deleteNeuron(n);
+  wireSensorsAndSpeaker();
+  topologyChanged = true;
 }
 
 // NEURON DRAWING
@@ -1303,11 +1547,11 @@ const NEURON_VERTEX_GLSL = `
   precision highp float;
   uniform highp sampler2D uNeuronState;
   uniform mat4 uProjection, uModelView;
-  uniform float uNeuronCount, uTime, uRenderFrac;
+  uniform float uNeuronSlots, uTime, uRenderFrac;
 
   // Samples texel centers, because WebGL 1 can only look textures up by fraction
   vec4 neuronState(float neuron, float row) {
-    return texture2D(uNeuronState, (vec2(neuron, row) + 0.5) / vec2(uNeuronCount, ${NEURON_STATE_ROWS.toFixed(1)}));
+    return texture2D(uNeuronState, (vec2(neuron, row) + 0.5) / vec2(uNeuronSlots, ${NEURON_STATE_ROWS.toFixed(1)}));
   }
   float spikeGlow(float neuron, float dist) {
     vec4 behindFront = (uTime - neuronState(neuron, 0.0)) * ${SPIKE_SPEED.toFixed(2)} - dist;
@@ -1326,7 +1570,7 @@ const FIBER_SHADER = {
   uniform vec3 uBackground;
   attribute vec3 position, tangentDir, fiberColor;
   attribute vec2 ribbon;  // side (-1 or 1), radius
-  attribute vec3 origin;  // neuron index, distance along the fiber from the soma, render rank of the fiber
+  attribute vec3 origin;  // neuron slot, distance along the fiber from the soma, render rank of the fiber
   varying vec3 vColor, vSide, vFront;
   varying float vAcross, vDepth, vActivity, vGlow;
   void main() {
@@ -1365,7 +1609,7 @@ const SOMA_SHADER = {
   vertex: `
   ${NEURON_VERTEX_GLSL}
   attribute vec3 position, somaCenter, somaStretch, somaColor;
-  attribute vec2 somaShape; // radius, neuron index
+  attribute vec2 somaShape; // radius, neuron slot
   varying vec3 vColor, vNormal;
   varying float vDepth, vActivity, vGlow;
   void main() {
@@ -1396,7 +1640,7 @@ const SOMA_SHADER = {
 
 const neuronUniforms = {
   uNeuronState: 0, // texture unit
-  uNeuronCount: 1,
+  uNeuronSlots: MAX_NEURON_COUNT,
   uTime:        0,
   uCameraDist:  1,
   uBrainRadius: 1,
@@ -1406,7 +1650,10 @@ const neuronUniforms = {
   uProjection:  null,
   uModelView:   null,
 };
-let neuronState = null; // Float32Array behind the state texture, 4 values per neuron in each row
+const STATE_ROW_LENGTH = MAX_NEURON_COUNT * 4; // 4 values per neuron in each row
+const neuronState   = new Float32Array(STATE_ROW_LENGTH * NEURON_STATE_ROWS); // data behind the state texture
+const freeSlots     = Array.from({ length: MAX_NEURON_COUNT }, (_, slot) => slot).reverse(); // texture columns no drawn neuron uses
+let drawnNeurons    = [];     // neurons in the current meshes, which can lag behind the wiring for a few seconds
 let visualTime  = 0;    // seconds of rendered animation
 
 const randRange  = ([lo, hi]) => lo + random() * (hi - lo);
@@ -1419,38 +1666,57 @@ function neuronColor(lobe) {
     (random() * 2 - 1) * HUE_SPREAD, (random() * 2 - 1) * LIGHTNESS_SPREAD);
 }
 
-function drawNeurons() {
-  const fibers = { position: [], tangentDir: [], fiberColor: [], ribbon: [], origin: [], index: [] };
-  const inputStrengths = collectInputStrengths();
-  neurons.forEach((n, i) => {
+// Appearance depends only on the id, so a neuron looks the same after every redraw and reload
+function neuronLook(id, lobe) {
+  return withSeed(id, () => {
     const isAnchor = random() < SOMA.anchorChance;
-    n.somaRadius = randRange(isAnchor ? SOMA.anchorRadius : SOMA.radius);
-    const synapses = growDendrites(fibers, n, inputStrengths[i], isAnchor ? DENDRITE.anchorReach : 1);
-    for (const { input, tip } of synapses) drawAxon(fibers, input, n, tip.pos);
-  });
-
-  neuronState = createNeuronState();
-  neuronUniforms.uNeuronCount = neurons.length;
-  neuronUniforms.uBrainRadius = BRAIN.cerebrum.radii.z * brainScale;
-  renderer.setContent({
-    meshes: [fiberMesh(fibers), somaMesh()],
-    state: { data: neuronState, width: neurons.length, height: NEURON_STATE_ROWS },
+    return {
+      color: neuronColor(lobe),
+      somaRadius: randRange(isAnchor ? SOMA.anchorRadius : SOMA.radius),
+      somaStretch: randomTurn(1).normalize().scale(Math.sqrt(randRange(SOMA.stretch))),
+      reach: isAnchor ? DENDRITE.anchorReach : 1,
+      trunks: randInt(DENDRITE.trunks),
+    };
   });
 }
 
-function createNeuronState() {
-  const rowLength = neurons.length * 4;
-  const data = new Float32Array(rowLength * NEURON_STATE_ROWS);
-  data.fill(-1e6, 0, rowLength); // spike times start far in the past
-  neurons.forEach((n, i) => { data[rowLength + i * 4 + 1] = n.renderRank; }); // row 1, g channel
-  return data;
+function drawNeurons() {
+  const { neurons } = brainTables;
+  for (const n of drawnNeurons) if (!brainTables.has(n)) freeSlots.push(n.slot);
+  for (const n of neurons) if (n.slot === null) assignSlot(n);
+  drawnNeurons = [...neurons];
+  renderer.setContent({
+    meshes: [fiberMesh(neurons.map(fibersOf)), somaMesh()],
+    state: { data: neuronState, width: MAX_NEURON_COUNT, height: NEURON_STATE_ROWS },
+  });
+  neuronUniforms.uBrainRadius = BRAIN.cerebrum.radii.z * brainScale;
+}
+
+function assignSlot(n) {
+  n.slot = freeSlots.pop();
+  neuronState.fill(-1e6, n.slot * 4, n.slot * 4 + 4); // spike times start far in the past
+  neuronState[STATE_ROW_LENGTH + n.slot * 4 + 1] = n.renderRank; // row 1, g channel
+}
+
+// The dendrites of a neuron and the axons landing on them, regrown only when its strongest inputs change
+function fibersOf(n) {
+  const inputs   = strongestInputs(n);
+  const inputKey = inputs.map(input => input.id).join();
+  if (n.fiberCache?.inputKey !== inputKey) {
+    const fibers = { position: [], tangentDir: [], fiberColor: [], ribbon: [], origin: [], index: [] };
+    withSeed(n.id, () => {
+      for (const { input, tip } of growDendrites(fibers, n, inputs)) drawAxon(fibers, input, n, tip.pos);
+    });
+    n.fiberCache = { inputKey, fibers: Object.fromEntries(Object.entries(fibers).map(([name, values]) => [name, new FIBER_ARRAYS[name](values)])) };
+  }
+  return n.fiberCache.fibers;
 }
 
 // Each sim tick, stores the time of every spike over that neuron's oldest stored one
 function recordVisualSpikes() {
-  neurons.forEach((n, i) => {
+  drawnNeurons.forEach(n => {
     if (!n.fired) return;
-    neuronState[i * 4 + n.spikeSlot] = visualTime;
+    neuronState[n.slot * 4 + n.spikeSlot] = visualTime;
     n.spikeSlot = (n.spikeSlot + 1) % SPIKES_PER_NEURON;
   });
 }
@@ -1468,7 +1734,7 @@ function addFiber(fibers, points, neuron, partners, color) {
       fibers.tangentDir.push(tangent.x, tangent.y, tangent.z);
       fibers.fiberColor.push(...color.map(channel => channel * 255));
       fibers.ribbon.push(side, radius);
-      fibers.origin.push(neuron.idx, dist, fiberRank);
+      fibers.origin.push(neuron.slot, dist, fiberRank);
     }
     if (i > 0) {
       const v = first + i * 2;
@@ -1477,16 +1743,11 @@ function addFiber(fibers, points, neuron, partners, color) {
   });
 }
 
-// For each neuron, a Map from every neuron that synapses onto it to their total |weight|
-function collectInputStrengths() {
-  const strengths = neurons.map(() => new Map());
-  for (const n of neurons) {
-    n.connections.forEach((tgt, ci) => {
-      strengths[tgt].set(n, (strengths[tgt].get(n) || 0) + Math.abs(n.weights[ci]));
-    });
-  }
-  return strengths;
-}
+// The inputs drawn for a neuron, strongest synapses first
+const strongestInputs = n => [...n.inputs.values()]
+  .sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
+  .slice(0, n.look.trunks * TIPS_PER_TRUNK)
+  .map(synapse => synapse.source);
 
 const directionTo = (from, to) => to.clone().sub(from).normalize();
 
@@ -1494,13 +1755,9 @@ const directionTo = (from, to) => to.clone().sub(from).normalize();
 const aimAt = (from, targets) =>
   targets.reduce((total, n) => total.add(directionTo(from, n.pos)), new Vec3()).normalize();
 
-// Groups the strongest inputs into one bundle per trunk, each bundle holding inputs that lie in a similar direction
-function bundleInputs(neuron, strengthByInput, trunkCount) {
-  const { pos } = neuron;
-  let remaining = [...strengthByInput]
-    .sort(([, strengthA], [, strengthB]) => strengthB - strengthA)
-    .slice(0, trunkCount * TIPS_PER_TRUNK)
-    .map(([input]) => input);
+// Groups inputs into one bundle per trunk, each bundle holding inputs that lie in a similar direction
+function bundleInputs({ pos }, inputs) {
+  let remaining = inputs;
   const bundles = [];
   while (remaining.length > 0) {
     const lead = directionTo(pos, remaining[0].pos);
@@ -1514,8 +1771,9 @@ function bundleInputs(neuron, strengthByInput, trunkCount) {
 
 // Grows branches toward the neurons with the strongest synapses onto this one, splitting the targets at every fork
 // Returns [{ input, tip }], the branch end where each input's axon must land
-function growDendrites(fibers, neuron, strengthByInput, reach) {
+function growDendrites(fibers, neuron, inputs) {
   const synapses = [];
+  const { color, somaRadius, reach } = neuron.look;
   const region = neuron.lobeDef.region;
   const inRegion = (p, overshoot) =>
     regionOf(p.clone().scale(1 / brainScale)) === region ||
@@ -1545,8 +1803,8 @@ function growDendrites(fibers, neuron, strengthByInput, reach) {
     }
     const isEnd = blocked || reached || level === DENDRITE.levels;
     if (isEnd) tip.radius = AXON.radius; // matches the axon that lands here, so the two read as one connection
-    if (level === 1) flareIntoSoma(points, neuron.somaRadius);
-    if (points.length > 1) addFiber(fibers, points, neuron, targets, neuron.color);
+    if (level === 1) flareIntoSoma(points, somaRadius);
+    if (points.length > 1) addFiber(fibers, points, neuron, targets, color);
 
     if (isEnd) {
       for (const input of targets) synapses.push({ input, tip });
@@ -1559,8 +1817,8 @@ function growDendrites(fibers, neuron, strengthByInput, reach) {
     }
   };
 
-  for (const bundle of bundleInputs(neuron, strengthByInput, randInt(DENDRITE.trunks))) {
-    const root = { pos: neuron.pos, radius: neuron.somaRadius * DENDRITE.trunkRadiusFrac, dist: 0 };
+  for (const bundle of bundleInputs(neuron, inputs)) {
+    const root = { pos: neuron.pos, radius: somaRadius * DENDRITE.trunkRadiusFrac, dist: 0 };
     growBranch(root, aimAt(neuron.pos, bundle), bundle, 1);
   }
   return synapses;
@@ -1576,7 +1834,7 @@ function flareIntoSoma(points, somaRadius) {
 
 // Fiber from the source soma to a dendrite tip of the target, direct within a lobe and through the white matter between lobes
 function drawAxon(fibers, source, target, end) {
-  const { pos: start, color, typeDef, lobeDef } = source;
+  const { pos: start, look: { color }, typeDef, lobeDef } = source;
   const length = start.distanceTo(end);
   const center = BRAIN.cerebrum.center.clone().scale(brainScale);
   const inwardPull = target.lobeDef === lobeDef ? 0 : AXON.whiteMatterPull; // 0 keeps a same-lobe axon headed at its target
@@ -1599,17 +1857,34 @@ function drawAxon(fibers, source, target, end) {
   addFiber(fibers, points, source, [target], typeDef.axonColor || color);
 }
 
-function fiberMesh(fibers) {
+const FIBER_ARRAYS = {
+  position: Float32Array, tangentDir: Float32Array, fiberColor: Uint8Array, ribbon: Float32Array, origin: Float32Array, index: Uint32Array,
+};
+
+// Joins the fibers of every neuron into one mesh
+function fiberMesh(parts) {
+  const joined = name => {
+    const all = new FIBER_ARRAYS[name](parts.reduce((total, part) => total + part[name].length, 0));
+    let offset = 0;
+    for (const part of parts) { all.set(part[name], offset); offset += part[name].length; }
+    return all;
+  };
+  const index = joined('index');
+  let entry = 0, firstVertex = 0;
+  for (const part of parts) {
+    for (let i = 0; i < part.index.length; i++) index[entry++] += firstVertex; // each part counts its vertices from 0
+    firstVertex += part.position.length / 3;
+  }
   return {
     shader: FIBER_SHADER,
     attributes: [
-      { name: 'position',   size: 3, data: new Float32Array(fibers.position) },
-      { name: 'tangentDir', size: 3, data: new Float32Array(fibers.tangentDir) },
-      { name: 'fiberColor', size: 3, data: new Uint8Array(fibers.fiberColor) },
-      { name: 'ribbon',     size: 2, data: new Float32Array(fibers.ribbon) },
-      { name: 'origin',     size: 3, data: new Float32Array(fibers.origin) },
+      { name: 'position',   size: 3, data: joined('position') },
+      { name: 'tangentDir', size: 3, data: joined('tangentDir') },
+      { name: 'fiberColor', size: 3, data: joined('fiberColor') },
+      { name: 'ribbon',     size: 2, data: joined('ribbon') },
+      { name: 'origin',     size: 3, data: joined('origin') },
     ],
-    index: new Uint32Array(fibers.index),
+    index,
     instanceCount: 1,
     cullBack: false,
   };
@@ -1648,18 +1923,18 @@ function splitIcosahedron(splits) {
 function somaMesh() {
   const { position, index } = splitIcosahedron(SOMA_EDGE_SPLITS);
   const perSoma = (name, size, valuesOf) =>
-    ({ name, size, data: new Float32Array(neurons.flatMap(valuesOf)), perInstance: true });
+    ({ name, size, data: new Float32Array(drawnNeurons.flatMap(valuesOf)), perInstance: true });
   return {
     shader: SOMA_SHADER,
     attributes: [
       { name: 'position', size: 3, data: new Float32Array(position) },
       perSoma('somaCenter',  3, n => n.pos.toArray()),
-      perSoma('somaStretch', 3, () => randomTurn(1).normalize().scale(Math.sqrt(randRange(SOMA.stretch))).toArray()),
-      perSoma('somaColor',   3, n => n.color),
-      perSoma('somaShape',   2, (n, i) => [n.somaRadius, i]),
+      perSoma('somaStretch', 3, n => n.look.somaStretch.toArray()),
+      perSoma('somaColor',   3, n => n.look.color),
+      perSoma('somaShape',   2, n => [n.look.somaRadius, n.slot]),
     ],
     index: new Uint32Array(index),
-    instanceCount: neurons.length,
+    instanceCount: drawnNeurons.length,
     cullBack: true, // back faces would show through the glass
   };
 }
@@ -1669,21 +1944,22 @@ let visionFields = [];
 let audioFields  = [];
 
 // Each value index (matching its values array) wires to 1-2 lobe neurons, round-robin with a half-lobe offset for the second
-// Returns [{ neuronIdx, nodeIdxs }], the value indices feeding each wired neuron
-function buildReceptiveFields(valueCount, targetIdxs) {
-  const nodesByNeuron = new Map(); // neuron index -> value indices wired to it
-  const tgtCount = targetIdxs.length;
+// Returns [{ neuron, nodeIdxs }], the value indices feeding each wired neuron
+function buildReceptiveFields(valueCount, lobeNeurons) {
+  const nodesByNeuron = new Map(); // neuron -> value indices wired to it
+  const tgtCount = lobeNeurons.length;
+  if (tgtCount === 0) return []; // every neuron of the lobe was pruned
   for (let nodeIdx = 0; nodeIdx < valueCount; nodeIdx++) {
     const targets = new Set([
-      targetIdxs[nodeIdx % tgtCount],
-      targetIdxs[(nodeIdx + Math.floor(tgtCount / 2)) % tgtCount],
+      lobeNeurons[nodeIdx % tgtCount],
+      lobeNeurons[(nodeIdx + Math.floor(tgtCount / 2)) % tgtCount],
     ]);
     for (const tgt of targets) {
       if (!nodesByNeuron.has(tgt)) nodesByNeuron.set(tgt, []);
       nodesByNeuron.get(tgt).push(nodeIdx);
     }
   }
-  return [...nodesByNeuron].map(([neuronIdx, nodeIdxs]) => ({ neuronIdx, nodeIdxs }));
+  return [...nodesByNeuron].map(([neuron, nodeIdxs]) => ({ neuron, nodeIdxs }));
 }
 
 // Sample AnalyserNode -> audioValues each sim tick when active
@@ -1739,23 +2015,37 @@ function drawAudioViz() {
 const NT_DISPLAY_ORDER = ['glutamate', 'GABA', 'acetylcholine', 'dopamine', 'serotonin', 'norepinephrine'];
 
 // One legend line, with color only in the dot so every name stays equally readable
-function addLegendRow(parentEl, { color, name, valueHtml, title = '' }) {
+function addLegendRow(parentEl, { color, name, valueHtml, change, title = '' }) {
+  const changeClass = change > 0 ? 'legend-change--gain' : 'legend-change--loss';
+  const changeText  = change === 0 ? '' : change > 0 ? `+${change}` : `${change}`; // empty until the first change
   const row = document.createElement('div');
   row.className = 'legend-row';
   row.title = title;
-  row.innerHTML = `<span class="legend-dot" style="background:${color}"></span>${name}<span class="legend-value">${valueHtml}</span>`;
+  row.innerHTML = `<span class="legend-dot" style="background:${color}"></span>${name}<span class="legend-value">${valueHtml}</span><span class="legend-change ${changeClass}">${changeText}</span>`;
   parentEl.appendChild(row);
 }
 
-function buildLobeLegend(lobeNeuronMap) {
+const legendCounts = new Map(); // lobe or neurotransmitter name -> its { count, change } as last shown
+
+// The size of a row's most recent change, kept until its count changes again
+function trackChange(name, count) {
+  const last   = legendCounts.get(name) ?? { count, change: 0 };
+  const change = count === last.count ? last.change : count - last.count;
+  legendCounts.set(name, { count, change });
+  return change;
+}
+
+function buildLobeLegend() {
+  const { neurons } = brainTables;
   const el = document.getElementById('lobe-legend');
   el.innerHTML = '<strong>Lobes</strong>';
   for (const lobe of LOBE_DEFS) {
-    const idxs = lobeNeuronMap[lobe.name] || [];
-    const inhibCount = idxs.filter(i => neurons[i].typeDef.inhibitory).length;
+    const members    = neuronsInLobe(lobe);
+    const inhibCount = members.filter(n => n.typeDef.inhibitory).length;
     addLegendRow(el, {
       color: lobe.color, name: lobe.label, title: lobe.task,
-      valueHtml: `${idxs.length - inhibCount}e, ${inhibCount}i`,
+      valueHtml: `${members.length - inhibCount}e, ${inhibCount}i`,
+      change: trackChange(lobe.name, members.length),
     });
   }
 
@@ -1765,12 +2055,14 @@ function buildLobeLegend(lobeNeuronMap) {
 
   el.insertAdjacentHTML('beforeend', '<div class="panel-divider"></div><strong>Neurotransmitters</strong>');
   for (const nt of NT_DISPLAY_ORDER) {
-    const count = ntTotals[nt] || 0;
-    if (count === 0) continue;
+    const count  = ntTotals[nt] || 0;
+    const change = trackChange(nt, count);
+    if (count === 0 && change === 0) continue;
     const pct = ((count / neurons.length) * 100).toFixed(1);
     addLegendRow(el, {
       color: NT_PROFILES[nt].color, name: nt,
       valueHtml: `${count} <span class="legend-pct">${pct}%</span>`,
+      change,
     });
   }
 }
@@ -1787,15 +2079,15 @@ const statEls = {
 
 // Each wired neuron gets the mean of its receptive field (keeps input in 0..1 however many values feed it), scaled by weightOf(neuron)
 function injectSensor(fields, values, weightOf) {
-  for (const { neuronIdx, nodeIdxs } of fields) {
+  for (const { neuron, nodeIdxs } of fields) {
     let sum = 0;
     for (const k of nodeIdxs) sum += values[k];
-    const n = neurons[neuronIdx];
-    n.tickInput += weightOf(n) * sum / nodeIdxs.length;
+    neuron.tickInput += weightOf(neuron) * sum / nodeIdxs.length;
   }
 }
 
 function simTick() {
+  const { neurons } = brainTables;
   firesThisTick = 0;
 
   // Step 1: deliver synaptic input sent on the previous tick
@@ -1848,14 +2140,21 @@ function simTick() {
   for (const n of neurons) {
     if (!n.fired) continue;
     const outputGain = n.ntGain * n.typeDef.synapticGain;
-    for (let ci = 0; ci < n.connections.length; ci++) {
+    for (const { target, weight } of n.outputs.values()) {
       if (synFailP > 0 && random() < synFailP) continue;
-      neurons[n.connections[ci]].nextTickInput += n.weights[ci] * outputGain;
+      target.nextTickInput += weight * outputGain;
     }
   }
 
-  tickCount++;
+  // Step 4, rewire according to which neurons fired together
+  applyTopologyRules();
 
+  tickCount++;
+}
+
+// Called once per frame, since many ticks can run between two frames
+function showTickStats() {
+  const { neurons } = brainTables;
   statEls.tick.textContent   = tickCount;
   statEls.active.textContent = neurons.filter(n => n.membranePotential > 0).length;
   statEls.fires.textContent  = firesThisTick;
@@ -1866,10 +2165,9 @@ function simTick() {
 const activityLevel = n => Math.min(Math.abs(n.smoothPotential) / n.threshold, 1.0);
 
 function updateVisuals() {
-  const activityRow = neurons.length * 4; // second texture row, after the spike times
-  neurons.forEach((n, i) => {
+  drawnNeurons.forEach(n => {
     n.smoothPotential += (n.membranePotential - n.smoothPotential) * SMOOTH_POTENTIAL_RATE;
-    neuronState[activityRow + i * 4] = activityLevel(n);
+    neuronState[STATE_ROW_LENGTH + n.slot * 4] = activityLevel(n); // second texture row, after the spike times
   });
 
   neuronUniforms.uTime = visualTime;
@@ -1984,7 +2282,7 @@ function updateCamera() {
 // Closest neuron to the camera whose soma lies within CLICK_RADIUS of the line of sight, or null
 function neuronInDirection(direction) {
   let best = null, bestDist = Infinity;
-  for (const n of neurons) {
+  for (const n of drawnNeurons) {
     const toSoma = n.pos.clone().add(brainOffset).sub(camera.position);
     const dist   = toSoma.length();
     const missBy = toSoma.addScaled(direction, -toSoma.dot(direction)).length();
@@ -2013,7 +2311,7 @@ brainCanvas.addEventListener('click', e => {
     `NT: <span style="color:${typeDef.ntColor}">${n.neurotransmitter}</span><br>` +
     `Membrane potential: ${n.membranePotential.toFixed(3)}<br>` +
     `Threshold: ${n.threshold.toFixed(3)}<br>` +
-    `Synapses: ${n.connections.length}` +
+    `Synapses: ${n.outputs.size}` +
     (n.camWeight > 0 ? `<br>Cam weight: ${n.camWeight.toFixed(3)}` : '');
   tooltip.style.display = 'block'; // shown first, since a hidden element has no size to measure
   tooltip.style.left = keepOnScreen(e.clientX + 14, tooltip.offsetWidth,  window.innerWidth)  + 'px';
@@ -2188,21 +2486,21 @@ let speakerMaster = null;
 let toneGains     = [];  // GainNode per tone
 let nextSlotTime  = 0;   // AudioContext time of the next unscheduled slot
 let spokenSlots   = [];  // [start, end] AudioContext times while the own mic is muted
-let toneNeuronIdxs = [], driverNeuronIdxs = [];
+let toneNeurons = [], driverNeurons = [];
 let tonesFiredInSlot, driversFiredInSlot; // Uint8Array flags latched during the current slot
 
-function wireSpeaker(toneIdxs, driverIdxs) {
-  toneNeuronIdxs     = toneIdxs;
-  driverNeuronIdxs   = driverIdxs;
+function wireSpeaker(tones, drivers) {
+  toneNeurons        = tones;
+  driverNeurons      = drivers;
   tonesFiredInSlot   = new Uint8Array(SPEAK_TONE_COUNT);
-  driversFiredInSlot = new Uint8Array(driverIdxs.length);
+  driversFiredInSlot = new Uint8Array(drivers.length);
 }
 
 // Each sim tick: latch which tones (cerebellar neurons, round-robin) and drivers fired this slot
 function recordSpeakerSpikes() {
   if (!speakerActive) return;
-  toneNeuronIdxs.forEach((idx, i) => { if (neurons[idx].fired) tonesFiredInSlot[i % SPEAK_TONE_COUNT] = 1; });
-  driverNeuronIdxs.forEach((idx, i) => { if (neurons[idx].fired) driversFiredInSlot[i] = 1; });
+  toneNeurons.forEach((n, i) => { if (n.fired) tonesFiredInSlot[i % SPEAK_TONE_COUNT] = 1; });
+  driverNeurons.forEach((n, i) => { if (n.fired) driversFiredInSlot[i] = 1; });
 }
 
 // Each frame: turn latched spikes into scheduled slots until the queue reaches SCHEDULE_AHEAD_S
@@ -2213,7 +2511,7 @@ function scheduleSpeech() {
   while (nextSlotTime < now + SCHEDULE_AHEAD_S) {
     const start = nextSlotTime, end = start + SYMBOL_S;
     const activeTones = sum(tonesFiredInSlot);
-    const driverFrac  = driverNeuronIdxs.length ? sum(driversFiredInSlot) / driverNeuronIdxs.length : 0;
+    const driverFrac  = driverNeurons.length ? sum(driversFiredInSlot) / driverNeurons.length : 0;
     const speaking    = activeTones > 0 && driverFrac >= SPEAK_THRESHOLD; // the brainstem's collective decision to speak
     const volume      = speaking ? SPEAK_MAX_GAIN * Math.min(1, driverFrac / FULL_VOLUME_FRAC) : 0;
 
@@ -2276,13 +2574,18 @@ speakPromptEl.addEventListener('click', () => {
 });
 
 // RENDER LOOP
-const SIM_INTERVAL_MS = 60; // base tick interval at speed 1
+const SIM_INTERVAL_MS = 60; // tick interval at MIN_SPEED
+const MIN_SPEED = Number(document.getElementById('sl-speed').min);
+const MAX_SPEED = Number(document.getElementById('sl-speed').max); // runs as many ticks as the device can
 const TARGET_FPS = 30;      // frame cap saves significant battery vs uncapped 120 Hz
 const FRAME_MS   = 1000 / TARGET_FPS;
+const REDRAW_INTERVAL_S = 5; // shortest time between rebuilds of the meshes, which cost far more than a frame
 let lastTime = 0;
 let simTickMs = 0;
+let drawMs    = 0; // what the last frame spent on everything except ticks
 let animFrameId = null;
 let lastFrameTime = 0;
+let lastRedraw = 0; // visualTime of the last mesh rebuild
 
 function stopLoop() {
   if (animFrameId !== null) { cancelAnimationFrame(animFrameId); animFrameId = null; }
@@ -2299,6 +2602,21 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+// Runs the ticks due at MIN_SPEED, then gives each slider step above it an equal share of the frame's spare time, so each step adds the same number of ticks
+function runTicks(dt) {
+  const frameEnd = performance.now() + FRAME_MS - drawMs;
+  simTickMs += dt * 1000;
+  while (simTickMs >= SIM_INTERVAL_MS) {
+    simTick();
+    simTickMs -= SIM_INTERVAL_MS;
+  }
+  if (simSpeed === MIN_SPEED) return;
+  const now      = performance.now();
+  const share    = (simSpeed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED);
+  const deadline = now + share * (frameEnd - now);
+  do simTick(); while (performance.now() < deadline);
+}
+
 function animate(time) {
   animFrameId = requestAnimationFrame(animate);
 
@@ -2312,61 +2630,145 @@ function animate(time) {
   if (!isDragging && autoRotate) targetSph.theta += dt * AUTO_ROTATE_SPEED;
   updateCamera();
 
-  if (simRunning) {
-    simTickMs += dt * 1000 * simSpeed;
-    while (simTickMs >= SIM_INTERVAL_MS) {
-      simTick();
-      simTickMs -= SIM_INTERVAL_MS;
-    }
+  if (simRunning) runTicks(dt);
+  const drawStart = performance.now();
+  showTickStats();
+
+  if (topologyChanged && visualTime - lastRedraw >= REDRAW_INTERVAL_S) {
+    lastRedraw = visualTime;
+    showTopology();
   }
 
   scheduleSpeech();
   updateVisuals();
   renderer.draw(neuronUniforms);
+  drawMs = performance.now() - drawStart;
 }
 
 // UI BINDINGS
 // apply(value) sets sim state and returns the readout text; onInput runs only on user changes
 const SLIDERS = [
-  { id: 'sl-speed',  out: 'vb-speed',  apply: v => { simSpeed = v; return v; } },
+  { id: 'sl-speed',  out: 'vb-speed',  apply: v => { simSpeed = v; return v === MAX_SPEED ? 'Max' : v; } },
   { id: 'sl-thresh', out: 'vb-thresh', apply: v => { fireThresh = v / 100; return fireThresh.toFixed(2); },
-    onInput: () => neurons.forEach(n => { n.threshold = jitteredThreshold(); }) },
+    onInput: () => brainTables.neurons.forEach(n => { n.threshold = jitteredThreshold(); }) },
   { id: 'sl-syn',    out: 'vb-syn',    apply: v => { synFailP = v / 100; return v + '%'; } },
   { id: 'sl-mem',    out: 'vb-mem',    apply: v => { membraneNoise = v / 1000; return membraneNoise.toFixed(3); } },
   // Quadratic mapping gives finer control at low rates
   { id: 'sl-spont',  out: 'vb-spont',  apply: v => { spontRateHz = (v / 100) ** 2 * SPONT_MAX_HZ; return spontRateHz.toFixed(2) + ' Hz'; } },
-  { id: 'sl-scale',  out: 'vb-scale',  apply: v => { applyNeuronScale(v); return v; }, onInput: rebuildBrain },
+  { id: 'sl-scale',  out: 'vb-scale',  apply: v => { applyNeuronScale(v); return v; }, onInput: birthBrain },
   { id: 'sl-render', out: 'vb-render', apply: v => { renderPercent = v; applyRenderFrac(); return v + '%'; } },
 ];
 
+const sliderInput = slider => document.getElementById(slider.id);
+
+function syncSlider(slider) {
+  document.getElementById(slider.out).textContent = slider.apply(Number(sliderInput(slider).value));
+}
+
 function bindSliders() {
-  for (const { id, out, apply, onInput } of SLIDERS) {
-    const input = document.getElementById(id);
-    const readout = document.getElementById(out);
-    const sync = () => { readout.textContent = apply(Number(input.value)); };
-    sync();
-    input.addEventListener('input', () => { sync(); if (onInput) onInput(); });
+  for (const slider of SLIDERS) {
+    syncSlider(slider);
+    sliderInput(slider).addEventListener('input', () => { syncSlider(slider); slider.onInput?.(); });
   }
 }
 
-function rebuildBrain() {
+// STARTING, SAVING AND LOADING
+// Restarts everything around the brain that prepare() builds or loads
+function startBrain(prepare) {
   stopLoop();
   tickCount = 0;
   simTickMs = 0;
   lastTime  = 0;
   resetInputBuffers();
-  initSeed(DEFAULT_SEED);
-  buildBrain();
-  applyRenderFrac();
+  prepare();
+  connectBrain();
   resetZoom();
   animate(0);
+}
+
+// Every visit, Reset and Scale change starts a new brain, and a saved one returns only through the Load button
+function birthBrain() {
+  startBrain(() => { initSeed(DEFAULT_SEED); buildBrain(); });
+}
+
+// Everything needed to continue this brain later, in the shape brainStorage reads and writes
+function snapshotBrain() {
+  const settings = Object.fromEntries(SLIDERS.map(slider => [slider.id, sliderInput(slider).value]));
+  return {
+    brain: { tickCount, nextNeuronNumber, randomState: random.state, settings },
+    neuronDocuments: brainTables.toDocuments(),
+  };
+}
+
+function restoreBrain({ brain, neuronDocuments }) {
+  for (const slider of SLIDERS) {
+    if (slider.id in brain.settings) sliderInput(slider).value = brain.settings[slider.id];
+    syncSlider(slider);
+  }
+  startBrain(() => {
+    tickCount = brain.tickCount;
+    nextNeuronNumber = brain.nextNeuronNumber;
+    random = makeRNG(brain.randomState);
+    brainTables.fromDocuments(neuronDocuments);
+  });
+}
+
+const BUTTON_MESSAGE_MS = 1500;
+const saveBtn = document.getElementById('btn-save');
+const loadBtn = document.getElementById('btn-load');
+
+// Runs a button's action, then shows the outcome on the button for a moment
+function bindStorageButton(button, action, doneText, failedText) {
+  const label = button.textContent;
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      await action();
+      button.textContent = doneText;
+    } catch (err) {
+      console.error(failedText, err);
+      button.textContent = failedText;
+    }
+    setTimeout(() => { button.textContent = label; button.disabled = false; }, BUTTON_MESSAGE_MS);
+  });
+}
+
+async function saveBrain() {
+  await brainStorage.write(snapshotBrain());
+  loadBtn.disabled = false;
+}
+
+async function loadBrain() {
+  const saved   = await brainStorage.read();
+  const running = snapshotBrain();
+  try {
+    restoreBrain(saved);
+  } catch (err) {
+    restoreBrain(running); // a stored brain that breaks the relations must not cost the user the running one
+    throw err;
+  }
+}
+
+bindStorageButton(saveBtn, saveBrain, 'Saved', 'Save failed');
+bindStorageButton(loadBtn, loadBrain, 'Loaded', 'Load failed');
+
+// The buttons stay disabled without storage, and Load also until something was saved
+async function enableStorageButtons() {
+  try {
+    await brainStorage.open();
+    const { brain } = await brainStorage.read();
+    saveBtn.disabled = false;
+    loadBtn.disabled = brain === undefined;
+  } catch (err) {
+    console.warn('Brain storage is not available', err);
+  }
 }
 
 document.getElementById('btn-pause').addEventListener('click', function() {
   autoRotate = !autoRotate;
   this.textContent = autoRotate ? 'Pause Rotation' : 'Resume Rotation';
 });
-document.getElementById('btn-reset').addEventListener('click', rebuildBrain);
+document.getElementById('btn-reset').addEventListener('click', birthBrain);
 
 // FULL SCREEN
 const fullscreenBtn = document.getElementById('btn-fullscreen');
@@ -2404,7 +2806,8 @@ window.addEventListener('resize', () => {
 
 // INIT
 bindSliders();
-rebuildBrain();
+birthBrain();
+enableStorageButtons();
 </script>
 </body>
 </html>
