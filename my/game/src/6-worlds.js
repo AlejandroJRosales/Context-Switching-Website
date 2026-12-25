@@ -4298,7 +4298,7 @@ export const INTRO_SCENE = {
   walkers: {
     human: { count: 6, z: [[-6.2, -5.0], [-17.2, -16.0]], speed: [0.8, 1.1] },   // the two sidewalks
     deer: { count: 2, z: [[-13.5, -8.5]], speed: [1.9, 2.4] },                  // across the road
-    coyote: { count: 2, z: [[-13.5, -8.5]], speed: [6, 7.9] }
+    coyote: { count: 2, z: [[-13.5, -8.5]], speed: [1.6, 2.1] }
   },
   // [x0, z0, x1, z1, floors]
   buildings: [

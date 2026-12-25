@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   NPC_UNIT, CAT_RADIUS, CAT_BODY_H, STEP_UP, CAT_SCALE, CAT_RUN_FROM, CAR_LEN, CAT_DOOR, CAR_WID, CAT_BOARD_TIMEOUT,
-  CAT_WALK_WITHIN, CAT_RUN_SPEED, CAT_BOARD_SPEED, CAT_JUMP_TIME, CAT_SEAT, EYE_HEIGHT, CAT_PET_STEP_SPEED,
+  CAT_WALK_WITHIN, CAT_FOLLOW_M, GAIT_MS, CAT_JUMP_TIME, CAT_SEAT, EYE_HEIGHT, CAT_PET_STEP_SPEED,
   CAT_PET_SETTLED, CAT_PET_TURN_RATE, HUMAN_PET, CAT_HEAD_TOP, SPECIES, PET_BEND_LEVELS, CAT_HEAD_FWD
 } from './1-config.js';
 import {
@@ -218,7 +218,7 @@ class CatCompanion {
         if (car.speed !== 0) b.run = true;
         else if (Math.hypot(cx, cf) < CAT_WALK_WITHIN) b.run = false;
         const running = b.run;
-        const speed = running ? CAT_RUN_SPEED : CAT_BOARD_SPEED;
+        const speed = running ? GAIT_MS.cat.run : GAIT_MS.cat.jog;
         if (atDoor && d < (car.speed !== 0 ? 0.35 : 0.1)) {
           this.startJump();
         } else {
@@ -316,6 +316,12 @@ class CatCompanion {
     return Math.max(_surf.base + Math.max(_surf.dip, -this.FLOAT), supportAt(x, z, feet, -Infinity, STEP_UP));
   }
 
+  // Set by the gap alone, so he settles at whatever speed the player keeps
+  followSpeed(gap) {
+    const { walk, run } = GAIT_MS.cat, share = fightClamp01((gap - CAT_FOLLOW_M.near) / (CAT_FOLLOW_M.far - CAT_FOLLOW_M.near));
+    return walk + (run - walk) * share;
+  }
+
   update(deltaTime) {
     if (!this.active) return;
     this.mesh.userData.eyeGlow.intensity = CAT_EYE_GLOW * (1 - daylight.share);
@@ -350,8 +356,8 @@ class CatCompanion {
       this.position.set(warpX, this.groundAt(warpX, warpZ, player.pos.y - EYE_HEIGHT), warpZ);
       this.velocity.y = 0;
       this.yaw = player.heading;
-    } else if (distToPlayer + 50 * NPC_UNIT > followDist) {
-      speed = (distToPlayer > 80 * NPC_UNIT ? 250 : 25) * NPC_UNIT * waterFactor;
+    } else if (distToPlayer > CAT_FOLLOW_M.near) {
+      speed = this.followSpeed(distToPlayer) * waterFactor;
       const dxRounded = Math.round(dx / (10 * NPC_UNIT)) * 10;
       const dzRounded = Math.round(dz / (10 * NPC_UNIT)) * 10;
       const angle = Math.atan2(dxRounded, dzRounded);
@@ -359,7 +365,7 @@ class CatCompanion {
       this.position.x += Math.sin(this.yaw) * speed * deltaTime;
       this.position.z += Math.cos(this.yaw) * speed * deltaTime;
     } else if (distToPlayer < 12 * NPC_UNIT) {
-      speed = 20 * NPC_UNIT * waterFactor;
+      speed = GAIT_MS.cat.walk * waterFactor;
       const angle = Math.atan2(-dx, -dz);
       this.yaw += (angle - this.yaw) * Math.min(1, deltaTime * 5);
       this.position.x += Math.sin(this.yaw) * speed * deltaTime;

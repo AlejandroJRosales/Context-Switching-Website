@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {
   SOUND, CAR_R, NPC_RADIUS, CAR_CIRCLES, NPC_UNIT, CAR_STEP_UP, CAR_TOP, CAR_HEALTH_PER_J, SURVIVOR_CONFIG,
-  CAR_DOOR_SPOTS, CAR_SCALE, CAR_TRANSIT, PLAYER_HEIGHT, CROUCH_DROP, EYE_HEIGHT, WALK_SPEED, PLAYER_RADIUS, HEAD_CLEAR,
+  CAR_DOOR_SPOTS, CAR_SCALE, CAR_TRANSIT, PLAYER_HEIGHT, CROUCH_DROP, EYE_HEIGHT, WALK_SPEED, JOG_SPEED, PLAYER_RADIUS, HEAD_CLEAR,
   CAM_PITCH, CAM_PIVOT, CAM_DIST, FOOT_TURN_RATE, STEP_UP, SWIM_DRAG, SWIM_JUMP, SWIM_FLOAT, GRAVITY, GROUND_SNAP,
   SWIM_DEPTH, bodyJumpSpeed, JUMP_SPEED, SWIM_SPEED, CROUCH_SPEED, RUN_SPEED, FLY_SPEED, CROUCH_RATE, DOWN_VIEW,
   CAR_LEN, CAR_WID
@@ -412,7 +412,7 @@ export function playerStep(dt) {
   const jumpSpeed = bodyJumpSpeed(JUMP_SPEED, pace);
   const footSpeed = player.swimming ? WALK_SPEED * SWIM_SPEED :
     stance.low ? CROUCH_SPEED :
-      sprint ? RUN_SPEED : WALK_SPEED;
+      sprint ? RUN_SPEED : JOG_SPEED;
   const speed = player.flying ? FLY_SPEED : footSpeed * pace;
   player.running = sprint && !stance.low && (m.right !== 0 || m.ahead !== 0) && play.active;
   if (!canAct) m.right = m.ahead = 0;

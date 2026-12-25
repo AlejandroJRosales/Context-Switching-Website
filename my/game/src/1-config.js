@@ -15,13 +15,27 @@ export const HEAD_CLEAR = 0.15;
 export const PLAYER_HEIGHT = 1.753;   // 5'9", feet to crown
 export const EYE_HEIGHT = PLAYER_HEIGHT - HEAD_CLEAR;
 export const PLAYER_RADIUS = 0.35;
-// Real gaits in m/s, where trot is a flight from a threat not yet close. Coyotes keep their earlier speeds
-export const GAIT_MS = {
-  human: { walk: 1.4, trot: 3, run: 6.5 },
-  deer: { walk: 1.3, trot: 4.5, run: 15.6 },
-  coyote: { walk: 0.34, trot: 1.13, run: 15 }
+// Real speeds in m/s, where a jog is also how an animal flees a threat that is not yet close
+const PEOPLE_REAL_MS = { walk: 1.4, jog: 3, run: 6.5 };
+const REAL_GAIT_MS = {
+  human: PEOPLE_REAL_MS,
+  zombie: PEOPLE_REAL_MS,
+  deer: { walk: 1.3, jog: 4.5, run: 15.6 },
+  coyote: { walk: 1.3, jog: 3.5, run: 17.9 },
+  cat: { walk: 0.7, jog: 2.2, run: 13.4 }
 };
+// Tune speeds here, where 1 is the real speed. The human row moves the player too
+const GAIT_SCALE = {
+  human: { walk: 1, jog: 1, run: 1.5 },
+  zombie: { walk: 1, jog: 1, run: 1.5 },
+  deer: { walk: 1, jog: 1, run: 1 },
+  coyote: { walk: 1, jog: 1, run: 1 },
+  cat: { walk: 1, jog: 1, run: 1 }
+};
+export const GAIT_MS = Object.fromEntries(Object.entries(REAL_GAIT_MS).map(([kind, real]) =>
+  [kind, Object.fromEntries(Object.entries(real).map(([gait, ms]) => [gait, ms * GAIT_SCALE[kind][gait]]))]));
 export const WALK_SPEED = GAIT_MS.human.walk;
+export const JOG_SPEED = GAIT_MS.human.jog;   // at full stick, with less stick slowing smoothly down to nothing
 export const RUN_SPEED = GAIT_MS.human.run;
 export const JUMP_SPEED = 7.0;
 export const CROUCH_SPEED = 0.7;
@@ -440,7 +454,7 @@ export const PREY_SIZE_STEP_KG = 1;
 const COYOTE_LEAP_AT = 0.25;
 export const NPC_POUNCES = {
   coyote: {
-    moveS: 0.5, leapAt: COYOTE_LEAP_AT, leapOver: 1.6, cooldownS: 1.2, anchor: null, keys: [
+    moveS: 0.5, leapAt: COYOTE_LEAP_AT, leapOver: 1, cooldownS: 1.2, anchor: null, keys: [
       { t: 0, rise: 0, lunge: 0, pitch: 0, head: 0, front: 0, back: 0 },
       { t: COYOTE_LEAP_AT, rise: -1.2, lunge: -0.5, pitch: 0.12, head: 0.3, front: 0.35, back: -0.45 },
       { t: 0.6, rise: 9, lunge: 0, pitch: -0.25, head: -0.2, front: -1.1, back: 1.0 },
@@ -972,8 +986,7 @@ export const CAT_HEAD_TOP = 0.3;
 export const CAT_SCALE = CAT_HEAD_TOP / 12.5;
 export const CAT_RUN_FROM = 25;
 export const CAT_WALK_WITHIN = 4;
-export const CAT_RUN_SPEED = 11;
-export const CAT_BOARD_SPEED = 2.2;
+export const CAT_FOLLOW_M = { near: 2.25, far: 8 };   // he follows past near, speeding up smoothly to a full run at far
 export const CAT_JUMP_TIME = 0.55;
 export const CAT_BOARD_TIMEOUT = 8;
 export const CAT_HEAD_FWD = 9 * CAT_SCALE;

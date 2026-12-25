@@ -762,7 +762,7 @@ export class Animal extends Entity {
     this.zombie = false;          // never undone
     this.turnAt = Infinity;       // Infinity while uninfected
     this.brokenBone = false;      // for life
-    this.trotOverWalk = GAIT_MS[type].trot / GAIT_MS[type].walk;
+    this.gaits = GAIT_MS[type];   // m/s, replaced when a person turns
     this.speed = spec.speed;   // setBodyRates must follow any write to speed or strength
     this.strength = NPC_GENE_START.strength;
     this.WATER_SPEED_FACTOR = 0.45;
@@ -1070,7 +1070,7 @@ export class Animal extends Entity {
     const fighting = best === 'fight';   // true means it stands its ground, facing the target
     const chase = best === 'hunt' || best === 'loot' || (best === 'food' && this.food !== 'plant');
     this.sprinting = chase || (best === 'predator' && fx * fx + fz * fz <= DEER_SPRINT_DIST * DEER_SPRINT_DIST);
-    this.speedScale = best === 'predator' ? this.trotOverWalk : 1;
+    this.speedScale = best === 'predator' ? this.gaits.jog / this.gaits.walk : 1;
     this.bumpScale = 1;
     if (best !== 'predator' && !fighting) this.aimAtFocus();
     this.moving = !fighting;
@@ -1353,7 +1353,7 @@ export class Animal extends Entity {
     return (this.submerged ? ms * this.WATER_SPEED_FACTOR : ms) * this.bumpScale * NPC_TICK_S;
   }
 
-  sprintSpeed() { return GAIT_MS[this.type].run * this.paceShare; }   // m/s, slower for a heavier person as the player's is
+  sprintSpeed() { return this.gaits.run * this.paceShare; }   // m/s, slower for a heavier person as the player's is
 
   // Slides along walls like the car
   moveDeer(step) {
@@ -1646,7 +1646,7 @@ export class Animal extends Entity {
   // The speed gene and look are fixed for life, so these are computed once instead of per call
   setBodyRates() {
     this.paceShare = this.look ? this.look.pace : 1;
-    this.moveSpeedPerS = this.speed * this.paceShare;
+    this.moveSpeedPerS = this.speed * this.paceShare * this.gaits.walk / GAIT_MS[this.type].walk;   // the ratio is 1 except for zombies
     // Each factor is relative to its species reference
     this.foodIncrement = this.startHealth * NPC_FOOD_PER_HEALTH_TICK * (this.speed / this.spec.speed) * this.strength *
       this.toughness * (this.massAtHeightKg(this.adultHeightM()) / REF_ADULT_KG[this.type]);
@@ -1666,6 +1666,8 @@ export class Animal extends Entity {
   }
   turn() {
     this.zombie = true;
+    this.gaits = GAIT_MS.zombie;
+    this.setBodyRates();
     this.turnAt = Infinity;
     this.kindId = ZOMBIE_KIND_ID;
     this.kindSpec = ZOMBIES;
