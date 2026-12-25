@@ -55,7 +55,7 @@ const CFG = {
 	orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
 	view: {
 		orbit: { fov: 40, near: 2, far: 20000, fog: 0.00002 },
-		walk: { size: 55, yaw: PI / 4, pitch: -0.6155, dist: 160, near: 1, far: 4000, fog: 0, cutaway: 0.082,
+		walk: { size: 55, startYaw: PI / 4, turn: 4, searchStep: PI / 12, pitch: -0.6155, dist: 160, near: 1, far: 4000, fog: 0,
 			blur: [0.3, 1.3, 0.018] }, // start and peak from center to edge, radius
 	},
 	background: [0.2, 0.2, 0.2],
@@ -126,6 +126,7 @@ const BODY = [...[-1, 1].flatMap(k => [[-k, ['slate', [k * 0.14, 0, 0], [0.22, 0
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const turnToward = (from, to, amount) => from + atan2(sin(to - from), cos(to - from)) * min(1, amount); // the short way around
 const norm3 = v => { const l = hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
 const SUN = norm3(CFG.sun);
 
@@ -442,15 +443,10 @@ const GLSL_HEAD = `precision highp float; varying vec3 vW, vN; // world position
 const VERT = `${GLSL_HEAD}uniform mat4 uVP; attribute vec3 aPos, aNrm;
 void place(vec3 w) { vW = w; gl_Position = uVP * vec4(w, 1); }
 `;
-const FRAG = `${GLSL_HEAD}uniform vec3 uSun, uEye, uBg, uFwd; uniform sampler2D uMap; uniform float uFog, uDepth, uMapHalf; uniform vec4 uFocus; // the player's feet and cutaway radius, 0 in orbit
+const FRAG = `${GLSL_HEAD}uniform vec3 uSun, uEye, uBg, uFwd; uniform sampler2D uMap; uniform float uFog, uDepth, uMapHalf; uniform vec4 uFocus; // the player's feet, then 1 while walking or 0 in orbit
 const vec3 SUNC = vec3(1.25, 1.15, 0.98), AMB = vec3(0.35, 0.42, 0.55);
 const vec3 WATER_SHALLOW = vec3(0.22, 0.72, 0.70), WATER_DEEP = vec3(0.03, 0.17, 0.34), EARTH = vec3(0.17, 0.13, 0.10);
 vec3 waterColor(float depth) { return mix(WATER_SHALLOW, WATER_DEEP, 1.0 - exp(-depth * 0.05)); }
-// cuts away what could hide the player
-void openView() {
-	vec3 d = vW - uFocus.xyz; float before = -dot(d, uFwd);
-	if (d.y > 1.3 && before > 1.0 && length(d + uFwd * before) < uFocus.w) discard;
-}
 vec4 finish(vec3 c, float alpha) {
 	vec3 d = vW - uFocus.xyz;
 	if (uFocus.w > 0.0 && d.y < 0.2) c *= 0.45 + 0.55 * smoothstep(0.2, 0.8, length(d.xz)); // player's shadow
@@ -467,14 +463,12 @@ float vnoise(vec2 p) {
 const SHADERS = {
 	terrain: [`${VERT}attribute vec3 aLit; varying vec3 vL;
 void main() { place(aPos); vN = aNrm; vL = aLit; }`,
-	`${FRAG}uniform float uHill, uTreeline, uSnowline, uBeach; varying vec3 vL;
+	`${FRAG}uniform float uHillHides, uTreeline, uSnowline, uBeach; varying vec3 vL;
 void main() {
-	float before = dot(uFocus.xyz - vW, uFwd);
-	if (uFocus.w > 0.0 && !gl_FrontFacing) { // inside a cut hill
-		if (before > 0.0 && uHill < 1e3) discard; // it hides the player
+	if (uFocus.w > 0.0 && !gl_FrontFacing) { // inside a hill sliced by the near plane
+		if (uHillHides > 0.0 && dot(uFocus.xyz - vW, uFwd) > 0.0) discard; // it hides the player
 		gl_FragColor = vec4(EARTH, 1); return;
 	}
-	if (before > uHill) openView();
 	vec3 n = normalize(vN);
 	float y = vW.y, slope = 1.0 - n.y;
 	float d = vnoise(vW.xz * 2.0) * 0.15 + vnoise(vW.xz * 0.35) * 0.35 + vnoise(vW.xz * 0.06) * 0.3 + vnoise(vW.xz * 0.012) * 0.2;
@@ -499,7 +493,6 @@ void main() {
 }`,
 	`${FRAG}varying float vPart, vSh, vTint, vY;
 void main() {
-	openView();
 	vec3 n = normalize(vN);
 	vec3 c = mix(vec3(0.25, 0.17, 0.10), mix(vec3(0.09, 0.20, 0.08), vec3(0.19, 0.31, 0.11), vTint), vPart) * (0.75 + 0.5 * vnoise(vW.xz * 2.0 + vW.y)); // same mottling as terrain rock
 	vec3 light = SUNC * max(dot(n, uSun), 0.0) * vSh + AMB * (0.6 + 0.4 * n.y) * (0.45 + 0.55 * vY); // darker toward the base, like terrain AO
@@ -510,7 +503,6 @@ void main() {
 void main() { place(aPos); vN = aNrm; vPaint = aPaint; vWall = aWall; }`,
 	`${FRAG}uniform vec3 uPane; varying vec3 vPaint; varying vec4 vWall;
 void main() {
-	openView();
 	vec3 n = normalize(vN);
 	float x = abs(fract(vWall.x) - 0.5), y = fract(vWall.y), pane = step(x, uPane.x) * step(uPane.y, y) * step(y, uPane.z) * step(0.025, x);
 	vec2 baked = texture2D(uMap, vWall.zw).ra;
@@ -687,6 +679,7 @@ function upload(w) {
 
 const cam = { ...CFG.orbit, mode: 'orbit' };
 const player = { x: 0, y: 0, z: 0, vy: 0, yaw: 0, walked: 0, swing: 0, jumpQueued: false }; // jumpQueued is set by a double tap
+const walkCam = { yaw: 0, goalYaw: 0, moveYaw: 0 }; // yaw eases to goalYaw, moveYaw is what W means until the player lets go
 const keys = {}, held = code => keys[code] ? 1 : 0;
 
 const heightAt = (x, z) => sample(world.Y, cells(x), cells(z));
@@ -694,7 +687,8 @@ const heightAt = (x, z) => sample(world.Y, cells(x), cells(z));
 // walking starts at the map center
 function land() {
 	player.x = player.z = player.vy = 0; player.y = heightAt(0, 0);
-	player.yaw = CFG.view.walk.yaw + PI;
+	walkCam.yaw = walkCam.goalYaw = CFG.view.walk.startYaw;
+	player.yaw = walkCam.yaw + PI;
 }
 
 function toggleMode() {
@@ -789,15 +783,14 @@ function enterBuilding({ design, x, y, z, inward, outward }) {
 }
 
 function updatePlayer(dt) {
-	const C = CFG.player, { yaw } = CFG.view.walk, fwdX = sin(yaw), fwdZ = -cos(yaw);
+	const C = CFG.player;
 	// keys and stick share a move vector capped at length 1
-	const fw = held('KeyW') - held('KeyS') - stick.dy, st = held('KeyD') - held('KeyA') + stick.dx, push = hypot(fw, st), moveX = fwdX * fw - fwdZ * st, moveZ = fwdZ * fw + fwdX * st;
+	const fw = held('KeyW') - held('KeyS') - stick.dy, st = held('KeyD') - held('KeyA') + stick.dx, push = hypot(fw, st);
+	if (!push) walkCam.moveYaw = walkCam.yaw; // held input keeps its direction, or a turning camera would walk the player back over the ridge
+	const fwdX = sin(walkCam.moveYaw), fwdZ = -cos(walkCam.moveYaw), moveX = fwdX * fw - fwdZ * st, moveZ = fwdZ * fw + fwdX * st;
 	const running = keys.ShiftLeft || keys.ShiftRight || hypot(stick.dx, stick.dy) > CFG.touch.runAt;
 	const distance = (running ? C.run : C.walk) * dt * min(push, 1), steps = ceil(distance / C.stride) || 1, stride = distance / steps / (push || 1);
-	if (distance) {
-		const turn = atan2(moveX, -moveZ) - player.yaw;
-		player.yaw += atan2(sin(turn), cos(turn)) * min(1, C.turn * dt);
-	}
+	if (distance) player.yaw = turnToward(player.yaw, atan2(moveX, -moveZ), C.turn * dt);
 	player.walked += distance; player.swing = distance && C.swing * sin(player.walked * C.cadence);
 	let ground;
 	for (let k = 0; k < steps; k++) { // short strides so running never skips a wall
@@ -810,10 +803,24 @@ function updatePlayer(dt) {
 	player.jumpQueued = false;
 }
 
-// meters toward the camera until ground hides the player
-function hillDistance(limit) {
-	for (let d = 1; d < limit; d++) if (heightAt(player.x - fwd[0] * d, player.z - fwd[2] * d) > player.y + 1 - fwd[1] * d) return d;
-	return 1e4;
+// yaw 0 faces -z, positive pitch looks up
+const viewDirection = (yaw, pitch) => [sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch)];
+
+// whether ground between the player and a walk camera at this yaw hides the player
+function hillHidesPlayer(yaw) {
+	const { pitch, dist } = CFG.view.walk, [dx, dy, dz] = viewDirection(yaw, pitch);
+	for (let d = 1; d < dist; d++) if (heightAt(player.x - dx * d, player.z - dz * d) > player.y + 1 - dy * d) return true;
+	return false;
+}
+
+// turns to the nearest yaw that shows the player, or stays put when none does
+function updateWalkCam(dt) {
+	const { turn, searchStep } = CFG.view.walk, start = walkCam.goalYaw;
+	for (let offset = 0; offset <= PI; offset += searchStep) {
+		const clear = [start + offset, start - offset].find(yaw => !hillHidesPlayer(yaw));
+		if (clear !== undefined) { walkCam.goalYaw = clear; break; }
+	}
+	walkCam.yaw = turnToward(walkCam.yaw, walkCam.goalYaw, turn * dt);
 }
 
 function resize() {
@@ -824,12 +831,12 @@ function resize() {
 let last = performance.now();
 const eye = [0, 0, 0], right = [0, 0, 0], up = [0, 0, 0], fwd = [0, 0, 0], viewProj = new Float32Array(16);
 
-// yaw 0 faces -z, positive pitch looks up. rows are scaled camera axes, so one matrix does view and projection
+// rows are scaled camera axes, so one matrix does view and projection
 function aimCamera(target, yaw, pitch, dist, halfView, aspect, { near, far, size: flat }) {
-	const sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch), depth = far - near;
-	fwd[0] = sy * cp; fwd[1] = sp; fwd[2] = -cy * cp;
+	const sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), depth = far - near;
+	Object.assign(fwd, viewDirection(yaw, pitch));
 	right[0] = cy; right[2] = sy;
-	up[0] = -sy * sp; up[1] = cp; up[2] = cy * sp;
+	up[0] = -sy * sp; up[1] = cos(pitch); up[2] = cy * sp;
 	for (let k = 0; k < 3; k++) eye[k] = target[k] - fwd[k] * dist;
 	clipRow(0, right, 1 / halfView / aspect, 0); clipRow(1, up, 1 / halfView, 0);
 	clipRow(2, fwd, (flat ? 2 : far + near) / depth, (flat ? -far - near : -2 * far * near) / depth); clipRow(3, fwd, +!flat, +!!flat);
@@ -840,7 +847,7 @@ function clipRow(row, axis, scale, offset) {
 }
 const uniforms = {
 	uVP: viewProj, uSun: SUN, uEye: eye, uBg: CFG.background, uFog: 0, uDepth: OCEAN_DEPTH, uMapHalf: MAP_HALF,
-	uFwd: fwd, uFocus: 0, uHill: 0, uPose: 0, uBlur: 0, uExtent: 0, uTime: 0,
+	uFwd: fwd, uFocus: 0, uHillHides: 0, uPose: 0, uBlur: 0, uExtent: 0, uTime: 0,
 	uTreeline: TREELINE, uSnowline: BIOME.snowline * H, uBeach: BIOME.beach, uPane: PANE,
 };
 const P = {};
@@ -864,10 +871,10 @@ function frame(now) {
 	resize();
 	const walking = cam.mode === 'walk', V = CFG.view[cam.mode], aspect = canvas.width / canvas.height;
 	const halfView = (walking ? V.size / 2 : tan(V.fov * PI / 360)) / min(aspect, 1); // portrait still fits the same width
-	if (walking) updatePlayer(dt);
-	uniforms.uFocus = [player.x, player.y, player.z, walking ? V.cutaway * V.size : 0]; uniforms.uPose = [player.yaw, player.swing];
-	aimCamera(...walking ? [uniforms.uFocus, V.yaw, V.pitch, V.dist] : [[0, 0, 0], -cam.yaw, -cam.elev, cam.dist], halfView, aspect, V);
-	uniforms.uHill = hillDistance(V.dist);
+	if (walking) { updatePlayer(dt); updateWalkCam(dt); }
+	uniforms.uFocus = [player.x, player.y, player.z, +walking]; uniforms.uPose = [player.yaw, player.swing];
+	aimCamera(...walking ? [uniforms.uFocus, walkCam.yaw, V.pitch, V.dist] : [[0, 0, 0], -cam.yaw, -cam.elev, cam.dist], halfView, aspect, V);
+	uniforms.uHillHides = +(walking && hillHidesPlayer(walkCam.yaw));
 	uniforms.uFog = V.fog;
 
 	gl.viewport(0, 0, canvas.width, canvas.height);
