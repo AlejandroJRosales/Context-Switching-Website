@@ -55,7 +55,7 @@ const CFG={
 	player:{walk:12,run:24,gravity:20,turn:12,wade:1.2,swing:.7,cadence:1.2, // wade is floating depth
 		radius:.4,height:1.9,step:.7,stride:.25},
 	zombies:{every:15,first:3,more:1,max:200,speed:15,screenEdge:1.1,searchStep:4}, // a wave each `every` seconds, each has `more` than the last, screenEdge 1 is the exact edge
-	gun:{shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,range:200,step:.5,hitRadius:1,turn:30,tolerance:.1,hold:.5}, // shoulder is right, up, the gun pivots there and bullets start muzzle meters ahead of it, spread is how far to each side the gun looks for a target, hold is seconds spent facing the target
+	gun:{shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,range:200,step:.5,hitRadius:1,turn:30,tolerance:.1,hold:.5}, // shoulder is right, up, the gun pivots there and bullets start muzzle meters ahead of it, spread is how far to each side the gun looks for a target, hold is seconds spent facing the target, a mouse takes over right after the shot
 	orbit:{dist:3400,minDist:300,maxDist:9000,yaw:.6,elev:.55,minElev:.05,maxElev:1.5,drag:.005,zoom:.001},
 	view:{
 		orbit:{fov:40,near:2,far:20000,fog:.00002},
@@ -63,7 +63,7 @@ const CFG={
 			blur:[.3,1.3,.018]}, // start and peak from center to edge, radius
 	},
 	background:[.2,.2,.2],
-	touch:{stickRadius:60,runAt:.85}, // radius in CSS px, push beyond runAt to run
+	touch:{stickRadius:60,sprintFrom:.5}, // radius in CSS px, a finger right of this fraction of the screen sprints, left of it is the stick
 	maxDpr:{mouse:2,touch:1.5}, // lower on phones for frame rate
 };
 
@@ -654,10 +654,10 @@ function land(){
 
 function toggleMode(){
 	cam.walking=!cam.walking;
-	pointers.clear();dropStick();
+	pointers.clear();dropStick();sprintFinger=null;
 	if(cam.walking)land();
 	walkSwitch.setAttribute('aria-pressed',cam.walking);
-	shootButton.hidden=!cam.walking;
+	shootButton.hidden=!(cam.walking&&isTouch); // a mouse shoots with left click
 }
 
 const isTouch=matchMedia('(pointer: coarse)').matches,walkSwitch=byId('chipWalk'),shootButton=byId('shoot'),
@@ -689,9 +689,12 @@ onPress(fullButton,async()=>{
 });
 on(doc,'fullscreenchange webkitfullscreenchange',()=>{if(!isFull())screen.orientation?.unlock?.();});
 
-// orbit pointers by id, while walking the first finger down is the stick
+// orbit pointers by id, while walking the left side is the stick and the right side sprints
 const pointers=new Map(),
 	stick={id:null,dx:0,dy:0}; // dx, dy in [-1, 1], screen down = +dy
+let sprintFinger=null, // pointer id held on the right side
+	mouse=null; // last position in CSS px, stays null on touch devices
+on(window,'pointermove',({pointerType,clientX:x,clientY:y})=>{if(pointerType==='mouse'&&!isTouch)mouse={x,y};});
 
 const fingerSpan=()=>{const[a,b]=pointers.values();return max(hypot(a.x-b.x,a.y-b.y),1);},
 	zoomTo=dist=>{cam.dist=clamp(dist,ORBIT.minDist,ORBIT.maxDist);},
@@ -701,7 +704,8 @@ on(canvas,'pointerdown',({pointerId:id,clientX:x,clientY:y,pointerType,button})=
 	canvas.setPointerCapture(id);
 	if(!cam.walking){pointers.set(id,{x,y});return;}
 	if(pointerType==='mouse'){if(button===0)shoot();return;} // left click shoots, only touch uses the stick
-	if(stick.id===null)Object.assign(stick,{id,x0:x,y0:y});
+	if(x>canvas.clientWidth*TOUCH.sprintFrom)sprintFinger??=id;
+	else if(stick.id===null)Object.assign(stick,{id,x0:x,y0:y});
 });
 on(canvas,'pointermove',({pointerId:id,clientX:x,clientY:y})=>{
 	if(id===stick.id){
@@ -719,6 +723,7 @@ on(canvas,'pointermove',({pointerId:id,clientX:x,clientY:y})=>{
 });
 on(canvas,'pointerup pointercancel',({pointerId:id})=>{
 	if(id===stick.id)dropStick();
+	if(id===sprintFinger)sprintFinger=null;
 	pointers.delete(id);
 });
 on(canvas,'wheel',e=>{
@@ -769,14 +774,15 @@ function updatePlayer(dt){
 	const fw=held('KeyW')-held('KeyS')-stick.dy,st=held('KeyD')-held('KeyA')+stick.dx,push=hypot(fw,st);
 	if(!push)iso.moveYaw=iso.yaw; // held input keeps its direction while the camera turns
 	const fwdX=sin(iso.moveYaw),fwdZ=-cos(iso.moveYaw),moveX=fwdX*fw-fwdZ*st,moveZ=fwdZ*fw+fwdX*st,
-		running=keys.ShiftLeft||keys.ShiftRight||hypot(stick.dx,stick.dy)>TOUCH.runAt,
-		distance=(running?MOVE.run:MOVE.walk)*dt*min(push,1),
-		aiming=fight.hold>0,facing=aiming?yawToAim(fight.target):distance?atan2(moveX,-moveZ):me.yaw; // aiming wins over the walking direction
-	me.yaw=turnToward(me.yaw,facing,(aiming?GUN.turn:MOVE.turn)*dt);
+		running=keys.ShiftLeft||keys.ShiftRight||sprintFinger!==null,
+		distance=(running?MOVE.run:MOVE.walk)*dt*min(push,1);
 	moveBody(me,moveX/(push||1),moveZ/(push||1),distance,dt);
-	aimGun(aiming?fight.target:null,dt);
+	const aimAt=fight.hold>0?fight.target:mouse&&mouseTarget(), // null when only the walking direction matters
+		facing=aimAt?yawToAim(aimAt):distance?atan2(moveX,-moveZ):me.yaw;
+	me.yaw=turnToward(me.yaw,facing,(aimAt?GUN.turn:MOVE.turn)*dt);
+	aimGun(aimAt,dt);
 	fight.hold-=dt;
-	if(fight.shotQueued&&(!fight.target||abs(angleTo(me.yaw,facing))<GUN.tolerance))fire();
+	if(fight.shotQueued&&(!aimAt||abs(angleTo(me.yaw,facing))<GUN.tolerance))fire();
 }
 
 const gap=(a,b)=>hypot(a.x-b.x,a.z-b.z),yawTo=(from,to)=>atan2(to.x-from.x,from.z-to.z),
@@ -787,6 +793,15 @@ function gunShoulder(){
 	const[right,up]=GUN.shoulder;
 	return{x:me.x+cos(me.yaw)*right,y:me.y+up,z:me.z+sin(me.yaw)*right};
 }
+// the spot under the mouse at gun height, shaped like a body whose center is there so the gun stays level
+function mouseTarget(){
+	const{clientWidth:width,clientHeight:height}=canvas,{size,pitch}=WALK,[,gunHeight]=GUN.shoulder,
+		metersPerPixel=size/min(width,height), // the player's feet are at the center of the screen
+		right=(mouse.x-width/2)*metersPerPixel,up=(height/2-mouse.y)*metersPerPixel,
+		ahead=(up-gunHeight*cos(pitch))/sin(-pitch), // undoes the camera's tilt
+		s=sin(iso.yaw),c=cos(iso.yaw);
+	return{x:me.x+c*right+s*ahead,y:me.y+gunHeight-MOVE.height/2,z:me.z+s*right-c*ahead};
+}
 // angles the gun from straight ahead to the center of the target's body, or back when there is none
 function aimGun(target,dt){
 	let yaw=0,pitch=0;
@@ -795,19 +810,19 @@ function aimGun(target,dt){
 		yaw=angleTo(me.yaw,yawTo(shoulder,target));
 		pitch=atan2(chest(target)[1]-shoulder.y,gap(shoulder,target));
 	}
-	const amount=target||fight.shotQueued?1:GUN.turn*dt; // a shot needs the exact angle, otherwise the gun eases back
+	const amount=fight.hold>0||fight.shotQueued?1:GUN.turn*dt; // a shot needs the exact angle, otherwise the gun eases
 	me.gunYaw=turnToward(me.gunYaw,yaw,amount);
 	me.gunPitch=turnToward(me.gunPitch,pitch,amount);
 }
 // the heading that points the straight gun at a body, allowing for the gun being held to the right
 const yawToAim=body=>yawTo(me,body)-asin(min(1,GUN.shoulder[0]/gap(me,body)));
 
-// the zombie closest in angle to where the gun points, or null when none is within the spread
+// the zombie closest in angle to the mouse, or to where the player faces without one, or null when none is within the spread
 function zombieInSpread(){
-	const shoulder=gunShoulder();
+	const shoulder=gunShoulder(),heading=mouse?yawTo(shoulder,mouseTarget()):me.yaw;
 	let best=null,bestAngle=Infinity;
 	for(const zombie of fight.zombies){
-		const far=gap(shoulder,zombie),angle=abs(angleTo(me.yaw,yawTo(shoulder,zombie))),halfWidth=asin(min(1,MOVE.radius/far));
+		const far=gap(shoulder,zombie),angle=abs(angleTo(heading,yawTo(shoulder,zombie))),halfWidth=asin(min(1,MOVE.radius/far));
 		if(far<GUN.range&&angle<GUN.spread+halfWidth&&angle<bestAngle){best=zombie;bestAngle=angle;}
 	}
 	return best;
@@ -823,6 +838,7 @@ function fire(){
 	const yaw=me.yaw+me.gunYaw,pitch=me.gunPitch,dir=lookAlong(yaw,pitch),{x,y,z}=gunShoulder(); // bullets leave along the gun
 	fight.bullets.push({...newBody(...along([x,y,z],dir,GUN.muzzle),yaw),dir,swing:pitch,range:GUN.range}); // swing tilts a bullet up or down
 	fight.shotQueued=false;
+	if(mouse)fight.hold=0;
 }
 
 const isInWall=p=>world.sites.some(({design,x,y,z,inward})=>{
