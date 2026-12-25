@@ -49,14 +49,14 @@ const CFG = {
 	biome: { treeline: 0.42, snowline: 0.55, beach: 4, forestFlatness: [0.8, 0.9] }, // fractions of heightScale, beach in meters
 	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01, sink: 0.03, shadow: 0.4, shadowRes: 4 }, // shadow is sun left under a tree, shadowRes is texels per cell
 	buildings: { count: 30, tries: 20000, spacing: 120, maxDrop: 5, maxHeight: 0.3, windowPitch: 3, sill: 0.9, slab: 0.5, wall: 0.3, door: [1.6, 2.2], // meters, maxHeight is a fraction of heightScale
-		bake: { tile: 160, rays: 24, reach: 30 } }, // lightmap texels per side, sky rays per texel, shadow length
+		bake: { tile: 160, rays: 24, reach: 30 } }, // lightmap texels, sky rays, shadow length
 	player: { walk: 12, run: 24, jump: 8, gravity: 20, turn: 12, wade: 1.2, swing: 0.7, cadence: 1.2, // wade is floating depth
-		radius: 0.4, height: 1.9, step: 0.7, stride: 0.25 }, // stride is the longest unchecked move
+		radius: 0.4, height: 1.9, step: 0.7, stride: 0.25 },
 	orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: 0.6, elev: 0.55, minElev: 0.05, maxElev: 1.5, drag: 0.005, zoom: 0.001 },
 	view: {
 		orbit: { fov: 40, near: 2, far: 20000, fog: 0.00002 },
 		walk: { size: 110, yaw: PI / 4, pitch: -0.6155, dist: 160, near: 1, far: 4000, fog: 0, cutaway: 9, // isometric, cutaway is a radius
-			blur: [0.3, 1.3, 0.018] }, // start and peak from center 0 to edge 1, radius per screen height
+			blur: [0.3, 1.3, 0.018] }, // start and peak from center to edge, radius
 	},
 	background: [0.2, 0.2, 0.2],
 	touch: { stickRadius: 60, runAt: 0.85, // radius in CSS px, push beyond runAt to run
@@ -89,7 +89,7 @@ const room = (paint, [x, y, z], [w, h, d]) => {
 	return [[paint, [x, y, z - (d - t) / 2], [w, h, t], BOX, true], [paint, [x, y + doorH, front], [doorW, h - doorH, t]],
 		...[-1, 1].flatMap(k => [[paint, [x + k * (w - t) / 2, y, z], [t, h, d - 2 * t], BOX, true], [paint, [x + k * (side + doorW) / 2, y, front], [side, h, t], BOX, true]])];
 };
-const flatRoofed = (body, wall, [x, y, z], [w, h, d]) => [...body(wall, [x, y, z], [w, h, d]), ['slate', [x, y + h, z], [w + 0.8, 0.6, d + 0.8]]];
+const flatRoofed = (body, wall, at, [w, h, d]) => [...body(wall, at, [w, h, d]), ['slate', [at[0], at[1] + h, at[2]], [w + 0.8, 0.6, d + 0.8]]];
 const roofed = (body, sweep, wall, roof, [x, y, z], [w, h, d], rise, eave = 1) => {
 	const top = y + h, grow = 1 + 2 * eave / (sweep === alongX ? d : w);
 	return [...body(wall, [x, y, z], [w, h, d]), [wall, [x, top, z], [w, rise, d], { outline: GABLE, sweep }],
@@ -110,7 +110,7 @@ const BUILDINGS = [
 		...roofed(room, alongX, 'teal', 'orange', [5.9, 0, 1], [8.9, 5.5, 8], 2.4, 1.2),
 		...flatRoofed(room, 'teal', [-8.9, 0, 2], [5, 3.6, 8]),
 		['slate', [-7, 4, -1], [0.35, 16, 0.35]], ['slate', [-7, 18.5, -1], [6, 0.5, 0.5]]] },
-	{ size: [29, 17], parts: [ // weathered mill
+	{ size: [29, 17], parts: [ // mill
 		...flatRoofed(room, 'weathered', [0, 0, 0], [25, 5.5, 12]),
 		...flatRoofed(block, 'teal', [-8.5, 6, -2], [6, 8.5, 6.5]),
 		...flatRoofed(block, 'weathered', [-2.5, 6, -2.5], [6, 6, 5]),
@@ -295,7 +295,6 @@ function partFaces([paint, at, size, { outline, sweep = alongZ } = BOX, glazed])
 }
 const fan = (f, corner) => f.st.slice(2).flatMap((_, k) => [0, k + 1, k + 2].flatMap(v => corner(f.st[v])));
 const pointOn = ({ o, u, v }, s, t) => o.map((x, k) => x + s * u[k] + t * v[k]);
-
 const windowCell = (f, s, y) => [s * f.columns, (y - f.base) / windowPitch];
 
 // whether a ray leaves the building, through panes too
@@ -314,7 +313,7 @@ function escapes(solids, p, dir) {
 	return true;
 }
 
-// packs faces into a lightmap tile and bakes open sky, once since yaw never changes it
+// packs faces into a lightmap tile and bakes open sky once, yaw never changes it
 function bakeDesign(design) {
 	const { tile, rays } = CFG.buildings.bake, solids = design.parts.map(partFaces), faces = solids.flat(), texels = [], sky = new Uint8Array(tile * tile);
 	for (let texel = 0.2, bottom = Infinity; bottom > tile; texel *= 1.05) {
@@ -447,17 +446,17 @@ const FRAG = `${GLSL_HEAD}uniform vec3 uSun, uEye, uBg, uFwd; uniform sampler2D 
 const vec3 SUNC = vec3(1.25, 1.15, 0.98), AMB = vec3(0.35, 0.42, 0.55);
 const vec3 WATER_SHALLOW = vec3(0.22, 0.72, 0.70), WATER_DEEP = vec3(0.03, 0.17, 0.34);
 vec3 waterColor(float depth) { return mix(WATER_SHALLOW, WATER_DEEP, 1.0 - exp(-depth * 0.05)); }
-// cuts away what hides the player, wider toward the eye
-void openView(float spread) {
+// cuts away what could hide the player
+void openView() {
 	vec3 d = vW - uFocus.xyz; float before = -dot(d, uFwd);
-	if (d.y > 1.3 && before > 1.0 && length(d + uFwd * before) < min(uFocus.w, before * spread)) discard;
+	if (d.y > 1.3 && before > 1.0 && length(d + uFwd * before) < uFocus.w) discard;
 }
 vec4 finish(vec3 c, float alpha) {
 	vec3 d = vW - uFocus.xyz;
 	if (uFocus.w > 0.0 && d.y < 0.2) c *= 0.45 + 0.55 * smoothstep(0.2, 0.8, length(d.xz)); // player's shadow
 	return vec4(mix(c, uBg, 1.0 - exp(-length(vW - uEye) * uFog)), alpha);
 }
-vec2 tileUV() { return vW.xz / (2.0 * uMapHalf) + 0.5; }
+vec2 tileUV(vec3 p) { return p.xz / (2.0 * uMapHalf) + 0.5; }
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vnoise(vec2 p) {
 	vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -468,10 +467,11 @@ float vnoise(vec2 p) {
 const SHADERS = {
 	terrain: [`${VERT}attribute vec3 aLit; varying vec3 vL;
 void main() { place(aPos); vN = aNrm; vL = aLit; }`,
-	`${FRAG}uniform float uTreeline, uSnowline, uBeach; varying vec3 vL;
+	`${FRAG}uniform float uHill, uTreeline, uSnowline, uBeach; varying vec3 vL;
 void main() {
-	if (uFocus.w > 0.0 && !gl_FrontFacing && dot(vW - uFocus.xyz, uFwd) < 0.0) discard; // far side of a hill in front
-	openView(0.4);
+	float before = dot(uFocus.xyz - vW, uFwd);
+	if (uFocus.w > 0.0 && !gl_FrontFacing && before > 0.0) discard; // far side of a hill in front
+	if (before > uHill) openView();
 	vec3 n = normalize(vN);
 	float y = vW.y, slope = 1.0 - n.y;
 	float d = vnoise(vW.xz * 2.0) * 0.15 + vnoise(vW.xz * 0.35) * 0.35 + vnoise(vW.xz * 0.06) * 0.3 + vnoise(vW.xz * 0.012) * 0.2;
@@ -484,7 +484,7 @@ void main() {
 	float alpine = smoothstep(uTreeline * 0.85, uTreeline * 1.2, y + d * 40.0);
 	c = mix(c, rock * (0.75 + 0.5 * d), max(smoothstep(0.28, 0.45, slope + d * 0.1), alpine * 0.7));
 	c = mix(c, snow, smoothstep(uSnowline, uSnowline * 1.12, y + d * 60.0) * (1.0 - smoothstep(0.45, 0.65, slope)));
-	vec3 light = SUNC * max(dot(n, uSun), 0.0) * vL.x * texture2D(uMap, tileUV()).r + AMB * (0.5 + 0.5 * n.y) * vL.y;
+	vec3 light = SUNC * max(dot(n, uSun), 0.0) * vL.x * texture2D(uMap, tileUV(vW)).r + AMB * (0.5 + 0.5 * n.y) * vL.y;
 	gl_FragColor = finish(c * light, 1.0);
 }`],
 
@@ -496,7 +496,7 @@ void main() {
 }`,
 	`${FRAG}varying float vPart, vSh, vTint, vY;
 void main() {
-	openView(9.0);
+	openView();
 	vec3 n = normalize(vN);
 	vec3 c = mix(vec3(0.25, 0.17, 0.10), mix(vec3(0.09, 0.20, 0.08), vec3(0.19, 0.31, 0.11), vTint), vPart) * (0.75 + 0.5 * vnoise(vW.xz * 2.0 + vW.y)); // same mottling as terrain rock
 	vec3 light = SUNC * max(dot(n, uSun), 0.0) * vSh + AMB * (0.6 + 0.4 * n.y) * (0.45 + 0.55 * vY); // darker toward the base, like terrain AO
@@ -507,10 +507,10 @@ void main() {
 void main() { place(aPos); vN = aNrm; vPaint = aPaint; vWall = aWall; }`,
 	`${FRAG}uniform vec3 uPane; varying vec3 vPaint; varying vec4 vWall;
 void main() {
-	openView(9.0);
+	openView();
 	vec3 n = normalize(vN);
 	float x = abs(fract(vWall.x) - 0.5), y = fract(vWall.y), pane = step(x, uPane.x) * step(uPane.y, y) * step(y, uPane.z) * step(0.025, x);
-	vec2 baked = texture2D(uMap, vWall.zw).ra; // sun, sky
+	vec2 baked = texture2D(uMap, vWall.zw).ra;
 	vec3 light = SUNC * max(dot(n, uSun), 0.0) * baked.x + AMB * (0.8 + 0.2 * n.y) * (0.7 + 0.6 * baked.y)
 		+ vec3(0.24, 0.20, 0.15) * (1.0 - baked.y);
 	gl_FragColor = finish(mix(vPaint * light, vec3(0.86, 0.87, 0.74), pane), 1.0);
@@ -532,10 +532,10 @@ void main() { place(aPos * uExtent); }`,
 	`${FRAG}uniform float uTime;
 vec2 wave(vec2 dir, float freq, float speed, float amp) { return dir * cos(dot(vW.xz, dir) * freq + uTime * speed) * amp; }
 void main() {
-	vec2 uv = tileUV();
+	vec2 uv = tileUV(vW);
 	bool inside = all(greaterThan(uv, vec2(0))) && all(lessThan(uv, vec2(1)));
 	float ground = inside ? texture2D(uMap, uv).r : -uDepth, depth = max(0.0, -ground);
-	if (ground > 1.0) { gl_FragColor = vec4(0.17, 0.13, 0.10, 1); return; } // cut through a hill in front
+	if (ground > 1.0) { gl_FragColor = vec4(0.17, 0.13, 0.10, 1); return; } // inside a hill
 	vec2 g = wave(vec2(0.8, 0.6), 0.12, 1.1, 0.5) + wave(vec2(-0.5, 0.85), 0.21, 1.5, 0.35)
 		+ wave(vec2(0.3, -0.95), 0.43, 2.1, 0.2) + wave(vec2(-0.9, -0.4), 0.9, 2.8, 0.1);
 	vec3 n = normalize(vec3(-g.x * 0.25, 1.0, -g.y * 0.25));
@@ -549,7 +549,7 @@ void main() {
 	gl_FragColor = finish(c, mix(0.35, 0.94, 1.0 - exp(-depth * 0.15)));
 }`],
 
-	blur: [`${VERT}void main() { vW = aPos; gl_Position = vec4(aPos, 1); }`,
+	blur: [`${VERT}void main() { vW = aPos.xzy; gl_Position = vec4(vW, 1); }`,
 	`${FRAG}uniform vec4 uBlur; // vW is in clip space here
 void main() {
 	vec2 reach = vec2(uBlur.z / uBlur.w, uBlur.z) * smoothstep(uBlur.x, uBlur.y, length(vW.xy)); vec3 c = vec3(0);
@@ -559,15 +559,15 @@ void main() {
 
 	player: [`${VERT}attribute vec3 aPaint; attribute vec2 aLimb; uniform vec4 uFocus; uniform vec2 uPose; varying vec3 vPaint; // uPose is heading and swing
 mat2 turn(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
+vec3 pose(vec3 v) { v.yz = turn(aLimb.x * uPose.y) * v.yz; v.xz = turn(uPose.x) * v.xz; return v; }
 void main() {
-	vec3 p = aPos, n = aNrm; mat2 swing = turn(aLimb.x * uPose.y), yaw = turn(uPose.x);
-	p.y -= aLimb.y; p.yz = swing * p.yz; p.y += aLimb.y; n.yz = swing * n.yz; p.xz = yaw * p.xz; n.xz = yaw * n.xz;
-	place(uFocus.xyz + p); vN = n; vPaint = aPaint;
+	vec3 pivot = vec3(0, aLimb.y, 0);
+	place(uFocus.xyz + pose(aPos - pivot) + pivot); vN = pose(aNrm); vPaint = aPaint;
 }`,
 	`${FRAG}varying vec3 vPaint;
 void main() {
 	vec3 n = normalize(vN);
-	gl_FragColor = finish(vPaint * (SUNC * max(dot(n, uSun), 0.0) * texture2D(uMap, uFocus.xz / (2.0 * uMapHalf) + 0.5).r + AMB * (1.4 + 0.4 * n.y)), 1.0);
+	gl_FragColor = finish(vPaint * (SUNC * max(dot(n, uSun), 0.0) * texture2D(uMap, tileUV(uFocus.xyz)).r + AMB * (1.4 + 0.4 * n.y)), 1.0);
 }`],
 };
 
@@ -666,13 +666,14 @@ function upload(w) {
 		return t;
 	};
 
+	const quad = [[new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, -1, 1, 0, 1, -1, 0, 1]), [POS]]];
 	G = {
 		terrain: drawItem(P.terrain, [[pos, [POS]], [w.nrm, [NRM]], [w.lit, [['aLit', 3]]]], idx),
 		trees: { ...drawItem(P.trees, [[treeMesh(), [POS, NRM, ['aPart', 1]]], [w.trees, [['aInst', 4], ['aInst2', 2]], 1]]), instances: w.trees.length / 6 },
 		buildings: drawItem(P.buildings, [[w.buildings.mesh, BUILDING_ATTRS]]),
 		sides: drawItem(P.sides, [[sidesMesh(w.Y), [POS, NRM, ['aKind', 1]]]]),
-		water: drawItem(P.water, [[new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, -1, 1, 0, 1, -1, 0, 1]), [POS]]]),
-		blur: drawItem(P.blur, [[new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), [POS]]]),
+		water: drawItem(P.water, quad),
+		blur: drawItem(P.blur, quad),
 		player: drawItem(P.player, [[bodyMesh(), [POS, NRM, ['aPaint', 3], ['aLimb', 2]]]]),
 		height: texture(N, halfFloat.HALF_FLOAT_OES, toHalfFloats(w.Y)),
 		scene: texture(1, gl.UNSIGNED_BYTE, null),
@@ -787,23 +788,30 @@ function enterBuilding({ design, x, y, z, inward, outward }) {
 function updatePlayer(dt) {
 	const C = CFG.player, { yaw } = CFG.view.walk, fwdX = sin(yaw), fwdZ = -cos(yaw);
 	// keys and stick share a move vector capped at length 1
-	const fw = held('KeyW') - held('KeyS') - stick.dy, st = held('KeyD') - held('KeyA') + stick.dx, push = hypot(fw, st);
+	const fw = held('KeyW') - held('KeyS') - stick.dy, st = held('KeyD') - held('KeyA') + stick.dx, push = hypot(fw, st), moveX = fwdX * fw - fwdZ * st, moveZ = fwdZ * fw + fwdX * st;
 	const running = keys.ShiftLeft || keys.ShiftRight || hypot(stick.dx, stick.dy) > CFG.touch.runAt;
 	const distance = (running ? C.run : C.walk) * dt * min(push, 1), steps = ceil(distance / C.stride) || 1, stride = distance / steps / (push || 1);
 	if (distance) {
-		const turn = atan2(fwdX * fw - fwdZ * st, -fwdZ * fw - fwdX * st) - player.yaw;
+		const turn = atan2(moveX, -moveZ) - player.yaw;
 		player.yaw += atan2(sin(turn), cos(turn)) * min(1, C.turn * dt);
 	}
 	player.walked += distance; player.swing = distance && C.swing * sin(player.walked * C.cadence);
 	let ground;
 	for (let k = 0; k < steps; k++) { // short strides so running never skips a wall
-		player.x = clamp(player.x + (fwdX * fw - fwdZ * st) * stride, -WALK_LIMIT, WALK_LIMIT);
-		player.z = clamp(player.z + (fwdZ * fw + fwdX * st) * stride, -WALK_LIMIT, WALK_LIMIT);
+		player.x = clamp(player.x + moveX * stride, -WALK_LIMIT, WALK_LIMIT);
+		player.z = clamp(player.z + moveZ * stride, -WALK_LIMIT, WALK_LIMIT);
 		ground = max(...world.sites.map(enterBuilding), heightAt(player.x, player.z), -C.wade);
 	}
 	player.vy -= C.gravity * dt; player.y += player.vy * dt;
 	if (player.y <= ground) { player.y = ground; player.vy = keys.Space || player.jumpQueued ? C.jump : 0; }
 	player.jumpQueued = false;
+}
+
+// meters toward the camera until ground hides the player
+function hillDistance(limit) {
+	let d = 1;
+	while (d < limit && heightAt(player.x - fwd[0] * d, player.z - fwd[2] * d) < player.y + 1 - fwd[1] * d) d++;
+	return d;
 }
 
 function resize() {
@@ -815,7 +823,6 @@ let last = performance.now();
 const eye = [0, 0, 0], right = [0, 0, 0], up = [0, 0, 0], fwd = [0, 0, 0], viewProj = new Float32Array(16);
 
 // yaw 0 faces -z, positive pitch looks up. rows are scaled camera axes, so one matrix does view and projection
-// halfView is a tangent, or meters when flat
 function aimCamera(target, yaw, pitch, dist, halfView, aspect, { near, far, size: flat }) {
 	const sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch), depth = far - near;
 	fwd[0] = sy * cp; fwd[1] = sp; fwd[2] = -cy * cp;
@@ -831,7 +838,7 @@ function clipRow(row, axis, scale, offset) {
 }
 const uniforms = {
 	uVP: viewProj, uSun: SUN, uEye: eye, uBg: CFG.background, uFog: 0, uDepth: OCEAN_DEPTH, uMapHalf: MAP_HALF,
-	uFwd: fwd, uFocus: 0, uPose: 0, uBlur: 0, uExtent: 0, uTime: 0,
+	uFwd: fwd, uFocus: 0, uHill: 0, uPose: 0, uBlur: 0, uExtent: 0, uTime: 0,
 	uTreeline: TREELINE, uSnowline: BIOME.snowline * H, uBeach: BIOME.beach, uPane: PANE,
 };
 const P = {};
@@ -858,6 +865,7 @@ function frame(now) {
 	if (walking) updatePlayer(dt);
 	uniforms.uFocus = [player.x, player.y, player.z, walking ? V.cutaway : 0]; uniforms.uPose = [player.yaw, player.swing];
 	aimCamera(...walking ? [uniforms.uFocus, V.yaw, V.pitch, V.dist] : [[0, 0, 0], -cam.yaw, -cam.elev, cam.dist], halfView, aspect, V);
+	uniforms.uHill = hillDistance(V.dist);
 	uniforms.uFog = V.fog;
 
 	gl.viewport(0, 0, canvas.width, canvas.height);
