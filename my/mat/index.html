@@ -609,25 +609,69 @@ function withSeed(seedText, draw) {
 // Anterior (forehead) toward +Z, posterior (occipital) toward -Z, superior = +Y
 // region picks the brain volume a lobe fills; anchor is its center in unit-cerebrum coords (surface = radius 1)
 // baseNeurons is the count at Scale 1; optional fields: input (sensor feeding the lobe), output (speaker role), relayTo (lobe that receives this lobe's strongest projection), inhibFrac (overrides INHIB_FRACTION)
+// ntMix is the share of each neurotransmitter among a lobe's excitatory neurons, summing to 1, since inhibitory neurons always release GABA
+const TEMPORAL_NT_MIX = [
+  { nt: 'glutamate',      frac: 0.84 },
+  { nt: 'serotonin',      frac: 0.10 }, // auditory/memory modulation
+  { nt: 'dopamine',       frac: 0.06 },
+];
 const LOBE_DEFS = [
   // Prefrontal Cortex: anterior, superior; large frontal mass
-  { name: 'prefrontal',  label: 'Prefrontal Cortex',   task: 'planning / decision',      baseNeurons: 18, connP: 0.25, crossP: 0.12, color: '#2fffa0', region: 'cortex',    anchor: [ 0,     0.35,  0.90 ] },
+  { name: 'prefrontal',  label: 'Prefrontal Cortex',   task: 'planning / decision',      baseNeurons: 18, connP: 0.25, crossP: 0.12, color: '#2fffa0', region: 'cortex',    anchor: [ 0,     0.35,  0.90 ],
+    ntMix: [
+      { nt: 'glutamate',      frac: 0.82 },
+      { nt: 'dopamine',       frac: 0.10 }, // PFC richly innervated by VTA dopamine
+      { nt: 'serotonin',      frac: 0.08 }, // raphe projections
+    ] },
   // Motor Cortex: precentral gyrus; just posterior to prefrontal, still superior
-  { name: 'motor',       label: 'Motor Cortex',         task: 'action control',           baseNeurons: 14, connP: 0.20, crossP: 0.10, color: '#ff6fa0', region: 'cortex',    anchor: [ 0,     0.90,  0.15 ], output: 'driver' },
+  { name: 'motor',       label: 'Motor Cortex',         task: 'action control',           baseNeurons: 14, connP: 0.20, crossP: 0.10, color: '#ff6fa0', region: 'cortex',    anchor: [ 0,     0.90,  0.15 ], output: 'driver',
+    ntMix: [
+      { nt: 'glutamate',      frac: 0.88 },
+      { nt: 'dopamine',       frac: 0.08 }, // striatal motor loop
+      { nt: 'norepinephrine', frac: 0.04 }, // LC arousal
+    ] },
   // Parietal Lobe: superior, posterior to motor (post-central gyrus and beyond)
-  { name: 'parietal',    label: 'Parietal Lobe',        task: 'sensory integration',      baseNeurons: 12, connP: 0.18, crossP: 0.09, color: '#a06fff', region: 'cortex',    anchor: [ 0,     0.75, -0.50 ] },
+  { name: 'parietal',    label: 'Parietal Lobe',        task: 'sensory integration',      baseNeurons: 12, connP: 0.18, crossP: 0.09, color: '#a06fff', region: 'cortex',    anchor: [ 0,     0.75, -0.50 ],
+    ntMix: [
+      { nt: 'glutamate',      frac: 0.86 },
+      { nt: 'serotonin',      frac: 0.08 },
+      { nt: 'acetylcholine',  frac: 0.06 }, // cholinergic memory routing
+    ] },
   // Occipital Lobe: most posterior; visual cortex at the very back
-  { name: 'occipital',   label: 'Occipital Lobe',       task: 'visual processing',        baseNeurons: 16, connP: 0.22, crossP: 0.08, color: '#56b4e9', region: 'cortex',    anchor: [ 0,     0.15, -0.95 ] },
+  { name: 'occipital',   label: 'Occipital Lobe',       task: 'visual processing',        baseNeurons: 16, connP: 0.22, crossP: 0.08, color: '#56b4e9', region: 'cortex',    anchor: [ 0,     0.15, -0.95 ],
+    ntMix: [
+      { nt: 'glutamate',      frac: 0.92 }, // heavily glutamatergic visual cortex
+      { nt: 'serotonin',      frac: 0.05 }, // 5-HT2A modulates visual processing
+      { nt: 'norepinephrine', frac: 0.03 },
+    ] },
   // Temporal Lobe (R): right hemisphere (+X side), lateral and inferior
-  { name: 'temporal_r',  label: 'Temporal Lobe (R)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', region: 'cortex',    anchor: [ 0.85, -0.50,  0.15 ], input: 'audio' },
+  { name: 'temporal_r',  label: 'Temporal Lobe (R)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', region: 'cortex',    anchor: [ 0.85, -0.50,  0.15 ], input: 'audio',
+    ntMix: TEMPORAL_NT_MIX },
   // Temporal Lobe (L): left hemisphere (-X side), mirror of right
-  { name: 'temporal_l',  label: 'Temporal Lobe (L)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', region: 'cortex',    anchor: [-0.85, -0.50,  0.15 ], input: 'audio' },
+  { name: 'temporal_l',  label: 'Temporal Lobe (L)',    task: 'auditory / memory',        baseNeurons:  7, connP: 0.20, crossP: 0.10, color: '#e6a020', region: 'cortex',    anchor: [-0.85, -0.50,  0.15 ], input: 'audio',
+    ntMix: TEMPORAL_NT_MIX },
   // Thalamus: deep midline, central relay; neuromodulator-heavy, fewer interneurons
-  { name: 'thalamus',    label: 'Thalamus',             task: 'inter-lobe routing',       baseNeurons:  8, connP: 0.30, crossP: 0.25, color: '#e8e8e8', region: 'deep',      anchor: [ 0,     0,     0    ], inhibFrac: 0.10, input: 'vision', relayTo: 'occipital' },
+  { name: 'thalamus',    label: 'Thalamus',             task: 'inter-lobe routing',       baseNeurons:  8, connP: 0.30, crossP: 0.25, color: '#e8e8e8', region: 'deep',      anchor: [ 0,     0,     0    ], inhibFrac: 0.10, input: 'vision', relayTo: 'occipital',
+    ntMix: [
+      { nt: 'acetylcholine',  frac: 0.60 }, // basal forebrain cholinergic projection hub
+      { nt: 'glutamate',      frac: 0.30 }, // thalamocortical relay neurons
+      { nt: 'norepinephrine', frac: 0.10 }, // LC modulation of thalamic gating
+    ] },
   // Brainstem: inferior, posterior; neuromodulator-heavy, fewer interneurons
-  { name: 'brainstem',   label: 'Brainstem',            task: 'reflex / survival drives', baseNeurons:  6, connP: 0.35, crossP: 0.18, color: '#ff4444', region: 'brainstem', anchor: [ 0,     0,     0    ], inhibFrac: 0.10 },
+  { name: 'brainstem',   label: 'Brainstem',            task: 'reflex / survival drives', baseNeurons:  6, connP: 0.35, crossP: 0.18, color: '#ff4444', region: 'brainstem', anchor: [ 0,     0,     0    ], inhibFrac: 0.10,
+    ntMix: [
+      { nt: 'norepinephrine', frac: 0.50 }, // locus coeruleus
+      { nt: 'serotonin',      frac: 0.30 }, // raphe nuclei
+      { nt: 'dopamine',       frac: 0.10 }, // VTA / SNc
+      { nt: 'acetylcholine',  frac: 0.10 }, // pedunculopontine nucleus
+    ] },
   // Cerebellum: posterior-inferior, under the occipital lobe; Purkinje output is GABAergic
-  { name: 'cerebellum',  label: 'Cerebellum',           task: 'motor coordination / timing', baseNeurons: 12, connP: 0.25, crossP: 0.10, color: '#b4ff39', region: 'cerebellum', anchor: [ 0,     0,     0    ], inhibFrac: 0.30, output: 'tones' },
+  { name: 'cerebellum',  label: 'Cerebellum',           task: 'motor coordination / timing', baseNeurons: 12, connP: 0.25, crossP: 0.10, color: '#b4ff39', region: 'cerebellum', anchor: [ 0,     0,     0    ], inhibFrac: 0.30, output: 'tones',
+    ntMix: [
+      { nt: 'glutamate',      frac: 0.88 }, // granule cells
+      { nt: 'norepinephrine', frac: 0.07 }, // locus coeruleus input
+      { nt: 'serotonin',      frac: 0.05 }, // raphe input
+    ] },
 ];
 const LOBE_ANCHORS = new Map(LOBE_DEFS.map(l => [l, new Vec3(...l.anchor)]));
 
@@ -752,7 +796,7 @@ const RESTING_ALPHA     = 0.2;  // opacity of a neuron that is not firing, risin
 const SPIKES_PER_NEURON = 4;    // most recent spikes shown at once, one per RGBA channel
 const CLICK_RADIUS      = 0.12; // how close to a soma a click must land
 
-// NEUROTRANSMITTER PROFILES
+// NEUROTRANSMITTER PROFILES, in the order the legend lists them
 // gain         : multiplier on synaptic weight contribution to the target's input
 // refractoryAddMs: added to base REFRACTORY_MS (kinetics speed)
 // spontBoostHz : extra spontaneous firing rate beyond the global spontaneous rate
@@ -806,66 +850,15 @@ const NT_PROFILES = {
   },
 };
 
-// PER-LOBE NT ASSIGNMENT RULES
-// Fractions apply only to the excitatory pool and sum to 1.0; inhibitory neurons always get GABA.
-const TEMPORAL_NT_DIST = [
-  { nt: 'glutamate',      frac: 0.84 },
-  { nt: 'serotonin',      frac: 0.10 }, // auditory/memory modulation
-  { nt: 'dopamine',       frac: 0.06 },
-];
-const LOBE_NT_DIST = {
-  // Cortex: glutamate dominant; small dopaminergic/serotonergic projection terminals
-  prefrontal: [
-    { nt: 'glutamate',      frac: 0.82 },
-    { nt: 'dopamine',       frac: 0.10 }, // PFC richly innervated by VTA dopamine
-    { nt: 'serotonin',      frac: 0.08 }, // raphe projections
-  ],
-  motor: [
-    { nt: 'glutamate',      frac: 0.88 },
-    { nt: 'dopamine',       frac: 0.08 }, // striatal motor loop
-    { nt: 'norepinephrine', frac: 0.04 }, // LC arousal
-  ],
-  occipital: [
-    { nt: 'glutamate',      frac: 0.92 }, // heavily glutamatergic visual cortex
-    { nt: 'serotonin',      frac: 0.05 }, // 5-HT2A modulates visual processing
-    { nt: 'norepinephrine', frac: 0.03 },
-  ],
-  temporal_r: TEMPORAL_NT_DIST,
-  temporal_l: TEMPORAL_NT_DIST,
-  parietal: [
-    { nt: 'glutamate',      frac: 0.86 },
-    { nt: 'serotonin',      frac: 0.08 },
-    { nt: 'acetylcholine',  frac: 0.06 }, // cholinergic memory routing
-  ],
-  // Subcortical
-  thalamus: [
-    { nt: 'acetylcholine',  frac: 0.60 }, // basal forebrain cholinergic projection hub
-    { nt: 'glutamate',      frac: 0.30 }, // thalamocortical relay neurons
-    { nt: 'norepinephrine', frac: 0.10 }, // LC modulation of thalamic gating
-  ],
-  cerebellum: [
-    { nt: 'glutamate',      frac: 0.88 }, // granule cells
-    { nt: 'norepinephrine', frac: 0.07 }, // locus coeruleus input
-    { nt: 'serotonin',      frac: 0.05 }, // raphe input
-  ],
-  brainstem: [
-    { nt: 'norepinephrine', frac: 0.50 }, // locus coeruleus
-    { nt: 'serotonin',      frac: 0.30 }, // raphe nuclei
-    { nt: 'dopamine',       frac: 0.10 }, // VTA / SNc
-    { nt: 'acetylcholine',  frac: 0.10 }, // pedunculopontine nucleus
-  ],
-};
-
-// Pick NT for an excitatory neuron in a lobe using weighted random draw
-function pickNT(lobeName) {
-  const dist = LOBE_NT_DIST[lobeName] || [{ nt: 'glutamate', frac: 1.0 }];
+// Weighted random neurotransmitter for an excitatory neuron
+function pickNT({ ntMix }) {
   const r = random();
   let cum = 0;
-  for (const { nt, frac } of dist) {
+  for (const { nt, frac } of ntMix) {
     cum += frac;
     if (r < cum) return nt;
   }
-  return dist[dist.length - 1].nt;
+  return ntMix[ntMix.length - 1].nt; // rounding can leave the total just under 1
 }
 
 // BRAIN DATABASE
@@ -915,10 +908,18 @@ const pickColumns = (columns, row) => Object.fromEntries(Object.keys(columns).ma
 const brainTables = {
   neurons: [],
   neuronsById: new Map(),
+  populationVersion: 0, // rises when a neuron is added or removed, so users of the tables can tell that they are out of date
+  topologyVersion: 0,   // rises when any neuron or synapse is added or removed
 
   clear() {
     this.neurons = [];
     this.neuronsById.clear();
+    this.markPopulationChanged();
+  },
+
+  markPopulationChanged() {
+    this.populationVersion++;
+    this.topologyVersion++;
   },
 
   insertNeuron(row) {
@@ -946,6 +947,7 @@ const brainTables = {
     };
     this.neurons.push(neuron);
     this.neuronsById.set(row.id, neuron);
+    this.markPopulationChanged();
     return neuron;
   },
 
@@ -959,11 +961,13 @@ const brainTables = {
     const synapse = { source, target, ...pickColumns(SYNAPSE_COLUMNS, row) };
     source.outputs.set(target, synapse);
     target.inputs.set(source, synapse);
+    this.topologyVersion++;
   },
 
   deleteSynapse({ source, target }) {
     source.outputs.delete(target);
     target.inputs.delete(source);
+    this.topologyVersion++;
   },
 
   // Cascades to every synapse of the neuron
@@ -971,6 +975,7 @@ const brainTables = {
     for (const synapse of [...neuron.inputs.values(), ...neuron.outputs.values()]) this.deleteSynapse(synapse);
     this.neurons.splice(this.neurons.indexOf(neuron), 1);
     this.neuronsById.delete(neuron.id);
+    this.markPopulationChanged();
     neuron.fired = false;
   },
 
@@ -1345,7 +1350,8 @@ function resetInputBuffers() {
 
 let brainOffset = new Vec3(); // where the brain sits in the scene
 let nextNeuronNumber = 0;     // never reused, so an id always means the same neuron
-let topologyChanged  = false; // true when the drawing is older than the wiring
+let wiredPopulationVersion = null; // population the sensors and speaker are wired to
+let drawnTopologyVersion   = null; // topology shown by the newest redraw
 
 // BUILD BRAIN
 function buildBrain() {
@@ -1369,6 +1375,7 @@ function connectBrain() {
 }
 
 function wireSensorsAndSpeaker() {
+  wiredPopulationVersion = brainTables.populationVersion;
   visionFields = buildReceptiveFields(VISION_VALUE_COUNT, neuronsWhere('input', 'vision'));
   audioFields  = buildReceptiveFields(AUDIO_NODE_COUNT, neuronsWhere('input', 'audio'));
   wireSpeaker(neuronsWhere('output', 'tones'), neuronsWhere('output', 'driver'));
@@ -1384,7 +1391,7 @@ let redraw = null; // steps left of the redraw in progress
 
 function startRedraw() {
   stopRedraw();
-  topologyChanged = false;
+  drawnTopologyVersion = brainTables.topologyVersion;
   redraw = redrawSteps([...brainTables.neurons]);
   showTopologyCounts();
 }
@@ -1475,7 +1482,7 @@ function spawnNeuron(lobe) {
     birthNumber,
     lobe: lobe.name,
     type,
-    neurotransmitter: NEURON_TYPES[type].inhibitory ? 'GABA' : pickNT(lobe.name),
+    neurotransmitter: NEURON_TYPES[type].inhibitory ? 'GABA' : pickNT(lobe),
     position,
     threshold: jitteredThreshold(),
     camWeight: lobe.input === 'vision' ? (random() * 0.6 + 0.2) : 0,
@@ -1530,26 +1537,19 @@ function judgeSynapse(synapse, firedTogether, chance) {
   const change = firedTogether ? 1 - chance : -chance;
   synapse.bond = Math.min(BOND_MAX, synapse.bond + (1 - synapse.bond) * BOND_RATE * change); // strong bonds resist change
   if (firedTogether && synapse.bond > BOND_START) synapse.source.lastUsedTick = tickCount;
-  if (synapse.bond < BOND_PRUNE) {
-    brainTables.deleteSynapse(synapse);
-    topologyChanged = true;
-  }
+  if (synapse.bond < BOND_PRUNE) brainTables.deleteSynapse(synapse);
 }
 
 // Source fired just before target, so an unwired pair may wire, and a wired pair may recruit a new neuron
 function growFromPair(source, target) {
   if (source === target) return;
   if (!source.outputs.has(target)) {
-    if (random() >= Math.exp(-source.pos.distanceTo(target.pos) / (SPROUT_REACH * brainScale))) return;
-    connect(source, target);
+    if (random() < Math.exp(-source.pos.distanceTo(target.pos) / (SPROUT_REACH * brainScale))) connect(source, target);
   } else {
     const lobe = target.lobeDef;
     const fullness = () => neuronsInLobe(lobe).length / (lobe.baseNeurons * MAX_SCALE); // a function, since counting is only needed after the first draw succeeds
-    if (random() >= BIRTH_CHANCE || random() < fullness()) return;
-    spawnNeuron(lobe); // starts unconnected and gets its wiring from the same rules
-    wireSensorsAndSpeaker();
+    if (random() < BIRTH_CHANCE && random() >= fullness()) spawnNeuron(lobe); // starts unconnected and gets its wiring from the same rules
   }
-  topologyChanged = true;
 }
 
 let nextUnusedTick = 0; // earliest tick any neuron could count as unused, so most ticks can skip looking
@@ -1576,16 +1576,14 @@ function pruneUnused() {
   const unused   = brainTables.neurons.filter(isUnused);
   // Safe to wait this long, because a neuron's last used tick only ever moves forward
   nextUnusedTick = brainTables.neurons.reduce((earliest, n) => isUnused(n) ? earliest : Math.min(earliest, n.lastUsedTick), tickCount) + UNUSED_LIMIT_TICKS + 1;
-  if (unused.length === 0) return;
   for (const n of unused) brainTables.deleteNeuron(n);
-  wireSensorsAndSpeaker();
-  topologyChanged = true;
 }
 
 // Runs every tick, though only spikes and long disuse cause any change
 function applyTopologyRules(firing) {
   if (firing.length > 0) rewireFiring(firing);
   pruneUnused();
+  if (wiredPopulationVersion !== brainTables.populationVersion) wireSensorsAndSpeaker();
 }
 
 // NEURON DRAWING
@@ -2110,8 +2108,6 @@ function drawAudioViz() {
 }
 
 // Lobe Legend
-const NT_DISPLAY_ORDER = ['glutamate', 'GABA', 'acetylcholine', 'dopamine', 'serotonin', 'norepinephrine'];
-
 // One legend line, with color only in the dot so every name stays equally readable
 function addLegendRow(parentEl, { color, name, valueHtml, change, title = '' }) {
   const changeClass = change > 0 ? 'legend-change--gain' : 'legend-change--loss';
@@ -2152,13 +2148,13 @@ function buildLobeLegend() {
   for (const n of neurons) ntTotals[n.neurotransmitter] = (ntTotals[n.neurotransmitter] || 0) + 1;
 
   el.insertAdjacentHTML('beforeend', '<div class="panel-divider"></div><strong>Neurotransmitters</strong>');
-  for (const nt of NT_DISPLAY_ORDER) {
+  for (const [nt, { color }] of Object.entries(NT_PROFILES)) {
     const count  = ntTotals[nt] || 0;
     const change = trackChange(nt, count);
     if (count === 0 && change === 0) continue;
     const pct = ((count / neurons.length) * 100).toFixed(1);
     addLegendRow(el, {
-      color: NT_PROFILES[nt].color, name: nt,
+      color, name: nt,
       valueHtml: `${count} <span class="legend-pct">${pct}%</span>`,
       change,
     });
@@ -2184,51 +2180,60 @@ function injectSensor(fields, values, weightOf) {
   }
 }
 
-function simTick() {
-  const { neurons } = brainTables;
-  const firing = []; // neurons that spike on this tick, in the order of neurons
-
-  // Sensors join the synaptic input sent on the previous tick
+// Sensors add to the synaptic input sent on the previous tick
+function senseInputs() {
   if (camActive) injectSensor(visionFields, pixelValues, n => n.camWeight);
-  if (audioActive) {
-    if (micMuted()) {
-      silenceAudioValues();
-    } else {
-      pollAudio();
-      injectSensor(audioFields, audioValues, () => AUDIO_INPUT_WEIGHT);
-    }
-  }
+  if (audioActive) senseAudio();
+}
 
-  // Step 1, deliver the waiting input plus membrane noise, a Gaussian thermal fluctuation on every neuron
+function senseAudio() {
+  if (micMuted()) {
+    silenceAudioValues();
+    return;
+  }
+  pollAudio();
+  injectSensor(audioFields, audioValues, () => AUDIO_INPUT_WEIGHT);
+}
+
+// Delivers the waiting input plus membrane noise, a Gaussian thermal fluctuation on every neuron
+function deliverInputs() {
   spareGauss = null; // never carried between ticks, so seeds and saved brains need only the random generator's state
-  for (const n of neurons) {
+  for (const n of brainTables.neurons) {
     n.tickInput = membraneNoise > 0 ? n.nextTickInput + randGauss() * membraneNoise : n.nextTickInput;
     n.nextTickInput = 0;
   }
+}
 
-  // Step 2: leak, integrate and fire; input arriving during the refractory period is lost
-  for (const n of neurons) {
-    if (n.refractoryLeft > 0) {
-      n.refractoryLeft--;
-      n.fired = false;
-      continue;
-    }
-    // Spontaneous firing: global rate plus NT-specific drive, pushes just over threshold
-    const p = hzToTickP(spontRateHz + n.ntSpontBoostHz);
-    if (p > 0 && random() < p) n.tickInput += n.threshold * 1.05;
-    n.membranePotential = Math.max(MEMBRANE_FLOOR, n.membranePotential * MEMBRANE_DECAY + n.tickInput);
-    n.fired = n.membranePotential >= n.threshold;
-    if (n.fired) {
-      firing.push(n);
-      n.membranePotential = 0;
-      n.refractoryLeft = n.refractoryTicks;
-    }
+// Leaky integrate and fire for one neuron, where input arriving during the refractory period is lost
+function integrateNeuron(n) {
+  if (n.refractoryLeft > 0) {
+    n.refractoryLeft--;
+    n.fired = false;
+    return;
   }
-  firesThisTick = firing.length;
-  recordSpeakerSpikes();
-  recordVisualSpikes(firing);
+  // Spontaneous firing pushes just over threshold, at the global rate plus the neurotransmitter's own drive
+  const p = hzToTickP(spontRateHz + n.ntSpontBoostHz);
+  if (p > 0 && random() < p) n.tickInput += n.threshold * 1.05;
+  n.membranePotential = Math.max(MEMBRANE_FLOOR, n.membranePotential * MEMBRANE_DECAY + n.tickInput);
+  n.fired = n.membranePotential >= n.threshold;
+  if (n.fired) {
+    n.membranePotential = 0;
+    n.refractoryLeft = n.refractoryTicks;
+  }
+}
 
-  // Step 3: queue fired outputs for the next tick, scaled by sender's gains, with probabilistic vesicle release failure
+// Returns the neurons that spike on this tick, in table order because later random draws follow it
+function integrateAndFire() {
+  const firing = [];
+  for (const n of brainTables.neurons) {
+    integrateNeuron(n);
+    if (n.fired) firing.push(n);
+  }
+  return firing;
+}
+
+// Queues spikes for the next tick, scaled by the sender's gains, with probabilistic vesicle release failure
+function transmitSpikes(firing) {
   for (const n of firing) {
     const outputGain = n.ntGain * n.typeDef.synapticGain;
     for (const { target, weight } of n.outputs.values()) {
@@ -2236,10 +2241,18 @@ function simTick() {
       target.nextTickInput += weight * outputGain;
     }
   }
+}
 
-  // Step 4, rewire according to which neurons fired together
+// The step order is part of the model, since several steps draw from the same seeded generator
+function simTick() {
+  senseInputs();
+  deliverInputs();
+  const firing = integrateAndFire();
+  firesThisTick = firing.length;
+  recordSpeakerSpikes();
+  recordVisualSpikes(firing);
+  transmitSpikes(firing);
   applyTopologyRules(firing);
-
   tickCount++;
 }
 
@@ -2730,7 +2743,8 @@ function animate(time) {
   const drawStart = performance.now();
   showTickStats();
 
-  if (topologyChanged && !redraw && visualTime - lastRedraw >= REDRAW_INTERVAL_S) {
+  const isDrawingOutdated = drawnTopologyVersion !== brainTables.topologyVersion;
+  if (isDrawingOutdated && !redraw && visualTime - lastRedraw >= REDRAW_INTERVAL_S) {
     lastRedraw = visualTime;
     startRedraw();
   }
