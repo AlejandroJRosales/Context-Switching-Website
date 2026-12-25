@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  GLOBAL_VIEW, HUMAN_GAIT_EASE, NPC_TICK_S, HUMAN_LEG, PLAYER_JOG_ANIM, EYE_HEIGHT, NPC_UNIT, SPECIES, CROUCH_DROP,
+  GLOBAL_VIEW, HUMAN_GAIT_EASE, NPC_TICK_S, HUMAN_LEG, EYE_HEIGHT, NPC_UNIT, SPECIES, CROUCH_DROP,
   TPP_BACK, TPP_UP, LOOK_PITCH_MAX, GUN_RECOIL, CAMERA_FOV, GUN_DRAW, GUN_POSE, GUN_VIEW, GUN_RELOAD
 } from './1-config.js';
 import {
@@ -85,7 +85,7 @@ export const pov = {
   stepGait(dt, kp) {
     const G = this.gait, phaseBefore = G.phase;
     const ease = 1 - Math.pow(1 - HUMAN_GAIT_EASE, dt / NPC_TICK_S);   // per frame, matching the NPC ease per sim tick
-    stepGait(G, player.pos.x, player.pos.z, dt, HUMAN_LEG * kp, ease, player.running ? 1 : PLAYER_JOG_ANIM);
+    stepGait(G, player.pos.x, player.pos.z, dt, HUMAN_LEG * kp, ease);
     // Playback only
     if (player.grounded && !player.swimming && footfallBetween(phaseBefore, G.phase)) {
       sound.emit('footstep', player.pos.x, player.pos.y - EYE_HEIGHT, player.pos.z, game.avatar);

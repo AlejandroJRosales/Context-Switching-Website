@@ -8,7 +8,7 @@ import {
   HIGH_NPC_LOD_DIST, HIGH_FAR_STAT_DIST, NPC_BODY_R, NPC_STATS_R, NPC_STATS_UP, HUMAN_ATLAS, HUMAN_FACE_TILE,
   HUMAN_BODY_TILE, HUMAN_FACE_VARIANTS, HUMAN_OUTFITS, HUMAN_OUTFIT_TILES, HUMAN_STRIDE_BASE, HUMAN_STRIDE_PER_V,
   HUMAN_STRIDE_MAX, HUMAN_CADENCE_MAX, HUMAN_RUN_FROM, HUMAN_SWING_MAX, HUMAN_IDLE_SPEED, HUMAN_GAIT_EASE, HUMAN_GAIT_JUMP, HUMAN_RIG,
-  HUMAN_LEG, HUMAN_JOINT_BLEND, HUMAN_CROUCH, HUMAN_FIGHT, HUMAN_CROUCH_DROP, HUMAN_ARM_FLARE, HUMAN_PET, PET_BEND_LEVELS, HUMAN_HAIR,
+  HUMAN_LEG, HUMAN_JOINT_BLEND, HUMAN_NECK, HUMAN_CROUCH, HUMAN_FIGHT, HUMAN_CROUCH_DROP, HUMAN_ARM_FLARE, HUMAN_PET, PET_BEND_LEVELS, HUMAN_HAIR,
   NPC_BUILD_BASE_MEAN, NPC_WIDTH_LIMITS, NPC_GIRTH_STEPS, NPC_TORSO_REGIONS,
   BB_CELL, BB_DIRS, BB_BAKED_DIRS, BB_PHASES, BB_POSES, BB_BLOCK, BB_FRAME, BB_FACE_VARIANT, BB_HUMAN_SWING,
   BB_STAND_SWING, BB_PHASE_K, BB_MIP_BIAS, PLANT_GRID, PLANT_LOOK, FOOD_BOX_SIZE, SHADOW_FOLLOW_STEP,
@@ -327,13 +327,13 @@ function buildHumanGeometry(rings = 1) {
   };
   const head = [headRing(0.985, 0.62, 0, 0), headRing(0.945, 1, 0, 0), headRing(0.905, 0.97, 0.32, 0.05), headRing(0.875, 0.78, 0.25, 0.2)];
   part({ rings: head, vs: head.map(r => hv(r[0][1])), rect: [0, 0, 128, 48], tile: F, id: 0, capStart: [0, R.crown, -0.1, 0], capEnd: [0, chin, 0.3, 1] });
-  part({ rings: [oval(6, 0, at(0.885), -0.25, 1.36, 1.3), oval(6, 0, at(0.825), -0.25, 1.36, 1.3)], vs: [0, 1], rect: [0, 48, 128, 16], tile: F, id: 1 });
+  part({ rings: [oval(6, 0, at(R.neck.top), -0.25, 1.36, 1.3), oval(6, 0, at(R.neck.base), -0.25, 1.36, 1.3)], vs: [0, 1], rect: [0, 48, 128, 16], tile: F, id: 1 });
   // A seam ring takes part of the bend so joints stay closed
   const seamDepth = 1 + HUMAN_JOINT_BLEND;
   const waistRing = boxy(W.waist, 0, 3.0, 2.05);
-  part({ rings: [boxy(at(0.842), -0.2, 1.2, 1.1), boxy(W.shoulder, -0.15, 4.4, 2.2), boxy(W.chest, 0.1, 3.75, 2.55), waistRing],
+  part({ rings: [boxy(at(R.neck.collar), -0.2, 1.2, 1.1), boxy(W.shoulder, -0.15, 4.4, 2.2), boxy(W.chest, 0.1, 3.75, 2.55), waistRing],
     vs: [0, 0.26, 0.56, 1], rect: [0, 0, 128, 60], tile: B, id: 2, ringDepth: { 3: seamDepth } });
-  part({ rings: [waistRing, boxy(W.hip, 0, 3.45, 2.35), boxy(at(0.475), 0, 2.6, 1.85)],
+  part({ rings: [waistRing, boxy(W.hip, 0, 3.3, 2.15), boxy(at(0.475), 0, 2.1, 1.35)],
     vs: [0, 0.45, 1], rect: [0, 60, 128, 28], tile: B, id: 3, ringDepth: { 0: seamDepth }, capEnd: [0, at(0.468), 0, 1] });
   for (const s of [1, -1]) {
     const L = s > 0 ? 0 : 1, ax = y => s * (R.shoulderX + (R.shoulder - y) * HUMAN_ARM_FLARE), lx = y => s * (R.legX - (R.hip - y) * R.legSplay);
@@ -357,7 +357,7 @@ function buildHumanGeometry(rings = 1) {
     const legRingAt = (y, rx, rz, cz = 0) => oval(6, lx(y), y, cz, rx, rz);
     const legRing = (f, rx, rz, cz = 0) => legRingAt(at(f), rx, rz, cz);
     const kneeRing = legRingAt(R.knee, 1.17, 1.2);
-    part({ rings: [legRing(0.56, 1.95, 2.05, 0.1), legRing(0.43, 1.72, 1.82), kneeRing], vs: [0, 0.5, 1], rect: [176, 0, 80, 40], tile: B,
+    part({ rings: [legRing(0.56, 1.64, 1.98, 0.05), legRing(0.43, 1.72, 1.82), kneeRing], vs: [0, 0.5, 1], rect: [176, 0, 80, 40], tile: B,
       id: 8 + L, limb: 2, side: s, depth: 1, ringDepth: { 2: seamDepth }, pivot: leg });
     part({ rings: [kneeRing, legRing(0.2, 1.22, 1.32, -0.18), legRing(0.05, 0.7, 0.74)], vs: [0, 0.42, 1], rect: [176, 40, 80, 48], tile: B,
       id: 10 + L, limb: 2, side: s, depth: 2, ringDepth: { 0: seamDepth }, pivot: leg });
@@ -802,7 +802,11 @@ const HUMAN_VERTEX_PARS = /* glsl */`
         float valid = clamp((rho - abs(w)) / 2.0, 0.0, 1.0);
         return valid * (acos(clamp(w / rho, -1.0, 1.0)) - atan(dz, dx));
       }
-      float humanTorsoWidth(float y) { return ${HUMAN_TORSO_WIDTH}; }
+      float humanNeckWidth() { return 1.0 + ${HUMAN_NECK.share.toFixed(3)} * (iShape.x - 1.0); }
+      // Above the shoulders it narrows to the neck, so the collar fits it at any weight
+      float humanTorsoWidth(float y) {
+        return mix(${HUMAN_TORSO_WIDTH}, humanNeckWidth(), smoothstep(${HUMAN_RIG.widthAt.shoulder.toFixed(3)}, ${HUMAN_RIG.at(HUMAN_RIG.neck.collar).toFixed(3)}, y));
+      }
       vec2 humanTurn(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c - p.y * s, p.x * s + p.y * c); }
       void humanPose(inout vec3 p, inout vec3 n) {
         // Limbs thicken about their own axis, and the head and shoes keep their size
@@ -810,14 +814,17 @@ const HUMAN_VERTEX_PARS = /* glsl */`
         if (rig.x > 3.5) {
           float axisX = rig.z * (rig.y < 1.5 ? ${HUMAN_RIG.shoulderX.toFixed(3)} + (${HUMAN_RIG.shoulder.toFixed(3)} - p.y) * ${HUMAN_ARM_FLARE.toFixed(3)}
             : ${HUMAN_RIG.legX.toFixed(3)} - (${HUMAN_RIG.hip.toFixed(3)} - max(p.y, ${HUMAN_RIG.ankle.toFixed(3)})) * ${HUMAN_RIG.legSplay.toFixed(3)});
-          float g = rig.w > 2.5 ? 1.0 : limbGirth;
-          p.x = axisX * (rig.y < 1.5 ? iShape.x : iShape.w) + (p.x - axisX) * g;
+          bool thighTop = rig.y > 1.5 && p.y > ${HUMAN_RIG.hip.toFixed(3)};   // true means it sits inside the pelvis, so it widens with it
+          float g = rig.w > 2.5 ? 1.0 : thighTop ? humanTorsoWidth(p.y) : limbGirth;
+          p.x = axisX * (rig.y < 1.5 ? iShape.x : thighTop ? g : iShape.w) + (p.x - axisX) * g;
           p.z *= g; n.xz /= g;
         } else if (rig.x > 1.5) {
           float w = humanTorsoWidth(p.y);
+          if (p.y < ${HUMAN_RIG.hip.toFixed(3)}) w = min(w, limbGirth);   // the pelvis's end stays between the thighs
           p.xz *= w; n.xz /= w;
         } else if (rig.x > 0.5) {
-          p.xz *= limbGirth; n.xz /= limbGirth;
+          float neckW = humanNeckWidth(), w = p.y > ${HUMAN_RIG.at(HUMAN_RIG.neck.mid).toFixed(3)} ? min(neckW, ${HUMAN_NECK.topMax.toFixed(3)}) : neckW * ${HUMAN_NECK.baseFlare.toFixed(3)};
+          p.xz *= w; n.xz /= w;
         }
         vec3 restP = p, restN = n;   // what a ragdoll's bones move
         // Walk, run and fight arms fade out as the body goes down
@@ -1081,6 +1088,7 @@ class BoxRagdollPose {
     this._c = new THREE.Vector3(); this._x = new THREE.Vector3(); this._y = new THREE.Vector3(); this._z = new THREE.Vector3();
     this._v = new THREE.Vector3(); this._w = new THREE.Vector3(); this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion();
     this._sp = new THREE.Vector3(); this._sq = new THREE.Quaternion(); this._ss = new THREE.Vector3(); this._scale = new THREE.Vector3();
+    this._n = new THREE.Vector3(); this._tq = new THREE.Quaternion(); this._hq = new THREE.Quaternion();
   }
 
   frame(body) {
@@ -1097,10 +1105,12 @@ class BoxRagdollPose {
     const body = fall.body, kp = body.kp;
     this.frame(body);
     this._m.makeBasis(this._x, this._y, this._z);
-    const bodyQ = this._q.setFromRotationMatrix(this._m), h = rig.head;
-    const headPos = this._v.copy(this._c).addScaledVector(this._x, h.x * kp).addScaledVector(this._y, h.y * kp).addScaledVector(this._z, h.z * kp);
+    const bodyQ = this._q.setFromRotationMatrix(this._m), [neck, skull] = rig.points.slice(-2);
     this.write(im.body, torsoSlot, this._c, bodyQ, toStand, kp);
-    this.write(im.head, torsoSlot, headPos, bodyQ, toStand, kp);
+    // The head turns from its rest line on the body to where the skull hangs
+    const neckAt = body.at(11, this._w), rest = this._n.subVectors(skull, neck).applyQuaternion(this._tq.setFromRotationMatrix(this._m.makeBasis(this._x, this._y, this._z))).normalize();
+    const headQ = this._hq.setFromUnitVectors(rest, body.at(12, this._v).sub(neckAt).normalize()).multiply(this._tq);
+    this.write(im.head, torsoSlot, neckAt, headQ, toStand, kp);
     for (let l = 0; l < 4; l++) {
       const hip = body.at(3 + l, this._w), dir = body.at(7 + l, this._v).sub(hip).normalize();
       const legQ = this._q.setFromUnitVectors(RAG_DOWN, dir);
@@ -1161,19 +1171,18 @@ class HumanRagdollPose {
   }
 }
 
-// stepS 0 only records the place, and animShare is the share of the ground covered that moves the legs
-export function stepGait(gait, x, z, stepS, legM, ease, animShare = 1) {
+// stepS 0 only records the place
+export function stepGait(gait, x, z, stepS, legM, ease) {
   const dx = x - gait.x, dz = z - gait.z;
   gait.x = x; gait.z = z;
   if (!stepS) return;
   const moved = Math.sqrt(dx * dx + dz * dz);
   if (!(moved < HUMAN_GAIT_JUMP)) return;   // first sight or a teleport
-  const d = moved * animShare;
-  if (d === 0 && gait.speed < 1e-3) { gait.speed = gait.swing = gait.run = 0; return; }
-  gait.speed += (d / stepS - gait.speed) * ease;
+  if (moved === 0 && gait.speed < 1e-3) { gait.speed = gait.swing = gait.run = 0; return; }
+  gait.speed += (moved / stepS - gait.speed) * ease;
   const legsPerS = gait.speed / legM;
   const stride = Math.min(HUMAN_STRIDE_MAX, HUMAN_STRIDE_BASE + HUMAN_STRIDE_PER_V * legsPerS);
-  const phase = gait.phase + TWO_PI * Math.min(d / (stride * legM), HUMAN_CADENCE_MAX * stepS);
+  const phase = gait.phase + TWO_PI * Math.min(moved / (stride * legM), HUMAN_CADENCE_MAX * stepS);
   gait.phase = phase >= TWO_PI ? phase - TWO_PI : phase;
   gait.swing = Math.min(HUMAN_SWING_MAX, Math.asin(Math.min(1, stride / 4))) * Math.min(1, gait.speed / HUMAN_IDLE_SPEED);
   gait.run = Math.max(0, Math.min(1, (legsPerS - HUMAN_RUN_FROM) / HUMAN_RUN_FROM));
@@ -1665,10 +1674,13 @@ class AnimalRenderer {
     const anchor = NPC_FIGHT_MOVES[type].anchor, box = this.REST_BOUNDS[type][sex], hits = this.hitCapsules(type, sex);
     const hips = this.LIMB_NAMES.map(n => pivots[n]);
     const feet = hips.map(h => new THREE.Vector3(h.x, h.y - 2 * limbHalf, h.z));
+    const neck = this.PART_OFFSETS[type][sex].head, headSpine = QUADRUPED_SHAPE[type][sex].head.spines[0];
+    const skullRings = headSpine.rings.slice(0, headSpine.skullRings), mean = k => skullRings.reduce((sum, ring) => sum + ring[k], 0) / skullRings.length;
+    const skull = new THREE.Vector3(neck.x, neck.y + mean(0), neck.z + mean(1));
     return {
-      // Must match BoxFall's order, rear, front, top, hips, feet
-      points: [new THREE.Vector3(0, 0, -halfZ), new THREE.Vector3(0, 0, halfZ), new THREE.Vector3(0, halfY, 0), ...hips, ...feet],
-      head: this.PART_OFFSETS[type][sex].head, limbHalf,
+      // Must match BoxFall's order, rear, front, top, hips, feet, neck, skull
+      points: [new THREE.Vector3(0, 0, -halfZ), new THREE.Vector3(0, 0, halfZ), new THREE.Vector3(0, halfY, 0), ...hips, ...feet, neck, skull],
+      limbHalf, skullR: Math.max(...skullRings.map(ring => ring[3])),
       bodyR: Math.min(halfX, halfY), footR: QUADRUPED_FOOT_R[type],
       walkSwing: this.WALK[type], fightAnchor: anchor ? pivots[anchor] : null,
       lieDrop: SPECIES[type].lift - Math.max(box.max.x, -box.min.x),

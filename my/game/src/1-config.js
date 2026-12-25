@@ -15,13 +15,19 @@ export const HEAD_CLEAR = 0.15;
 export const PLAYER_HEIGHT = 1.753;   // 5'9", feet to crown
 export const EYE_HEIGHT = PLAYER_HEIGHT - HEAD_CLEAR;
 export const PLAYER_RADIUS = 0.35;
-export const WALK_SPEED = 10.0;
-export const RUN_SPEED = 15.0;
+// Real gaits in m/s, where trot is a flight from a threat not yet close. Coyotes keep their earlier speeds
+export const GAIT_MS = {
+  human: { walk: 1.4, trot: 3, run: 6.5 },
+  deer: { walk: 1.3, trot: 4.5, run: 15.6 },
+  coyote: { walk: 0.34, trot: 1.13, run: 15 }
+};
+export const WALK_SPEED = GAIT_MS.human.walk;
+export const RUN_SPEED = GAIT_MS.human.run;
 export const JUMP_SPEED = 7.0;
-export const CROUCH_SPEED = 4.0;
+export const CROUCH_SPEED = 0.7;
 export const FOOT_TURN_RATE = 10;    // rad/s
 export const LOOK_PITCH_MAX = Math.PI / 2 - 0.01;
-export const FLY_SPEED = 2 * WALK_SPEED;
+export const FLY_SPEED = 20;
 export const CROUCH_RATE = 3.0;     // m/s
 export const DOWN_VIEW = { eyeM: 0.3, rate: 3.0 };   // metres above the feet, and m/s
 export const GRAVITY = 22.0;
@@ -370,12 +376,10 @@ export const PLANT_REGROW_P = 0.03;
 export const PLANT_SPOT_TRIES = 30;
 export const PLANT_SIGHT_CELL = 15;
 export const NPC_CONTACT_CELL = 1.5;
-export const DEER_CRUISE = 0.3;
 export const DEER_THINK_TICKS = 20;
 // The flee can start up to DEER_THINK_TICKS later, on the next think
 export const NPC_REACT_S = 0.5;
 export const DEER_SPRINT_DIST = 10;
-export const DEER_SPRINT_OVER = 1;
 export const DEER_SPRINT_ENERGY = 2;
 export const NPC_SUBSTEP = 0.1;
 export const GAIT_MAX_HZ = 4;
@@ -472,6 +476,7 @@ export const DEER_AREAS = new Set([
 export const NPC_RIG_TOP = { human: 38.55, deer: 34.5, coyote: 23 };
 
 export const NPC_UNIT = 0.045;    // metres per Arena unit
+export const NPC_VISION_M = [22.5, 90].map(m => m * 1.5);   // how far a founder sees, drawn evenly from this range
 export const NPC_RADIUS = 0.3;      // under PLAYER_RADIUS so every doorway fits
 export const NPC_BUMP_DIST = 2 * NPC_RADIUS;
 export const NPC_COLLIDE_H = 1.35;     // under the lowest lintel
@@ -545,14 +550,12 @@ export const NPC_REF_MASS_KG = {
   coyote: { male: 15, female: 13 }
 };
 
-// Arena units per second
-const HUMAN_SPEED = 17.5;
-const DEER_SPEED_PER_HUMAN = 2;
+const walkUnits = type => GAIT_MS[type].walk / NPC_UNIT;   // Arena units per second
 // Arena units, and relation fields such as `hunts` name kinds
 export const SPECIES = {
-  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, shootsOnSight: { zombie: true }, armedStands: { zombie: true, coyote: true }, food: null, grazes: true, crates: true, speed: HUMAN_SPEED, health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: PEOPLE_GRACE, childDrop: 20 },
-  coyote: { brain: false, hunts: { deer: true, human: true }, carrion: { deer: true, human: true }, nightPrey: { human: true }, pack: true, food: 'deer', grazes: false, speed: 25, health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 6.5, lift: 11.5, grace: WILDLIFE_GRACE, childDrop: 10 },
-  deer: { brain: false, hunts: {}, food: 'plant', grazes: true, speed: HUMAN_SPEED * DEER_SPEED_PER_HUMAN, health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 }
+  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, shootsOnSight: { zombie: true }, armedStands: { zombie: true, coyote: true }, food: null, grazes: true, crates: true, speed: walkUnits('human'), health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: PEOPLE_GRACE, childDrop: 20 },
+  coyote: { brain: false, hunts: { deer: true, human: true }, carrion: { deer: true, human: true }, nightPrey: { human: true }, pack: true, food: 'deer', grazes: false, speed: walkUnits('coyote'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 6.5, lift: 11.5, grace: WILDLIFE_GRACE, childDrop: 10 },
+  deer: { brain: false, hunts: {}, food: 'plant', grazes: true, speed: walkUnits('deer'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 }
 };
 export const NPC_TYPES = Object.keys(SPECIES);
 // A zombie is a flag on a person, not a species, and relates to others as kind `zombie`
@@ -661,10 +664,13 @@ export const HUMAN_RIG = (() => {
   return {
     at, foot, crown: at(1), hip: at(0.53), knee: at(0.285), ankle: at(0.045), shoulder: at(0.795), elbow: at(0.625), shoulderX: 4.25,
     legX: 1.85, legSplay: 0.02,
+    neck: { top: 0.885, collar: 0.842, mid: 0.855, base: 0.825 },   // shares of the height
     widthAt: { shoulder: at(0.814), chest: at(0.725), waist: at(0.6), hip: at(0.545) }
   };
 })();
 export const HUMAN_JOINT_BLEND = 0.5;
+// The neck takes `share` of the shoulders' extra width. Its top stays inside the head, which never widens, and its base covers the shirt's collar
+export const HUMAN_NECK = { share: 0.35, topMax: 1.05, baseFlare: 1.15 };
 export const HUMAN_LEG = HUMAN_RIG.hip - HUMAN_RIG.foot;
 export const HUMAN_CROUCH = { hip: -1.0, knee: 1.9, lean: 0.35, arm: -0.4, elbow: -0.5, swingKept: 0.6 };
 export const HUMAN_LEAN = { swing: 0.12, run: 0.16 };
@@ -964,8 +970,6 @@ export const CABIN_M = NPC_UNIT * PLAYER_HS;
 
 export const CAT_HEAD_TOP = 0.3;
 export const CAT_SCALE = CAT_HEAD_TOP / 12.5;
-export const CAT_SEAT = { x: 0.3, y: 0.45, z: 0 };
-export const CAT_DOOR = 1;
 export const CAT_RUN_FROM = 25;
 export const CAT_WALK_WITHIN = 4;
 export const CAT_RUN_SPEED = 11;
@@ -990,8 +994,6 @@ export const GLOBAL_VIEW = {
   // Radians per pointer pixel, and the wheel's exponent per deltaY pixel
   drag: 0.005, zoom: 0.001
 };
-
-export const PLAYER_JOG_ANIM = 0.5;
 
 // Apart from the movers' map, so moving animals never redraw the whole city
 export const STATIC_SHADOW_LAYER = 6;
@@ -1312,7 +1314,7 @@ export const TAP_SWALLOW_MS = 600;
 export const TAP_BUTTONS = '#fly, #car, #gear, #settings button';
 export const HOLD_SAFE = '#fly, #car, #use, .pedal, #aim, #draw, #climb button, #gear';
 
-export const CAR_SCALE = 0.75;
+export const CAR_SCALE = 1;   // 1 is real size, and every vehicle size, seat and door spot follows it
 // The player's truck, whose sizes TRUCK_SHAPE also draws for parked trucks
 export const CAR_LEN = 5 * CAR_SCALE;
 export const CAR_WID = 1.92 * CAR_SCALE;
@@ -1321,6 +1323,8 @@ export const CAR_WHEELBASE = 3.05 * CAR_SCALE;
 export const CAR_TRACK = 1.62 * CAR_SCALE;
 export const CAR_WHEEL_R = 0.37 * CAR_SCALE;
 export const CAR_R = CAR_WID / 2;
+export const CAT_SEAT = { x: 0.4 * CAR_SCALE, y: 0.6 * CAR_SCALE, z: 0 };
+export const CAT_DOOR = CAR_WID / 2 + 0.28;   // metres right of the middle, just clear of the side
 export const CAR_CIRCLES = [-1, -1 / 3, 1 / 3, 1].map(k => k * (CAR_LEN / 2 - CAR_R));   // evenly spaced
 export const CAR_STEP_UP = 0.25;
 export const CAR_SUBSTEP = 0.25;    // under CAR_R, so a fast car cannot skip a fence
@@ -1368,8 +1372,10 @@ export const RAGDOLL_SWING_SPREAD = 0.4;
 // People follow de Leva's segment masses, and box rigs are estimates
 export const RAGDOLL_MASS_SHARES = {
   human: [0.15, 0.2, 0.069, 0.0385, 0.0385, 0.0215, 0.0215, 0.014, 0.014, 0.0885, 0.0885, 0.0925, 0.0925, 0.0355, 0.0355],
-  box: [0.25, 0.3, 0.15, 0.04, 0.04, 0.04, 0.04, 0.035, 0.035, 0.035, 0.035]
+  box: [0.23, 0.26, 0.13, 0.04, 0.04, 0.04, 0.04, 0.035, 0.035, 0.035, 0.035, 0.04, 0.04]
 };
+// How far a deer's or coyote's hips and neck bend, and the sideways push that rolls it onto its side
+export const BOX_RAGDOLL = { hipDeg: 45, neckDeg: 30, rollMS2: 8 };
 export const FALL_SETTLE_MS = 0.05;
 export const FALL_SETTLE_S = 0.5;
 export const CAR_GLANCE = 0.7;
@@ -1385,7 +1391,7 @@ export const FOOT_CAM_TURN_RATE = 1.2;   // rad/s while moving straight sideways
 
 // [right, ahead] of the middle, in metres before CAR_SCALE
 export const CAR_DOOR_SPOTS = [[-1.66, 0.34], [1.66, 0.34], [0, 3.25], [0, -3.25]];
-export const CAR_TRANSIT = { walkMaxS: 1.5, slideS: 0.5, seat: [-0.3, 0.05], headroomM: 0.1 };
+export const CAR_TRANSIT = { walkMaxS: 1.5, slideS: 0.5, seat: [-0.4 * CAR_SCALE, 0.067 * CAR_SCALE], headroomM: 0.1 };
 export const CABIN_CAR_GAP = 1.5;
 export const CABIN_CAR_WALKWAY = 1.2;
 
@@ -1509,7 +1515,7 @@ export const DEBUG_PROBE_PX = 64;
 
 export const SWIM_DEPTH = EYE_HEIGHT + 0.2;
 export const SWIM_FLOAT = 0.22;
-export const SWIM_SPEED = 0.45;
+export const SWIM_SPEED = 0.65;
 export const SWIM_JUMP = 0.5;
 export const SWIM_DRAG = 4;
 

@@ -14,7 +14,7 @@ import {
   providers, _surf
 } from './4-provider.js';
 import {
-  resolveCollisions, shellAt, solidOverlap
+  resolveCollisions, shellAt, solidOverlap, supportAt
 } from './5-collision.js';
 import {
   ecosystem
@@ -280,9 +280,9 @@ class CatCompanion {
     this.setCastShadow(true);
     const rx = Math.cos(car.yaw), rz = -Math.sin(car.yaw);
     let x = car.x + rx * CAT_DOOR, z = car.z + rz * CAT_DOOR;
-    const g = this.groundAt(x, z);
+    const g = this.groundAt(x, z, car.y);
     if (shellAt(x, z) >= 0 || solidOverlap(x, z, 0.2, g, g + 0.35)) { x = player.pos.x; z = player.pos.z; }
-    this.position.set(x, this.groundAt(x, z), z);
+    this.position.set(x, this.groundAt(x, z, g), z);
     this.yaw = car.yaw + Math.PI;
     this.velocity.set(0, 0, 0);
     this.update(0);
@@ -310,9 +310,10 @@ class CatCompanion {
     this.update(0);
   }
 
-  groundAt(x, z) {
+  // The water he floats in or the highest floor within a step of `feet`, as for the player
+  groundAt(x, z, feet = this.position.y) {
     providers.active.surface(x, z, _surf);
-    return _surf.base + Math.max(_surf.dip, -this.FLOAT);
+    return Math.max(_surf.base + Math.max(_surf.dip, -this.FLOAT), supportAt(x, z, feet, -Infinity, STEP_UP));
   }
 
   update(deltaTime) {
@@ -346,7 +347,7 @@ class CatCompanion {
     } else if (distToPlayer > catchUpDist) {
       const warpX = px + Math.sin(player.heading) * followDist * 0.3;
       const warpZ = pz + Math.cos(player.heading) * followDist * 0.3;
-      this.position.set(warpX, this.groundAt(warpX, warpZ), warpZ);
+      this.position.set(warpX, this.groundAt(warpX, warpZ, player.pos.y - EYE_HEIGHT), warpZ);
       this.velocity.y = 0;
       this.yaw = player.heading;
     } else if (distToPlayer + 50 * NPC_UNIT > followDist) {

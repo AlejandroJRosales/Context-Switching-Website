@@ -1100,7 +1100,7 @@ function setPlayMode(survivor) {
   // Observer shows the fps under More instead
   avgFpsEl.hidden = !game.on;
   if (game.on) avgFps.show();
-  newEcoEl.textContent = game.on ? 'New game' : 'New ecosystem';
+  newEcoEl.hidden = !game.on;
   updateSky();
   refreshMoreInfo();
   if (game.on && player.flying) toggleFly();

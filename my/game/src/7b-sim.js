@@ -1,8 +1,8 @@
 // Loads without a page, so it never calls render, player or main. They read its state and fill its hooks
 import * as THREE from 'three';
 import {
-  RUN_SPEED, STEP_UP, NPC_TICK_S, DIET_WATER_SHARE, PLANT_SIGHT_CELL, NPC_CONTACT_CELL, DEER_CRUISE, DEER_THINK_TICKS, NPC_REACT_S,
-  DEER_SPRINT_DIST, DEER_SPRINT_OVER, DEER_SPRINT_ENERGY, NPC_SUBSTEP, DEER_EXPLORE_P, NPC_ATTACK_COOLDOWN_S,
+  GAIT_MS, NPC_VISION_M, STEP_UP, NPC_TICK_S, DIET_WATER_SHARE, PLANT_SIGHT_CELL, NPC_CONTACT_CELL, DEER_THINK_TICKS, NPC_REACT_S,
+  DEER_SPRINT_DIST, DEER_SPRINT_ENERGY, NPC_SUBSTEP, DEER_EXPLORE_P, NPC_ATTACK_COOLDOWN_S,
   NPC_ATTACK_DAMAGE_PER_S, NPC_BITE_COOLDOWN_S, NPC_HIT_NO_EAT_S, PLANT_MAX_HEALTH, PLANT_BITE_NUTRITION,
   NPC_FIGHT_DAMAGE_PER_S, NPC_FIGHT_REF_STRENGTH, NPC_REF_BODY_FAT, fightMassShare, NPC_ANIMAL_FIGHT_SHARE,
   NPC_PACE_LEAN_EXP, NPC_PACE_LIMITS, bodyJumpSpeed, NPC_FIGHT_HOLD_PAD_S, NPC_FIGHT_MOVES, GAIT_GALLOP_SWING, NIGHT_SUN_ALT_DEG,
@@ -20,7 +20,7 @@ import {
   BUMP_HEALTH_PER_J, CORPSE_S, CORPSE_MAX, GAME_START_HOUR, GAME_START_SKY, HUMAN_RIG, HUMAN_ARM_FLARE, RAGDOLL_G, RAGDOLL_DAMP, RAGDOLL_ITERS,
   RAGDOLL_FRICTION, RAGDOLL_STATIC_MS, RAGDOLL_MAX_DV, RAGDOLL_TOP_SHARE, RAGDOLL_BASE_SHARE, FALL_SETTLE_MS, FALL_SETTLE_S,
   RAGDOLL_SOFT_DEG, RAGDOLL_NEUTRAL_K, RAGDOLL_NEUTRAL_DAMPING, RAGDOLL_ARM_SWING, RAGDOLL_LEG_SWING, RAGDOLL_SWING_SPREAD,
-  RAGDOLL_MASS_SHARES, BULLET_G, bulletDragPerM, BULLET_PUSH_SCALE, STAGGER_STOP_MS2, BULLET_MAX, BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, CARRION_MASK,
+  RAGDOLL_MASS_SHARES, BOX_RAGDOLL, BULLET_G, bulletDragPerM, BULLET_PUSH_SCALE, STAGGER_STOP_MS2, BULLET_MAX, BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, CARRION_MASK,
   RULE_PEOPLE, APOCALYPSE, WEAPONS, PLAYER_HEIGHT, PLAYER_RADIUS, ZOMBIES, NPC_KIND_SPECS, NPC_KINDS, NPC_KIND_IDS, NPC_KIND_COUNT,
   HUMAN_KIND_ID, ZOMBIE_KIND_ID, SHOOTS_ON_SIGHT_MASK, ARMED_STANDS_MASK, NPC_GENE_START, NPC_FOOD_PER_HEALTH_TICK, BROKEN_BONE
 } from './1-config.js';
@@ -121,6 +121,7 @@ class VerletBody {
     this.prev = new Float64Array(n * 3);   // holds the velocity, as Verlet does
     this.len = new Float64Array(links.length);   // as placed
     this.floor = new Float64Array(n);      // lowest height per particle
+    this.limp = false;                     // true leaves limbs to their limits, with no pull toward the rest pose
     this.grounded = new Uint8Array(n);     // 1 for a particle the ground held in any pass this step
     this.kp = 0; this.ground = 0;
     this.boundX = 0; this.boundY = 0; this.boundZ = 0; this.boundR = 0;
@@ -177,7 +178,7 @@ class VerletBody {
       pos[o] += v;
     }
     for (let o = 1; o < n3; o += 3) pos[o] -= fall;
-    if (this.nHinges || this.nCones) this.muscles();
+    if (!this.limp && (this.nHinges || this.nCones)) this.muscles();
     const la = this.la, lb = this.lb, sa = this.sa, sb = this.sb, len = this.len, floor = this.floor, nLinks = this.nLinks;
     const grounded = this.grounded;
     grounded.fill(0);
@@ -461,20 +462,36 @@ export function registerRigs(type, rigs) {
   return rigs;
 }
 // The top takes the full launch, so a body rolls toward the push
-const BOX_RAG_CORE = 7;   // particles 0 to 6 are rigid
+const BOX_RAG_NECK = 11, BOX_RAG_SKULL = 12;
+const BOX_RAG_CORE = [0, 1, 2, 3, 4, 5, 6, BOX_RAG_NECK];   // rigid
 const BOX_RAG_LINKS = (() => {
   const links = [];
-  for (let i = 0; i < BOX_RAG_CORE; i++) for (let j = i + 1; j < BOX_RAG_CORE; j++) links.push([i, j, 0.5, 0.5]);
-  for (let l = 0; l < 4; l++) links.push([3 + l, 7 + l, 0, 1]);
+  for (let i = 0; i < BOX_RAG_CORE.length; i++) for (let j = i + 1; j < BOX_RAG_CORE.length; j++) links.push([BOX_RAG_CORE[i], BOX_RAG_CORE[j], 0.5, 0.5]);
+  for (let l = 0; l < 4; l++) links.push([3 + l, 7 + l, 0, 1]);   // only the foot moves, so the legs give way under the body
+  links.push([BOX_RAG_NECK, BOX_RAG_SKULL, 0, 1]);
   return links;
 })();
-const BOX_RAG_SHARES = [RAGDOLL_BASE_SHARE, RAGDOLL_BASE_SHARE, RAGDOLL_TOP_SHARE, ...Array(4).fill(RAGDOLL_BASE_SHARE), ...Array(4).fill(0)];
+const BOX_RAG_SHARES = [RAGDOLL_BASE_SHARE, RAGDOLL_BASE_SHARE, RAGDOLL_TOP_SHARE, ...Array(4).fill(RAGDOLL_BASE_SHARE), ...Array(4).fill(0), RAGDOLL_BASE_SHARE, RAGDOLL_BASE_SHARE];
+const BOX_RAG_FRAME = [0, 1, 3, 4];   // rear to front, and right to left hip
+// Each joint's rest direction in the frame's own axes, side, rear to front, then their cross product
+function boxCones(points) {
+  const [rear, front, left, right] = BOX_RAG_FRAME.map(i => points[i]);
+  const along = front.clone().sub(rear).normalize(), side = left.clone().sub(right).normalize(), third = side.clone().cross(along);
+  const cone = (joint, child, deg) => {
+    const d = points[child].clone().sub(points[joint]).normalize();
+    return [joint, child, -1, d.dot(side), d.dot(along), d.dot(third), deg * Math.PI / 180];
+  };
+  return [...[0, 1, 2, 3].map(l => cone(3 + l, 7 + l, BOX_RAGDOLL.hipDeg)), cone(BOX_RAG_NECK, BOX_RAG_SKULL, BOX_RAGDOLL.neckDeg)];
+}
 class Fall {
   constructor(body, massShares) {
     this.body = body; this.massShares = massShares;
     this.owner = null; this.stillS = 0; this.asleep = false;
     this._v = new THREE.Vector3();
   }
+
+  // Runs before each physics step
+  steer() { }
 
   // The bullet stops in the body, so the particle takes all its momentum
   shot(i, kg, vx, vy, vz, bodyKg) {
@@ -491,14 +508,30 @@ class Fall {
 }
 class BoxFall extends Fall {
   constructor(rig) {
-    super(new VerletBody(11, BOX_RAG_LINKS, [rig.bodyR, rig.bodyR, rig.bodyR, ...Array(8).fill(rig.footR)], [0, 1]), RAGDOLL_MASS_SHARES.box);
+    // Hips and neck are inside the body, so they are kept small enough not to prop it up partway over
+    const inner = rig.footR / 2, radii = [rig.bodyR, rig.bodyR, rig.bodyR, ...Array(4).fill(inner), ...Array(4).fill(rig.footR), inner, rig.skullR];
+    super(new VerletBody(radii.length, BOX_RAG_LINKS, radii, [0, 1], [], boxCones(rig.points), BOX_RAG_FRAME), RAGDOLL_MASS_SHARES.box);
+    this.body.limp = true;
     this.rig = rig;
+    this.rollSide = 1;   // 1 rolls toward the animal's left, -1 toward its right
   }
 
   start(a, world, quat, kp, ground) {
     this.body.kp = kp;
     placeFromRest(this.body, this.rig.points, BOX_RAG_SHARES, world, quat, a, this._v);
     this.body.begin(kp, ground);
+    const across = Math.sin(a.downYaw - a.facingAngle) * a.downDV;
+    this.rollSide = Math.abs(across) > 0.1 ? Math.sign(across) : Math.random() < 0.5 ? 1 : -1;
+  }
+
+  // Twists the back over sideways, fading to none once the animal lies on its side. The spine takes the opposite push, so it never slides
+  steer() {
+    const p = this.body.pos, ax = p[3] - p[0], az = p[5] - p[2], flat = Math.hypot(ax, az);
+    if (flat < 1e-6) return;
+    const midY = (p[1] + p[4]) / 2, backUp = (p[7] - midY) / (this.rig.points[2].y * this.body.kp);   // 1 upright, 0 on its side
+    const dv = BOX_RAGDOLL.rollMS2 * NPC_TICK_S * Math.min(1, 4 * Math.abs(backUp)) * this.rollSide / flat;
+    this.body.kick(2, az * dv, 0, -ax * dv);
+    for (const i of [0, 1]) this.body.kick(i, -az * dv / 2, 0, ax * dv / 2);
   }
 }
 
@@ -729,13 +762,14 @@ export class Animal extends Entity {
     this.zombie = false;          // never undone
     this.turnAt = Infinity;       // Infinity while uninfected
     this.brokenBone = false;      // for life
+    this.trotOverWalk = GAIT_MS[type].trot / GAIT_MS[type].walk;
     this.speed = spec.speed;   // setBodyRates must follow any write to speed or strength
     this.strength = NPC_GENE_START.strength;
     this.WATER_SPEED_FACTOR = 0.45;
     this.submerged = false;
     this.startHealth = spec.health;   // also sets meal size, bite and bullet damage and brain reward scale
     this.setToughness(NPC_GENE_START.toughness);
-    this.visionDistance = tools.random(500, 2000) * NPC_UNIT;
+    this.visionDistance = tools.random(NPC_VISION_M[0], NPC_VISION_M[1]);
     this.visionDistSq = this.visionDistance * this.visionDistance;
 
     const fh = spec.fovH, fv = spec.fovV;
@@ -1036,7 +1070,7 @@ export class Animal extends Entity {
     const fighting = best === 'fight';   // true means it stands its ground, facing the target
     const chase = best === 'hunt' || best === 'loot' || (best === 'food' && this.food !== 'plant');
     this.sprinting = chase || (best === 'predator' && fx * fx + fz * fz <= DEER_SPRINT_DIST * DEER_SPRINT_DIST);
-    this.speedScale = best === 'predator' ? 1 : DEER_CRUISE;
+    this.speedScale = best === 'predator' ? this.trotOverWalk : 1;
     this.bumpScale = 1;
     if (best !== 'predator' && !fighting) this.aimAtFocus();
     this.moving = !fighting;
@@ -1319,7 +1353,7 @@ export class Animal extends Entity {
     return (this.submerged ? ms * this.WATER_SPEED_FACTOR : ms) * this.bumpScale * NPC_TICK_S;
   }
 
-  sprintSpeed() { return DEER_SPRINT_OVER * Math.max(RUN_SPEED, ecosystem.fastestHunterMSById[this.kindId]); }
+  sprintSpeed() { return GAIT_MS[this.type].run * this.paceShare; }   // m/s, slower for a heavier person as the player's is
 
   // Slides along walls like the car
   moveDeer(step) {
@@ -2172,7 +2206,6 @@ export class Ecosystem {
     this.waterSight = null;
     this.aliveById = new Int32Array(NPC_KIND_COUNT);
     this.canHuntById = new Uint8Array(NPC_KIND_COUNT);           // 1 while its prey lives
-    this.fastestHunterMSById = new Float64Array(NPC_KIND_COUNT); // m/s
     this.night = false;   // true once the sun is below NIGHT_SUN_ALT_DEG
     this.afterContacts = [];   // fn(dt) after each tick's contacts
     this.avatar = null;        // registered by the game
@@ -2617,6 +2650,7 @@ export class Ecosystem {
       if (!f.asleep) {
         b.anchorCentre();
         const fromX = b.cx, fromZ = b.cz;
+        f.steer();
         b.step(box);
         this.keepFallIn(b, fromX, fromZ);
         f.stillS = b.maxStepSq() < stillSq ? f.stillS + NPC_TICK_S : 0;
@@ -2702,8 +2736,8 @@ export class Ecosystem {
       this.drift2 = 0;
     }
 
-    const alive = this.aliveById, fastest = this.fastestHunterMSById;
-    alive.fill(0); fastest.fill(0);
+    const alive = this.aliveById;
+    alive.fill(0);
     const tAnimals = perfProbe.t();
     for (let ai = 0; ai < this.animals.length; ai++) {
       const a = this.animals[ai];
@@ -2714,8 +2748,6 @@ export class Ecosystem {
           const fx = a.position.x - a._fx, fz = a.position.z - a._fz, f2 = fx * fx + fz * fz;
           if (f2 > this.drift2) this.drift2 = f2;
           alive[a.kindId]++;
-          const ms = a.moveSpeed() * NPC_UNIT, prey = HUNTS_LIST[a.kindId];
-          for (let k = 0; k < prey.length; k++) if (ms > fastest[prey[k]]) fastest[prey[k]] = ms;
         }
       }
     }
