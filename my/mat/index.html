@@ -1288,12 +1288,21 @@ let renderPercent;   // Neurons Rendered slider value, as a percent of MAX_NEURO
 let renderFrac;      // fraction of the neurons that exist right now that get drawn (the simulation still runs all of them)
 const SPONT_MAX_HZ = 3.6; // spontaneous rate at the slider's top end
 
-// Box-Muller Gaussian sample (mean 0, std 1)
+let spareGauss = null; // second sample of the last Box-Muller pair, null when used up
+
+// Box-Muller Gaussian sample (mean 0, std 1), computed in pairs because one logarithm and root give two independent samples
 function randGauss() {
-  let u, v;
+  if (spareGauss !== null) {
+    const sample = spareGauss;
+    spareGauss = null;
+    return sample;
+  }
+  let u;
   do { u = random(); } while (u === 0);
-  v = random();
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  const radius = Math.sqrt(-2 * Math.log(u));
+  const angle  = 2 * Math.PI * random();
+  spareGauss = radius * Math.sin(angle);
+  return radius * Math.cos(angle);
 }
 
 const jitteredThreshold = () => fireThresh + (random() - 0.5) * THRESH_JITTER;
@@ -2191,6 +2200,7 @@ function simTick() {
   }
 
   // Step 1, deliver the waiting input plus membrane noise, a Gaussian thermal fluctuation on every neuron
+  spareGauss = null; // never carried between ticks, so seeds and saved brains need only the random generator's state
   for (const n of neurons) {
     n.tickInput = membraneNoise > 0 ? n.nextTickInput + randGauss() * membraneNoise : n.nextTickInput;
     n.nextTickInput = 0;
