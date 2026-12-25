@@ -200,11 +200,7 @@ export const game = {
       if (game.dead && feeds) attacker.feedOn(this);
       else game.rollInjuries(damage);
     },
-    feedOn(victim) {
-      if (!game.on) return;   // the player eats only in Survivor, though an Observer punch can kill
-      game.eat(victim.startHealth);
-      game.tally(victim.type);
-    }
+    feedOn() { }   // takeHit calls this on every killer, but the player's kill stays a carcass to harvest or leave
   },
 
   animalDamage: false,
@@ -446,7 +442,7 @@ export const game = {
     if (this._lastHour !== null) this.run.hours += (hour - this._lastHour + 24) % 24;
     this._lastHour = hour;
 
-    if (this.immune) { this.health = SURVIVOR_CONFIG.maxHealth; this.waterNeed = 0; }
+    if (this.immune) { this.health = SURVIVOR_CONFIG.maxHealth; this.waterNeed = 0; this.turnAt = Infinity; }   // also clears an infection caught earlier
     const cost = player.running ? N.sprintCost : 1;
     this.foodNeed = Math.min(100, this.foodNeed + N.foodPerS * cost * dt);
     this.waterNeed = Math.min(100, this.waterNeed + N.waterPerS * cost * dt);
@@ -459,7 +455,7 @@ export const game = {
     if (gamePorts.gun.aiming) this.aimAtPeople();
     // Drink, harvest and collect use the action button, so contact only fights
     if (!player.inCar) {
-      this.touchAnimals(px, pz, R);
+      this.touchHunters(px, pz, R);
       if (this.dead) return;
       if (this.fieldHeld !== null) this.holdField(dt);
     }
@@ -502,23 +498,18 @@ export const game = {
     }
   },
 
-  // Prey that cannot fight back is eaten on touch, and zombies strike unanswered
-  touchAnimals(px, pz, R) {
+  // Only animals that hunt the player fight on touch. The player strikes back at coyotes, and zombies strike unanswered
+  touchHunters(px, pz, R) {
     const av = this.avatar, now = ecosystem.time;
     const n = ecosystem.animalGrid.queryInto(this._q, px, pz, R.radius);
     for (let i = 0; i < n; i++) {
       const d = this._q[i];
       if (!d.alive) continue;
-      const playerHunts = (HUNTS_MASK[HUMAN_KIND_ID] & (1 << d.kindId)) !== 0;   // true means the player strikes it on touch
       const huntsPlayer = (HUNTS_MASK[d.kindId] & (1 << HUMAN_KIND_ID)) !== 0;   // true means it strikes the player on touch
-      if (!playerHunts && !huntsPlayer) continue;
+      if (!huntsPlayer) continue;
+      const playerHunts = (HUNTS_MASK[HUMAN_KIND_ID] & (1 << d.kindId)) !== 0;   // true means the player strikes it back
       if (Math.abs(d.position.y - av.position.y) > R.height) continue;
       if (tools.distSq(px, pz, d.position.x, d.position.z) > R.radius * R.radius) continue;
-      if (!huntsPlayer) {
-        d.alive = false;
-        av.feedOn(d);
-        continue;
-      }
       if (playerHunts && av.nextAttackAt <= now && !av.isDown(now)) {
         av.strike(d);
         ecosystem.fightHit(av, d);

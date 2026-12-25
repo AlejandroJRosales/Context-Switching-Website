@@ -1506,7 +1506,7 @@ export class Animal extends Entity {
     return dx * dx + dz * dz <= r * r && this.inSight(t.position.x, t.position.y, t.position.z);
   }
 
-  // A kill feeds the shooter, as a coyote's bite does
+  // A kill in its diet feeds the shooter, as a coyote's bite does
   shootStep(now) {
     if (now < this.nextShotAt || this.isDown(now)) return;
     const t = this.shootTarget(now);
@@ -1612,10 +1612,10 @@ export class Animal extends Entity {
     if (this.turnRate === Infinity) this.heading = this.facingAngle = a;
   }
 
-  // Health comes back by regenStep only. In Apocalypse a person shot dead is looted, not eaten
+  // Health comes back by regenStep only. A kill follows the same diet as a carcass, so people never eat people or zombies
   feedOn(victim) {
     if (ecosystem.apocalypse && this.gun !== null && victim.type === 'human') this.killsToLoot.push(victim);
-    else this.eatFood(victim.startHealth);
+    else if ((CARRION_MASK[this.kindId] & (1 << victim.kindId)) !== 0) this.eatFood(victim.startHealth);
   }
   eatFood(food) {
     this.foodNeed = Math.max(0, this.foodNeed - food);

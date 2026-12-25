@@ -158,8 +158,8 @@ export const survivorHud = {
     const row = (k, v) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v; runStatsEl.append(dt, dd); };
     row('Days survived', (r.hours / 24).toFixed(1));
     for (const [kind, n] of eaten) {
-      const def = SURVIVOR_CONFIG.inventory.items[kind];   // none for kills
-      row(`${def ? SURVIVOR_ACTIONS[def.action].past : 'Ate'} (${def?.label.toLowerCase() ?? kind})`, n);
+      const def = SURVIVOR_CONFIG.inventory.items[kind];
+      row(`${SURVIVOR_ACTIONS[def.action].past} (${def.label.toLowerCase()})`, n);
     }
     if (!eaten.length) row('Ate', 'nothing');
     this.showPanel();

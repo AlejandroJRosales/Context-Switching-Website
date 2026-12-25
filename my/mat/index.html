@@ -580,14 +580,14 @@ function seedToInt(str) {
 
 // Mulberry32, returns a function giving values in [0, 1) like Math.random, whose state can be saved and passed back in to continue
 function makeRNG(seedInt) {
+  const state = Uint32Array.of(seedInt); // a typed array, since a plain number this large would be stored as a new object on every draw
   const next = () => {
-    next.state = (next.state + 0x6D2B79F5) >>> 0;
-    let t = next.state;
+    let t = state[0] += 0x6D2B79F5;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  next.state = seedInt >>> 0;
+  next.getState = () => state[0];
   return next;
 }
 
@@ -1043,8 +1043,9 @@ const brainStorage = {
 };
 
 // WEBGL RENDERER
-// The only code that talks to WebGL, everything else hands it plain arrays through setContent() and draw()
-function createRenderer(canvas, background) {
+// The only code that talks to WebGL, everything else hands it plain arrays through setState(), replaceMeshes() and draw()
+// onContextRestored must draw everything again, because no copy of the meshes is kept outside the GPU
+function createRenderer(canvas, background, onContextRestored) {
   const gl = canvas.getContext('webgl', { alpha: false, depth: false, antialias: true }); // no depth buffer, since nothing hides what is behind it
   if (!gl) throw new Error('WebGL is not available');
 
@@ -1058,7 +1059,7 @@ function createRenderer(canvas, background) {
   let programs;            // Map from shader to compiled program, so a rebuild does not recompile
   let meshes = [];
   let stateTexture = null;
-  let content = null;      // last setContent() argument, kept to restore a lost context
+  let state = null;        // the { data, width, height } float array behind the state texture
 
   function requireExtension(name) {
     const extension = gl.getExtension(name);
@@ -1115,19 +1116,24 @@ function createRenderer(canvas, background) {
     return buffer;
   }
 
-  function createMesh({ shader, attributes, index, instanceCount, cullBack }) {
+  // Fills mesh one buffer per step, the arrays being made only when needed so they are never all in memory at once
+  function* buildMesh(mesh, { shader, attributes, makeIndex, instanceCount, cullBack }) {
     const { program, uniforms } = programFor(shader);
-    return {
-      program, uniforms, instanceCount, cullBack,
-      attributes: attributes.map(({ name, size, data, perInstance }) => ({
+    Object.assign(mesh, { program, uniforms, instanceCount, cullBack });
+    for (const { name, size, makeData, perInstance } of attributes) {
+      const data = makeData();
+      mesh.attributes.push({
         size, perInstance,
         isByte: data instanceof Uint8Array, // bytes are read as 0..1 fractions
         location: gl.getAttribLocation(program, name),
         buffer: createBuffer(gl.ARRAY_BUFFER, data),
-      })),
-      indexBuffer: createBuffer(gl.ELEMENT_ARRAY_BUFFER, index),
-      indexCount: index.length,
-    };
+      });
+      yield;
+    }
+    const index = makeIndex();
+    mesh.indexBuffer = createBuffer(gl.ELEMENT_ARRAY_BUFFER, index);
+    mesh.indexCount  = index.length;
+    yield;
   }
 
   function deleteMesh({ attributes, indexBuffer }) {
@@ -1135,7 +1141,8 @@ function createRenderer(canvas, background) {
     gl.deleteBuffer(indexBuffer);
   }
 
-  function createStateTexture({ data, width, height }) {
+  function createStateTexture() {
+    const { data, width, height } = state;
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     // WebGL 1 needs clamping and no mipmaps for sizes that are not powers of two
@@ -1145,13 +1152,24 @@ function createRenderer(canvas, background) {
     return texture;
   }
 
-  // Replaces everything drawn, state being the { data, width, height } float texture the shaders read
-  function setContent(newContent) {
-    content = newContent;
-    meshes.forEach(deleteMesh);
+  // Sets the float array the shaders read, which draw() uploads again on every frame
+  function setState(newState) {
+    state = newState;
     gl.deleteTexture(stateTexture);
-    meshes = content.meshes.map(createMesh);
-    stateTexture = createStateTexture(content.state);
+    stateTexture = createStateTexture();
+  }
+
+  // Builds new meshes in small steps, the old ones staying on screen until the last step swaps them
+  function* replaceMeshes(descriptions) {
+    const newMeshes = descriptions.map(() => ({ attributes: [], indexBuffer: null }));
+    let discarded = newMeshes; // the unfinished meshes if the caller gives up, otherwise the old ones
+    try {
+      for (const [i, description] of descriptions.entries()) yield* buildMesh(newMeshes[i], description);
+      discarded = meshes;
+      meshes = newMeshes;
+    } finally {
+      discarded.forEach(deleteMesh);
+    }
   }
 
   function drawMesh(mesh, uniformValues) {
@@ -1171,7 +1189,7 @@ function createRenderer(canvas, background) {
 
   // Uploads the latest state data, then draws every mesh in order
   function draw(uniformValues) {
-    const { data, width, height } = content.state;
+    const { data, width, height } = state;
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindTexture(gl.TEXTURE_2D, stateTexture);
@@ -1183,16 +1201,17 @@ function createRenderer(canvas, background) {
   canvas.addEventListener('webglcontextlost', e => e.preventDefault());
   canvas.addEventListener('webglcontextrestored', () => {
     initContext();
-    if (content) setContent(content);
+    setState(state);
+    onContextRestored();
   });
 
   initContext();
-  return { setContent, draw };
+  return { setState, replaceMeshes, draw };
 }
 
 // VIEW
 const brainCanvas = document.getElementById('brain-canvas');
-const renderer    = createRenderer(brainCanvas, BG_COLOR);
+const renderer    = createRenderer(brainCanvas, BG_COLOR, () => showTopology());
 const PIXEL_RATIO = isNarrowScreen() ? 1 : Math.min(window.devicePixelRatio, 1.5);
 
 const VERTICAL_FOV_DEG = 48;
@@ -1311,6 +1330,7 @@ let audioFFTBuf   = null; // Uint8Array for analyser
 function resetInputBuffers() {
   pixelValues = new Float32Array(VISION_VALUE_COUNT);
   audioValues = new Float32Array(AUDIO_NODE_COUNT);
+  audioValuesTime = null;
   camCanvas.width = camCanvas.height = CAM_RES;
 }
 
@@ -1334,6 +1354,8 @@ function connectBrain() {
   brainOffset = new Vec3(0, -(BRAIN_TOP + BRAIN_BOTTOM) / 2 * brainScale, 0);
   wireSensorsAndSpeaker();
   legendCounts.clear(); // changes are counted within one brain, never between two
+  releaseSlots(drawnNeurons);
+  drawnNeurons = [];
   showTopology();
 }
 
@@ -1343,12 +1365,35 @@ function wireSensorsAndSpeaker() {
   wireSpeaker(neuronsWhere('output', 'tones'), neuronsWhere('output', 'driver'));
 }
 
-// Brings the drawing, legend and counts up to date with the current wiring
+// Brings the drawing, legend and counts up to date with the current wiring, all at once
 function showTopology() {
-  const { neurons } = brainTables;
+  startRedraw();
+  continueRedraw(Infinity);
+}
+
+let redraw = null; // steps left of the redraw in progress
+
+function startRedraw() {
+  stopRedraw();
   topologyChanged = false;
-  applyRenderFrac();
-  drawNeurons();
+  redraw = redrawSteps([...brainTables.neurons]);
+  showTopologyCounts();
+}
+
+// Does redraw steps until the deadline, at least one so it always finishes
+function continueRedraw(deadline) {
+  do {
+    if (redraw.next().done) redraw = null;
+  } while (redraw && performance.now() < deadline);
+}
+
+function stopRedraw() {
+  redraw?.return(); // lets the renderer free its unfinished buffers
+  redraw = null;
+}
+
+function showTopologyCounts() {
+  const { neurons } = brainTables;
   statEls.lobes.textContent   = LOBE_DEFS.length;
   statEls.neurons.textContent = neurons.length;
   statEls.conns.textContent   = neurons.reduce((total, n) => total + n.outputs.size, 0);
@@ -1498,10 +1543,10 @@ function growFromPair(source, target) {
   topologyChanged = true;
 }
 
-// Runs every tick, though only spikes cause any change
-function applyTopologyRules() {
+let nextUnusedTick = 0; // earliest tick any neuron could count as unused, so most ticks can skip looking
+
+function rewireFiring(firing) {
   const { neurons } = brainTables;
-  const firing      = neurons.filter(n => n.fired);
   const firedBefore = neurons.filter(firedJustBefore);
   const chance      = firedBefore.length / neurons.length;
 
@@ -1514,12 +1559,24 @@ function applyTopologyRules() {
     if (firedBefore.length > 0) growFromPair(pick(firedBefore), n);
   }
   for (const n of firing) n.lastFiredTick = tickCount;
+}
 
-  const unused = neurons.filter(n => tickCount - n.lastUsedTick > UNUSED_LIMIT_TICKS);
+function pruneUnused() {
+  if (tickCount < nextUnusedTick) return;
+  const isUnused = n => tickCount - n.lastUsedTick > UNUSED_LIMIT_TICKS;
+  const unused   = brainTables.neurons.filter(isUnused);
+  // Safe to wait this long, because a neuron's last used tick only ever moves forward
+  nextUnusedTick = brainTables.neurons.reduce((earliest, n) => isUnused(n) ? earliest : Math.min(earliest, n.lastUsedTick), tickCount) + UNUSED_LIMIT_TICKS + 1;
   if (unused.length === 0) return;
   for (const n of unused) brainTables.deleteNeuron(n);
   wireSensorsAndSpeaker();
   topologyChanged = true;
+}
+
+// Runs every tick, though only spikes and long disuse cause any change
+function applyTopologyRules(firing) {
+  if (firing.length > 0) rewireFiring(firing);
+  pruneUnused();
 }
 
 // NEURON DRAWING
@@ -1541,6 +1598,7 @@ const NEURON_SHADING_GLSL = `
   }
 `;
 
+const NEURON_SLOTS = MAX_NEURON_COUNT * 2; // the drawing on screen and the one being prepared can share few neurons
 const NEURON_STATE_ROWS = 2; // row 0 holds recent spike times, row 1 holds activity (r) and render rank (g)
 
 // Vertex shader part shared by fibers and somas, which reads the per-neuron state texture
@@ -1641,7 +1699,7 @@ const SOMA_SHADER = {
 
 const neuronUniforms = {
   uNeuronState: 0, // texture unit
-  uNeuronSlots: MAX_NEURON_COUNT,
+  uNeuronSlots: NEURON_SLOTS,
   uTime:        0,
   uCameraDist:  1,
   uBrainRadius: 1,
@@ -1651,10 +1709,11 @@ const neuronUniforms = {
   uProjection:  null,
   uModelView:   null,
 };
-const STATE_ROW_LENGTH = MAX_NEURON_COUNT * 4; // 4 values per neuron in each row
+const STATE_ROW_LENGTH = NEURON_SLOTS * 4; // 4 values per neuron in each row
 const neuronState   = new Float32Array(STATE_ROW_LENGTH * NEURON_STATE_ROWS); // data behind the state texture
-const freeSlots     = Array.from({ length: MAX_NEURON_COUNT }, (_, slot) => slot).reverse(); // texture columns no drawn neuron uses
-let drawnNeurons    = [];     // neurons in the current meshes, which can lag behind the wiring for a few seconds
+renderer.setState({ data: neuronState, width: NEURON_SLOTS, height: NEURON_STATE_ROWS });
+const freeSlots     = Array.from({ length: NEURON_SLOTS }, (_, slot) => slot).reverse(); // texture columns no drawn neuron uses
+let drawnNeurons    = [];     // neurons on screen or about to be, which can lag behind the wiring for a few seconds
 let visualTime  = 0;    // seconds of rendered animation
 
 const randRange  = ([lo, hi]) => lo + random() * (hi - lo);
@@ -1681,16 +1740,30 @@ function neuronLook(id, lobe) {
   });
 }
 
-function drawNeurons() {
-  const { neurons } = brainTables;
-  for (const n of drawnNeurons) if (!brainTables.has(n)) freeSlots.push(n.slot);
-  for (const n of neurons) if (n.slot === null) assignSlot(n);
-  drawnNeurons = [...neurons];
-  renderer.setContent({
-    meshes: [fiberMesh(neurons.map(fibersOf)), somaMesh()],
-    state: { data: neuronState, width: MAX_NEURON_COUNT, height: NEURON_STATE_ROWS },
-  });
+// Redraws the given neurons as they are wired at the first step, each yield being a point where a frame may cut in
+function* redrawSteps(neurons) {
+  const newNeurons = neurons.filter(n => n.slot === null);
+  newNeurons.forEach(assignSlot);
+  drawnNeurons = [...drawnNeurons, ...newNeurons];
+  const inputsToDraw = neurons.map(strongestInputs);
+  yield;
+
+  const fibers = [];
+  for (const [i, n] of neurons.entries()) {
+    fibers.push(fibersOf(n, inputsToDraw[i]));
+    yield;
+  }
+  yield* renderer.replaceMeshes([fiberMesh(fibers), somaMesh(neurons)]);
+
+  const redrawn = new Set(neurons);
+  releaseSlots(drawnNeurons.filter(n => !redrawn.has(n)));
+  drawnNeurons = neurons;
   neuronUniforms.uBrainRadius = BRAIN.cerebrum.radii.z * brainScale;
+  applyRenderFrac();
+}
+
+function releaseSlots(neurons) {
+  for (const n of neurons) freeSlots.push(n.slot);
 }
 
 function assignSlot(n) {
@@ -1700,8 +1773,7 @@ function assignSlot(n) {
 }
 
 // The dendrites of a neuron and the axons landing on them, regrown only when its strongest inputs change
-function fibersOf(n) {
-  const inputs   = strongestInputs(n);
+function fibersOf(n, inputs) {
   const inputKey = inputs.map(input => input.id).join();
   if (n.fiberCache?.inputKey !== inputKey) {
     const fibers = { position: [], tangentDir: [], fiberColor: [], ribbon: [], origin: [], index: [] };
@@ -1714,12 +1786,12 @@ function fibersOf(n) {
 }
 
 // Each sim tick, stores the time of every spike over that neuron's oldest stored one
-function recordVisualSpikes() {
-  drawnNeurons.forEach(n => {
-    if (!n.fired) return;
+function recordVisualSpikes(firing) {
+  for (const n of firing) {
+    if (n.slot === null) continue; // born since the last redraw
     neuronState[n.slot * 4 + n.spikeSlot] = visualTime;
     n.spikeSlot = (n.spikeSlot + 1) % SPIKES_PER_NEURON;
-  });
+  }
 }
 
 // Adds one tapered ribbon through points of { pos, radius, dist }, partners being the neurons at the far side of its synapses
@@ -1727,13 +1799,14 @@ function addFiber(fibers, points, neuron, partners, color) {
   // Drawn only while its own neuron and at least one partner are drawn, so the Neurons Rendered slider leaves no loose ends
   const fiberRank = Math.max(neuron.renderRank, Math.min(...partners.map(n => n.renderRank)));
   const first = fibers.position.length / 3;
-  points.forEach(({ pos, radius, dist }, i) => {
+  const colorBytes = color.map(channel => channel * 255);
+  for (const [i, { pos, radius, dist }] of points.entries()) {
     const prev = points[Math.max(i - 1, 0)].pos, next = points[Math.min(i + 1, points.length - 1)].pos;
     const tangent = directionTo(prev, next);
     for (const side of [-1, 1]) {
       fibers.position.push(pos.x, pos.y, pos.z);
       fibers.tangentDir.push(tangent.x, tangent.y, tangent.z);
-      fibers.fiberColor.push(...color.map(channel => channel * 255));
+      fibers.fiberColor.push(colorBytes[0], colorBytes[1], colorBytes[2]);
       fibers.ribbon.push(side, radius);
       fibers.origin.push(neuron.slot, dist, fiberRank);
     }
@@ -1741,7 +1814,7 @@ function addFiber(fibers, points, neuron, partners, color) {
       const v = first + i * 2;
       fibers.index.push(v - 2, v - 1, v, v - 1, v + 1, v);
     }
-  });
+  }
 }
 
 // The inputs drawn for a neuron, strongest synapses first
@@ -1870,22 +1943,25 @@ function fiberMesh(parts) {
     for (const part of parts) { all.set(part[name], offset); offset += part[name].length; }
     return all;
   };
-  const index = joined('index');
-  let entry = 0, firstVertex = 0;
-  for (const part of parts) {
-    for (let i = 0; i < part.index.length; i++) index[entry++] += firstVertex; // each part counts its vertices from 0
-    firstVertex += part.position.length / 3;
-  }
+  const joinedIndex = () => {
+    const index = joined('index');
+    let entry = 0, firstVertex = 0;
+    for (const part of parts) {
+      for (let i = 0; i < part.index.length; i++) index[entry++] += firstVertex; // each part counts its vertices from 0
+      firstVertex += part.position.length / 3;
+    }
+    return index;
+  };
   return {
     shader: FIBER_SHADER,
     attributes: [
-      { name: 'position',   size: 3, data: joined('position') },
-      { name: 'tangentDir', size: 3, data: joined('tangentDir') },
-      { name: 'fiberColor', size: 3, data: joined('fiberColor') },
-      { name: 'ribbon',     size: 2, data: joined('ribbon') },
-      { name: 'origin',     size: 3, data: joined('origin') },
+      { name: 'position',   size: 3, makeData: () => joined('position') },
+      { name: 'tangentDir', size: 3, makeData: () => joined('tangentDir') },
+      { name: 'fiberColor', size: 3, makeData: () => joined('fiberColor') },
+      { name: 'ribbon',     size: 2, makeData: () => joined('ribbon') },
+      { name: 'origin',     size: 3, makeData: () => joined('origin') },
     ],
-    index,
+    makeIndex: joinedIndex,
     instanceCount: 1,
     cullBack: false,
   };
@@ -1921,21 +1997,21 @@ function splitIcosahedron(splits) {
   return { position, index };
 }
 
-function somaMesh() {
+function somaMesh(neurons) {
   const { position, index } = splitIcosahedron(SOMA_EDGE_SPLITS);
   const perSoma = (name, size, valuesOf) =>
-    ({ name, size, data: new Float32Array(drawnNeurons.flatMap(valuesOf)), perInstance: true });
+    ({ name, size, makeData: () => new Float32Array(neurons.flatMap(valuesOf)), perInstance: true });
   return {
     shader: SOMA_SHADER,
     attributes: [
-      { name: 'position', size: 3, data: new Float32Array(position) },
+      { name: 'position', size: 3, makeData: () => new Float32Array(position) },
       perSoma('somaCenter',  3, n => n.pos.toArray()),
       perSoma('somaStretch', 3, n => n.look.somaStretch.toArray()),
       perSoma('somaColor',   3, n => n.look.color),
       perSoma('somaShape',   2, n => [n.look.somaRadius, n.slot]),
     ],
-    index: new Uint32Array(index),
-    instanceCount: drawnNeurons.length,
+    makeIndex: () => new Uint32Array(index),
+    instanceCount: neurons.length,
     cullBack: true, // back faces would show through the glass
   };
 }
@@ -1963,9 +2039,13 @@ function buildReceptiveFields(valueCount, lobeNeurons) {
   return [...nodesByNeuron].map(([neuron, nodeIdxs]) => ({ neuron, nodeIdxs }));
 }
 
+let audioValuesTime = null; // audio clock time that audioValues were read at, null when they hold no reading
+
 // Sample AnalyserNode -> audioValues each sim tick when active
 function pollAudio() {
   if (!audioActive || !audioAnalyser) return;
+  if (audioValuesTime === audioCtx.currentTime) return; // many ticks can run before the audio clock moves on
+  audioValuesTime = audioCtx.currentTime;
 
   audioAnalyser.getByteFrequencyData(audioFFTBuf);
   const binCount = audioAnalyser.frequencyBinCount;
@@ -1992,12 +2072,20 @@ function pollAudio() {
   }
 }
 
+function silenceAudioValues() {
+  audioValues.fill(0);
+  audioValuesTime = null;
+}
+
 // Mini spectrum in the audio feed box: one row per band, RMS on top
 const audioVizCanvas = document.getElementById('audio-canvas');
 const audioVizCtx    = audioVizCanvas.getContext('2d');
 
+let vizTick = null; // tick the spectrum was last drawn for, since the values only change on a tick
+
 function drawAudioViz() {
-  if (!audioActive) return;
+  if (!audioActive || vizTick === tickCount) return;
+  vizTick = tickCount;
   const W = audioVizCanvas.width, H = audioVizCanvas.height;
   const barW = Math.floor(W / AUDIO_COLS);
   const rowH = H / AUDIO_BANDS.length;
@@ -2083,40 +2171,29 @@ function injectSensor(fields, values, weightOf) {
   for (const { neuron, nodeIdxs } of fields) {
     let sum = 0;
     for (const k of nodeIdxs) sum += values[k];
-    neuron.tickInput += weightOf(neuron) * sum / nodeIdxs.length;
+    neuron.nextTickInput += weightOf(neuron) * sum / nodeIdxs.length;
   }
 }
 
 function simTick() {
   const { neurons } = brainTables;
-  firesThisTick = 0;
+  const firing = []; // neurons that spike on this tick, in the order of neurons
 
-  // Step 1: deliver synaptic input sent on the previous tick
-  for (const n of neurons) {
-    n.tickInput = n.nextTickInput;
-    n.nextTickInput = 0;
-  }
-
+  // Sensors join the synaptic input sent on the previous tick
   if (camActive) injectSensor(visionFields, pixelValues, n => n.camWeight);
   if (audioActive) {
     if (micMuted()) {
-      audioValues.fill(0);
+      silenceAudioValues();
     } else {
       pollAudio();
       injectSensor(audioFields, audioValues, () => AUDIO_INPUT_WEIGHT);
     }
   }
 
-  // Membrane noise: Gaussian thermal fluctuation on every neuron's tickInput
-  if (membraneNoise > 0) {
-    for (const n of neurons) n.tickInput += randGauss() * membraneNoise;
-  }
-
-  // Spontaneous firing: global rate plus NT-specific drive, pushes just over threshold
+  // Step 1, deliver the waiting input plus membrane noise, a Gaussian thermal fluctuation on every neuron
   for (const n of neurons) {
-    if (n.refractoryLeft > 0) continue;
-    const p = hzToTickP(spontRateHz + n.ntSpontBoostHz);
-    if (p > 0 && random() < p) n.tickInput += n.threshold * 1.05;
+    n.tickInput = membraneNoise > 0 ? n.nextTickInput + randGauss() * membraneNoise : n.nextTickInput;
+    n.nextTickInput = 0;
   }
 
   // Step 2: leak, integrate and fire; input arriving during the refractory period is lost
@@ -2126,20 +2203,23 @@ function simTick() {
       n.fired = false;
       continue;
     }
+    // Spontaneous firing: global rate plus NT-specific drive, pushes just over threshold
+    const p = hzToTickP(spontRateHz + n.ntSpontBoostHz);
+    if (p > 0 && random() < p) n.tickInput += n.threshold * 1.05;
     n.membranePotential = Math.max(MEMBRANE_FLOOR, n.membranePotential * MEMBRANE_DECAY + n.tickInput);
     n.fired = n.membranePotential >= n.threshold;
     if (n.fired) {
-      firesThisTick++;
+      firing.push(n);
       n.membranePotential = 0;
       n.refractoryLeft = n.refractoryTicks;
     }
   }
+  firesThisTick = firing.length;
   recordSpeakerSpikes();
-  recordVisualSpikes();
+  recordVisualSpikes(firing);
 
   // Step 3: queue fired outputs for the next tick, scaled by sender's gains, with probabilistic vesicle release failure
-  for (const n of neurons) {
-    if (!n.fired) continue;
+  for (const n of firing) {
     const outputGain = n.ntGain * n.typeDef.synapticGain;
     for (const { target, weight } of n.outputs.values()) {
       if (synFailP > 0 && random() < synFailP) continue;
@@ -2148,16 +2228,19 @@ function simTick() {
   }
 
   // Step 4, rewire according to which neurons fired together
-  applyTopologyRules();
+  applyTopologyRules(firing);
 
   tickCount++;
 }
 
+let shownTick = null; // tick the readouts currently show
+
 // Called once per frame, since many ticks can run between two frames
 function showTickStats() {
-  const { neurons } = brainTables;
+  if (panelEl.hidden || shownTick === tickCount) return; // rewriting equal text would still cost a layout and paint
+  shownTick = tickCount;
   statEls.tick.textContent   = tickCount;
-  statEls.active.textContent = neurons.filter(n => n.membranePotential > 0).length;
+  statEls.active.textContent = brainTables.neurons.filter(n => n.membranePotential > 0).length;
   statEls.fires.textContent  = firesThisTick;
 }
 
@@ -2443,7 +2526,7 @@ audioPromptEl.addEventListener('click', async () => {
     if (audioCtx) { audioCtx.close(); audioCtx = null; }
     audioAnalyser = null;
     audioFFTBuf   = null;
-    audioValues.fill(0);
+    silenceAudioValues();
     setFeedShown(audioPromptEl, audioContainer, false);
     return;
   }
@@ -2580,13 +2663,15 @@ const MIN_SPEED = Number(document.getElementById('sl-speed').min);
 const MAX_SPEED = Number(document.getElementById('sl-speed').max); // runs as many ticks as the device can
 const TARGET_FPS = 60;      // frame cap saves significant battery vs uncapped 120 Hz
 const FRAME_MS   = 1000 / TARGET_FPS;
-const REDRAW_INTERVAL_S = 5; // shortest time between rebuilds of the meshes, which cost far more than a frame
+const FRAME_EARLY_MS = 1;   // a 60 Hz screen often reports 16.6 ms, which must count as a full frame and not be skipped
+const REDRAW_INTERVAL_S = 5; // shortest time between starts of a redraw, which costs far more than a frame
+const REDRAW_BUDGET_MS  = 4; // most time one frame gives to a redraw in progress, apart from finishing its current step
 let lastTime = 0;
 let simTickMs = 0;
 let drawMs    = 0; // what the last frame spent on everything except ticks
 let animFrameId = null;
 let lastFrameTime = 0;
-let lastRedraw = 0; // visualTime of the last mesh rebuild
+let lastRedraw = 0; // visualTime when the last redraw started
 
 function stopLoop() {
   if (animFrameId !== null) { cancelAnimationFrame(animFrameId); animFrameId = null; }
@@ -2621,7 +2706,7 @@ function runTicks(dt) {
 function animate(time) {
   animFrameId = requestAnimationFrame(animate);
 
-  if (time - lastFrameTime < FRAME_MS) return;
+  if (time - lastFrameTime < FRAME_MS - FRAME_EARLY_MS) return;
   lastFrameTime = time;
 
   const dt = Math.min((time - lastTime) / 1000, 0.05);
@@ -2635,10 +2720,11 @@ function animate(time) {
   const drawStart = performance.now();
   showTickStats();
 
-  if (topologyChanged && visualTime - lastRedraw >= REDRAW_INTERVAL_S) {
+  if (topologyChanged && !redraw && visualTime - lastRedraw >= REDRAW_INTERVAL_S) {
     lastRedraw = visualTime;
-    showTopology();
+    startRedraw();
   }
+  if (redraw) continueRedraw(performance.now() + REDRAW_BUDGET_MS);
 
   scheduleSpeech();
   updateVisuals();
@@ -2706,6 +2792,8 @@ async function shareSettings() {
 function startBrain(prepare) {
   stopLoop();
   tickCount = 0;
+  nextUnusedTick = 0;
+  shownTick = null;
   simTickMs = 0;
   lastTime  = 0;
   resetInputBuffers();
@@ -2724,7 +2812,7 @@ function birthBrain() {
 function snapshotBrain() {
   const settings = Object.fromEntries(SLIDERS.map(slider => [slider.id, sliderInput(slider).value]));
   return {
-    brain: { tickCount, nextNeuronNumber, randomState: random.state, settings },
+    brain: { tickCount, nextNeuronNumber, randomState: random.getState(), settings },
     neuronDocuments: brainTables.toDocuments(),
   };
 }
