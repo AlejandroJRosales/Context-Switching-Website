@@ -499,7 +499,7 @@
 </div>
 
 <script>
-// MATH
+// MATH AND COLOR
 
 // Vector methods change this one in place and return it, except clone and cross, so chains start from clone() when the original must survive
 class Vec3 {
@@ -523,6 +523,7 @@ class Vec3 {
 
 const lerp  = (a, b, t) => (1 - t) * a + t * b;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const sum    = arr => arr.reduce((a, b) => a + b, 0);
 
 // Point at t along a cubic Bezier curve from p0 to p3
 function cubicBezierPoint(p0, p1, p2, p3, t) {
@@ -552,15 +553,6 @@ function shiftHueLightness(rgb, hueShift, lightnessShift) {
     return newLightness - spread * clamp(Math.min(k - 3, 9 - k), -1, 1);
   });
 }
-
-// THEME (colors shared with CSS custom properties)
-const rootStyle    = getComputedStyle(document.documentElement);
-const cssVar       = name => rootStyle.getPropertyValue(name).trim();
-const BG_COLOR     = hexToRgb(cssVar('--bg'));
-const SENSOR_CSS   = `rgb(${cssVar('--sensor-rgb')})`;
-
-const NARROW_MAX_WIDTH = 639; // matches the CSS breakpoint
-const isNarrowScreen   = () => window.innerWidth <= NARROW_MAX_WIDTH;
 
 // SEEDED RANDOMNESS
 
@@ -593,6 +585,51 @@ function makeRNG(seedInt) {
 }
 
 const seededRandom = seedText => makeRNG(seedToInt(seedText));
+
+const randRange  = (random, [lo, hi]) => lo + random() * (hi - lo);
+const randInt    = (random, [lo, hi]) => Math.floor(randRange(random, [lo, hi + 1]));
+
+function randomPointInSphere(random, radius) {
+  const r     = radius * Math.cbrt(random());
+  const theta = random() * Math.PI * 2;
+  const phi   = Math.acos(2 * random() - 1);
+  return new Vec3(
+    r * Math.sin(phi) * Math.cos(theta),
+    r * Math.sin(phi) * Math.sin(theta),
+    r * Math.cos(phi)
+  );
+}
+
+const randomTurn = (random, amount) => randomPointInSphere(random, amount);
+
+const pick = arr => arr[Math.floor(brainRandom() * arr.length)];
+
+let spareGauss = null; // second sample of the last Box-Muller pair, null when used up
+
+// Box-Muller Gaussian sample (mean 0, std 1), computed in pairs because one logarithm and root give two independent samples
+function randGauss() {
+  if (spareGauss !== null) {
+    const sample = spareGauss;
+    spareGauss = null;
+    return sample;
+  }
+  let u;
+  do { u = brainRandom(); } while (u === 0);
+  const radius = Math.sqrt(-2 * Math.log(u));
+  const angle  = 2 * Math.PI * brainRandom();
+  spareGauss = radius * Math.sin(angle);
+  return radius * Math.cos(angle);
+}
+
+// THEME, with colors shared with CSS custom properties
+
+const rootStyle    = getComputedStyle(document.documentElement);
+const cssVar       = name => rootStyle.getPropertyValue(name).trim();
+const BG_COLOR     = hexToRgb(cssVar('--bg'));
+const SENSOR_CSS   = `rgb(${cssVar('--sensor-rgb')})`;
+
+const NARROW_MAX_WIDTH = 639; // matches the CSS breakpoint
+const isNarrowScreen   = () => window.innerWidth <= NARROW_MAX_WIDTH;
 
 // MAT BRAIN CONFIG mirrors yaml structure
 
@@ -680,57 +717,6 @@ const BRAIN_BOTTOM = BRAIN.brainstem.center.y - BRAIN.brainstem.radii.y;
 // The volume that a lobe's region tells it to fill
 const REGION_VOLUME = { cortex: BRAIN.cerebrum, deep: BRAIN.cerebrum, brainstem: BRAIN.brainstem, cerebellum: BRAIN.cerebellum };
 
-const INHIB_FRACTION      = 0.20; // ~20% of cortical neurons are GABAergic interneurons, unless a lobe sets inhibFrac
-const MAX_PLACEMENT_TRIES = 10000; // rejection-sampling cap per neuron
-let neuronScale;                  // set by the Scale slider
-let brainScale;                   // size of the brain relative to Scale 1
-
-const scaleSlider  = document.getElementById('sl-scale');
-const MAX_SCALE    = Number(scaleSlider.max);
-const brainScaleAt = scale => Math.cbrt(scale); // keeps neuron density constant
-
-function applyNeuronScale(scale) {
-  neuronScale = scale;
-  brainScale  = brainScaleAt(scale);
-}
-
-const lobeCapacity = lobe => lobe.baseNeurons * MAX_SCALE; // most neurons one lobe can hold
-// Most neurons that can exist, at the Scale slider's top end; the Neurons Rendered percent is measured against this
-const MAX_NEURON_COUNT = LOBE_DEFS.reduce((total, lobe) => total + lobeCapacity(lobe), 0);
-
-// Turns the percent of MAX_NEURON_COUNT into the fraction of current neurons drawn, while the simulation still runs all of them
-function applyRenderFrac() {
-  const existing = brainTables.neurons.length || MAX_NEURON_COUNT;
-  neuronUniforms.uRenderFrac = Math.min(1, renderPercent / 100 * MAX_NEURON_COUNT / existing);
-}
-const msToTicks       = ms =>Math.round(ms / MS_PER_TICK);
-const hzToTickP       = hz => hz * MS_PER_TICK / 1000; // chance of a spike per tick at a given rate
-const lobeNeuronCount = lobe => Math.max(1, Math.round(lobe.baseNeurons * neuronScale)); // baseNeurons is the count at Scale 1
-
-const MS_PER_TICK        = 5;    // simulated time per tick; every duration and rate below converts through this
-const REFRACTORY_MS      = 10;   // time a neuron cannot fire after spiking
-const MEMBRANE_TAU_MS    = 20;   // leak time constant
-const MEMBRANE_DECAY     = Math.exp(-MS_PER_TICK / MEMBRANE_TAU_MS); // fraction of potential kept each tick
-const MEMBRANE_FLOOR     = -1;   // lowest potential, so inhibition cannot build up without limit
-const THRESH_JITTER      = 0.1;  // per-neuron threshold spread around fireThresh
-const WEIGHT_MIN         = 0.05; // |synaptic weight| is drawn from [WEIGHT_MIN, WEIGHT_MIN + WEIGHT_SPAN)
-const WEIGHT_SPAN        = 0.5;
-const CROSS_FAN_OUT      = 12;   // synapses per source neuron to each other lobe, multiplied by the lobe's crossP
-const RELAY_FAN_OUT      = 20;   // synapses per source neuron to the lobe named by relayTo
-
-// GROWTH AND PRUNING RULES
-
-// Fire together, wire together, and use it or lose it. A bond (0..1) decides whether a synapse survives and never changes its weight, which is left for learning
-const COINCIDENCE_MS   = MEMBRANE_TAU_MS; // two spikes this close count as firing together, since the first is still held in the membrane
-const BOND_START       = 0.2;    // bond of a new synapse, so it must soon prove itself
-const BOND_PRUNE       = 0.1;    // a synapse whose bond falls below this is removed
-const BOND_MAX         = 0.95;   // below 1, so no synapse becomes permanent
-const BOND_RATE        = 0.5;    // how far one judgement moves a bond, which sets the pace of all rewiring
-const SPROUT_REACH     = 0.36;   // distance at which sprouting falls to 1/e at Scale 1, a tenth of the brain length
-const BIRTH_CHANCE     = 0.02;   // chance that an already wired pair firing together adds a neuron to an empty lobe, falling to 0 in a full one
-const UNUSED_LIMIT_MS  = 300000; // simulated time a neuron may go without any established output helping a target fire
-const NEVER            = -1e9;   // tick stored for something that has not happened yet
-
 // Everything that differs between excitatory and inhibitory neurons, namely synapse strength, labels, axon color
 const NEURON_TYPES = {
   excitatory: {
@@ -746,51 +732,6 @@ const NEURON_TYPES = {
     axonColor: hexToRgb('#ff3311'),
   },
 };
-
-const SMOOTH_POTENTIAL_RATE = 0.25; // EMA rate of smoothPotential (visuals only)
-
-// NEURON SHAPE (world units, independent of the Scale slider because neuron density stays constant)
-const NEURON_SIZE = 0.5; // scales somas, dendrites and fiber thickness, while soma positions stay fixed
-const SOMA = {
-  radius: [0.035 * NEURON_SIZE, 0.05 * NEURON_SIZE], // far above true scale, where somas would be too small to see
-  anchorRadius: [0.06 * NEURON_SIZE, 0.08 * NEURON_SIZE], // the few large cells that anchor the tangle
-  anchorChance: 0.05,
-  stretch: [0.1, 0.55],        // elongation along the soma's own axis
-};
-const DENDRITE = {
-  trunks: [2, 3],              // primary branches per neuron, fewer if it has too few inputs to aim them at
-  levels: 2,                   // each level can double the branch and axon count, so this is the main cost control
-  stepLength: 0.06 * NEURON_SIZE,
-  stepsPerBranch: [2, 5],
-  trunkRadiusFrac: 0.3,        // trunk radius relative to the soma, thin so the soma stands out
-  anchorReach: 1.5,            // step length multiplier for anchor cells
-  taper: 0.62,                 // radius kept from the start to the end of one branch
-  minRadius: 0.0035 * NEURON_SIZE,
-  crookedness: 0.3,            // random turn per step
-  steering: 0.5,               // how strongly each step turns toward the input neurons, 0 to 1
-  clearance: 0.1 * NEURON_SIZE, // gap kept from an input neuron's center, so a branch stops short of its soma
-  turnTries: 2,                // headings tried before a branch ends at the edge of its region
-  overshoot: [1, 1.16],        // how far past the region each branch may stray, so the outline frays
-};
-const TIPS_PER_TRUNK = 2 ** (DENDRITE.levels - 1); // each tip aims at one input neuron, whose axon is drawn to meet it
-const AXON = {
-  radius: 0.0075 * NEURON_SIZE,
-  stepLength: 0.06,
-  wobble: 0.05,                // sideways wander relative to axon length
-  bend: 0.1,                   // random curve relative to axon length
-  whiteMatterPull: 0.5,        // how far the middle of an axon between lobes is drawn toward the cerebrum center, 0 to 1
-  swellingChance: 0.13,        // chance per step of a bouton
-  swellingSize: 1.6,           // bouton radius relative to the axon, kept below the smallest soma
-};
-const FIBER_EDGE_START = 0.55; // fraction of a fiber's half width where its dark outline begins
-const HUE_SPREAD       = 0.05; // how far a neuron's shade can drift from its lobe color
-const LIGHTNESS_SPREAD = 0.16;
-
-// SPIKE VISUALS (drawn slower than the simulated delivery, which takes one tick, so the eye can follow it)
-const SPIKE_SPEED       = 4;    // world units per second along a fiber
-const SPIKE_TAIL        = 0.3;  // length of the fading glow behind the front
-const RESTING_ALPHA     = 0.2;  // opacity of a neuron that is not firing, rising to 1 where a spike passes
-const CLICK_RADIUS      = 0.12; // how close to a soma a click must land
 
 // NEUROTRANSMITTER PROFILES, in the order the legend lists them
 
@@ -843,16 +784,56 @@ const NT_PROFILES = {
   },
 };
 
-// Weighted random neurotransmitter for an excitatory neuron
-function pickNT({ ntMix }) {
-  const r = brainRandom();
-  let cum = 0;
-  for (const { nt, frac } of ntMix) {
-    cum += frac;
-    if (r < cum) return nt;
-  }
-  return ntMix[ntMix.length - 1].nt; // rounding can leave the total just under 1
+const INHIB_FRACTION      = 0.20; // ~20% of cortical neurons are GABAergic interneurons, unless a lobe sets inhibFrac
+const MAX_PLACEMENT_TRIES = 10000; // rejection-sampling cap per neuron
+
+const MS_PER_TICK        = 5;    // simulated time per tick; every duration and rate below converts through this
+const REFRACTORY_MS      = 10;   // time a neuron cannot fire after spiking
+const MEMBRANE_TAU_MS    = 20;   // leak time constant
+const MEMBRANE_DECAY     = Math.exp(-MS_PER_TICK / MEMBRANE_TAU_MS); // fraction of potential kept each tick
+const MEMBRANE_FLOOR     = -1;   // lowest potential, so inhibition cannot build up without limit
+const THRESH_JITTER      = 0.1;  // per-neuron threshold spread around fireThresh
+const WEIGHT_MIN         = 0.05; // |synaptic weight| is drawn from [WEIGHT_MIN, WEIGHT_MIN + WEIGHT_SPAN)
+const WEIGHT_SPAN        = 0.5;
+const CROSS_FAN_OUT      = 12;   // synapses per source neuron to each other lobe, multiplied by the lobe's crossP
+const RELAY_FAN_OUT      = 20;   // synapses per source neuron to the lobe named by relayTo
+
+const msToTicks       = ms =>Math.round(ms / MS_PER_TICK);
+const hzToTickP       = hz => hz * MS_PER_TICK / 1000; // chance of a spike per tick at a given rate
+
+// Fire together, wire together, and use it or lose it. A bond (0..1) decides whether a synapse survives and never changes its weight, which is left for learning
+const COINCIDENCE_MS   = MEMBRANE_TAU_MS; // two spikes this close count as firing together, since the first is still held in the membrane
+const BOND_START       = 0.2;    // bond of a new synapse, so it must soon prove itself
+const BOND_PRUNE       = 0.1;    // a synapse whose bond falls below this is removed
+const BOND_MAX         = 0.95;   // below 1, so no synapse becomes permanent
+const BOND_RATE        = 0.5;    // how far one judgement moves a bond, which sets the pace of all rewiring
+const SPROUT_REACH     = 0.36;   // distance at which sprouting falls to 1/e at Scale 1, a tenth of the brain length
+const BIRTH_CHANCE     = 0.02;   // chance that an already wired pair firing together adds a neuron to an empty lobe, falling to 0 in a full one
+const UNUSED_LIMIT_MS  = 300000; // simulated time a neuron may go without any established output helping a target fire
+const NEVER            = -1e9;   // tick stored for something that has not happened yet
+
+const COINCIDENCE_TICKS  = msToTicks(COINCIDENCE_MS);
+const UNUSED_LIMIT_TICKS = msToTicks(UNUSED_LIMIT_MS);
+
+// BRAIN SCALE
+
+let neuronScale;                  // set by the Scale slider
+let brainScale;                   // size of the brain relative to Scale 1
+
+const scaleSlider  = document.getElementById('sl-scale');
+const MAX_SCALE    = Number(scaleSlider.max);
+const brainScaleAt = scale => Math.cbrt(scale); // keeps neuron density constant
+
+function applyNeuronScale(scale) {
+  neuronScale = scale;
+  brainScale  = brainScaleAt(scale);
 }
+
+const lobeNeuronCount = lobe => Math.max(1, Math.round(lobe.baseNeurons * neuronScale)); // baseNeurons is the count at Scale 1
+
+const lobeCapacity = lobe => lobe.baseNeurons * MAX_SCALE; // most neurons one lobe can hold
+// Most neurons that can exist, at the Scale slider's top end; the Neurons Rendered percent is measured against this
+const MAX_NEURON_COUNT = LOBE_DEFS.reduce((total, lobe) => total + lobeCapacity(lobe), 0);
 
 // BRAIN DATABASE
 
@@ -988,6 +969,13 @@ const brainTables = {
   },
 };
 
+const neuronsInLobe = lobe => brainTables.neurons.filter(n => n.lobeDef === lobe);
+
+// Neurons of every lobe whose field (e.g. input, output) equals value
+const neuronsWhere = (field, value) => brainTables.neurons.filter(n => n.lobeDef[field] === value);
+
+// BRAIN STORAGE
+
 // Non-relational side, IndexedDB holding one document per neuron with its outgoing synapses inside, plus one for the whole brain
 const STORAGE_NAME    = 'mat-brain';
 const STORAGE_VERSION = 1; // raise when a stored document changes shape
@@ -1036,6 +1024,668 @@ const brainStorage = {
     return { brain, neuronDocuments };
   },
 };
+
+// BUILDING THE BRAIN
+
+let nextNeuronNumber = 0;     // never reused, so an id always means the same neuron
+
+const toUnit = (p, vol) => p.clone().sub(vol.center).divide(vol.radii);
+
+// Which region a Scale-1 point falls in (subcortical volumes checked first), or null for outside, white matter, fissure or medial underside
+function regionOf(p) {
+  if (toUnit(p, BRAIN.brainstem).length() <= 1) return 'brainstem';
+  if (toUnit(p, BRAIN.cerebellum).length() <= 1) return 'cerebellum';
+  const u = toUnit(p, BRAIN.cerebrum);
+  const r = u.length();
+  if (r > 1) return null;
+  if (r <= BRAIN.deepOuter) return 'deep';
+  if (r < BRAIN.cortexInner) return null;
+  if (u.y > 0 && Math.abs(u.x) < BRAIN.fissureHalfWidth) return null;
+  if (u.y < BRAIN.medialCut.y && Math.abs(u.x) < BRAIN.medialCut.x) return null;
+  return 'cortex';
+}
+
+// Lobe owning a Scale-1 point, the one in the point's region with the nearest anchor
+function lobeAt(p) {
+  const region = regionOf(p);
+  const u = toUnit(p, BRAIN.cerebrum);
+  let best = null, bestDist = Infinity;
+  for (const lobe of LOBE_DEFS) {
+    if (lobe.region !== region) continue;
+    const d = u.distanceToSquared(LOBE_ANCHORS.get(lobe));
+    if (d < bestDist) { bestDist = d; best = lobe; }
+  }
+  return best;
+}
+
+// Uniform point inside the lobe's share of its region volume, scaled to the current brain size
+function randomPointInLobe(lobe) {
+  const vol = REGION_VOLUME[lobe.region];
+  let p;
+  for (let i = 0; i < MAX_PLACEMENT_TRIES; i++) {
+    p = randomPointInSphere(brainRandom, 1).multiply(vol.radii).add(vol.center);
+    if (lobeAt(p) === lobe) break;
+  }
+  return p.scale(brainScale);
+}
+
+// Weighted random neurotransmitter for an excitatory neuron
+function pickNT({ ntMix }) {
+  const r = brainRandom();
+  let cum = 0;
+  for (const { nt, frac } of ntMix) {
+    cum += frac;
+    if (r < cum) return nt;
+  }
+  return ntMix[ntMix.length - 1].nt; // rounding can leave the total just under 1
+}
+
+const jitteredThreshold = () => fireThresh + (brainRandom() - 0.5) * THRESH_JITTER;
+
+// Adds one unconnected neuron to a lobe
+function spawnNeuron(lobe) {
+  const birthNumber = nextNeuronNumber++;
+  const position = randomPointInLobe(lobe).toArray();
+  const type     = brainRandom() < (lobe.inhibFrac ?? INHIB_FRACTION) ? 'inhibitory' : 'excitatory';
+  return brainTables.insertNeuron({
+    id: `${lobe.name}_${birthNumber}`,
+    birthNumber,
+    lobe: lobe.name,
+    type,
+    neurotransmitter: NEURON_TYPES[type].inhibitory ? 'GABA' : pickNT(lobe),
+    position,
+    threshold: jitteredThreshold(),
+    camWeight: lobe.input === 'vision' ? (brainRandom() * 0.6 + 0.2) : 0,
+    renderRank: 1 - brainRandom(), // in (0,1], the neuron is drawn while this is at most uRenderFrac, so lowering the slider hides a stable random subset
+    membranePotential: 0,
+    nextTickInput: 0,
+    refractoryLeft: 0,
+    lastFiredTick: NEVER,
+    lastUsedTick: tickCount, // starts its grace period
+  });
+}
+
+// Adds a synapse unless the pair already has one; inhibitory sources release GABA, so their weights are negative
+function connect(source, target) {
+  if (source === target || source.outputs.has(target)) return;
+  const sign = source.typeDef.inhibitory ? -1 : 1;
+  brainTables.insertSynapse(source, target, { weight: sign * (WEIGHT_MIN + brainRandom() * WEIGHT_SPAN), bond: BOND_START });
+}
+
+function wireLobes() {
+  for (const lobe of LOBE_DEFS) {
+    const members = neuronsInLobe(lobe);
+
+    for (const source of members) {
+      for (const target of members) {
+        if (source !== target && brainRandom() < lobe.connP) connect(source, target);
+      }
+    }
+
+    for (const other of LOBE_DEFS) {
+      if (other === lobe) continue;
+      const targets      = neuronsInLobe(other);
+      const fanOut       = other.name === lobe.relayTo ? RELAY_FAN_OUT : lobe.crossP * CROSS_FAN_OUT;
+      const attempts     = Math.max(1, Math.round(members.length * fanOut));
+      for (let i = 0; i < attempts; i++) connect(pick(members), pick(targets)); // pairs already wired are skipped
+    }
+  }
+}
+
+function buildBrain() {
+  brainTables.clear();
+  nextNeuronNumber = 0;
+  for (const lobe of LOBE_DEFS) {
+    for (let i = 0; i < lobeNeuronCount(lobe); i++) spawnNeuron(lobe);
+  }
+  wireLobes();
+}
+
+// GROWTH AND PRUNING
+
+// True if the neuron fired shortly before this tick, a spike on this tick being recorded only after the rules have run
+const firedJustBefore = n => tickCount - n.lastFiredTick <= COINCIDENCE_TICKS;
+
+// Moves a synapse's bond, chance being how often two unrelated neurons would coincide, so on average only better than chance gains
+function judgeSynapse(synapse, firedTogether, chance) {
+  const change = firedTogether ? 1 - chance : -chance;
+  synapse.bond = Math.min(BOND_MAX, synapse.bond + (1 - synapse.bond) * BOND_RATE * change); // strong bonds resist change
+  if (firedTogether && synapse.bond > BOND_START) synapse.source.lastUsedTick = tickCount;
+  if (synapse.bond < BOND_PRUNE) brainTables.deleteSynapse(synapse);
+}
+
+// Source fired just before target, so an unwired pair may wire, and a wired pair may recruit a new neuron
+function growFromPair(source, target) {
+  if (source === target) return;
+  if (!source.outputs.has(target)) {
+    if (brainRandom() < Math.exp(-source.pos.distanceTo(target.pos) / (SPROUT_REACH * brainScale))) connect(source, target);
+  } else {
+    const lobe = target.lobeDef;
+    const fullness = () => neuronsInLobe(lobe).length / lobeCapacity(lobe); // a function, since counting is only needed after the first draw succeeds
+    if (brainRandom() < BIRTH_CHANCE && brainRandom() >= fullness()) spawnNeuron(lobe); // starts unconnected and gets its wiring from the same rules
+  }
+}
+
+let nextUnusedTick = 0; // earliest tick any neuron could count as unused, so most ticks can skip looking
+
+function rewireFiring(firing) {
+  const { neurons } = brainTables;
+  const firedBefore = neurons.filter(firedJustBefore);
+  const chance      = firedBefore.length / neurons.length;
+
+  for (const n of firing) {
+    for (const synapse of n.inputs.values()) judgeSynapse(synapse, firedJustBefore(synapse.source), chance);
+    // Inhibition delays its target, so its synapses count spikes in either order, as reported by D'amour and Froemke 2015
+    if (n.typeDef.inhibitory) {
+      for (const synapse of n.outputs.values()) judgeSynapse(synapse, firedJustBefore(synapse.target), chance);
+    }
+    if (firedBefore.length > 0) growFromPair(pick(firedBefore), n);
+  }
+  for (const n of firing) n.lastFiredTick = tickCount;
+}
+
+function pruneUnused() {
+  if (tickCount < nextUnusedTick) return;
+  const isUnused = n => tickCount - n.lastUsedTick > UNUSED_LIMIT_TICKS;
+  const unused   = brainTables.neurons.filter(isUnused);
+  // Safe to wait this long, because a neuron's last used tick only ever moves forward
+  nextUnusedTick = brainTables.neurons.reduce((earliest, n) => isUnused(n) ? earliest : Math.min(earliest, n.lastUsedTick), tickCount) + UNUSED_LIMIT_TICKS + 1;
+  for (const n of unused) brainTables.deleteNeuron(n);
+}
+
+// Runs every tick, though only spikes and long disuse cause any change
+function applyTopologyRules(firing) {
+  if (firing.length > 0) rewireFiring(firing);
+  pruneUnused();
+  if (wiredPopulationVersion !== brainTables.populationVersion) wireSensorsAndSpeaker();
+}
+
+// SIMULATION
+
+// Set from the sliders by bindSliders()
+let simSpeed;
+let fireThresh;
+let membraneNoise;   // std-dev of per-tick Gaussian membrane noise
+let spontRateHz;     // global spontaneous firing rate per neuron
+let synFailP;        // probability a synapse silently fails to transmit
+const SPONT_MAX_HZ = 3.6; // spontaneous rate at the slider's top end
+
+let tickCount  = 0;
+let firesThisTick = 0;
+
+// Delivers the waiting input plus membrane noise, a Gaussian thermal fluctuation on every neuron
+function deliverInputs() {
+  spareGauss = null; // never carried between ticks, so seeds and saved brains need only the random generator's state
+  for (const n of brainTables.neurons) {
+    n.tickInput = membraneNoise > 0 ? n.nextTickInput + randGauss() * membraneNoise : n.nextTickInput;
+    n.nextTickInput = 0;
+  }
+}
+
+// Leaky integrate and fire for one neuron, where input arriving during the refractory period is lost
+function integrateNeuron(n) {
+  if (n.refractoryLeft > 0) {
+    n.refractoryLeft--;
+    n.fired = false;
+    return;
+  }
+  // Spontaneous firing pushes just over threshold, at the global rate plus the neurotransmitter's own drive
+  const p = hzToTickP(spontRateHz + n.ntSpontBoostHz);
+  if (p > 0 && brainRandom() < p) n.tickInput += n.threshold * 1.05;
+  n.membranePotential = Math.max(MEMBRANE_FLOOR, n.membranePotential * MEMBRANE_DECAY + n.tickInput);
+  n.fired = n.membranePotential >= n.threshold;
+  if (n.fired) {
+    n.membranePotential = 0;
+    n.refractoryLeft = n.refractoryTicks;
+  }
+}
+
+// Returns the neurons that spike on this tick, in table order because later random draws follow it
+function integrateAndFire() {
+  const firing = [];
+  for (const n of brainTables.neurons) {
+    integrateNeuron(n);
+    if (n.fired) firing.push(n);
+  }
+  return firing;
+}
+
+// Queues spikes for the next tick, scaled by the sender's gains, with probabilistic vesicle release failure
+function transmitSpikes(firing) {
+  for (const n of firing) {
+    const outputGain = n.ntGain * n.typeDef.synapticGain;
+    for (const { target, weight } of n.outputs.values()) {
+      if (synFailP > 0 && brainRandom() < synFailP) continue;
+      target.nextTickInput += weight * outputGain;
+    }
+  }
+}
+
+// The step order is part of the model, since several steps draw from the same seeded generator
+function simTick() {
+  senseInputs();
+  deliverInputs();
+  const firing = integrateAndFire();
+  firesThisTick = firing.length;
+  recordSpeakerSpikes();
+  recordVisualSpikes(firing);
+  transmitSpikes(firing);
+  applyTopologyRules(firing);
+  tickCount++;
+}
+
+// SENSOR AND SPEAKER WIRING
+
+let wiredPopulationVersion = null; // population the sensors and speaker are wired to
+
+// A lobe's input names the sensor feeding it, and its output names its role in the speaker
+function wireSensorsAndSpeaker() {
+  wiredPopulationVersion = brainTables.populationVersion;
+  visionFields = buildReceptiveFields(VISION_VALUE_COUNT, neuronsWhere('input', 'vision'));
+  audioFields  = buildReceptiveFields(AUDIO_NODE_COUNT, neuronsWhere('input', 'audio'));
+  wireSpeaker(neuronsWhere('output', 'tones'), neuronsWhere('output', 'driver'));
+}
+
+// SENSOR RECEPTIVE FIELDS (which sensor values feed which lobe neurons)
+let visionFields = [];
+let audioFields  = [];
+
+// Wires each value index to 1-2 lobe neurons, round-robin with a half-lobe offset for the second, returning [{ neuron, nodeIdxs }]
+function buildReceptiveFields(valueCount, lobeNeurons) {
+  const nodesByNeuron = new Map(); // neuron -> value indices wired to it
+  const tgtCount = lobeNeurons.length;
+  if (tgtCount === 0) return []; // every neuron of the lobe was pruned
+  for (let nodeIdx = 0; nodeIdx < valueCount; nodeIdx++) {
+    const targets = new Set([
+      lobeNeurons[nodeIdx % tgtCount],
+      lobeNeurons[(nodeIdx + Math.floor(tgtCount / 2)) % tgtCount],
+    ]);
+    for (const tgt of targets) {
+      if (!nodesByNeuron.has(tgt)) nodesByNeuron.set(tgt, []);
+      nodesByNeuron.get(tgt).push(nodeIdx);
+    }
+  }
+  return [...nodesByNeuron].map(([neuron, nodeIdxs]) => ({ neuron, nodeIdxs }));
+}
+
+// Each wired neuron gets the mean of its receptive field (keeps input in 0..1 however many values feed it), scaled by weightOf(neuron)
+function injectSensor(fields, values, weightOf) {
+  for (const { neuron, nodeIdxs } of fields) {
+    let total = 0;
+    for (const k of nodeIdxs) total += values[k];
+    neuron.nextTickInput += weightOf(neuron) * total / nodeIdxs.length;
+  }
+}
+
+// Sensors add to the synaptic input sent on the previous tick
+function senseInputs() {
+  if (camActive) injectSensor(visionFields, pixelValues, n => n.camWeight);
+  if (audioActive) senseAudio();
+}
+
+function senseAudio() {
+  if (micMuted()) {
+    silenceAudioValues();
+    return;
+  }
+  pollAudio();
+  injectSensor(audioFields, audioValues, () => AUDIO_INPUT_WEIGHT);
+}
+
+function resetInputBuffers() {
+  pixelValues = new Float32Array(VISION_VALUE_COUNT);
+  audioValues = new Float32Array(AUDIO_NODE_COUNT);
+  audioValuesTime = null;
+  camCanvas.width = camCanvas.height = CAM_RES;
+}
+
+// FEED HELPERS
+
+function stopTracks(stream) {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+}
+
+function setFeedShown(buttonEl, boxEl, shown) {
+  buttonEl.classList.toggle('feed-btn--off', !shown);
+  boxEl.style.display = shown ? 'block' : 'none';
+}
+
+function showFeedError(buttonEl, err) {
+  buttonEl.classList.add('feed-btn--off');
+  buttonEl.title = err.name === 'NotAllowedError' ? 'Permission denied' : 'Not available';
+}
+
+// CAMERA FEED
+
+// Camera/vision input
+const CAM_RES            = 25; // camera grid side length
+const VISION_VALUE_COUNT = CAM_RES * CAM_RES;
+let pixelValues;     // greyscale 0..1, one per grid cell
+let camActive = false;
+
+const camPromptEl  = document.getElementById('cam-prompt');
+const camSwitchEl  = document.getElementById('cam-switch');
+const camContainer = document.getElementById('cam-container');
+const camCanvas    = document.getElementById('cam-canvas');
+const camVideo     = document.getElementById('cam-video');
+const camCtx       = camCanvas.getContext('2d');
+
+let videoDevices     = []; // MediaDeviceInfo list
+let currentDeviceIdx = 0;  // index into videoDevices
+
+async function enumerateVideoDevices() {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    videoDevices = devices.filter(d => d.kind === 'videoinput');
+  } catch (_) {
+    videoDevices = [];
+  }
+}
+
+function stopCamera() {
+  stopTracks(camVideo.srcObject);
+  camVideo.srcObject = null;
+}
+
+async function startCamera(deviceId) {
+  stopCamera();
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: deviceId ? { deviceId: { exact: deviceId } } : true,
+    audio: false,
+  });
+  camVideo.srcObject = stream;
+  await camVideo.play();
+}
+
+// Switch button shows only when the camera is on and more than one camera exists
+function updateSwitchButton() {
+  const multiCam = videoDevices.length > 1;
+  camSwitchEl.style.display = (camActive && multiCam) ? '' : 'none';
+  if (!multiCam) return;
+  const nextIdx = (currentDeviceIdx + 1) % videoDevices.length;
+  const label   = videoDevices[nextIdx].label || `Camera ${nextIdx + 1}`;
+  const short   = label.length > 20 ? label.slice(0, 18) + '\u2026' : label;
+  document.getElementById('cam-switch-text').textContent = `\u2192 ${short}`;
+}
+
+camPromptEl.addEventListener('click', async () => {
+  if (camActive) {
+    camActive = false;
+    stopCamera();
+    pixelValues.fill(0);
+    setFeedShown(camPromptEl, camContainer, false);
+    updateSwitchButton();
+    return;
+  }
+
+  try {
+    // First call without deviceId triggers the permission prompt, then device labels become visible
+    await startCamera(null);
+    await enumerateVideoDevices();
+    currentDeviceIdx = 0;
+    camActive = true;
+    setFeedShown(camPromptEl, camContainer, true);
+    updateSwitchButton();
+    drawBW();
+  } catch (err) {
+    showFeedError(camPromptEl, err);
+  }
+});
+
+camSwitchEl.addEventListener('click', async () => {
+  if (!camActive || videoDevices.length < 2) return;
+  currentDeviceIdx = (currentDeviceIdx + 1) % videoDevices.length;
+  try {
+    await startCamera(videoDevices[currentDeviceIdx].deviceId);
+    updateSwitchButton(); // drawBW loop is already running and picks up the new srcObject
+  } catch (err) {
+    console.warn('Camera switch failed:', err);
+  }
+});
+
+function drawBW() {
+  if (!camActive) return;
+  if (camVideo.readyState >= 2) {
+    camCtx.drawImage(camVideo, 0, 0, CAM_RES, CAM_RES);
+    const img = camCtx.getImageData(0, 0, CAM_RES, CAM_RES);
+    const d   = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const grey = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+      d[i] = d[i+1] = d[i+2] = grey;
+      pixelValues[i >> 2] = grey / 255;
+    }
+    camCtx.putImageData(img, 0, 0);
+  }
+  requestAnimationFrame(drawBW);
+}
+
+// MICROPHONE FEED
+
+// Audio/hearing input as frequency bands (Hz), each split into AUDIO_COLS values
+const AUDIO_BANDS = [
+  { name: 'RMS',      lo: 0,    hi: 20000 }, // overall energy row
+  { name: 'Sub-bass', lo: 20,   hi: 80    },
+  { name: 'Bass',     lo: 80,   hi: 300   },
+  { name: 'Low-mid',  lo: 300,  hi: 800   },
+  { name: 'Mid',      lo: 800,  hi: 2500  },
+  { name: 'High-mid', lo: 2500, hi: 6000  },
+  { name: 'High',     lo: 6000, hi: 20000 },
+];
+const AUDIO_COLS         = 16;  // nodes per band row
+const AUDIO_NODE_COUNT   = AUDIO_BANDS.length * AUDIO_COLS;
+const AUDIO_INPUT_WEIGHT = 0.6; // similar to the camWeight range
+const AUDIO_SMOOTHING    = 0.3; // analyser time smoothing; low so 100 ms speaker symbols don't smear together
+// Browser voice processing is off, because noise suppression can treat steady tones as noise and AGC distorts levels
+const MIC_CONSTRAINTS    = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+let audioValues;     // [band * AUDIO_COLS + col]
+let audioActive   = false;
+let audioCtx      = null;
+let audioAnalyser = null;
+let audioStream   = null;
+let audioFFTBuf   = null; // Uint8Array for analyser
+let audioValuesTime = null; // audio clock time that audioValues were read at, null when they hold no reading
+
+// Sample AnalyserNode -> audioValues each sim tick when active
+function pollAudio() {
+  if (!audioActive || !audioAnalyser) return;
+  if (audioValuesTime === audioCtx.currentTime) return; // many ticks can run before the audio clock moves on
+  audioValuesTime = audioCtx.currentTime;
+
+  audioAnalyser.getByteFrequencyData(audioFFTBuf);
+  const binCount = audioAnalyser.frequencyBinCount;
+  const binHz    = audioCtx.sampleRate / (binCount * 2); // Hz per bin
+
+  // Band 0, RMS of full FFT magnitude, same value across the whole row
+  let sumSq = 0;
+  for (let i = 0; i < binCount; i++) sumSq += (audioFFTBuf[i] / 255) ** 2;
+  audioValues.fill(Math.sqrt(sumSq / binCount), 0, AUDIO_COLS);
+
+  // Bands 1..N, each band's bins split across AUDIO_COLS nodes
+  for (let b = 1; b < AUDIO_BANDS.length; b++) {
+    const { lo, hi } = AUDIO_BANDS[b];
+    const binLo = Math.max(0,            Math.floor(lo / binHz));
+    const binHi = Math.min(binCount - 1, Math.ceil(hi / binHz));
+    const step  = Math.max(1, binHi - binLo + 1) / AUDIO_COLS;
+    for (let c = 0; c < AUDIO_COLS; c++) {
+      const start = Math.floor(binLo + c * step);
+      const end   = Math.min(binCount - 1, Math.floor(binLo + (c + 1) * step));
+      let total = 0, n = 0;
+      for (let i = start; i <= end; i++) { total += audioFFTBuf[i] / 255; n++; }
+      audioValues[b * AUDIO_COLS + c] = n > 0 ? total / n : 0;
+    }
+  }
+}
+
+function silenceAudioValues() {
+  audioValues.fill(0);
+  audioValuesTime = null;
+}
+
+const audioPromptEl  = document.getElementById('audio-prompt');
+const audioContainer = document.getElementById('audio-container');
+
+audioPromptEl.addEventListener('click', async () => {
+  if (audioActive) {
+    audioActive = false;
+    stopTracks(audioStream);
+    audioStream = null;
+    if (audioCtx) { audioCtx.close(); audioCtx = null; }
+    audioAnalyser = null;
+    audioFFTBuf   = null;
+    silenceAudioValues();
+    setFeedShown(audioPromptEl, audioContainer, false);
+    return;
+  }
+
+  try {
+    audioStream   = await navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS, video: false });
+    audioCtx      = new (window.AudioContext || window.webkitAudioContext)();
+    audioAnalyser = audioCtx.createAnalyser();
+    audioAnalyser.fftSize = 4096;
+    audioAnalyser.smoothingTimeConstant = AUDIO_SMOOTHING;
+    audioFFTBuf = new Uint8Array(audioAnalyser.frequencyBinCount);
+    // Not connected to destination, which avoids mic feedback
+    audioCtx.createMediaStreamSource(audioStream).connect(audioAnalyser);
+
+    audioActive = true;
+    setFeedShown(audioPromptEl, audioContainer, true);
+  } catch (err) {
+    showFeedError(audioPromptEl, err);
+  }
+});
+
+// Mini spectrum in the audio feed box, one row per band, RMS on top
+const audioVizCanvas = document.getElementById('audio-canvas');
+const audioVizCtx    = audioVizCanvas.getContext('2d');
+const AUDIO_BAR_PX   = 2; // one lit pixel and a gap
+audioVizCanvas.width = audioVizCanvas.height = AUDIO_COLS * AUDIO_BAR_PX + 2; // square like its box, with two spare pixels on the right
+
+let vizTick = null; // tick the spectrum was last drawn for, since the values only change on a tick
+
+function drawAudioViz() {
+  if (!audioActive || vizTick === tickCount) return;
+  vizTick = tickCount;
+  const W = audioVizCanvas.width, H = audioVizCanvas.height;
+  const rowH = H / AUDIO_BANDS.length;
+  audioVizCtx.clearRect(0, 0, W, H);
+  audioVizCtx.fillStyle = SENSOR_CSS;
+  for (let b = 0; b < AUDIO_BANDS.length; b++) {
+    for (let c = 0; c < AUDIO_COLS; c++) {
+      audioVizCtx.globalAlpha = 0.15 + audioValues[b * AUDIO_COLS + c] * 0.85;
+      audioVizCtx.fillRect(c * AUDIO_BAR_PX, b * rowH + 1, AUDIO_BAR_PX - 1, rowH - 2);
+    }
+  }
+  audioVizCtx.globalAlpha = 1;
+}
+
+// SPEAKER OUTPUT
+
+// Cerebellum picks which tones sound (one per listener Mid-row column); motor cortex gates speech and sets the master volume
+const SPEAK_BAND       = AUDIO_BANDS.find(b => b.name === 'Mid'); // listener row the tones land on
+const SPEAK_TONE_COUNT = AUDIO_COLS;
+const SYMBOL_S         = 0.1;   // seconds per symbol slot
+const SCHEDULE_AHEAD_S = 0.1;   // must exceed one frame (FRAME_MS) so each slot is queued before it starts
+const TONE_RAMP_S      = 0.005; // gain ramp time constant, avoids clicks at slot edges
+const SPEAK_THRESHOLD  = 0.15;  // fraction of motor cortex neurons that must fire in a slot for the brain to speak
+const FULL_VOLUME_FRAC = 0.5;   // motor cortex fraction at which volume reaches SPEAK_MAX_GAIN
+const SPEAK_MAX_GAIN   = 0.5;
+const MIC_ECHO_TAIL_S  = 0.15;  // mic stays muted this long after a spoken slot, while room echo decays
+
+// Tone k sits at the center of listener column k; pollAudio splits the band evenly, so it lights that column
+const toneHz = k => SPEAK_BAND.lo + (k + 0.5) * (SPEAK_BAND.hi - SPEAK_BAND.lo) / SPEAK_TONE_COUNT;
+
+let speakerActive = false;
+let speakerCtx    = null;
+let speakerMaster = null;
+let toneGains     = [];  // GainNode per tone
+let nextSlotTime  = 0;   // AudioContext time of the next unscheduled slot
+let spokenSlots   = [];  // [start, end] AudioContext times while the own mic is muted
+let toneNeurons = [], driverNeurons = [];
+let tonesFiredInSlot, driversFiredInSlot; // Uint8Array flags latched during the current slot
+
+function wireSpeaker(tones, drivers) {
+  toneNeurons        = tones;
+  driverNeurons      = drivers;
+  tonesFiredInSlot   = new Uint8Array(SPEAK_TONE_COUNT);
+  driversFiredInSlot = new Uint8Array(drivers.length);
+}
+
+// Each sim tick, latch which tones (cerebellar neurons, round-robin) and drivers fired this slot
+function recordSpeakerSpikes() {
+  if (!speakerActive) return;
+  toneNeurons.forEach((n, i) => { if (n.fired) tonesFiredInSlot[i % SPEAK_TONE_COUNT] = 1; });
+  driverNeurons.forEach((n, i) => { if (n.fired) driversFiredInSlot[i] = 1; });
+}
+
+// Each frame, turn latched spikes into scheduled slots until the queue reaches SCHEDULE_AHEAD_S
+function scheduleSpeech() {
+  if (!speakerActive) return;
+  const now = speakerCtx.currentTime;
+  nextSlotTime = Math.max(nextSlotTime, now); // drop slots missed while frames stalled
+  while (nextSlotTime < now + SCHEDULE_AHEAD_S) {
+    const start = nextSlotTime, end = start + SYMBOL_S;
+    const activeTones = sum(tonesFiredInSlot);
+    const driverFrac  = driverNeurons.length ? sum(driversFiredInSlot) / driverNeurons.length : 0;
+    const speaking    = activeTones > 0 && driverFrac >= SPEAK_THRESHOLD; // the motor cortex's collective decision to speak
+    const volume      = speaking ? SPEAK_MAX_GAIN * Math.min(1, driverFrac / FULL_VOLUME_FRAC) : 0;
+
+    // Active tones share the volume evenly so the summed signal can't clip
+    toneGains.forEach((g, k) => g.gain.setValueAtTime(tonesFiredInSlot[k] ? 1 / activeTones : 0, start));
+    speakerMaster.gain.setTargetAtTime(volume, start, TONE_RAMP_S);
+    // Close every slot, so a stopped render loop (hidden tab) can't leave a tone sounding
+    speakerMaster.gain.setTargetAtTime(0, end - 3 * TONE_RAMP_S, TONE_RAMP_S);
+    if (speaking) spokenSlots.push([start, end + MIC_ECHO_TAIL_S]);
+
+    tonesFiredInSlot.fill(0);
+    driversFiredInSlot.fill(0);
+    nextSlotTime = end;
+  }
+}
+
+// True while this brain is speaking (plus echo tail), so it doesn't hear its own tones
+function micMuted() {
+  if (!speakerActive) return false;
+  const now = speakerCtx.currentTime;
+  spokenSlots = spokenSlots.filter(([, end]) => end > now);
+  return spokenSlots.some(([start]) => start <= now);
+}
+
+const speakPromptEl = document.getElementById('speak-prompt');
+
+speakPromptEl.addEventListener('click', () => {
+  if (speakerActive) {
+    speakerActive = false;
+    speakerCtx.close();
+    speakerCtx = speakerMaster = null;
+    toneGains = [];
+    spokenSlots = [];
+    speakPromptEl.classList.add('feed-btn--off');
+    return;
+  }
+
+  try {
+    speakerCtx    = new (window.AudioContext || window.webkitAudioContext)();
+    speakerMaster = speakerCtx.createGain();
+    speakerMaster.gain.value = 0;
+    speakerMaster.connect(speakerCtx.destination);
+    toneGains = Array.from({ length: SPEAK_TONE_COUNT }, (_, k) => {
+      const osc  = speakerCtx.createOscillator();
+      const gain = speakerCtx.createGain();
+      osc.frequency.value = toneHz(k);
+      gain.gain.value = 0;
+      osc.connect(gain).connect(speakerMaster);
+      osc.start();
+      return gain;
+    });
+    tonesFiredInSlot.fill(0);
+    driversFiredInSlot.fill(0);
+    nextSlotTime  = speakerCtx.currentTime;
+    speakerActive = true;
+    speakPromptEl.classList.remove('feed-btn--off');
+  } catch (err) {
+    showFeedError(speakPromptEl, err);
+  }
+});
 
 // WEBGL RENDERER
 
@@ -1205,6 +1855,7 @@ function createRenderer(canvas, background, onContextRestored) {
 }
 
 // VIEW
+
 const brainCanvas = document.getElementById('brain-canvas');
 const renderer    = createRenderer(brainCanvas, BG_COLOR, () => showTopology());
 const PIXEL_RATIO = isNarrowScreen() ? 1 : Math.min(window.devicePixelRatio, 1.5);
@@ -1268,312 +1919,177 @@ function rayDirectionThrough(clientX, clientY) {
     .normalize();
 }
 
-// SIMULATION STATE
-let tickCount  = 0;
-let firesThisTick = 0;
+// ORBIT CAMERA
 
-// Set from the sliders by bindSliders()
-let simSpeed;
-let fireThresh;
-let membraneNoise;   // std-dev of per-tick Gaussian membrane noise
-let spontRateHz;     // global spontaneous firing rate per neuron
-let synFailP;        // probability a synapse silently fails to transmit
-let renderPercent;   // Neurons Rendered slider value, as a percent of MAX_NEURON_COUNT
-const SPONT_MAX_HZ = 3.6; // spontaneous rate at the slider's top end
+const INITIAL_THETA     = Math.PI / 2; // side profile with the forehead facing left, negate it to face right
+const INITIAL_PHI       = Math.PI * 0.42;
+const PHI_MARGIN        = 0.12;  // keeps the camera off the poles
+const ORBIT_SENSITIVITY = 0.007; // radians per dragged pixel
+const AUTO_ROTATE_SPEED = 0.06;  // radians per second
+const CAMERA_EASE       = 0.1;   // per-frame lerp toward target orbit/zoom
+const ZOOM_MIN          = 5;
+const ZOOM_MAX          = 110;
+const START_FILL        = { width: 0.95, height: 0.75 }; // most of the screen the brain may span at the start
+const WHEEL_ZOOM_RATE   = 0.04;
 
-let spareGauss = null; // second sample of the last Box-Muller pair, null when used up
+let isDragging = false, autoRotate = true;
+let lastMouse = { x: 0, y: 0 };
+let spherical = { theta: INITIAL_THETA, phi: INITIAL_PHI };
+let targetSph = { theta: INITIAL_THETA, phi: INITIAL_PHI };
+let zoomDist, targetZoom;
 
-// Box-Muller Gaussian sample (mean 0, std 1), computed in pairs because one logarithm and root give two independent samples
-function randGauss() {
-  if (spareGauss !== null) {
-    const sample = spareGauss;
-    spareGauss = null;
-    return sample;
-  }
-  let u;
-  do { u = brainRandom(); } while (u === 0);
-  const radius = Math.sqrt(-2 * Math.log(u));
-  const angle  = 2 * Math.PI * brainRandom();
-  spareGauss = radius * Math.sin(angle);
-  return radius * Math.cos(angle);
+const clampZoom = z => clamp(z, ZOOM_MIN, ZOOM_MAX);
+
+// Closest distance that fits a default Scale brain in START_FILL on both axes, so raising the Scale slider still looks bigger
+function startZoom() {
+  const defaultBrainScale = brainScaleAt(Number(scaleSlider.defaultValue));
+  const halfHeight = (BRAIN_TOP - BRAIN_BOTTOM) / 2 * defaultBrainScale;
+  const halfLength = BRAIN.cerebrum.radii.z * defaultBrainScale; // front to back, the widest the brain gets while rotating
+  const fitHeight  = halfHeight / (TAN_HALF_FOV * START_FILL.height);
+  const fitWidth   = halfLength / (TAN_HALF_FOV * camera.aspect * START_FILL.width);
+  // halfLength also covers the part of the brain that bulges toward the camera
+  return clampZoom(Math.hypot(Math.max(fitHeight, fitWidth), halfLength));
 }
 
-const jitteredThreshold = () => fireThresh + (brainRandom() - 0.5) * THRESH_JITTER;
-
-// Camera/vision input
-const CAM_RES            = 25; // camera grid side length
-const VISION_VALUE_COUNT = CAM_RES * CAM_RES;
-let pixelValues;     // greyscale 0..1, one per grid cell
-let camActive = false;
-
-// Audio/hearing input as frequency bands (Hz), each split into AUDIO_COLS values
-const AUDIO_BANDS = [
-  { name: 'RMS',      lo: 0,    hi: 20000 }, // overall energy row
-  { name: 'Sub-bass', lo: 20,   hi: 80    },
-  { name: 'Bass',     lo: 80,   hi: 300   },
-  { name: 'Low-mid',  lo: 300,  hi: 800   },
-  { name: 'Mid',      lo: 800,  hi: 2500  },
-  { name: 'High-mid', lo: 2500, hi: 6000  },
-  { name: 'High',     lo: 6000, hi: 20000 },
-];
-const AUDIO_COLS         = 16;  // nodes per band row
-const AUDIO_NODE_COUNT   = AUDIO_BANDS.length * AUDIO_COLS;
-const AUDIO_INPUT_WEIGHT = 0.6; // similar to the camWeight range
-const AUDIO_SMOOTHING    = 0.3; // analyser time smoothing; low so 100 ms speaker symbols don't smear together
-// Browser voice processing is off, because noise suppression can treat steady tones as noise, AGC distorts levels
-const MIC_CONSTRAINTS    = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
-let audioValues;     // [band * AUDIO_COLS + col]
-let audioActive   = false;
-let audioCtx      = null;
-let audioAnalyser = null;
-let audioStream   = null;
-let audioFFTBuf   = null; // Uint8Array for analyser
-
-function resetInputBuffers() {
-  pixelValues = new Float32Array(VISION_VALUE_COUNT);
-  audioValues = new Float32Array(AUDIO_NODE_COUNT);
-  audioValuesTime = null;
-  camCanvas.width = camCanvas.height = CAM_RES;
+function resetZoom() {
+  zoomDist = targetZoom = startZoom();
 }
 
-let brainOffset = new Vec3(); // where the brain sits in the scene
-let nextNeuronNumber = 0;     // never reused, so an id always means the same neuron
-let wiredPopulationVersion = null; // population the sensors and speaker are wired to
-let drawnTopologyVersion   = null; // topology shown by the newest redraw
-
-// BUILD BRAIN
-function buildBrain() {
-  brainTables.clear();
-  nextNeuronNumber = 0;
-  for (const lobe of LOBE_DEFS) {
-    for (let i = 0; i < lobeNeuronCount(lobe); i++) spawnNeuron(lobe);
-  }
-  wireLobes();
+function orbitBy(dx, dy) {
+  targetSph.theta -= dx * ORBIT_SENSITIVITY;
+  targetSph.phi = clamp(targetSph.phi - dy * ORBIT_SENSITIVITY, PHI_MARGIN, Math.PI - PHI_MARGIN);
 }
 
-// Prepares everything that is derived from the neurons, for a brain that was just built or loaded
-function connectBrain() {
-  // Center the brain's vertical extent (cerebrum top to brainstem bottom) on the orbit target
-  brainOffset = new Vec3(0, -(BRAIN_TOP + BRAIN_BOTTOM) / 2 * brainScale, 0);
-  wireSensorsAndSpeaker();
-  legendCounts.clear(); // changes are counted within one brain, never between two
-  removeVisuals([...neuronVisuals.keys()]);
-  showTopology();
-}
-
-// A lobe's input names the sensor feeding it, and its output names its role in the speaker
-function wireSensorsAndSpeaker() {
-  wiredPopulationVersion = brainTables.populationVersion;
-  visionFields = buildReceptiveFields(VISION_VALUE_COUNT, neuronsWhere('input', 'vision'));
-  audioFields  = buildReceptiveFields(AUDIO_NODE_COUNT, neuronsWhere('input', 'audio'));
-  wireSpeaker(neuronsWhere('output', 'tones'), neuronsWhere('output', 'driver'));
-}
-
-// Brings the drawing, legend and counts up to date with the current wiring, all at once
-function showTopology() {
-  startRedraw();
-  continueRedraw(Infinity);
-}
-
-let redraw = null; // steps left of the redraw in progress
-
-function startRedraw() {
-  stopRedraw();
-  drawnTopologyVersion = brainTables.topologyVersion;
-  redraw = redrawSteps([...brainTables.neurons]);
-  showTopologyCounts();
-}
-
-// Does redraw steps until the deadline, at least one so it always finishes
-function continueRedraw(deadline) {
-  do {
-    if (redraw.next().done) redraw = null;
-  } while (redraw && performance.now() < deadline);
-}
-
-function stopRedraw() {
-  redraw?.return(); // lets the renderer free its unfinished buffers
-  redraw = null;
-}
-
-function showTopologyCounts() {
-  const { neurons } = brainTables;
-  statEls.lobes.textContent   = LOBE_DEFS.length;
-  statEls.neurons.textContent = neurons.length;
-  statEls.conns.textContent   = neurons.reduce((total, n) => total + n.outputs.size, 0);
-  buildLobeLegend();
-}
-
-const neuronsInLobe = lobe => brainTables.neurons.filter(n => n.lobeDef === lobe);
-
-// Neurons of every lobe whose field (e.g. input, output) equals value
-const neuronsWhere = (field, value) => brainTables.neurons.filter(n => n.lobeDef[field] === value);
-
-function randomPointInSphere(random, radius) {
-  const r     = radius * Math.cbrt(random());
-  const theta = random() * Math.PI * 2;
-  const phi   = Math.acos(2 * random() - 1);
-  return new Vec3(
-    r * Math.sin(phi) * Math.cos(theta),
-    r * Math.sin(phi) * Math.sin(theta),
-    r * Math.cos(phi)
+function updateCamera() {
+  spherical.theta += (targetSph.theta - spherical.theta) * CAMERA_EASE;
+  spherical.phi   += (targetSph.phi   - spherical.phi  ) * CAMERA_EASE;
+  zoomDist        += (targetZoom      - zoomDist       ) * CAMERA_EASE;
+  camera.position = new Vec3(
+    zoomDist * Math.sin(spherical.phi) * Math.sin(spherical.theta),
+    zoomDist * Math.cos(spherical.phi),
+    zoomDist * Math.sin(spherical.phi) * Math.cos(spherical.theta)
   );
+  aimCameraAtOrigin();
 }
 
-const toUnit = (p, vol) => p.clone().sub(vol.center).divide(vol.radii);
+brainCanvas.addEventListener('mousedown', e => {
+  isDragging = true;
+  lastMouse = { x: e.clientX, y: e.clientY };
+  document.body.classList.add('dragging');
+});
+window.addEventListener('mouseup', () => {
+  isDragging = false;
+  document.body.classList.remove('dragging');
+});
+window.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  orbitBy(e.clientX - lastMouse.x, e.clientY - lastMouse.y);
+  lastMouse = { x: e.clientX, y: e.clientY };
+});
+brainCanvas.addEventListener('wheel', e => {
+  targetZoom = clampZoom(targetZoom + e.deltaY * WHEEL_ZOOM_RATE);
+}, { passive: true });
 
-// Which region a Scale-1 point falls in (subcortical volumes checked first), or null for outside, white matter, fissure or medial underside
-function regionOf(p) {
-  if (toUnit(p, BRAIN.brainstem).length() <= 1) return 'brainstem';
-  if (toUnit(p, BRAIN.cerebellum).length() <= 1) return 'cerebellum';
-  const u = toUnit(p, BRAIN.cerebrum);
-  const r = u.length();
-  if (r > 1) return null;
-  if (r <= BRAIN.deepOuter) return 'deep';
-  if (r < BRAIN.cortexInner) return null;
-  if (u.y > 0 && Math.abs(u.x) < BRAIN.fissureHalfWidth) return null;
-  if (u.y < BRAIN.medialCut.y && Math.abs(u.x) < BRAIN.medialCut.x) return null;
-  return 'cortex';
-}
+// Touch, where one finger orbits, two fingers pinch-zoom
+let pinchStart = null, pinchZoomStart = null;
+const pinchDistance = touches =>
+  Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
 
-// Lobe owning a Scale-1 point, the one in the point's region with the nearest anchor
-function lobeAt(p) {
-  const region = regionOf(p);
-  const u = toUnit(p, BRAIN.cerebrum);
-  let best = null, bestDist = Infinity;
-  for (const lobe of LOBE_DEFS) {
-    if (lobe.region !== region) continue;
-    const d = u.distanceToSquared(LOBE_ANCHORS.get(lobe));
-    if (d < bestDist) { bestDist = d; best = lobe; }
+brainCanvas.addEventListener('touchstart', e => {
+  if (isNarrowScreen()) setPanelOpen(false);
+  if (e.touches.length === 1) {
+    isDragging = true;
+    lastMouse = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  } else if (e.touches.length === 2) {
+    isDragging = false;
+    pinchStart = pinchDistance(e.touches);
+    pinchZoomStart = targetZoom;
   }
-  return best;
-}
-
-// Uniform point inside the lobe's share of its region volume, scaled to the current brain size
-function randomPointInLobe(lobe) {
-  const vol = REGION_VOLUME[lobe.region];
-  let p;
-  for (let i = 0; i < MAX_PLACEMENT_TRIES; i++) {
-    p = randomPointInSphere(brainRandom, 1).multiply(vol.radii).add(vol.center);
-    if (lobeAt(p) === lobe) break;
+}, { passive: true });
+window.addEventListener('touchmove', e => {
+  if (e.touches.length === 1 && isDragging) {
+    orbitBy(e.touches[0].clientX - lastMouse.x, e.touches[0].clientY - lastMouse.y);
+    lastMouse = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  } else if (e.touches.length === 2 && pinchStart) {
+    targetZoom = clampZoom(pinchZoomStart * (pinchStart / pinchDistance(e.touches)));
   }
-  return p.scale(brainScale);
+}, { passive: true });
+window.addEventListener('touchend', e => {
+  isDragging = false;
+  if (e.touches.length < 2) pinchStart = null;
+});
+
+window.addEventListener('resize', () => {
+  const previousFit = startZoom();
+  fitCanvasToWindow();
+  // Refits the brain to the new screen shape, such as after rotating, while keeping how far the user has zoomed
+  targetZoom = clampZoom(targetZoom * startZoom() / previousFit);
+});
+
+// NEURON LOOK
+
+// NEURON SHAPE (world units, independent of the Scale slider because neuron density stays constant)
+const NEURON_SIZE = 0.5; // scales somas, dendrites and fiber thickness, while soma positions stay fixed
+const SOMA = {
+  radius: [0.035 * NEURON_SIZE, 0.05 * NEURON_SIZE], // far above true scale, where somas would be too small to see
+  anchorRadius: [0.06 * NEURON_SIZE, 0.08 * NEURON_SIZE], // the few large cells that anchor the tangle
+  anchorChance: 0.05,
+  stretch: [0.1, 0.55],        // elongation along the soma's own axis
+};
+const DENDRITE = {
+  trunks: [2, 3],              // primary branches per neuron, fewer if it has too few inputs to aim them at
+  levels: 2,                   // each level can double the branch and axon count, so this is the main cost control
+  stepLength: 0.06 * NEURON_SIZE,
+  stepsPerBranch: [2, 5],
+  trunkRadiusFrac: 0.3,        // trunk radius relative to the soma, thin so the soma stands out
+  anchorReach: 1.5,            // step length multiplier for anchor cells
+  taper: 0.62,                 // radius kept from the start to the end of one branch
+  minRadius: 0.0035 * NEURON_SIZE,
+  crookedness: 0.3,            // random turn per step
+  steering: 0.5,               // how strongly each step turns toward the input neurons, 0 to 1
+  clearance: 0.1 * NEURON_SIZE, // gap kept from an input neuron's center, so a branch stops short of its soma
+  turnTries: 2,                // headings tried before a branch ends at the edge of its region
+  overshoot: [1, 1.16],        // how far past the region each branch may stray, so the outline frays
+};
+const TIPS_PER_TRUNK = 2 ** (DENDRITE.levels - 1); // each tip aims at one input neuron, whose axon is drawn to meet it
+const AXON = {
+  radius: 0.0075 * NEURON_SIZE,
+  stepLength: 0.06,
+  wobble: 0.05,                // sideways wander relative to axon length
+  bend: 0.1,                   // random curve relative to axon length
+  whiteMatterPull: 0.5,        // how far the middle of an axon between lobes is drawn toward the cerebrum center, 0 to 1
+  swellingChance: 0.13,        // chance per step of a bouton
+  swellingSize: 1.6,           // bouton radius relative to the axon, kept below the smallest soma
+};
+const FIBER_EDGE_START = 0.55; // fraction of a fiber's half width where its dark outline begins
+const HUE_SPREAD       = 0.05; // how far a neuron's shade can drift from its lobe color
+const LIGHTNESS_SPREAD = 0.16;
+
+// SPIKE VISUALS (drawn slower than the simulated delivery, which takes one tick, so the eye can follow it)
+const SPIKE_SPEED       = 4;    // world units per second along a fiber
+const SPIKE_TAIL        = 0.3;  // length of the fading glow behind the front
+const RESTING_ALPHA     = 0.2;  // opacity of a neuron that is not firing, rising to 1 where a spike passes
+
+// The one place neuron color is decided, a shade within the lobe's color family
+function neuronColor(random, lobe) {
+  return shiftHueLightness(hexToRgb(lobe.color),
+    (random() * 2 - 1) * HUE_SPREAD, (random() * 2 - 1) * LIGHTNESS_SPREAD);
 }
 
-// Adds one unconnected neuron to a lobe
-function spawnNeuron(lobe) {
-  const birthNumber = nextNeuronNumber++;
-  const position = randomPointInLobe(lobe).toArray();
-  const type     = brainRandom() < (lobe.inhibFrac ?? INHIB_FRACTION) ? 'inhibitory' : 'excitatory';
-  return brainTables.insertNeuron({
-    id: `${lobe.name}_${birthNumber}`,
-    birthNumber,
-    lobe: lobe.name,
-    type,
-    neurotransmitter: NEURON_TYPES[type].inhibitory ? 'GABA' : pickNT(lobe),
-    position,
-    threshold: jitteredThreshold(),
-    camWeight: lobe.input === 'vision' ? (brainRandom() * 0.6 + 0.2) : 0,
-    renderRank: 1 - brainRandom(), // in (0,1], the neuron is drawn while this is at most uRenderFrac, so lowering the slider hides a stable random subset
-    membranePotential: 0,
-    nextTickInput: 0,
-    refractoryLeft: 0,
-    lastFiredTick: NEVER,
-    lastUsedTick: tickCount, // starts its grace period
-  });
+// Appearance depends only on the id, so a neuron looks the same after every redraw and reload
+function neuronLook(id, lobe) {
+  const random   = seededRandom(id);
+  const isAnchor = random() < SOMA.anchorChance;
+  return {
+    color: neuronColor(random, lobe),
+    somaRadius: randRange(random, isAnchor ? SOMA.anchorRadius : SOMA.radius),
+    somaStretch: randomTurn(random, 1).normalize().scale(Math.sqrt(randRange(random, SOMA.stretch))),
+    reach: isAnchor ? DENDRITE.anchorReach : 1,
+    trunks: randInt(random, DENDRITE.trunks),
+  };
 }
 
-const pick = arr => arr[Math.floor(brainRandom() * arr.length)];
-
-// Adds a synapse unless the pair already has one; inhibitory sources release GABA, so their weights are negative
-function connect(source, target) {
-  if (source === target || source.outputs.has(target)) return;
-  const sign = source.typeDef.inhibitory ? -1 : 1;
-  brainTables.insertSynapse(source, target, { weight: sign * (WEIGHT_MIN + brainRandom() * WEIGHT_SPAN), bond: BOND_START });
-}
-
-function wireLobes() {
-  for (const lobe of LOBE_DEFS) {
-    const members = neuronsInLobe(lobe);
-
-    for (const source of members) {
-      for (const target of members) {
-        if (source !== target && brainRandom() < lobe.connP) connect(source, target);
-      }
-    }
-
-    for (const other of LOBE_DEFS) {
-      if (other === lobe) continue;
-      const targets      = neuronsInLobe(other);
-      const fanOut       = other.name === lobe.relayTo ? RELAY_FAN_OUT : lobe.crossP * CROSS_FAN_OUT;
-      const attempts     = Math.max(1, Math.round(members.length * fanOut));
-      for (let i = 0; i < attempts; i++) connect(pick(members), pick(targets)); // pairs already wired are skipped
-    }
-  }
-}
-
-// GROWTH AND PRUNING
-const COINCIDENCE_TICKS  = msToTicks(COINCIDENCE_MS);
-const UNUSED_LIMIT_TICKS = msToTicks(UNUSED_LIMIT_MS);
-
-// True if the neuron fired shortly before this tick, a spike on this tick being recorded only after the rules have run
-const firedJustBefore = n => tickCount - n.lastFiredTick <= COINCIDENCE_TICKS;
-
-// Moves a synapse's bond, chance being how often two unrelated neurons would coincide, so on average only better than chance gains
-function judgeSynapse(synapse, firedTogether, chance) {
-  const change = firedTogether ? 1 - chance : -chance;
-  synapse.bond = Math.min(BOND_MAX, synapse.bond + (1 - synapse.bond) * BOND_RATE * change); // strong bonds resist change
-  if (firedTogether && synapse.bond > BOND_START) synapse.source.lastUsedTick = tickCount;
-  if (synapse.bond < BOND_PRUNE) brainTables.deleteSynapse(synapse);
-}
-
-// Source fired just before target, so an unwired pair may wire, and a wired pair may recruit a new neuron
-function growFromPair(source, target) {
-  if (source === target) return;
-  if (!source.outputs.has(target)) {
-    if (brainRandom() < Math.exp(-source.pos.distanceTo(target.pos) / (SPROUT_REACH * brainScale))) connect(source, target);
-  } else {
-    const lobe = target.lobeDef;
-    const fullness = () => neuronsInLobe(lobe).length / lobeCapacity(lobe); // a function, since counting is only needed after the first draw succeeds
-    if (brainRandom() < BIRTH_CHANCE && brainRandom() >= fullness()) spawnNeuron(lobe); // starts unconnected and gets its wiring from the same rules
-  }
-}
-
-let nextUnusedTick = 0; // earliest tick any neuron could count as unused, so most ticks can skip looking
-
-function rewireFiring(firing) {
-  const { neurons } = brainTables;
-  const firedBefore = neurons.filter(firedJustBefore);
-  const chance      = firedBefore.length / neurons.length;
-
-  for (const n of firing) {
-    for (const synapse of n.inputs.values()) judgeSynapse(synapse, firedJustBefore(synapse.source), chance);
-    // Inhibition delays its target, so its synapses count spikes in either order, as reported by D'amour and Froemke 2015
-    if (n.typeDef.inhibitory) {
-      for (const synapse of n.outputs.values()) judgeSynapse(synapse, firedJustBefore(synapse.target), chance);
-    }
-    if (firedBefore.length > 0) growFromPair(pick(firedBefore), n);
-  }
-  for (const n of firing) n.lastFiredTick = tickCount;
-}
-
-function pruneUnused() {
-  if (tickCount < nextUnusedTick) return;
-  const isUnused = n => tickCount - n.lastUsedTick > UNUSED_LIMIT_TICKS;
-  const unused   = brainTables.neurons.filter(isUnused);
-  // Safe to wait this long, because a neuron's last used tick only ever moves forward
-  nextUnusedTick = brainTables.neurons.reduce((earliest, n) => isUnused(n) ? earliest : Math.min(earliest, n.lastUsedTick), tickCount) + UNUSED_LIMIT_TICKS + 1;
-  for (const n of unused) brainTables.deleteNeuron(n);
-}
-
-// Runs every tick, though only spikes and long disuse cause any change
-function applyTopologyRules(firing) {
-  if (firing.length > 0) rewireFiring(firing);
-  pruneUnused();
-  if (wiredPopulationVersion !== brainTables.populationVersion) wireSensorsAndSpeaker();
-}
-
-// NEURON DRAWING
+// NEURON SHADERS
 
 // All fibers share one mesh and all somas share another, so the brain takes two draw calls at any size
 const NEURON_SHADING_GLSL = `
@@ -1748,52 +2264,13 @@ const neuronUniforms = {
   uProjection:  null,
   uModelView:   null,
 };
+
+// NEURON VISUALS
+
 const neuronVisuals = new Map(); // neuron on screen or about to be -> its drawing data, which can lag behind the wiring for a few seconds
 let visualTime  = 0;    // seconds of rendered animation
-
-const randRange  = (random, [lo, hi]) => lo + random() * (hi - lo);
-const randInt    = (random, [lo, hi]) => Math.floor(randRange(random, [lo, hi + 1]));
-const randomTurn = (random, amount) => randomPointInSphere(random, amount);
-
-// The one place neuron color is decided, a shade within the lobe's color family
-function neuronColor(random, lobe) {
-  return shiftHueLightness(hexToRgb(lobe.color),
-    (random() * 2 - 1) * HUE_SPREAD, (random() * 2 - 1) * LIGHTNESS_SPREAD);
-}
-
-// Appearance depends only on the id, so a neuron looks the same after every redraw and reload
-function neuronLook(id, lobe) {
-  const random   = seededRandom(id);
-  const isAnchor = random() < SOMA.anchorChance;
-  return {
-    color: neuronColor(random, lobe),
-    somaRadius: randRange(random, isAnchor ? SOMA.anchorRadius : SOMA.radius),
-    somaStretch: randomTurn(random, 1).normalize().scale(Math.sqrt(randRange(random, SOMA.stretch))),
-    reach: isAnchor ? DENDRITE.anchorReach : 1,
-    trunks: randInt(random, DENDRITE.trunks),
-  };
-}
-
-// Redraws the given neurons as they are wired at the first step, each yield being a point where a frame may cut in
-function* redrawSteps(neurons) {
-  for (const n of neurons) {
-    if (!neuronVisuals.has(n)) neuronVisuals.set(n, createVisual(n));
-  }
-  const inputsToDraw = neurons.map(strongestInputs);
-  yield;
-
-  const fibers = [];
-  for (const [i, n] of neurons.entries()) {
-    fibers.push(fibersOf(n, inputsToDraw[i]));
-    yield;
-  }
-  yield* renderer.replaceMeshes([fiberMesh(fibers), somaMesh(neurons)]);
-
-  const redrawn = new Set(neurons);
-  removeVisuals([...neuronVisuals.keys()].filter(n => !redrawn.has(n)));
-  neuronUniforms.uBrainRadius = BRAIN.cerebrum.radii.z * brainScale;
-  applyRenderFrac();
-}
+const SMOOTH_POTENTIAL_RATE = 0.25; // EMA rate of smoothPotential (visuals only)
+let brainOffset = new Vec3(); // where the brain sits in the scene
 
 function createVisual(n) {
   return {
@@ -1814,6 +2291,45 @@ function removeVisuals(neurons) {
 const lookOf = n => neuronVisuals.get(n).look;
 const slotOf = n => neuronVisuals.get(n).slot;
 
+// Each sim tick, shows every spike of a neuron that has been drawn, which leaves out those born since the last redraw
+function recordVisualSpikes(firing) {
+  for (const n of firing) {
+    if (neuronVisuals.has(n)) neuronStateTable.recordSpike(slotOf(n), visualTime);
+  }
+}
+
+let renderPercent;   // Neurons Rendered slider value, as a percent of MAX_NEURON_COUNT
+
+// Turns the percent of MAX_NEURON_COUNT into the fraction of current neurons drawn, while the simulation still runs all of them
+function applyRenderFrac() {
+  const existing = brainTables.neurons.length || MAX_NEURON_COUNT;
+  neuronUniforms.uRenderFrac = Math.min(1, renderPercent / 100 * MAX_NEURON_COUNT / existing);
+}
+
+// Visual activity 0..1; magnitude so inhibited (negative) neurons still show activity
+const activityLevel = (smoothPotential, threshold) => Math.min(Math.abs(smoothPotential) / threshold, 1.0);
+
+function updateVisuals() {
+  for (const [n, visual] of neuronVisuals) {
+    visual.smoothPotential += (n.membranePotential - visual.smoothPotential) * SMOOTH_POTENTIAL_RATE;
+    neuronStateTable.setActivity(visual.slot, activityLevel(visual.smoothPotential, n.threshold));
+  }
+
+  neuronUniforms.uTime = visualTime;
+  neuronUniforms.uCameraDist = zoomDist;
+  neuronUniforms.uPixelSize  = 2 * TAN_HALF_FOV / brainCanvas.height;
+  neuronUniforms.uProjection = projectionMatrix();
+  neuronUniforms.uModelView  = modelViewMatrix(brainOffset);
+
+  drawAudioViz();
+}
+
+// FIBER GROWTH
+
+const FIBER_ARRAYS = {
+  position: Float32Array, tangentDir: Float32Array, fiberColor: Uint8Array, ribbon: Float32Array, origin: Float32Array, index: Uint32Array,
+};
+
 // The dendrites of a neuron and the axons landing on them, regrown only when its strongest inputs change
 function fibersOf(n, inputs) {
   const inputKey = inputs.map(input => input.id).join();
@@ -1825,13 +2341,6 @@ function fibersOf(n, inputs) {
     visual.fiberCache = { inputKey, fibers: Object.fromEntries(Object.entries(fibers).map(([name, values]) => [name, new FIBER_ARRAYS[name](values)])) };
   }
   return visual.fiberCache.fibers;
-}
-
-// Each sim tick, shows every spike of a neuron that has been drawn, which leaves out those born since the last redraw
-function recordVisualSpikes(firing) {
-  for (const n of firing) {
-    if (neuronVisuals.has(n)) neuronStateTable.recordSpike(slotOf(n), visualTime);
-  }
 }
 
 // Adds one tapered ribbon through points of { pos, radius, dist }, partners being the neurons at the far side of its synapses
@@ -1981,9 +2490,7 @@ function drawAxon(random, fibers, source, target, end) {
   addFiber(fibers, points, source, [target], typeDef.axonColor || color);
 }
 
-const FIBER_ARRAYS = {
-  position: Float32Array, tangentDir: Float32Array, fiberColor: Uint8Array, ribbon: Float32Array, origin: Float32Array, index: Uint32Array,
-};
+// NEURON MESHES
 
 // Joins the fibers of every neuron into one mesh
 function fiberMesh(parts) {
@@ -2066,101 +2573,134 @@ function somaMesh(neurons) {
   };
 }
 
-// SENSOR RECEPTIVE FIELDS (which sensor values feed which lobe neurons)
-let visionFields = [];
-let audioFields  = [];
+// REDRAWING
 
-// Wires each value index to 1-2 lobe neurons, round-robin with a half-lobe offset for the second, returning [{ neuron, nodeIdxs }]
-function buildReceptiveFields(valueCount, lobeNeurons) {
-  const nodesByNeuron = new Map(); // neuron -> value indices wired to it
-  const tgtCount = lobeNeurons.length;
-  if (tgtCount === 0) return []; // every neuron of the lobe was pruned
-  for (let nodeIdx = 0; nodeIdx < valueCount; nodeIdx++) {
-    const targets = new Set([
-      lobeNeurons[nodeIdx % tgtCount],
-      lobeNeurons[(nodeIdx + Math.floor(tgtCount / 2)) % tgtCount],
-    ]);
-    for (const tgt of targets) {
-      if (!nodesByNeuron.has(tgt)) nodesByNeuron.set(tgt, []);
-      nodesByNeuron.get(tgt).push(nodeIdx);
-    }
+let drawnTopologyVersion   = null; // topology shown by the newest redraw
+let redraw = null; // steps left of the redraw in progress
+
+// Brings the drawing, legend and counts up to date with the current wiring, all at once
+function showTopology() {
+  startRedraw();
+  continueRedraw(Infinity);
+}
+
+function startRedraw() {
+  stopRedraw();
+  drawnTopologyVersion = brainTables.topologyVersion;
+  redraw = redrawSteps([...brainTables.neurons]);
+  showTopologyCounts();
+}
+
+// Does redraw steps until the deadline, at least one so it always finishes
+function continueRedraw(deadline) {
+  do {
+    if (redraw.next().done) redraw = null;
+  } while (redraw && performance.now() < deadline);
+}
+
+function stopRedraw() {
+  redraw?.return(); // lets the renderer free its unfinished buffers
+  redraw = null;
+}
+
+// Redraws the given neurons as they are wired at the first step, each yield being a point where a frame may cut in
+function* redrawSteps(neurons) {
+  for (const n of neurons) {
+    if (!neuronVisuals.has(n)) neuronVisuals.set(n, createVisual(n));
   }
-  return [...nodesByNeuron].map(([neuron, nodeIdxs]) => ({ neuron, nodeIdxs }));
-}
+  const inputsToDraw = neurons.map(strongestInputs);
+  yield;
 
-let audioValuesTime = null; // audio clock time that audioValues were read at, null when they hold no reading
-
-// Sample AnalyserNode -> audioValues each sim tick when active
-function pollAudio() {
-  if (!audioActive || !audioAnalyser) return;
-  if (audioValuesTime === audioCtx.currentTime) return; // many ticks can run before the audio clock moves on
-  audioValuesTime = audioCtx.currentTime;
-
-  audioAnalyser.getByteFrequencyData(audioFFTBuf);
-  const binCount = audioAnalyser.frequencyBinCount;
-  const binHz    = audioCtx.sampleRate / (binCount * 2); // Hz per bin
-
-  // Band 0, RMS of full FFT magnitude, same value across the whole row
-  let sumSq = 0;
-  for (let i = 0; i < binCount; i++) sumSq += (audioFFTBuf[i] / 255) ** 2;
-  audioValues.fill(Math.sqrt(sumSq / binCount), 0, AUDIO_COLS);
-
-  // Bands 1..N, each band's bins split across AUDIO_COLS nodes
-  for (let b = 1; b < AUDIO_BANDS.length; b++) {
-    const { lo, hi } = AUDIO_BANDS[b];
-    const binLo = Math.max(0,            Math.floor(lo / binHz));
-    const binHi = Math.min(binCount - 1, Math.ceil(hi / binHz));
-    const step  = Math.max(1, binHi - binLo + 1) / AUDIO_COLS;
-    for (let c = 0; c < AUDIO_COLS; c++) {
-      const start = Math.floor(binLo + c * step);
-      const end   = Math.min(binCount - 1, Math.floor(binLo + (c + 1) * step));
-      let total = 0, n = 0;
-      for (let i = start; i <= end; i++) { total += audioFFTBuf[i] / 255; n++; }
-      audioValues[b * AUDIO_COLS + c] = n > 0 ? total / n : 0;
-    }
+  const fibers = [];
+  for (const [i, n] of neurons.entries()) {
+    fibers.push(fibersOf(n, inputsToDraw[i]));
+    yield;
   }
+  yield* renderer.replaceMeshes([fiberMesh(fibers), somaMesh(neurons)]);
+
+  const redrawn = new Set(neurons);
+  removeVisuals([...neuronVisuals.keys()].filter(n => !redrawn.has(n)));
+  neuronUniforms.uBrainRadius = BRAIN.cerebrum.radii.z * brainScale;
+  applyRenderFrac();
 }
 
-function silenceAudioValues() {
-  audioValues.fill(0);
-  audioValuesTime = null;
-}
+// NEURON TOOLTIP
 
-// Mini spectrum in the audio feed box, one row per band, RMS on top
-const audioVizCanvas = document.getElementById('audio-canvas');
-const audioVizCtx    = audioVizCanvas.getContext('2d');
-const AUDIO_BAR_PX   = 2; // one lit pixel and a gap
-audioVizCanvas.width = audioVizCanvas.height = AUDIO_COLS * AUDIO_BAR_PX + 2; // square like its box, with two spare pixels on the right
+const CLICK_RADIUS      = 0.12; // how close to a soma a click must land
 
-let vizTick = null; // tick the spectrum was last drawn for, since the values only change on a tick
-
-function drawAudioViz() {
-  if (!audioActive || vizTick === tickCount) return;
-  vizTick = tickCount;
-  const W = audioVizCanvas.width, H = audioVizCanvas.height;
-  const rowH = H / AUDIO_BANDS.length;
-  audioVizCtx.clearRect(0, 0, W, H);
-  audioVizCtx.fillStyle = SENSOR_CSS;
-  for (let b = 0; b < AUDIO_BANDS.length; b++) {
-    for (let c = 0; c < AUDIO_COLS; c++) {
-      audioVizCtx.globalAlpha = 0.15 + audioValues[b * AUDIO_COLS + c] * 0.85;
-      audioVizCtx.fillRect(c * AUDIO_BAR_PX, b * rowH + 1, AUDIO_BAR_PX - 1, rowH - 2);
-    }
+// Closest neuron to the camera whose soma lies within CLICK_RADIUS of the line of sight, or null
+function neuronInDirection(direction) {
+  let best = null, bestDist = Infinity;
+  for (const n of neuronVisuals.keys()) {
+    const toSoma = n.pos.clone().add(brainOffset).sub(camera.position);
+    const dist   = toSoma.length();
+    const missBy = toSoma.addScaled(direction, -toSoma.dot(direction)).length();
+    if (n.renderRank <= neuronUniforms.uRenderFrac && dist < bestDist && missBy < CLICK_RADIUS) { best = n; bestDist = dist; }
   }
-  audioVizCtx.globalAlpha = 1;
+  return best;
 }
 
-// Lobe Legend
+const tooltip = document.getElementById('tooltip');
+const TOOLTIP_MARGIN = 8; // smallest gap in pixels between the tooltip and the screen edge
+const keepOnScreen = (pos, size, screenSize) => clamp(pos, TOOLTIP_MARGIN, screenSize - size - TOOLTIP_MARGIN);
+brainCanvas.addEventListener('click', e => {
+  const n = neuronInDirection(rayDirectionThrough(e.clientX, e.clientY));
+  if (!n) {
+    tooltip.style.display = 'none';
+    return;
+  }
+  const { lobeDef, typeDef } = n;
+  document.getElementById('tt-title').textContent = n.id;
+  document.getElementById('tt-body').innerHTML =
+    `Lobe: <span style="color:${lobeDef.color}">${lobeDef.label}</span><br>` +
+    `Type: <span style="color:${typeDef.labelColor}">${typeDef.label}</span><br>` +
+    `Task: ${lobeDef.task}<br>` +
+    `NT: <span style="color:${typeDef.ntColor}">${n.neurotransmitter}</span><br>` +
+    `Membrane potential: ${n.membranePotential.toFixed(3)}<br>` +
+    `Threshold: ${n.threshold.toFixed(3)}<br>` +
+    `Synapses: ${n.outputs.size}` +
+    (n.camWeight > 0 ? `<br>Cam weight: ${n.camWeight.toFixed(3)}` : '');
+  tooltip.style.display = 'block'; // shown first, since a hidden element has no size to measure
+  tooltip.style.left = keepOnScreen(e.clientX + 14, tooltip.offsetWidth,  window.innerWidth)  + 'px';
+  tooltip.style.top  = keepOnScreen(e.clientY - 10, tooltip.offsetHeight, window.innerHeight) + 'px';
+});
 
-// One legend line, with color only in the dot so every name stays equally readable
-function addLegendRow(parentEl, { color, name, valueHtml, change, title = '' }) {
-  const changeClass = change > 0 ? 'legend-change--gain' : 'legend-change--loss';
-  const changeText  = change === 0 ? '' : change > 0 ? `+${change}` : `${change}`; // empty until the first change
-  const row = document.createElement('div');
-  row.className = 'legend-row';
-  row.title = title;
-  row.innerHTML = `<span class="legend-dot" style="background:${color}"></span>${name}<span class="legend-value">${valueHtml}</span><span class="legend-change ${changeClass}">${changeText}</span>`;
-  parentEl.appendChild(row);
+// PANEL
+
+const panelEl       = document.getElementById('panel');
+const panelToggleEl = document.getElementById('panel-toggle');
+function setPanelOpen(open) {
+  panelEl.hidden = !open;
+  panelToggleEl.classList.toggle('panel-open', open);
+}
+panelToggleEl.addEventListener('click', () => setPanelOpen(panelEl.hidden));
+
+const statEls = {
+  lobes:   document.getElementById('st-lobes'),
+  neurons: document.getElementById('st-neurons'),
+  conns:   document.getElementById('st-conns'),
+  active:  document.getElementById('st-active'),
+  tick:    document.getElementById('tick-num'),
+  fires:   document.getElementById('st-fires'),
+};
+
+let shownTick = null; // tick the readouts currently show
+
+// Called once per frame, since many ticks can run between two frames
+function showTickStats() {
+  if (panelEl.hidden || shownTick === tickCount) return; // rewriting equal text would still cost a layout and paint
+  shownTick = tickCount;
+  statEls.tick.textContent   = tickCount;
+  statEls.active.textContent = brainTables.neurons.filter(n => n.membranePotential > 0).length;
+  statEls.fires.textContent  = firesThisTick;
+}
+
+function showTopologyCounts() {
+  const { neurons } = brainTables;
+  statEls.lobes.textContent   = LOBE_DEFS.length;
+  statEls.neurons.textContent = neurons.length;
+  statEls.conns.textContent   = neurons.reduce((total, n) => total + n.outputs.size, 0);
+  buildLobeLegend();
 }
 
 const legendCounts = new Map(); // lobe or neurotransmitter name -> its { count, change } as last shown
@@ -2171,6 +2711,17 @@ function trackChange(name, count) {
   const change = count === last.count ? last.change : count - last.count;
   legendCounts.set(name, { count, change });
   return change;
+}
+
+// One legend line, with color only in the dot so every name stays equally readable
+function addLegendRow(parentEl, { color, name, valueHtml, change, title = '' }) {
+  const changeClass = change > 0 ? 'legend-change--gain' : 'legend-change--loss';
+  const changeText  = change === 0 ? '' : change > 0 ? `+${change}` : `${change}`; // empty until the first change
+  const row = document.createElement('div');
+  row.className = 'legend-row';
+  row.title = title;
+  row.innerHTML = `<span class="legend-dot" style="background:${color}"></span>${name}<span class="legend-value">${valueHtml}</span><span class="legend-change ${changeClass}">${changeText}</span>`;
+  parentEl.appendChild(row);
 }
 
 function buildLobeLegend() {
@@ -2205,526 +2756,8 @@ function buildLobeLegend() {
   }
 }
 
-// SIMULATION TICK
-const statEls = {
-  lobes:   document.getElementById('st-lobes'),
-  neurons: document.getElementById('st-neurons'),
-  conns:   document.getElementById('st-conns'),
-  active:  document.getElementById('st-active'),
-  tick:    document.getElementById('tick-num'),
-  fires:   document.getElementById('st-fires'),
-};
-
-// Each wired neuron gets the mean of its receptive field (keeps input in 0..1 however many values feed it), scaled by weightOf(neuron)
-function injectSensor(fields, values, weightOf) {
-  for (const { neuron, nodeIdxs } of fields) {
-    let total = 0;
-    for (const k of nodeIdxs) total += values[k];
-    neuron.nextTickInput += weightOf(neuron) * total / nodeIdxs.length;
-  }
-}
-
-// Sensors add to the synaptic input sent on the previous tick
-function senseInputs() {
-  if (camActive) injectSensor(visionFields, pixelValues, n => n.camWeight);
-  if (audioActive) senseAudio();
-}
-
-function senseAudio() {
-  if (micMuted()) {
-    silenceAudioValues();
-    return;
-  }
-  pollAudio();
-  injectSensor(audioFields, audioValues, () => AUDIO_INPUT_WEIGHT);
-}
-
-// Delivers the waiting input plus membrane noise, a Gaussian thermal fluctuation on every neuron
-function deliverInputs() {
-  spareGauss = null; // never carried between ticks, so seeds and saved brains need only the random generator's state
-  for (const n of brainTables.neurons) {
-    n.tickInput = membraneNoise > 0 ? n.nextTickInput + randGauss() * membraneNoise : n.nextTickInput;
-    n.nextTickInput = 0;
-  }
-}
-
-// Leaky integrate and fire for one neuron, where input arriving during the refractory period is lost
-function integrateNeuron(n) {
-  if (n.refractoryLeft > 0) {
-    n.refractoryLeft--;
-    n.fired = false;
-    return;
-  }
-  // Spontaneous firing pushes just over threshold, at the global rate plus the neurotransmitter's own drive
-  const p = hzToTickP(spontRateHz + n.ntSpontBoostHz);
-  if (p > 0 && brainRandom() < p) n.tickInput += n.threshold * 1.05;
-  n.membranePotential = Math.max(MEMBRANE_FLOOR, n.membranePotential * MEMBRANE_DECAY + n.tickInput);
-  n.fired = n.membranePotential >= n.threshold;
-  if (n.fired) {
-    n.membranePotential = 0;
-    n.refractoryLeft = n.refractoryTicks;
-  }
-}
-
-// Returns the neurons that spike on this tick, in table order because later random draws follow it
-function integrateAndFire() {
-  const firing = [];
-  for (const n of brainTables.neurons) {
-    integrateNeuron(n);
-    if (n.fired) firing.push(n);
-  }
-  return firing;
-}
-
-// Queues spikes for the next tick, scaled by the sender's gains, with probabilistic vesicle release failure
-function transmitSpikes(firing) {
-  for (const n of firing) {
-    const outputGain = n.ntGain * n.typeDef.synapticGain;
-    for (const { target, weight } of n.outputs.values()) {
-      if (synFailP > 0 && brainRandom() < synFailP) continue;
-      target.nextTickInput += weight * outputGain;
-    }
-  }
-}
-
-// The step order is part of the model, since several steps draw from the same seeded generator
-function simTick() {
-  senseInputs();
-  deliverInputs();
-  const firing = integrateAndFire();
-  firesThisTick = firing.length;
-  recordSpeakerSpikes();
-  recordVisualSpikes(firing);
-  transmitSpikes(firing);
-  applyTopologyRules(firing);
-  tickCount++;
-}
-
-let shownTick = null; // tick the readouts currently show
-
-// Called once per frame, since many ticks can run between two frames
-function showTickStats() {
-  if (panelEl.hidden || shownTick === tickCount) return; // rewriting equal text would still cost a layout and paint
-  shownTick = tickCount;
-  statEls.tick.textContent   = tickCount;
-  statEls.active.textContent = brainTables.neurons.filter(n => n.membranePotential > 0).length;
-  statEls.fires.textContent  = firesThisTick;
-}
-
-// RENDER UPDATE
-
-// Visual activity 0..1; magnitude so inhibited (negative) neurons still show activity
-const activityLevel = (smoothPotential, threshold) => Math.min(Math.abs(smoothPotential) / threshold, 1.0);
-
-function updateVisuals() {
-  for (const [n, visual] of neuronVisuals) {
-    visual.smoothPotential += (n.membranePotential - visual.smoothPotential) * SMOOTH_POTENTIAL_RATE;
-    neuronStateTable.setActivity(visual.slot, activityLevel(visual.smoothPotential, n.threshold));
-  }
-
-  neuronUniforms.uTime = visualTime;
-  neuronUniforms.uCameraDist = zoomDist;
-  neuronUniforms.uPixelSize  = 2 * TAN_HALF_FOV / brainCanvas.height;
-  neuronUniforms.uProjection = projectionMatrix();
-  neuronUniforms.uModelView  = modelViewMatrix(brainOffset);
-
-  drawAudioViz();
-}
-
-// ORBIT CAMERA
-const INITIAL_THETA     = Math.PI / 2; // side profile with the forehead facing left, negate it to face right
-const INITIAL_PHI       = Math.PI * 0.42;
-const PHI_MARGIN        = 0.12;  // keeps the camera off the poles
-const ORBIT_SENSITIVITY = 0.007; // radians per dragged pixel
-const AUTO_ROTATE_SPEED = 0.06;  // radians per second
-const CAMERA_EASE       = 0.1;   // per-frame lerp toward target orbit/zoom
-const ZOOM_MIN          = 5;
-const ZOOM_MAX          = 110;
-const START_FILL        = { width: 0.95, height: 0.75 }; // most of the screen the brain may span at the start
-const WHEEL_ZOOM_RATE   = 0.04;
-
-let isDragging = false, autoRotate = true;
-let lastMouse = { x: 0, y: 0 };
-let spherical = { theta: INITIAL_THETA, phi: INITIAL_PHI };
-let targetSph = { theta: INITIAL_THETA, phi: INITIAL_PHI };
-let zoomDist, targetZoom;
-
-const clampZoom = z => clamp(z, ZOOM_MIN, ZOOM_MAX);
-
-// Closest distance that fits a default Scale brain in START_FILL on both axes, so raising the Scale slider still looks bigger
-function startZoom() {
-  const defaultBrainScale = brainScaleAt(Number(scaleSlider.defaultValue));
-  const halfHeight = (BRAIN_TOP - BRAIN_BOTTOM) / 2 * defaultBrainScale;
-  const halfLength = BRAIN.cerebrum.radii.z * defaultBrainScale; // front to back, the widest the brain gets while rotating
-  const fitHeight  = halfHeight / (TAN_HALF_FOV * START_FILL.height);
-  const fitWidth   = halfLength / (TAN_HALF_FOV * camera.aspect * START_FILL.width);
-  // halfLength also covers the part of the brain that bulges toward the camera
-  return clampZoom(Math.hypot(Math.max(fitHeight, fitWidth), halfLength));
-}
-
-function resetZoom() {
-  zoomDist = targetZoom = startZoom();
-}
-
-function orbitBy(dx, dy) {
-  targetSph.theta -= dx * ORBIT_SENSITIVITY;
-  targetSph.phi = clamp(targetSph.phi - dy * ORBIT_SENSITIVITY, PHI_MARGIN, Math.PI - PHI_MARGIN);
-}
-
-brainCanvas.addEventListener('mousedown', e => {
-  isDragging = true;
-  lastMouse = { x: e.clientX, y: e.clientY };
-  document.body.classList.add('dragging');
-});
-window.addEventListener('mouseup', () => {
-  isDragging = false;
-  document.body.classList.remove('dragging');
-});
-window.addEventListener('mousemove', e => {
-  if (!isDragging) return;
-  orbitBy(e.clientX - lastMouse.x, e.clientY - lastMouse.y);
-  lastMouse = { x: e.clientX, y: e.clientY };
-});
-brainCanvas.addEventListener('wheel', e => {
-  targetZoom = clampZoom(targetZoom + e.deltaY * WHEEL_ZOOM_RATE);
-}, { passive: true });
-
-// Touch, where one finger orbits, two fingers pinch-zoom
-let pinchStart = null, pinchZoomStart = null;
-const pinchDistance = touches =>
-  Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
-
-brainCanvas.addEventListener('touchstart', e => {
-  if (isNarrowScreen()) setPanelOpen(false);
-  if (e.touches.length === 1) {
-    isDragging = true;
-    lastMouse = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-  } else if (e.touches.length === 2) {
-    isDragging = false;
-    pinchStart = pinchDistance(e.touches);
-    pinchZoomStart = targetZoom;
-  }
-}, { passive: true });
-window.addEventListener('touchmove', e => {
-  if (e.touches.length === 1 && isDragging) {
-    orbitBy(e.touches[0].clientX - lastMouse.x, e.touches[0].clientY - lastMouse.y);
-    lastMouse = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-  } else if (e.touches.length === 2 && pinchStart) {
-    targetZoom = clampZoom(pinchZoomStart * (pinchStart / pinchDistance(e.touches)));
-  }
-}, { passive: true });
-window.addEventListener('touchend', e => {
-  isDragging = false;
-  if (e.touches.length < 2) pinchStart = null;
-});
-
-function updateCamera() {
-  spherical.theta += (targetSph.theta - spherical.theta) * CAMERA_EASE;
-  spherical.phi   += (targetSph.phi   - spherical.phi  ) * CAMERA_EASE;
-  zoomDist        += (targetZoom      - zoomDist       ) * CAMERA_EASE;
-  camera.position = new Vec3(
-    zoomDist * Math.sin(spherical.phi) * Math.sin(spherical.theta),
-    zoomDist * Math.cos(spherical.phi),
-    zoomDist * Math.sin(spherical.phi) * Math.cos(spherical.theta)
-  );
-  aimCameraAtOrigin();
-}
-
-// Closest neuron to the camera whose soma lies within CLICK_RADIUS of the line of sight, or null
-function neuronInDirection(direction) {
-  let best = null, bestDist = Infinity;
-  for (const n of neuronVisuals.keys()) {
-    const toSoma = n.pos.clone().add(brainOffset).sub(camera.position);
-    const dist   = toSoma.length();
-    const missBy = toSoma.addScaled(direction, -toSoma.dot(direction)).length();
-    if (n.renderRank <= neuronUniforms.uRenderFrac && dist < bestDist && missBy < CLICK_RADIUS) { best = n; bestDist = dist; }
-  }
-  return best;
-}
-
-// CLICK -> TOOLTIP
-const tooltip = document.getElementById('tooltip');
-const TOOLTIP_MARGIN = 8; // smallest gap in pixels between the tooltip and the screen edge
-const keepOnScreen = (pos, size, screenSize) => clamp(pos, TOOLTIP_MARGIN, screenSize - size - TOOLTIP_MARGIN);
-brainCanvas.addEventListener('click', e => {
-  const n = neuronInDirection(rayDirectionThrough(e.clientX, e.clientY));
-  if (!n) {
-    tooltip.style.display = 'none';
-    return;
-  }
-  const { lobeDef, typeDef } = n;
-  document.getElementById('tt-title').textContent = n.id;
-  document.getElementById('tt-body').innerHTML =
-    `Lobe: <span style="color:${lobeDef.color}">${lobeDef.label}</span><br>` +
-    `Type: <span style="color:${typeDef.labelColor}">${typeDef.label}</span><br>` +
-    `Task: ${lobeDef.task}<br>` +
-    `NT: <span style="color:${typeDef.ntColor}">${n.neurotransmitter}</span><br>` +
-    `Membrane potential: ${n.membranePotential.toFixed(3)}<br>` +
-    `Threshold: ${n.threshold.toFixed(3)}<br>` +
-    `Synapses: ${n.outputs.size}` +
-    (n.camWeight > 0 ? `<br>Cam weight: ${n.camWeight.toFixed(3)}` : '');
-  tooltip.style.display = 'block'; // shown first, since a hidden element has no size to measure
-  tooltip.style.left = keepOnScreen(e.clientX + 14, tooltip.offsetWidth,  window.innerWidth)  + 'px';
-  tooltip.style.top  = keepOnScreen(e.clientY - 10, tooltip.offsetHeight, window.innerHeight) + 'px';
-});
-
-// SHARED FEED HELPERS
-function stopTracks(stream) {
-  if (stream) stream.getTracks().forEach(t => t.stop());
-}
-
-function setFeedShown(buttonEl, boxEl, shown) {
-  buttonEl.classList.toggle('feed-btn--off', !shown);
-  boxEl.style.display = shown ? 'block' : 'none';
-}
-
-function showFeedError(buttonEl, err) {
-  buttonEl.classList.add('feed-btn--off');
-  buttonEl.title = err.name === 'NotAllowedError' ? 'Permission denied' : 'Not available';
-}
-
-// CAMERA B&W FEED
-const camPromptEl  = document.getElementById('cam-prompt');
-const camSwitchEl  = document.getElementById('cam-switch');
-const camContainer = document.getElementById('cam-container');
-const camCanvas    = document.getElementById('cam-canvas');
-const camVideo     = document.getElementById('cam-video');
-const camCtx       = camCanvas.getContext('2d');
-
-let videoDevices     = []; // MediaDeviceInfo list
-let currentDeviceIdx = 0;  // index into videoDevices
-
-async function enumerateVideoDevices() {
-  try {
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    videoDevices = devices.filter(d => d.kind === 'videoinput');
-  } catch (_) {
-    videoDevices = [];
-  }
-}
-
-function stopCamera() {
-  stopTracks(camVideo.srcObject);
-  camVideo.srcObject = null;
-}
-
-async function startCamera(deviceId) {
-  stopCamera();
-  const stream = await navigator.mediaDevices.getUserMedia({
-    video: deviceId ? { deviceId: { exact: deviceId } } : true,
-    audio: false,
-  });
-  camVideo.srcObject = stream;
-  await camVideo.play();
-}
-
-// Switch button shows only when the camera is on and more than one camera exists
-function updateSwitchButton() {
-  const multiCam = videoDevices.length > 1;
-  camSwitchEl.style.display = (camActive && multiCam) ? '' : 'none';
-  if (!multiCam) return;
-  const nextIdx = (currentDeviceIdx + 1) % videoDevices.length;
-  const label   = videoDevices[nextIdx].label || `Camera ${nextIdx + 1}`;
-  const short   = label.length > 20 ? label.slice(0, 18) + '\u2026' : label;
-  document.getElementById('cam-switch-text').textContent = `\u2192 ${short}`;
-}
-
-camPromptEl.addEventListener('click', async () => {
-  if (camActive) {
-    camActive = false;
-    stopCamera();
-    pixelValues.fill(0);
-    setFeedShown(camPromptEl, camContainer, false);
-    updateSwitchButton();
-    return;
-  }
-
-  try {
-    // First call without deviceId triggers the permission prompt, then device labels become visible
-    await startCamera(null);
-    await enumerateVideoDevices();
-    currentDeviceIdx = 0;
-    camActive = true;
-    setFeedShown(camPromptEl, camContainer, true);
-    updateSwitchButton();
-    drawBW();
-  } catch (err) {
-    showFeedError(camPromptEl, err);
-  }
-});
-
-camSwitchEl.addEventListener('click', async () => {
-  if (!camActive || videoDevices.length < 2) return;
-  currentDeviceIdx = (currentDeviceIdx + 1) % videoDevices.length;
-  try {
-    await startCamera(videoDevices[currentDeviceIdx].deviceId);
-    updateSwitchButton(); // drawBW loop is already running and picks up the new srcObject
-  } catch (err) {
-    console.warn('Camera switch failed:', err);
-  }
-});
-
-function drawBW() {
-  if (!camActive) return;
-  if (camVideo.readyState >= 2) {
-    camCtx.drawImage(camVideo, 0, 0, CAM_RES, CAM_RES);
-    const img = camCtx.getImageData(0, 0, CAM_RES, CAM_RES);
-    const d   = img.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const grey = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
-      d[i] = d[i+1] = d[i+2] = grey;
-      pixelValues[i >> 2] = grey / 255;
-    }
-    camCtx.putImageData(img, 0, 0);
-  }
-  requestAnimationFrame(drawBW);
-}
-
-// MICROPHONE AUDIO FEED
-const audioPromptEl  = document.getElementById('audio-prompt');
-const audioContainer = document.getElementById('audio-container');
-
-audioPromptEl.addEventListener('click', async () => {
-  if (audioActive) {
-    audioActive = false;
-    stopTracks(audioStream);
-    audioStream = null;
-    if (audioCtx) { audioCtx.close(); audioCtx = null; }
-    audioAnalyser = null;
-    audioFFTBuf   = null;
-    silenceAudioValues();
-    setFeedShown(audioPromptEl, audioContainer, false);
-    return;
-  }
-
-  try {
-    audioStream   = await navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS, video: false });
-    audioCtx      = new (window.AudioContext || window.webkitAudioContext)();
-    audioAnalyser = audioCtx.createAnalyser();
-    audioAnalyser.fftSize = 4096;
-    audioAnalyser.smoothingTimeConstant = AUDIO_SMOOTHING;
-    audioFFTBuf = new Uint8Array(audioAnalyser.frequencyBinCount);
-    // Not connected to destination, which avoids mic feedback
-    audioCtx.createMediaStreamSource(audioStream).connect(audioAnalyser);
-
-    audioActive = true;
-    setFeedShown(audioPromptEl, audioContainer, true);
-  } catch (err) {
-    showFeedError(audioPromptEl, err);
-  }
-});
-
-// SPEAKER OUTPUT
-
-// Cerebellum picks which tones sound (one per listener Mid-row column); motor cortex gates speech and sets the master volume
-const SPEAK_BAND       = AUDIO_BANDS.find(b => b.name === 'Mid'); // listener row the tones land on
-const SPEAK_TONE_COUNT = AUDIO_COLS;
-const SYMBOL_S         = 0.1;   // seconds per symbol slot
-const SCHEDULE_AHEAD_S = 0.1;   // must exceed one frame (FRAME_MS) so each slot is queued before it starts
-const TONE_RAMP_S      = 0.005; // gain ramp time constant, avoids clicks at slot edges
-const SPEAK_THRESHOLD  = 0.15;  // fraction of motor cortex neurons that must fire in a slot for the brain to speak
-const FULL_VOLUME_FRAC = 0.5;   // motor cortex fraction at which volume reaches SPEAK_MAX_GAIN
-const SPEAK_MAX_GAIN   = 0.5;
-const MIC_ECHO_TAIL_S  = 0.15;  // mic stays muted this long after a spoken slot, while room echo decays
-
-// Tone k sits at the center of listener column k; pollAudio splits the band evenly, so it lights that column
-const toneHz = k => SPEAK_BAND.lo + (k + 0.5) * (SPEAK_BAND.hi - SPEAK_BAND.lo) / SPEAK_TONE_COUNT;
-const sum    = arr => arr.reduce((a, b) => a + b, 0);
-
-let speakerActive = false;
-let speakerCtx    = null;
-let speakerMaster = null;
-let toneGains     = [];  // GainNode per tone
-let nextSlotTime  = 0;   // AudioContext time of the next unscheduled slot
-let spokenSlots   = [];  // [start, end] AudioContext times while the own mic is muted
-let toneNeurons = [], driverNeurons = [];
-let tonesFiredInSlot, driversFiredInSlot; // Uint8Array flags latched during the current slot
-
-function wireSpeaker(tones, drivers) {
-  toneNeurons        = tones;
-  driverNeurons      = drivers;
-  tonesFiredInSlot   = new Uint8Array(SPEAK_TONE_COUNT);
-  driversFiredInSlot = new Uint8Array(drivers.length);
-}
-
-// Each sim tick, latch which tones (cerebellar neurons, round-robin) and drivers fired this slot
-function recordSpeakerSpikes() {
-  if (!speakerActive) return;
-  toneNeurons.forEach((n, i) => { if (n.fired) tonesFiredInSlot[i % SPEAK_TONE_COUNT] = 1; });
-  driverNeurons.forEach((n, i) => { if (n.fired) driversFiredInSlot[i] = 1; });
-}
-
-// Each frame, turn latched spikes into scheduled slots until the queue reaches SCHEDULE_AHEAD_S
-function scheduleSpeech() {
-  if (!speakerActive) return;
-  const now = speakerCtx.currentTime;
-  nextSlotTime = Math.max(nextSlotTime, now); // drop slots missed while frames stalled
-  while (nextSlotTime < now + SCHEDULE_AHEAD_S) {
-    const start = nextSlotTime, end = start + SYMBOL_S;
-    const activeTones = sum(tonesFiredInSlot);
-    const driverFrac  = driverNeurons.length ? sum(driversFiredInSlot) / driverNeurons.length : 0;
-    const speaking    = activeTones > 0 && driverFrac >= SPEAK_THRESHOLD; // the motor cortex's collective decision to speak
-    const volume      = speaking ? SPEAK_MAX_GAIN * Math.min(1, driverFrac / FULL_VOLUME_FRAC) : 0;
-
-    // Active tones share the volume evenly so the summed signal can't clip
-    toneGains.forEach((g, k) => g.gain.setValueAtTime(tonesFiredInSlot[k] ? 1 / activeTones : 0, start));
-    speakerMaster.gain.setTargetAtTime(volume, start, TONE_RAMP_S);
-    // Close every slot, so a stopped render loop (hidden tab) can't leave a tone sounding
-    speakerMaster.gain.setTargetAtTime(0, end - 3 * TONE_RAMP_S, TONE_RAMP_S);
-    if (speaking) spokenSlots.push([start, end + MIC_ECHO_TAIL_S]);
-
-    tonesFiredInSlot.fill(0);
-    driversFiredInSlot.fill(0);
-    nextSlotTime = end;
-  }
-}
-
-// True while this brain is speaking (plus echo tail), so it doesn't hear its own tones
-function micMuted() {
-  if (!speakerActive) return false;
-  const now = speakerCtx.currentTime;
-  spokenSlots = spokenSlots.filter(([, end]) => end > now);
-  return spokenSlots.some(([start]) => start <= now);
-}
-
-const speakPromptEl = document.getElementById('speak-prompt');
-
-speakPromptEl.addEventListener('click', () => {
-  if (speakerActive) {
-    speakerActive = false;
-    speakerCtx.close();
-    speakerCtx = speakerMaster = null;
-    toneGains = [];
-    spokenSlots = [];
-    speakPromptEl.classList.add('feed-btn--off');
-    return;
-  }
-
-  try {
-    speakerCtx    = new (window.AudioContext || window.webkitAudioContext)();
-    speakerMaster = speakerCtx.createGain();
-    speakerMaster.gain.value = 0;
-    speakerMaster.connect(speakerCtx.destination);
-    toneGains = Array.from({ length: SPEAK_TONE_COUNT }, (_, k) => {
-      const osc  = speakerCtx.createOscillator();
-      const gain = speakerCtx.createGain();
-      osc.frequency.value = toneHz(k);
-      gain.gain.value = 0;
-      osc.connect(gain).connect(speakerMaster);
-      osc.start();
-      return gain;
-    });
-    tonesFiredInSlot.fill(0);
-    driversFiredInSlot.fill(0);
-    nextSlotTime  = speakerCtx.currentTime;
-    speakerActive = true;
-    speakPromptEl.classList.remove('feed-btn--off');
-  } catch (err) {
-    showFeedError(speakPromptEl, err);
-  }
-});
-
 // RENDER LOOP
+
 const SIM_INTERVAL_MS = 60; // tick interval at MIN_SPEED
 const MIN_SPEED = Number(document.getElementById('sl-speed').min);
 const MAX_SPEED = Number(document.getElementById('sl-speed').max); // runs as many ticks as the device can
@@ -2800,7 +2833,7 @@ function animate(time) {
   drawMs = performance.now() - drawStart;
 }
 
-// UI BINDINGS
+// SLIDERS
 
 // apply(value) sets sim state and returns the readout text; onInput runs only on user changes
 const SLIDERS = [
@@ -2829,6 +2862,7 @@ function bindSliders() {
 }
 
 // SHARING SETTINGS
+
 const urlParamOf = slider => slider.id.replace('sl-', ''); // sl-speed is shared as speed
 
 // Sets every slider named in the page address, the browser keeping each value within its slider's range and step
@@ -2857,6 +2891,16 @@ async function shareSettings() {
 }
 
 // STARTING, SAVING AND LOADING
+
+// Prepares everything that is derived from the neurons, for a brain that was just built or loaded
+function connectBrain() {
+  // Center the brain's vertical extent (cerebrum top to brainstem bottom) on the orbit target
+  brainOffset = new Vec3(0, -(BRAIN_TOP + BRAIN_BOTTOM) / 2 * brainScale, 0);
+  wireSensorsAndSpeaker();
+  legendCounts.clear(); // changes are counted within one brain, never between two
+  removeVisuals([...neuronVisuals.keys()]);
+  showTopology();
+}
 
 // Restarts everything around the brain that prepare() builds or loads
 function startBrain(prepare) {
@@ -2900,25 +2944,8 @@ function restoreBrain({ brain, neuronDocuments }) {
   });
 }
 
-const BUTTON_MESSAGE_MS = 1500;
 const saveBtn = document.getElementById('btn-save');
 const loadBtn = document.getElementById('btn-load');
-
-// Runs a button's action, then shows the outcome on the button for a moment
-function bindActionButton(button, action, doneText, failedText) {
-  const label = button.textContent;
-  button.addEventListener('click', async () => {
-    button.disabled = true;
-    try {
-      await action();
-      button.textContent = doneText;
-    } catch (err) {
-      console.error(failedText, err);
-      button.textContent = failedText;
-    }
-    setTimeout(() => { button.textContent = label; button.disabled = false; }, BUTTON_MESSAGE_MS);
-  });
-}
 
 async function saveBrain() {
   await brainStorage.write(snapshotBrain());
@@ -2936,10 +2963,6 @@ async function loadBrain() {
   }
 }
 
-bindActionButton(saveBtn, saveBrain, 'Saved', 'Save failed');
-bindActionButton(loadBtn, loadBrain, 'Loaded', 'Load failed');
-bindActionButton(document.getElementById('btn-share'), shareSettings, 'Link copied', 'Copy failed');
-
 // The buttons stay disabled without storage, and Load also until something was saved
 async function enableStorageButtons() {
   try {
@@ -2952,6 +2975,30 @@ async function enableStorageButtons() {
   }
 }
 
+// PANEL BUTTONS
+
+const BUTTON_MESSAGE_MS = 1500;
+
+// Runs a button's action, then shows the outcome on the button for a moment
+function bindActionButton(button, action, doneText, failedText) {
+  const label = button.textContent;
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      await action();
+      button.textContent = doneText;
+    } catch (err) {
+      console.error(failedText, err);
+      button.textContent = failedText;
+    }
+    setTimeout(() => { button.textContent = label; button.disabled = false; }, BUTTON_MESSAGE_MS);
+  });
+}
+
+bindActionButton(saveBtn, saveBrain, 'Saved', 'Save failed');
+bindActionButton(loadBtn, loadBrain, 'Loaded', 'Load failed');
+bindActionButton(document.getElementById('btn-share'), shareSettings, 'Link copied', 'Copy failed');
+
 const pauseBtn = document.getElementById('btn-pause');
 function showPauseLabel() { pauseBtn.textContent = autoRotate ? 'Pause Rotation' : 'Resume Rotation'; }
 pauseBtn.addEventListener('click', () => {
@@ -2961,7 +3008,6 @@ pauseBtn.addEventListener('click', () => {
 showPauseLabel();
 document.getElementById('btn-reset').addEventListener('click', birthBrain);
 
-// FULL SCREEN
 const fullscreenBtn = document.getElementById('btn-fullscreen');
 fullscreenBtn.hidden = !document.fullscreenEnabled; // some phone browsers cannot make a page full screen
 
@@ -2980,22 +3026,8 @@ function showFullscreenLabel() { fullscreenBtn.textContent = document.fullscreen
 document.addEventListener('fullscreenchange', showFullscreenLabel);
 showFullscreenLabel();
 
-const panelEl       = document.getElementById('panel');
-const panelToggleEl = document.getElementById('panel-toggle');
-function setPanelOpen(open) {
-  panelEl.hidden = !open;
-  panelToggleEl.classList.toggle('panel-open', open);
-}
-panelToggleEl.addEventListener('click', () => setPanelOpen(panelEl.hidden));
-
-window.addEventListener('resize', () => {
-  const previousFit = startZoom();
-  fitCanvasToWindow();
-  // Refits the brain to the new screen shape, such as after rotating, while keeping how far the user has zoomed
-  targetZoom = clampZoom(targetZoom * startZoom() / previousFit);
-});
-
 // INIT
+
 applyUrlSettings();
 bindSliders();
 birthBrain();
