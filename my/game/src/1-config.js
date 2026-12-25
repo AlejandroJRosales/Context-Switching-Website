@@ -26,7 +26,7 @@ const REAL_GAIT_MS = {
 };
 // Tune speeds here, where 1 is the real speed. The human row moves the player too
 const GAIT_SCALE = {
-  human: { walk: 2, jog: 2, run: 2 },
+  human: { walk: 1, jog: 1, run: 1.5 },
   zombie: { walk: 1, jog: 1, run: 1.5 },
   deer: { walk: 1, jog: 1, run: 1 },
   coyote: { walk: 1, jog: 1, run: 1 },
@@ -114,6 +114,7 @@ export const ROAD_WIDTH = {
 };
 export const BEND_STEP = Math.PI / 12;   // one straight edge per this much turn
 export const PATH_KINDS = new Set(['pedestrian', 'track', 'footway', 'path', 'cycleway', 'steps', 'bridleway']);
+export const DRIVEWAY_KINDS = new Set(['service']);
 export const ROAD_COLOR = 0x3f4247;
 export const PATH_COLOR = 0x8c8578;
 
@@ -566,11 +567,10 @@ export const NPC_REF_MASS_KG = {
 
 const walkUnits = type => GAIT_MS[type].walk / NPC_UNIT;   // Arena units per second
 // Arena units, and relation fields such as `hunts` name kinds
-// `peopleCloseness` is how many times closer than its sight range people may get before it flees, 1 when left out
 export const SPECIES = {
   human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, shootsOnSight: { zombie: true }, armedStands: { zombie: true, coyote: true }, food: null, grazes: true, crates: true, speed: walkUnits('human'), health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: PEOPLE_GRACE, childDrop: 20 },
   coyote: { brain: false, hunts: { deer: true, human: true }, carrion: { deer: true, human: true }, nightPrey: { human: true }, pack: true, food: 'deer', grazes: false, speed: walkUnits('coyote'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 6.5, lift: 11.5, grace: WILDLIFE_GRACE, childDrop: 10 },
-  deer: { brain: false, hunts: {}, food: 'plant', grazes: true, speed: walkUnits('deer'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10, peopleCloseness: 2 }
+  deer: { brain: false, hunts: {}, food: 'plant', grazes: true, speed: walkUnits('deer'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 }
 };
 export const NPC_TYPES = Object.keys(SPECIES);
 // A zombie is a flag on a person, not a species, and relates to others as kind `zombie`
@@ -911,6 +911,17 @@ export const MARK_W = 0.12;
 export const MARK_DASH = 3, MARK_GAP = 6;
 export const MARK_Y = LAYER_Y.road + 0.004;
 export const MARK_JUNCTION_CLEAR = 0.3;
+export const JUNCTION = {
+  cornerRadius: 4, maxTangent: 8, minTangent: 0.3,   // metres
+  minAngle: Math.PI / 9, maxAngle: Math.PI * 0.9     // between two roads, for a rounded corner
+};
+export const CROSSWALK = {
+  kinds: new Set(['footway', 'path', 'cycleway', 'pedestrian']),   // steps over a street are most likely a bridge
+  bar: 0.6, gap: 0.6, depth: 3, curbGap: 0.3,        // metres
+  maxAlong: 0.8,                                     // cosine to the street, above it a path runs along instead of across
+  step: 0.5, dashClear: 1.5, parkClear: 4,           // metres
+  get maxClear() { return Math.max(this.dashClear, this.parkClear); }
+};
 export const MARK_WHITE = 0xe6e4dc, MARK_YELLOW = 0xd6ac34;
 export const LANE_W = 3.4;
 

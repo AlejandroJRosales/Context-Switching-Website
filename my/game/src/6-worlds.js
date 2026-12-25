@@ -14,7 +14,7 @@ import {
   CURB_KINDS, MARK_KINDS, MARK_MAJOR, MARK_MIN_WIDTH, MARK_W, MARK_DASH, MARK_GAP, MARK_Y, MARK_JUNCTION_CLEAR,
   MARK_WHITE, MARK_YELLOW, LANE_W, PARKING_KINDS, PARK_MIN_HALF, PARK_GAP, PARK_CURB_GAP, PARK_P, PARK_TRUCK_SHARE, PARK_CLEAR,
   PARKED_COLORS, LAMP_SPACING, LAMP_H, LAMP_ARM, LAMP_CURB_IN, LAMP_NEAR, LAMP_DOOR_CLEAR, LAMP_POLE_R,
-  LAMP_ROAD_REACH, LAMP_REACH, LAMP_MAP_CELL, LAMP_GAIN, CONFIG, DEFAULT_SEED, WILD_FLOAT_DEPTH, COAST_SEA, COAST_LAND,
+  LAMP_ROAD_REACH, CROSSWALK, LAMP_REACH, LAMP_MAP_CELL, LAMP_GAIN, CONFIG, DEFAULT_SEED, WILD_FLOAT_DEPTH, COAST_SEA, COAST_LAND,
   COAST_WOBBLE, OCEAN_REACH, CABIN_SCALE, CABIN_M, WILD_LOOK, MIX_BLEND, MIX_RING_MIN, MIX_RING_MAX,
   MIX_PARK_SHARE, MIX_SINK, CAR_SCALE, CAR_WID, ZOMBIES, APOCALYPSE
 } from './1-config.js';
@@ -43,6 +43,9 @@ import {
 import {
   foodBoxes
 } from './5b-food-boxes.js';
+import {
+  widthOf, StreetIndex, fillJunctions, ribbonOffStreets, findCrosswalks, paintCrosswalks, crosswalkFinder
+} from './5d-junctions.js';
 
 export const groundMatch = {
   half: 0
@@ -1022,13 +1025,13 @@ function buildGround(features, half) {
   const wg = bufGeom(waterBuf);
   if (wg) waterGeoms.push(wg);
 
-  const roadC = rgb(ROAD_COLOR), pathC = rgb(PATH_COLOR);
+  const roadC = rgb(ROAD_COLOR), pathC = rgb(PATH_COLOR), streetIndex = new StreetIndex(features.roads);
   for (const r of features.roads) {
     const isPath = PATH_KINDS.has(r.kind);
-    const width = r.width ?? ROAD_WIDTH[r.kind];
-    if (isPath) ribbon(pathBuf, r.pts, width, LAYER_Y.path, pathC);
-    else ribbon(roadBuf, r.pts, width, LAYER_Y.road, roadC);
+    if (isPath) ribbonOffStreets(pathBuf, r, widthOf(r), LAYER_Y.path, pathC, streetIndex);
+    else ribbon(roadBuf, r.pts, widthOf(r), LAYER_Y.road, roadC);
   }
+  fillJunctions(roadBuf, features.roads, LAYER_Y.road, roadC);
   const rg = bufGeom(roadBuf), pg = bufGeom(pathBuf);
   paving.build(half, roadBuf.pos, pathBuf.pos);
 
@@ -2109,6 +2112,11 @@ export const paving = {
     return inside ? this.LIFTS[this.cells[row * this.size + column]] : 0;
   },
 
+  isRoad(x, z) {
+    const column = Math.floor((x + this.half) / PAVING_CELL), row = Math.floor((z + this.half) / PAVING_CELL);
+    return this.cellLift(column, row) === this.LIFTS[this.ROAD];
+  },
+
   // Blended between cells, so walking onto a path is a short ramp and the view does not jump
   liftAt(x, z) {
     const fx = (x + this.half) / PAVING_CELL - 0.5, fz = (z + this.half) / PAVING_CELL - 0.5;
@@ -2283,6 +2291,7 @@ export const streets = {
     const roads = features.roads;
     this.half = h;
     const vidx = vehicleRoadIndex(roads);
+    const crosswalks = findCrosswalks(roads), nearCrosswalk = crosswalkFinder(crosswalks);
 
     const doors = new Map();
     const doorKey = (x, z) => cellKey(Math.floor(x / LAMP_DOOR_CLEAR), Math.floor(z / LAMP_DOOR_CLEAR));
@@ -2355,7 +2364,7 @@ export const streets = {
           const edge = half + 0.03;
           let runStart = -1;
           const endRun = k => {
-            if (parks && runStart >= 0) this.parkRun(parked, vidx, id, r, s, x0, z0, ux, uz, nx, nz, half,
+            if (parks && runStart >= 0) this.parkRun(parked, vidx, nearCrosswalk, id, r, s, x0, z0, ux, uz, nx, nz, half,
               runStart * step, k * step);
             runStart = -1;
           };
@@ -2374,7 +2383,7 @@ export const streets = {
             if (dist + step / 2 >= lampNext) {
               const t = ta + step / 2, off = half + LAMP_CURB_IN;
               const px = x0 + ux * t + nx * off, pz = z0 + uz * t + nz * off;
-              const room = open(px, pz) && open(px + nx * LAMP_CURB_IN, pz + nz * LAMP_CURB_IN);
+              const room = !paving.isRoad(px, pz) && open(px, pz) && open(px + nx * LAMP_CURB_IN, pz + nz * LAMP_CURB_IN);
               if (room && !nearLamp(px, pz) && !nearDoor(px, pz)) addLamp({ x: px, z: pz, ax: -nx, az: -nz, arm: LAMP_ARM });
               while (lampNext <= dist + step) lampNext += LAMP_SPACING;
             }
@@ -2385,7 +2394,7 @@ export const streets = {
       }
     }
 
-    this.buildMarkings(roads, vidx);
+    this.buildMarkings(roads, vidx, crosswalks, nearCrosswalk);
     const parkedSolids = this.buildParked(parked);
     const lampSolids = this.buildLamps(lamps, h);
     const solids = parkedSolids.concat(lampSolids);
@@ -2394,7 +2403,7 @@ export const streets = {
     return { parked: parked.length, lamps: lamps.length };
   },
 
-  parkRun(parked, vidx, id, r, s, x0, z0, ux, uz, nx, nz, half, tA, tB) {
+  parkRun(parked, vidx, nearCrosswalk, id, r, s, x0, z0, ux, uz, nx, nz, half, tA, tB) {
     const L = SEDAN_SHAPE.len * CAR_SCALE + PARK_GAP;
     const slots = Math.floor((tB - tA) / L);
     if (slots < 1) return;
@@ -2409,7 +2418,7 @@ export const streets = {
       const t = tA + pad + (j + 0.5) * L;
       const x = x0 + ux * t + nx * off, z = z0 + uz * t + nz * off;
       if (!this.inSquare(x, z, shape.len * CAR_SCALE) || cityWater.wetAt(x, z) || shellAt(x, z) >= 0 || smallBuildings.covers(x, z)) continue;
-      if (roadGap(vidx, x, z, PARK_CLEAR, id) < PARK_CLEAR) continue;
+      if (roadGap(vidx, x, z, PARK_CLEAR, id) < PARK_CLEAR || nearCrosswalk(x, z, CROSSWALK.parkClear)) continue;
       parked.push({ x, z, yaw, shape });
     }
   },
@@ -2493,9 +2502,11 @@ export const streets = {
     return solids;
   },
 
-  buildMarkings(roads, vidx) {
+  buildMarkings(roads, vidx, crosswalks, nearCrosswalk) {
     const buf = newBuf();
     const white = rgb(MARK_WHITE), yellow = rgb(MARK_YELLOW);
+    const inside = crosswalks.filter(c => this.inSquare(c.x, c.z, c.half));
+    paintCrosswalks(buf, inside, new StreetIndex(roads), MARK_Y, white);
     const line = (r, id, off, c, dashed) => {
       const hw = MARK_W / 2;
       let D0 = 0;
@@ -2511,6 +2522,7 @@ export const streets = {
           const mx = x0 + ux * tm + nx * off, mz = z0 + uz * tm + nz * off;
           if (!this.inSquare(mx, mz, MARK_DASH) || roadGap(vidx, mx, mz, MARK_JUNCTION_CLEAR, id) < MARK_JUNCTION_CLEAR) return;
           const p = (t, o) => [x0 + ux * t + nx * o, MARK_Y, z0 + uz * t + nz * o];
+          if (nearCrosswalk(mx, mz, CROSSWALK.dashClear)) return;
           pushQuad(buf, p(t0, off - hw), p(t1, off - hw), p(t1, off + hw), p(t0, off + hw), c, UP);
         };
         if (dashed) {
