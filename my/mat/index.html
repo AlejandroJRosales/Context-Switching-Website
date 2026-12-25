@@ -563,9 +563,9 @@ const NARROW_MAX_WIDTH = 639; // matches the CSS breakpoint
 const isNarrowScreen   = () => window.innerWidth <= NARROW_MAX_WIDTH;
 
 // SEEDED RANDOMNESS
-// Every random draw in the brain and simulation uses random(), because Math.random cannot be seeded
+// Every random draw comes from a seeded generator, because Math.random cannot be seeded
 const DEFAULT_SEED = '03132024';
-let random; // the current generator, set by initSeed()
+let brainRandom; // the brain's own generator, which drawing must never use because that would change what the brain does next
 
 // FNV-1a turns the seed text into a 32-bit integer, so leading zeros and arbitrary length both survive
 function seedToInt(str) {
@@ -591,18 +591,7 @@ function makeRNG(seedInt) {
   return next;
 }
 
-function initSeed(seedText) {
-  random = makeRNG(seedToInt(seedText || DEFAULT_SEED));
-}
-
-// Runs a drawing function on its own generator, so drawing never changes what the brain does next
-function withSeed(seedText, draw) {
-  const brainRandom = random;
-  initSeed(seedText);
-  const result = draw();
-  random = brainRandom;
-  return result;
-}
+const seededRandom = seedText => makeRNG(seedToInt(seedText));
 
 // MAT BRAIN CONFIG mirrors yaml structure
 // Anatomically-motivated layout (Y=up, Z=anterior/front, X=right)
@@ -851,7 +840,7 @@ const NT_PROFILES = {
 
 // Weighted random neurotransmitter for an excitatory neuron
 function pickNT({ ntMix }) {
-  const r = random();
+  const r = brainRandom();
   let cum = 0;
   for (const { nt, frac } of ntMix) {
     cum += frac;
@@ -1298,14 +1287,14 @@ function randGauss() {
     return sample;
   }
   let u;
-  do { u = random(); } while (u === 0);
+  do { u = brainRandom(); } while (u === 0);
   const radius = Math.sqrt(-2 * Math.log(u));
-  const angle  = 2 * Math.PI * random();
+  const angle  = 2 * Math.PI * brainRandom();
   spareGauss = radius * Math.sin(angle);
   return radius * Math.cos(angle);
 }
 
-const jitteredThreshold = () => fireThresh + (random() - 0.5) * THRESH_JITTER;
+const jitteredThreshold = () => fireThresh + (brainRandom() - 0.5) * THRESH_JITTER;
 
 // Camera/vision input
 const CAM_RES            = 25; // camera grid side length
@@ -1415,7 +1404,7 @@ const neuronsInLobe = lobe => brainTables.neurons.filter(n => n.lobeDef === lobe
 // Neurons of every lobe whose field (e.g. input, output) equals value
 const neuronsWhere = (field, value) => brainTables.neurons.filter(n => n.lobeDef[field] === value);
 
-function randomPointInSphere(radius) {
+function randomPointInSphere(random, radius) {
   const r     = radius * Math.cbrt(random());
   const theta = random() * Math.PI * 2;
   const phi   = Math.acos(2 * random() - 1);
@@ -1460,7 +1449,7 @@ function randomPointInLobe(lobe) {
   const vol = REGION_VOLUME[lobe.region];
   let p;
   for (let i = 0; i < MAX_PLACEMENT_TRIES; i++) {
-    p = randomPointInSphere(1).multiply(vol.radii).add(vol.center);
+    p = randomPointInSphere(brainRandom, 1).multiply(vol.radii).add(vol.center);
     if (lobeAt(p) === lobe) break;
   }
   return p.scale(brainScale);
@@ -1470,7 +1459,7 @@ function randomPointInLobe(lobe) {
 function spawnNeuron(lobe) {
   const birthNumber = nextNeuronNumber++;
   const position = randomPointInLobe(lobe).toArray();
-  const type     = random() < (lobe.inhibFrac ?? INHIB_FRACTION) ? 'inhibitory' : 'excitatory';
+  const type     = brainRandom() < (lobe.inhibFrac ?? INHIB_FRACTION) ? 'inhibitory' : 'excitatory';
   return brainTables.insertNeuron({
     id: `${lobe.name}_${birthNumber}`,
     birthNumber,
@@ -1479,8 +1468,8 @@ function spawnNeuron(lobe) {
     neurotransmitter: NEURON_TYPES[type].inhibitory ? 'GABA' : pickNT(lobe),
     position,
     threshold: jitteredThreshold(),
-    camWeight: lobe.input === 'vision' ? (random() * 0.6 + 0.2) : 0,
-    renderRank: 1 - random(), // in (0,1], the neuron is drawn while this is at most renderFrac, so lowering the slider hides a stable random subset
+    camWeight: lobe.input === 'vision' ? (brainRandom() * 0.6 + 0.2) : 0,
+    renderRank: 1 - brainRandom(), // in (0,1], the neuron is drawn while this is at most renderFrac, so lowering the slider hides a stable random subset
     membranePotential: 0,
     nextTickInput: 0,
     refractoryLeft: 0,
@@ -1489,13 +1478,13 @@ function spawnNeuron(lobe) {
   });
 }
 
-const pick = arr => arr[Math.floor(random() * arr.length)];
+const pick = arr => arr[Math.floor(brainRandom() * arr.length)];
 
 // Adds a synapse unless the pair already has one; inhibitory sources release GABA, so their weights are negative
 function connect(source, target) {
   if (source === target || source.outputs.has(target)) return;
   const sign = source.typeDef.inhibitory ? -1 : 1;
-  brainTables.insertSynapse(source, target, { weight: sign * (WEIGHT_MIN + random() * WEIGHT_SPAN), bond: BOND_START });
+  brainTables.insertSynapse(source, target, { weight: sign * (WEIGHT_MIN + brainRandom() * WEIGHT_SPAN), bond: BOND_START });
 }
 
 function wireLobes() {
@@ -1504,7 +1493,7 @@ function wireLobes() {
 
     for (const source of members) {
       for (const target of members) {
-        if (source !== target && random() < lobe.connP) connect(source, target);
+        if (source !== target && brainRandom() < lobe.connP) connect(source, target);
       }
     }
 
@@ -1538,11 +1527,11 @@ function judgeSynapse(synapse, firedTogether, chance) {
 function growFromPair(source, target) {
   if (source === target) return;
   if (!source.outputs.has(target)) {
-    if (random() < Math.exp(-source.pos.distanceTo(target.pos) / (SPROUT_REACH * brainScale))) connect(source, target);
+    if (brainRandom() < Math.exp(-source.pos.distanceTo(target.pos) / (SPROUT_REACH * brainScale))) connect(source, target);
   } else {
     const lobe = target.lobeDef;
     const fullness = () => neuronsInLobe(lobe).length / (lobe.baseNeurons * MAX_SCALE); // a function, since counting is only needed after the first draw succeeds
-    if (random() < BIRTH_CHANCE && random() >= fullness()) spawnNeuron(lobe); // starts unconnected and gets its wiring from the same rules
+    if (brainRandom() < BIRTH_CHANCE && brainRandom() >= fullness()) spawnNeuron(lobe); // starts unconnected and gets its wiring from the same rules
   }
 }
 
@@ -1757,28 +1746,27 @@ const neuronUniforms = {
 const neuronVisuals = new Map(); // neuron on screen or about to be -> its drawing data, which can lag behind the wiring for a few seconds
 let visualTime  = 0;    // seconds of rendered animation
 
-const randRange  = ([lo, hi]) => lo + random() * (hi - lo);
-const randInt    = ([lo, hi]) => Math.floor(randRange([lo, hi + 1]));
-const randomTurn = amount => randomPointInSphere(amount);
+const randRange  = (random, [lo, hi]) => lo + random() * (hi - lo);
+const randInt    = (random, [lo, hi]) => Math.floor(randRange(random, [lo, hi + 1]));
+const randomTurn = (random, amount) => randomPointInSphere(random, amount);
 
 // The one place neuron color is decided, a shade within the lobe's color family
-function neuronColor(lobe) {
+function neuronColor(random, lobe) {
   return shiftHueLightness(hexToRgb(lobe.color),
     (random() * 2 - 1) * HUE_SPREAD, (random() * 2 - 1) * LIGHTNESS_SPREAD);
 }
 
 // Appearance depends only on the id, so a neuron looks the same after every redraw and reload
 function neuronLook(id, lobe) {
-  return withSeed(id, () => {
-    const isAnchor = random() < SOMA.anchorChance;
-    return {
-      color: neuronColor(lobe),
-      somaRadius: randRange(isAnchor ? SOMA.anchorRadius : SOMA.radius),
-      somaStretch: randomTurn(1).normalize().scale(Math.sqrt(randRange(SOMA.stretch))),
-      reach: isAnchor ? DENDRITE.anchorReach : 1,
-      trunks: randInt(DENDRITE.trunks),
-    };
-  });
+  const random   = seededRandom(id);
+  const isAnchor = random() < SOMA.anchorChance;
+  return {
+    color: neuronColor(random, lobe),
+    somaRadius: randRange(random, isAnchor ? SOMA.anchorRadius : SOMA.radius),
+    somaStretch: randomTurn(random, 1).normalize().scale(Math.sqrt(randRange(random, SOMA.stretch))),
+    reach: isAnchor ? DENDRITE.anchorReach : 1,
+    trunks: randInt(random, DENDRITE.trunks),
+  };
 }
 
 // Redraws the given neurons as they are wired at the first step, each yield being a point where a frame may cut in
@@ -1827,9 +1815,8 @@ function fibersOf(n, inputs) {
   const visual = neuronVisuals.get(n);
   if (visual.fiberCache?.inputKey !== inputKey) {
     const fibers = { position: [], tangentDir: [], fiberColor: [], ribbon: [], origin: [], index: [] };
-    withSeed(n.id, () => {
-      for (const { input, tip } of growDendrites(fibers, n, inputs)) drawAxon(fibers, input, n, tip.pos);
-    });
+    const random = seededRandom(n.id);
+    for (const { input, tip } of growDendrites(random, fibers, n, inputs)) drawAxon(random, fibers, input, n, tip.pos);
     visual.fiberCache = { inputKey, fibers: Object.fromEntries(Object.entries(fibers).map(([name, values]) => [name, new FIBER_ARRAYS[name](values)])) };
   }
   return visual.fiberCache.fibers;
@@ -1892,59 +1879,68 @@ function bundleInputs({ pos }, inputs) {
   return bundles;
 }
 
-// Grows branches toward the neurons with the strongest synapses onto this one, splitting the targets at every fork
+// Grows branches toward the neurons with the strongest synapses onto this one
 // Returns [{ input, tip }], the branch end where each input's axon must land
-function growDendrites(fibers, neuron, inputs) {
-  const synapses = [];
-  const { color, somaRadius, reach } = lookOf(neuron);
-  const region = neuron.lobeDef.region;
-  const inRegion = (p, overshoot) =>
-    regionOf(p.clone().scale(1 / brainScale)) === region ||
-    regionOf(p.clone().scale(1 / (brainScale * overshoot))) === region;
-  const stepLength = DENDRITE.stepLength * reach;
+function growDendrites(random, fibers, neuron, inputs) {
+  const trunkRadius = lookOf(neuron).somaRadius * DENDRITE.trunkRadiusFrac;
+  return bundleInputs(neuron, inputs).flatMap(bundle => growBranch(random, fibers, neuron, {
+    start: { pos: neuron.pos, radius: trunkRadius, dist: 0 },
+    heading: aimAt(neuron.pos, bundle),
+    targets: bundle,
+    level: 1,
+  }));
+}
 
-  const growBranch = (start, heading, targets, level) => {
-    const points = [start];
-    const steps  = randInt(DENDRITE.stepsPerBranch);
-    const overshoot = randRange(DENDRITE.overshoot);
-    const endRadius = Math.max(start.radius * DENDRITE.taper, DENDRITE.minRadius);
-    let tip = start, blocked = false, reached = false;
-    for (let s = 1; s <= steps && !blocked; s++) {
-      let pos;
-      const aim = heading.clone().lerp(aimAt(tip.pos, targets), DENDRITE.steering);
-      // Turn harder on each retry, so some branches bend back inside while others end at the edge
-      for (let t = 1; t <= DENDRITE.turnTries; t++) {
-        const dir = aim.clone().add(randomTurn(DENDRITE.crookedness * t)).normalize();
-        pos = tip.pos.clone().addScaled(dir, stepLength);
-        blocked = !inRegion(pos, overshoot);
-        if (!blocked) { heading = dir; break; }
-      }
-      reached = targets.some(n => n.pos.distanceTo(pos) < DENDRITE.clearance);
-      if (blocked || reached) break;
-      tip = { pos, radius: lerp(start.radius, endRadius, s / steps), dist: tip.dist + stepLength };
-      points.push(tip);
-    }
-    const isEnd = blocked || reached || level === DENDRITE.levels;
-    if (isEnd) tip.radius = AXON.radius; // matches the axon that lands here, so the two read as one connection
-    if (level === 1) flareIntoSoma(points, somaRadius);
-    if (points.length > 1) addFiber(fibers, points, neuron, targets, color);
+// Grows one branch and everything that forks from it, splitting the targets at every fork
+function growBranch(random, fibers, neuron, { start, heading, targets, level }) {
+  const { color, somaRadius } = lookOf(neuron);
+  const { points, stoppedEarly } = walkBranch(random, neuron, start, heading, targets);
+  const tip   = points[points.length - 1]; // taken before flaring, which must not widen the forks
+  const isEnd = stoppedEarly || level === DENDRITE.levels;
+  if (isEnd) tip.radius = AXON.radius; // matches the axon that lands here, so the two read as one connection
+  if (level === 1) flareIntoSoma(points, somaRadius);
+  if (points.length > 1) addFiber(fibers, points, neuron, targets, color);
+  if (isEnd) return targets.map(input => ({ input, tip }));
 
-    if (isEnd) {
-      for (const input of targets) synapses.push({ input, tip });
-      return;
-    }
-    // A branch with one target left carries on toward it without forking
-    const half = Math.ceil(targets.length / 2);
-    for (const share of [targets.slice(0, half), targets.slice(half)]) {
-      if (share.length > 0) growBranch(tip, aimAt(tip.pos, share), share, level + 1);
-    }
-  };
+  // A branch with one target left carries on toward it without forking
+  const half   = Math.ceil(targets.length / 2);
+  const shares = [targets.slice(0, half), targets.slice(half)].filter(share => share.length > 0);
+  return shares.flatMap(share => growBranch(random, fibers, neuron, {
+    start: tip, heading: aimAt(tip.pos, share), targets: share, level: level + 1,
+  }));
+}
 
-  for (const bundle of bundleInputs(neuron, inputs)) {
-    const root = { pos: neuron.pos, radius: somaRadius * DENDRITE.trunkRadiusFrac, dist: 0 };
-    growBranch(root, aimAt(neuron.pos, bundle), bundle, 1);
+// Points of one unforked branch, which stops early at the edge of its region or just short of a target's soma
+function walkBranch(random, neuron, start, startHeading, targets) {
+  const { region } = neuron.lobeDef;
+  const stepLength = DENDRITE.stepLength * lookOf(neuron).reach;
+  const steps      = randInt(random, DENDRITE.stepsPerBranch);
+  const overshoot  = randRange(random, DENDRITE.overshoot);
+  const endRadius  = Math.max(start.radius * DENDRITE.taper, DENDRITE.minRadius);
+  const isInside   = pos => [1, overshoot].some(stretch => regionOf(pos.clone().scale(1 / (brainScale * stretch))) === region);
+
+  const points = [start];
+  let tip = start, heading = startHeading;
+  for (let s = 1; s <= steps; s++) {
+    const aim  = heading.clone().lerp(aimAt(tip.pos, targets), DENDRITE.steering);
+    const step = stepInside(random, tip.pos, aim, stepLength, isInside);
+    if (step === null || targets.some(n => n.pos.distanceTo(step.pos) < DENDRITE.clearance)) return { points, stoppedEarly: true };
+    heading = step.heading;
+    tip = { pos: step.pos, radius: lerp(start.radius, endRadius, s / steps), dist: tip.dist + stepLength };
+    points.push(tip);
   }
-  return synapses;
+  return { points, stoppedEarly: false };
+}
+
+// One crooked step along aim as { heading, pos }, or null when every try ends outside
+function stepInside(random, from, aim, stepLength, isInside) {
+  // Turn harder on each retry, so some branches bend back inside while others end at the edge
+  for (let t = 1; t <= DENDRITE.turnTries; t++) {
+    const heading = aim.clone().add(randomTurn(random, DENDRITE.crookedness * t)).normalize();
+    const pos     = from.clone().addScaled(heading, stepLength);
+    if (isInside(pos)) return { heading, pos };
+  }
+  return null;
 }
 
 // Widens the first points of a trunk so the soma tapers into it
@@ -1956,17 +1952,17 @@ function flareIntoSoma(points, somaRadius) {
 }
 
 // Fiber from the source soma to a dendrite tip of the target, direct within a lobe and through the white matter between lobes
-function drawAxon(fibers, source, target, end) {
+function drawAxon(random, fibers, source, target, end) {
   const { pos: start, typeDef, lobeDef } = source;
   const { color } = lookOf(source);
   const length = start.distanceTo(end);
   const center = BRAIN.cerebrum.center.clone().scale(brainScale);
   const inwardPull = target.lobeDef === lobeDef ? 0 : AXON.whiteMatterPull; // 0 keeps a same-lobe axon headed at its target
   const controlAt = t =>
-    start.clone().lerp(end, t).lerp(center, inwardPull).add(randomTurn(length * AXON.bend));
+    start.clone().lerp(end, t).lerp(center, inwardPull).add(randomTurn(random, length * AXON.bend));
   const control1 = controlAt(0.33), control2 = controlAt(0.67);
-  const wander = randomTurn(length * AXON.wobble);
-  const waves  = randRange([2, 5]);
+  const wander = randomTurn(random, length * AXON.wobble);
+  const waves  = randRange(random, [2, 5]);
 
   const steps = Math.max(4, Math.ceil(length / AXON.stepLength));
   const points = [];
@@ -2256,7 +2252,7 @@ function integrateNeuron(n) {
   }
   // Spontaneous firing pushes just over threshold, at the global rate plus the neurotransmitter's own drive
   const p = hzToTickP(spontRateHz + n.ntSpontBoostHz);
-  if (p > 0 && random() < p) n.tickInput += n.threshold * 1.05;
+  if (p > 0 && brainRandom() < p) n.tickInput += n.threshold * 1.05;
   n.membranePotential = Math.max(MEMBRANE_FLOOR, n.membranePotential * MEMBRANE_DECAY + n.tickInput);
   n.fired = n.membranePotential >= n.threshold;
   if (n.fired) {
@@ -2280,7 +2276,7 @@ function transmitSpikes(firing) {
   for (const n of firing) {
     const outputGain = n.ntGain * n.typeDef.synapticGain;
     for (const { target, weight } of n.outputs.values()) {
-      if (synFailP > 0 && random() < synFailP) continue;
+      if (synFailP > 0 && brainRandom() < synFailP) continue;
       target.nextTickInput += weight * outputGain;
     }
   }
@@ -2872,14 +2868,14 @@ function startBrain(prepare) {
 
 // Every visit, Reset and Scale change starts a new brain, and a saved one returns only through the Load button
 function birthBrain() {
-  startBrain(() => { initSeed(DEFAULT_SEED); buildBrain(); });
+  startBrain(() => { brainRandom = seededRandom(DEFAULT_SEED); buildBrain(); });
 }
 
 // Everything needed to continue this brain later, in the shape brainStorage reads and writes
 function snapshotBrain() {
   const settings = Object.fromEntries(SLIDERS.map(slider => [slider.id, sliderInput(slider).value]));
   return {
-    brain: { tickCount, nextNeuronNumber, randomState: random.getState(), settings },
+    brain: { tickCount, nextNeuronNumber, randomState: brainRandom.getState(), settings },
     neuronDocuments: brainTables.toDocuments(),
   };
 }
@@ -2892,7 +2888,7 @@ function restoreBrain({ brain, neuronDocuments }) {
   startBrain(() => {
     tickCount = brain.tickCount;
     nextNeuronNumber = brain.nextNeuronNumber;
-    random = makeRNG(brain.randomState);
+    brainRandom = makeRNG(brain.randomState);
     brainTables.fromDocuments(neuronDocuments);
   });
 }
