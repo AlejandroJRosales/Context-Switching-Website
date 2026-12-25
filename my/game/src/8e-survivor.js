@@ -1,7 +1,7 @@
 // Draws nothing, and reaches the gun view and HUD through gamePorts
 import * as THREE from 'three';
 import {
-  ICONS, SURVIVOR_CONFIG, RULE_PEOPLE, HUMAN_KIND_ID, NPC_GENE_START, NPC_FIGHT_MOVES,
+  ICONS, NEED_FULL, SURVIVOR_CONFIG, RULE_PEOPLE, HUMAN_KIND_ID, NPC_GENE_START, NPC_FIGHT_MOVES,
   HUNTS_MASK, NIGHT_PREY_MASK, ZOMBIES, DIET_WATER_SHARE, WEAPONS, OBSERVER_WEAPON, CHEAT_GUN, BULLET_AIM_M, GRAVITY,
   EYE_HEIGHT, HEAD_CLEAR, HUMAN_GAIT_JUMP, PLAYER_RADIUS, NPC_RADIUS, NPC_ATTACK_COOLDOWN_S, CARRION_MASK,
   HUMAN_TYPE_ID, playerPlantFood
@@ -11,7 +11,7 @@ import {
 } from './2-core.js';
 import {
   camera
-} from './3-gfx-io.js';
+} from './3-gfx.js';
 import {
   isWaterAt
 } from './4-provider.js';
@@ -200,7 +200,11 @@ export const game = {
       if (game.dead && feeds) attacker.feedOn(this);
       else game.rollInjuries(damage);
     },
-    feedOn() { }   // takeHit calls this on every killer, but the player's kill stays a carcass to harvest or leave
+    feedOn(victim) {
+      if (!game.on) return;   // the player eats only in Survivor, though an Observer punch can kill
+      game.eat(victim.startHealth);
+      game.tally(victim.type);
+    }
   },
 
   animalDamage: false,
@@ -237,7 +241,7 @@ export const game = {
     gamePorts.hud.draw();
   },
 
-  regen(dt) { regenStep(this, SURVIVOR_CONFIG.maxHealth, 100, SURVIVOR_CONFIG.needs.drinkPerS / 100, dt); },
+  regen(dt) { regenStep(this, SURVIVOR_CONFIG.maxHealth, NEED_FULL, SURVIVOR_CONFIG.needs.drinkPerS / NEED_FULL, dt); },
 
   eat(food) {
     const N = SURVIVOR_CONFIG.needs;
@@ -442,12 +446,12 @@ export const game = {
     if (this._lastHour !== null) this.run.hours += (hour - this._lastHour + 24) % 24;
     this._lastHour = hour;
 
-    if (this.immune) { this.health = SURVIVOR_CONFIG.maxHealth; this.waterNeed = 0; this.turnAt = Infinity; }   // also clears an infection caught earlier
+    if (this.immune) { this.health = SURVIVOR_CONFIG.maxHealth; this.waterNeed = 0; }
     const cost = player.running ? N.sprintCost : 1;
-    this.foodNeed = Math.min(100, this.foodNeed + N.foodPerS * cost * dt);
-    this.waterNeed = Math.min(100, this.waterNeed + N.waterPerS * cost * dt);
-    if (this.foodNeed >= 100) this.hurt(N.starvingPerS * dt, 'starving');
-    if (this.waterNeed >= 100) this.hurt(N.parchedPerS * dt, 'parched');
+    this.foodNeed = Math.min(NEED_FULL, this.foodNeed + N.foodPerS * cost * dt);
+    this.waterNeed = Math.min(NEED_FULL, this.waterNeed + N.waterPerS * cost * dt);
+    if (this.foodNeed >= NEED_FULL) this.hurt(N.starvingPerS * dt, 'starving');
+    if (this.waterNeed >= NEED_FULL) this.hurt(N.parchedPerS * dt, 'parched');
     if (this.dead) return;
     if (ecosystem.time >= this.turnAt) { this.die('turned'); gamePorts.hud.draw(); return; }
     this.regen(dt);
@@ -455,7 +459,7 @@ export const game = {
     if (gamePorts.gun.aiming) this.aimAtPeople();
     // Drink, harvest and collect use the action button, so contact only fights
     if (!player.inCar) {
-      this.touchHunters(px, pz, R);
+      this.touchAnimals(px, pz, R);
       if (this.dead) return;
       if (this.fieldHeld !== null) this.holdField(dt);
     }
@@ -498,18 +502,23 @@ export const game = {
     }
   },
 
-  // Only animals that hunt the player fight on touch. The player strikes back at coyotes, and zombies strike unanswered
-  touchHunters(px, pz, R) {
+  // Prey that cannot fight back is eaten on touch, and zombies strike unanswered
+  touchAnimals(px, pz, R) {
     const av = this.avatar, now = ecosystem.time;
     const n = ecosystem.animalGrid.queryInto(this._q, px, pz, R.radius);
     for (let i = 0; i < n; i++) {
       const d = this._q[i];
       if (!d.alive) continue;
+      const playerHunts = (HUNTS_MASK[HUMAN_KIND_ID] & (1 << d.kindId)) !== 0;   // true means the player strikes it on touch
       const huntsPlayer = (HUNTS_MASK[d.kindId] & (1 << HUMAN_KIND_ID)) !== 0;   // true means it strikes the player on touch
-      if (!huntsPlayer) continue;
-      const playerHunts = (HUNTS_MASK[HUMAN_KIND_ID] & (1 << d.kindId)) !== 0;   // true means the player strikes it back
+      if (!playerHunts && !huntsPlayer) continue;
       if (Math.abs(d.position.y - av.position.y) > R.height) continue;
       if (tools.distSq(px, pz, d.position.x, d.position.z) > R.radius * R.radius) continue;
+      if (!huntsPlayer) {
+        d.alive = false;
+        av.feedOn(d);
+        continue;
+      }
       if (playerHunts && av.nextAttackAt <= now && !av.isDown(now)) {
         av.strike(d);
         ecosystem.fightHit(av, d);

@@ -7,7 +7,7 @@ import {
 } from './2-core.js';
 import {
   renderer
-} from './3-gfx-io.js';
+} from './3-gfx.js';
 import {
   controls, keys, play, player, stance, touchKnob, touchMove
 } from './8b-player-state.js';

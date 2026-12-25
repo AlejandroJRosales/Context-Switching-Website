@@ -115,13 +115,13 @@ export function bindCar(toggleCar) {
   useEl.addEventListener('pointerdown', e => {
     useEl.setPointerCapture(e.pointerId);   // before the action, which may hide the button
     game.pressField();
-    updateCarButton();
+    updatePlayButtons();
   });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) useEl.addEventListener(ev, () => game.releaseField());
   addEventListener('keydown', e => {
     if (e.code !== 'KeyE' || e.repeat || !play.active) return;
     if (carBtnState !== '') toggleCar();
-    else { game.pressField(); updateCarButton(); }
+    else { game.pressField(); updatePlayButtons(); }
   });
   addEventListener('keyup', e => { if (e.code === 'KeyE') game.releaseField(); });
   addEventListener('blur', () => game.releaseField());
@@ -232,7 +232,7 @@ function updateUseButton(carState) {
 let carBtnState = '';
 // By carBtnState
 const CAR_FACES = { enter: { label: 'Drive', face: ICONS.door }, exit: { label: 'Exit', face: ICONS.door } };
-export function updateCarButton() {
+export function updatePlayButtons() {
   updateSprintButton();
   updateGunButtons();
   const state = !play.active ? '' : player.inCar ? 'exit' : carNear() ? 'enter' : '';

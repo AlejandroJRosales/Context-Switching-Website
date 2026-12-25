@@ -14,7 +14,7 @@ import {
   game, SURVIVOR_ACTIONS, gamePorts
 } from './8e-survivor.js';
 import {
-  showIcon, updateCarButton
+  showIcon, updatePlayButtons
 } from './8g-buttons.js';
 
 const needsEl = document.getElementById('needs');
@@ -109,7 +109,7 @@ export const survivorHud = {
         el.setAttribute('aria-label', item ? `${game.verbOf(it)} ${item.label.toLowerCase()}` : 'Empty slot');
       });
       // Inventory changes can free or fill a needed slot
-      updateCarButton();
+      updatePlayButtons();
       const c = game.craftable(), made = c && SURVIVOR_CONFIG.inventory.items[c.recipe.makes];
       showIcon(craftEl.querySelector('span'), made ? made.icon : '', ICON_STYLE.slotPx);
       craftEl.disabled = !made;
@@ -158,8 +158,8 @@ export const survivorHud = {
     const row = (k, v) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v; runStatsEl.append(dt, dd); };
     row('Days survived', (r.hours / 24).toFixed(1));
     for (const [kind, n] of eaten) {
-      const def = SURVIVOR_CONFIG.inventory.items[kind];
-      row(`${SURVIVOR_ACTIONS[def.action].past} (${def.label.toLowerCase()})`, n);
+      const def = SURVIVOR_CONFIG.inventory.items[kind];   // none for kills
+      row(`${def ? SURVIVOR_ACTIONS[def.action].past : 'Ate'} (${def?.label.toLowerCase() ?? kind})`, n);
     }
     if (!eaten.length) row('Ate', 'nothing');
     this.showPanel();

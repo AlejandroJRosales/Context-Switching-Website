@@ -112,12 +112,13 @@ export const ROAD_WIDTH = {
   residential: 7, unclassified: 6.5, living_street: 6, service: 4.5, road: 6.5,
   pedestrian: 6, track: 3.5, footway: 2, path: 1.8, cycleway: 2.2, steps: 1.6, bridleway: 2
 };
+export function roadWidth(road) { return road.width ?? ROAD_WIDTH[road.kind]; }
 export const BEND_STEP = Math.PI / 12;   // one straight edge per this much turn
 export const PATH_KINDS = new Set(['pedestrian', 'track', 'footway', 'path', 'cycleway', 'steps', 'bridleway']);
-export const DRIVEWAY_KINDS = new Set(['service']);
 export const ROAD_COLOR = 0x3f4247;
 export const PATH_COLOR = 0x8c8578;
 
+export const WATER_AREA_KINDS = new Set(['water', 'basin', 'reservoir']);
 export const AREA_COLOR = {
   water: 0x3d6b85, wetland: 0x4f6b58, basin: 0x3d6b85, reservoir: 0x3d6b85,
   park: 0x53753f, garden: 0x5c8046, grass: 0x5c8046, village_green: 0x5c8046,
@@ -314,7 +315,7 @@ export const HIGH_CAMERA_FAR = 2000, LOW_CAMERA_FAR = 600;
 export const CAMERA_FOV = 72, CAMERA_NEAR = 0.25;
 export const LOW_NPC_LOD_DIST = 70;
 export const LOW_FAR_STAT_DIST = 120;
-export const HIGH_LABEL_TICKS = 2, LOW_LABEL_TICKS = 4;
+export const HIGH_RAY_TARGET_TICKS = 2, LOW_RAY_TARGET_TICKS = 4;
 export const HIGH_MORE_INFO_TICKS = 60, LOW_MORE_INFO_TICKS = 120;
 export const LOW_WATER_FPS = 15;
 export const MSAA_SAMPLES_WANTED = 4;
@@ -391,16 +392,16 @@ export const PLANT_REGROW_P = 0.03;
 export const PLANT_SPOT_TRIES = 30;
 export const PLANT_SIGHT_CELL = 15;
 export const NPC_CONTACT_CELL = 1.5;
-export const DEER_THINK_TICKS = 20;
-// The flee can start up to DEER_THINK_TICKS later, on the next think
+export const RULE_THINK_TICKS = 20;
+// The flee can start up to RULE_THINK_TICKS later, on the next think
 export const NPC_REACT_S = 0.5;
-export const DEER_SPRINT_DIST = 10;
-export const DEER_SPRINT_ENERGY = 2;
+export const RULE_SPRINT_DIST = 10;
+export const RULE_SPRINT_ENERGY = 2;
 export const NPC_SUBSTEP = 0.1;
 export const GAIT_MAX_HZ = 4;
 export const GAIT_GALLOP_SWING = 0.9;
 export const GAIT_CADENCE_SCALE = 0.6;
-export const DEER_EXPLORE_P = 0.0001;
+export const RULE_EXPLORE_P = 0.0001;
 export const NPC_ATTACK_COOLDOWN_S = 0.5;
 export const NPC_ATTACK_DAMAGE_PER_S = 0.2;
 export const NPC_BITE_COOLDOWN_S = 0.5;
@@ -414,7 +415,7 @@ export const NPC_HOLD_ACCEL_MS2 = 15;
 export const NPC_DOWN_MIN_S = 1;
 export const NPC_DOWN_S_PER_EXCESS = 1;
 export const NPC_DOWN_MAX_S = 6;
-export const NPC_NEED_FULL = 100;
+export const NEED_FULL = 100;
 // Health refills only while food and water are both this full, and costs both
 export const REGEN_MIN_SHARE = 0.75;
 export const REGEN_COST_SHARE = 0.5;
@@ -468,7 +469,7 @@ export const POUNCE_LAND_SHORT = 0.5;
 
 export const FIGHT_KEY_FIELDS = ['rise', 'lunge', 'pitch', 'head', 'front', 'back'];
 export const NPC_AGE_DEPLETION_RATE = 0;
-export const DEER_REPRO_SHARE = 0.4;
+export const REPRO_NEED_SHARE = 0.4;
 // Times the base wait between young, with zombies counted as people
 const PEOPLE_GRACE = 3;
 const WILDLIFE_GRACE = 3;
@@ -911,17 +912,6 @@ export const MARK_W = 0.12;
 export const MARK_DASH = 3, MARK_GAP = 6;
 export const MARK_Y = LAYER_Y.road + 0.004;
 export const MARK_JUNCTION_CLEAR = 0.3;
-export const JUNCTION = {
-  cornerRadius: 4, maxTangent: 8, minTangent: 0.3,   // metres
-  minAngle: Math.PI / 9, maxAngle: Math.PI * 0.9     // between two roads, for a rounded corner
-};
-export const CROSSWALK = {
-  kinds: new Set(['footway', 'path', 'cycleway', 'pedestrian']),   // steps over a street are most likely a bridge
-  bar: 0.6, gap: 0.6, depth: 3, curbGap: 0.3,        // metres
-  maxAlong: 0.8,                                     // cosine to the street, above it a path runs along instead of across
-  step: 0.5, dashClear: 1.5, parkClear: 4,           // metres
-  get maxClear() { return Math.max(this.dashClear, this.parkClear); }
-};
 export const MARK_WHITE = 0xe6e4dc, MARK_YELLOW = 0xd6ac34;
 export const LANE_W = 3.4;
 
@@ -993,6 +983,13 @@ export const OCEAN_REACH = 2000;
 
 export const CABIN_SCALE = 1.75;
 export const CABIN_M = NPC_UNIT * PLAYER_HS;
+// In cabin units, shared by the drawn cabin, its collision boxes and the space kept around it
+export const CABIN = {
+  W: 80, D: 60, logR: 2.5, wallH: 44, floorY: 2, plinth: 4, doorW: 18, doorH: 42, roofBase: 42, ridgeH: 34, eave: 8,
+  chimney: { x: -18, z: -12, size: 11, above: 20 }
+};
+export const CABIN_SIDE_REACH = CABIN.W / 2 + CABIN.plinth;
+export const CABIN_FRONT_REACH = CABIN.D / 2 + CABIN.plinth;
 
 export const CAT_HEAD_TOP = 0.3;
 export const CAT_SCALE = CAT_HEAD_TOP / 12.5;

@@ -5,7 +5,7 @@ import {
   FACADE_FLOOR_JITTER_M, FACADE_SILL_M, FACADE_WIN_H_M, FACADE_CURTAIN_SILL_M, FACADE_CURTAIN_TOP_GAP_M,
   FACADE_TALL_M, DETAIL, HEAD_CLEAR, EYE_HEIGHT, GRID_CELL, WALL_T, WALL_T_MIN, DOOR_W, DOOR_MIN_W, DOOR_H, PIER, PIER_MIN,
   FRAME_W, FLOOR_Y, CEIL_GAP, ENTRANCE_REACH, ROAD_NEAR, ROAD_FAR, ROAD_CELL, ELEV_STEP, ELEV_FLAT_M, ELEV_MARGIN, LAYER_BIAS,
-  LAYER_Y, ROAD_WIDTH, PATH_KINDS, ROAD_COLOR, PATH_COLOR, AREA_COLOR, MIX_GREEN_PULL, MIX_EDGE_FADE, MIX_GREEN_KINDS,
+  LAYER_Y, WATER_AREA_KINDS, roadWidth, PATH_KINDS, ROAD_COLOR, PATH_COLOR, AREA_COLOR, MIX_GREEN_PULL, MIX_EDGE_FADE, MIX_GREEN_KINDS,
   BARRIER, WALL_MATERIAL_COLOR, ROOF_MATERIAL_COLOR, ROOF_SHAPE, SIGN_COLS, SIGN_CELL_W, SIGN_CELL_H, SIGN_MAX,
   PLACE_KINDS, BUILDING_CHUNK_M, TERRAIN_CELL_M, TREE_TRUNK_TOP_R, TREE_TRUNK_BASE_R, TREE_TRUNK_SOLID_R, SIGN_FONT,
   NPC_CITY_PEOPLE_WEIGHT, NPC_WILD_PEOPLE_WEIGHT, NPC_DEER_POPULATION, NPC_PLANT_POPULATION, PLANT_REGROW_P,
@@ -14,20 +14,21 @@ import {
   CURB_KINDS, MARK_KINDS, MARK_MAJOR, MARK_MIN_WIDTH, MARK_W, MARK_DASH, MARK_GAP, MARK_Y, MARK_JUNCTION_CLEAR,
   MARK_WHITE, MARK_YELLOW, LANE_W, PARKING_KINDS, PARK_MIN_HALF, PARK_GAP, PARK_CURB_GAP, PARK_P, PARK_TRUCK_SHARE, PARK_CLEAR,
   PARKED_COLORS, LAMP_SPACING, LAMP_H, LAMP_ARM, LAMP_CURB_IN, LAMP_NEAR, LAMP_DOOR_CLEAR, LAMP_POLE_R,
-  LAMP_ROAD_REACH, CROSSWALK, LAMP_REACH, LAMP_MAP_CELL, LAMP_GAIN, CONFIG, DEFAULT_SEED, WILD_FLOAT_DEPTH, COAST_SEA, COAST_LAND,
-  COAST_WOBBLE, OCEAN_REACH, CABIN_SCALE, CABIN_M, WILD_LOOK, MIX_BLEND, MIX_RING_MIN, MIX_RING_MAX,
+  LAMP_ROAD_REACH, LAMP_REACH, LAMP_MAP_CELL, LAMP_GAIN, CONFIG, DEFAULT_SEED, WILD_FLOAT_DEPTH, COAST_SEA, COAST_LAND,
+  COAST_WOBBLE, OCEAN_REACH, CABIN, CABIN_SIDE_REACH, CABIN_SCALE, CABIN_M, WILD_LOOK, MIX_BLEND, MIX_RING_MIN, MIX_RING_MAX,
   MIX_PARK_SHARE, MIX_SINK, CAR_SCALE, CAR_WID, ZOMBIES, APOCALYPSE
 } from './1-config.js';
 import {
   ringArea, bounds, dedupeRing, orientRing, offsetRing, gridOf, hash01, seededRandom, cellKey, pointInRing,
-  closestOnRing, rowCrossings, wrapAngle, invalidate, solarVector
+  closestOnRing, rowCrossings, wrapAngle, invalidate, solarVector, shareAlongSegment, clamp01, smooth01, smoothstep
 } from './2-core.js';
 import {
   renderer, scene, camera, ground, cssColor, rgb, newBuf, pushTri, pushQuad, bufGeom, tint, nonIndexed, UP, ribbon,
-  areaGeom, cellCull, box, cyl, perf, parseLength, heightOf, mappedHeightOf, minHeightOf,
-  signLabel, radialAlphaCanvas, detailOn,
-  groundDetail, SURFACE, sunShade, castStaticShadow
-} from './3-gfx-io.js';
+  areaGeom, cellCull, box, cyl, perf, radialAlphaCanvas, detailOn, groundDetail, SURFACE, sunShade, castStaticShadow
+} from './3-gfx.js';
+import {
+  minHeightOf, mappedHeightOf, parseLength, heightOf, signLabel
+} from './3e-map-data.js';
 import {
   PaintedParts, paintedMaterial, softBox, shingle, between
 } from './3b-painted-parts.js';
@@ -43,9 +44,6 @@ import {
 import {
   foodBoxes
 } from './5b-food-boxes.js';
-import {
-  widthOf, StreetIndex, fillJunctions, ribbonOffStreets, findCrosswalks, paintCrosswalks, crosswalkFinder
-} from './5d-junctions.js';
 
 export const groundMatch = {
   half: 0
@@ -59,11 +57,10 @@ function matchWildGround(g, green) {
   for (let i = 0; i < n.length; i += 3) {
     if (green) {
       const d = Math.min(1, Math.max(Math.abs(p[i]), Math.abs(p[i + 2])) / half);
-      let e = Math.max(0, Math.min(1, (d - (1 - MIX_EDGE_FADE)) / MIX_EDGE_FADE));
-      e = e * e * (3 - 2 * e);
+      const e = smooth01(clamp01((d - (1 - MIX_EDGE_FADE)) / MIX_EDGE_FADE));
       wild[i / 3] = MIX_GREEN_PULL + (1 - MIX_GREEN_PULL) * e;
     }
-    const t = wildTerrain.smoothstep(0.28, 0.45, 1 - n[i + 1]);   // without Tinyworld's noise
+    const t = smoothstep(0.28, 0.45, 1 - n[i + 1]);   // without Tinyworld's noise
     c[i] += (r.r - c[i]) * t;
     c[i + 1] += (r.g - c[i + 1]) * t;
     c[i + 2] += (r.b - c[i + 2]) * t;
@@ -255,7 +252,7 @@ function pushSolid(solids, pts, base, top) {
 function roadIndex(roads) {
   const segs = [];
   for (const r of roads || []) {
-    const half = (r.width ?? ROAD_WIDTH[r.kind]) / 2;
+    const half = roadWidth(r) / 2;
     const wgt = PATH_KINDS.has(r.kind) ? 0.75 : 1;
     for (let i = 0; i < r.pts.length - 1; i++) {
       const [x0, z0] = r.pts[i], [x1, z1] = r.pts[i + 1];
@@ -280,8 +277,7 @@ function nearestRoad(idx, x, z, maxR) {
         const s = idx.segs[k];
         const dx = s.x1 - s.x0, dz = s.z1 - s.z0;
         const l2 = dx * dx + dz * dz;
-        let t = l2 > 0 ? ((x - s.x0) * dx + (z - s.z0) * dz) / l2 : 0;
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const t = shareAlongSegment((x - s.x0) * dx + (z - s.z0) * dz, l2);
         const px = s.x0 + dx * t, pz = s.z0 + dz * t;
         const raw = Math.hypot(x - px, z - pz);
         if (raw > maxR + s.half) continue;
@@ -1015,7 +1011,7 @@ function buildGround(features, half) {
 
   for (const a of features.areas) {
     const hex = AREA_COLOR[a.kind];
-    const wet = a.kind === 'water' || a.kind === 'basin' || a.kind === 'reservoir';
+    const wet = WATER_AREA_KINDS.has(a.kind);
     const g = areaGeom(a.pts, wet ? LAYER_Y.water : LAYER_Y.area, rgb(hex));
     if (g) (wet ? waterGeoms : MIX_GREEN_KINDS.has(a.kind) ? greenGeoms : areaGeoms).push(g);
   }
@@ -1025,13 +1021,13 @@ function buildGround(features, half) {
   const wg = bufGeom(waterBuf);
   if (wg) waterGeoms.push(wg);
 
-  const roadC = rgb(ROAD_COLOR), pathC = rgb(PATH_COLOR), streetIndex = new StreetIndex(features.roads);
+  const roadC = rgb(ROAD_COLOR), pathC = rgb(PATH_COLOR);
   for (const r of features.roads) {
     const isPath = PATH_KINDS.has(r.kind);
-    if (isPath) ribbonOffStreets(pathBuf, r, widthOf(r), LAYER_Y.path, pathC, streetIndex);
-    else ribbon(roadBuf, r.pts, widthOf(r), LAYER_Y.road, roadC);
+    const width = roadWidth(r);
+    if (isPath) ribbon(pathBuf, r.pts, width, LAYER_Y.path, pathC);
+    else ribbon(roadBuf, r.pts, width, LAYER_Y.road, roadC);
   }
-  fillJunctions(roadBuf, features.roads, LAYER_Y.road, roadC);
   const rg = bufGeom(roadBuf), pg = bufGeom(pathBuf);
   paving.build(half, roadBuf.pos, pathBuf.pos);
 
@@ -1221,6 +1217,9 @@ export const elevation = {
     this.active = false; this.data = null; this.n = 0; this.min = 0; this.max = 0;
   },
 
+  // The square a world of this radius builds on, up to ELEV_MARGIN past it where heights were measured
+  halfFor(radius) { return this.active ? Math.min(radius + ELEV_MARGIN, this.half) : radius; },
+
   at(x, z) {
     if (!this.active) return 0;
     return gridHeight(this.data, this.n, this.n, (x + this.half) / this.step, (z + this.half) / this.step);
@@ -1334,7 +1333,7 @@ function terrainGrid(westX, eastX, northZ, southZ, y) {
 export function buildTerrainBase(radius, paint = null) {
   ground.position.y = elevation.active ? elevation.min - 0.3 : 0;
   if (!elevation.active && !paint) return;
-  const h = elevation.active ? Math.min(radius + ELEV_MARGIN, elevation.half) : radius;
+  const h = elevation.halfFor(radius);
   const g = terrainGrid(-h, h, -h, h, -0.02);
   const mat = groundDetail(lampLight.apply(waterClip.apply(paint ? paint(g) : new THREE.MeshLambertMaterial({ color: 0x5c5f57 }))), SURFACE.natural);
   const mesh = cellCull(new THREE.Mesh(g, mat), false, TERRAIN_CELL_M);
@@ -1367,8 +1366,7 @@ function edgeNearest(pts, x, z) {
     const [xi, zi] = pts[i], [xj, zj] = pts[j];
     const dx = xj - xi, dz = zj - zi;
     const l2 = dx * dx + dz * dz;
-    let t = l2 > 0 ? ((x - xi) * dx + (z - zi) * dz) / l2 : 0;
-    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const t = shareAlongSegment((x - xi) * dx + (z - zi) * dz, l2);
     const px = xi + dx * t, pz = zi + dz * t;
     const d = (x - px) * (x - px) + (z - pz) * (z - pz);
     if (d < best) { best = d; bi = i; }
@@ -1845,11 +1843,11 @@ export const cityWater = {
     this.mask = new Uint8Array(this.cols * this.rows);
 
     for (const a of features.areas) {
-      if (a.kind === 'water' || a.kind === 'basin' || a.kind === 'reservoir') this.fillRing(a.pts);
+      if (WATER_AREA_KINDS.has(a.kind)) this.fillRing(a.pts);
     }
     for (const w of features.waterways) this.stampLine(w.pts, w.width / 2, 1);
     this.buildDist();
-    for (const r of features.roads) this.stampLine(r.pts, (r.width ?? ROAD_WIDTH[r.kind]) / 2, 0);
+    for (const r of features.roads) this.stampLine(r.pts, roadWidth(r) / 2, 0);
 
     // Coarse and capped, since these are only perception targets
     const pts = [];
@@ -1906,7 +1904,7 @@ export const cityWater = {
     wm.cols = wm.rows = Math.ceil(2 * h / WATER_CELL);
     wm.mask = new Uint8Array(wm.cols * wm.rows);
     for (const a of features.areas) {
-      if (a.kind === 'water' || a.kind === 'basin' || a.kind === 'reservoir') wm.fillRing(a.pts);
+      if (WATER_AREA_KINDS.has(a.kind)) wm.fillRing(a.pts);
     }
 
     const n = elevation.n, st = elevation.step, half = elevation.half, last = n - 1, M = this.LEVEL_MARGIN;
@@ -2057,8 +2055,7 @@ export const cityWater = {
         const zc = this.z0 + (r + 0.5) * WATER_CELL;
         for (let c = c0; c <= c1; c++) {
           const xc = this.x0 + (c + 0.5) * WATER_CELL;
-          let t = l2 > 0 ? ((xc - x0) * dx + (zc - z0) * dz) / l2 : 0;
-          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const t = shareAlongSegment((xc - x0) * dx + (zc - z0) * dz, l2);
           const ex = xc - (x0 + dx * t), ez = zc - (z0 + dz * t);
           if (ex * ex + ez * ez <= half * half) this.mask[r * this.cols + c] = v;
         }
@@ -2112,11 +2109,6 @@ export const paving = {
     return inside ? this.LIFTS[this.cells[row * this.size + column]] : 0;
   },
 
-  isRoad(x, z) {
-    const column = Math.floor((x + this.half) / PAVING_CELL), row = Math.floor((z + this.half) / PAVING_CELL);
-    return this.cellLift(column, row) === this.LIFTS[this.ROAD];
-  },
-
   // Blended between cells, so walking onto a path is a short ramp and the view does not jump
   liftAt(x, z) {
     const fx = (x + this.half) / PAVING_CELL - 0.5, fz = (z + this.half) / PAVING_CELL - 0.5;
@@ -2134,7 +2126,7 @@ function vehicleRoadIndex(roads) {
   for (let id = 0; id < roads.length; id++) {
     const r = roads[id];
     if (PATH_KINDS.has(r.kind)) continue;
-    const half = (r.width ?? ROAD_WIDTH[r.kind]) / 2;
+    const half = roadWidth(r) / 2;
     if (half > reach) reach = half;
     for (let i = 0; i < r.pts.length - 1; i++) {
       const [x0, z0] = r.pts[i], [x1, z1] = r.pts[i + 1];
@@ -2162,8 +2154,7 @@ function roadGap(idx, x, z, maxR, skip = -1) {
         const s = idx.segs[k];
         if (s.id === skip) continue;
         const dx = s.x1 - s.x0, dz = s.z1 - s.z0, l2 = dx * dx + dz * dz;
-        let t = l2 > 0 ? ((x - s.x0) * dx + (z - s.z0) * dz) / l2 : 0;
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const t = shareAlongSegment((x - s.x0) * dx + (z - s.z0) * dz, l2);
         const px = s.x0 + dx * t, pz = s.z0 + dz * t;
         const g = Math.hypot(x - px, z - pz) - s.half;
         if (g <= maxR && g < best) { best = g; roadGapAt.x = px; roadGapAt.z = pz; }
@@ -2291,7 +2282,6 @@ export const streets = {
     const roads = features.roads;
     this.half = h;
     const vidx = vehicleRoadIndex(roads);
-    const crosswalks = findCrosswalks(roads), nearCrosswalk = crosswalkFinder(crosswalks);
 
     const doors = new Map();
     const doorKey = (x, z) => cellKey(Math.floor(x / LAMP_DOOR_CLEAR), Math.floor(z / LAMP_DOOR_CLEAR));
@@ -2348,7 +2338,7 @@ export const streets = {
     for (let id = 0; id < roads.length; id++) {
       const r = roads[id];
       if (!CURB_KINDS.has(r.kind)) continue;
-      const half = (r.width ?? ROAD_WIDTH[r.kind]) / 2;
+      const half = roadWidth(r) / 2;
       const parks = PARKING_KINDS.has(r.kind) && half >= PARK_MIN_HALF;
 
       for (const s of [1, -1]) {
@@ -2364,7 +2354,7 @@ export const streets = {
           const edge = half + 0.03;
           let runStart = -1;
           const endRun = k => {
-            if (parks && runStart >= 0) this.parkRun(parked, vidx, nearCrosswalk, id, r, s, x0, z0, ux, uz, nx, nz, half,
+            if (parks && runStart >= 0) this.parkRun(parked, vidx, id, r, s, x0, z0, ux, uz, nx, nz, half,
               runStart * step, k * step);
             runStart = -1;
           };
@@ -2383,7 +2373,7 @@ export const streets = {
             if (dist + step / 2 >= lampNext) {
               const t = ta + step / 2, off = half + LAMP_CURB_IN;
               const px = x0 + ux * t + nx * off, pz = z0 + uz * t + nz * off;
-              const room = !paving.isRoad(px, pz) && open(px, pz) && open(px + nx * LAMP_CURB_IN, pz + nz * LAMP_CURB_IN);
+              const room = open(px, pz) && open(px + nx * LAMP_CURB_IN, pz + nz * LAMP_CURB_IN);
               if (room && !nearLamp(px, pz) && !nearDoor(px, pz)) addLamp({ x: px, z: pz, ax: -nx, az: -nz, arm: LAMP_ARM });
               while (lampNext <= dist + step) lampNext += LAMP_SPACING;
             }
@@ -2394,7 +2384,7 @@ export const streets = {
       }
     }
 
-    this.buildMarkings(roads, vidx, crosswalks, nearCrosswalk);
+    this.buildMarkings(roads, vidx);
     const parkedSolids = this.buildParked(parked);
     const lampSolids = this.buildLamps(lamps, h);
     const solids = parkedSolids.concat(lampSolids);
@@ -2403,7 +2393,7 @@ export const streets = {
     return { parked: parked.length, lamps: lamps.length };
   },
 
-  parkRun(parked, vidx, nearCrosswalk, id, r, s, x0, z0, ux, uz, nx, nz, half, tA, tB) {
+  parkRun(parked, vidx, id, r, s, x0, z0, ux, uz, nx, nz, half, tA, tB) {
     const L = SEDAN_SHAPE.len * CAR_SCALE + PARK_GAP;
     const slots = Math.floor((tB - tA) / L);
     if (slots < 1) return;
@@ -2418,7 +2408,7 @@ export const streets = {
       const t = tA + pad + (j + 0.5) * L;
       const x = x0 + ux * t + nx * off, z = z0 + uz * t + nz * off;
       if (!this.inSquare(x, z, shape.len * CAR_SCALE) || cityWater.wetAt(x, z) || shellAt(x, z) >= 0 || smallBuildings.covers(x, z)) continue;
-      if (roadGap(vidx, x, z, PARK_CLEAR, id) < PARK_CLEAR || nearCrosswalk(x, z, CROSSWALK.parkClear)) continue;
+      if (roadGap(vidx, x, z, PARK_CLEAR, id) < PARK_CLEAR) continue;
       parked.push({ x, z, yaw, shape });
     }
   },
@@ -2502,11 +2492,9 @@ export const streets = {
     return solids;
   },
 
-  buildMarkings(roads, vidx, crosswalks, nearCrosswalk) {
+  buildMarkings(roads, vidx) {
     const buf = newBuf();
     const white = rgb(MARK_WHITE), yellow = rgb(MARK_YELLOW);
-    const inside = crosswalks.filter(c => this.inSquare(c.x, c.z, c.half));
-    paintCrosswalks(buf, inside, new StreetIndex(roads), MARK_Y, white);
     const line = (r, id, off, c, dashed) => {
       const hw = MARK_W / 2;
       let D0 = 0;
@@ -2522,7 +2510,6 @@ export const streets = {
           const mx = x0 + ux * tm + nx * off, mz = z0 + uz * tm + nz * off;
           if (!this.inSquare(mx, mz, MARK_DASH) || roadGap(vidx, mx, mz, MARK_JUNCTION_CLEAR, id) < MARK_JUNCTION_CLEAR) return;
           const p = (t, o) => [x0 + ux * t + nx * o, MARK_Y, z0 + uz * t + nz * o];
-          if (nearCrosswalk(mx, mz, CROSSWALK.dashClear)) return;
           pushQuad(buf, p(t0, off - hw), p(t1, off - hw), p(t1, off + hw), p(t0, off + hw), c, UP);
         };
         if (dashed) {
@@ -2541,7 +2528,7 @@ export const streets = {
     for (let id = 0; id < roads.length; id++) {
       const r = roads[id];
       if (!MARK_KINDS.has(r.kind)) continue;
-      const width = r.width ?? ROAD_WIDTH[r.kind];
+      const width = roadWidth(r);
       if (width < MARK_MIN_WIDTH) continue;
       const half = width / 2;
       if (r.oneway) {
@@ -2632,11 +2619,6 @@ class WildTerrain {
     return nx0 + (nx1 - nx0) * uz;
   }
 
-  smoothstep(e0, e1, x) {
-    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-    return t * t * (3 - 2 * t);
-  }
-
   perlin(rnd) {
     const perm = [...Array(256).keys()];
     for (let i = 255; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; [perm[i], perm[j]] = [perm[j], perm[i]]; }
@@ -2674,14 +2656,14 @@ class WildTerrain {
 
   // Tinyworld's shape(), with its constants kept inline. `clear` keeps the range out of a city's square
   shape(u, v, clear) {
-    const nz = this.noise, sm = this.smoothstep;
+    const nz = this.noise;
     const x = u + 0.45 * this.fbm(nz.warp, u * 1.2 + 3.1, v * 1.2 - 1.7, 4);
     const y = v + 0.45 * this.fbm(nz.warp, u * 1.2 - 5.3, v * 1.2 + 2.9, 4);
     const r = Math.hypot(x, y * 1.1) + 0.35 * this.fbm(nz.coast, u * 2.5, v * 2.5, 5);
-    const land = 1 - sm(0.7, 1.05, r);
+    const land = 1 - smoothstep(0.7, 1.05, r);
     const hills = this.fbm(nz.coast, x * 4, y * 4, 6) + 0.5;
-    const fade = clear ? sm(clear[0], clear[1], Math.max(Math.abs(u), Math.abs(v))) : 1;
-    const range = sm(0.0, 0.35, this.fbm(nz.range, x * 1.3 + 7, y * 1.3 - 3, 3)) * fade;
+    const fade = clear ? smoothstep(clear[0], clear[1], Math.max(Math.abs(u), Math.abs(v))) : 1;
+    const range = smoothstep(0.0, 0.35, this.fbm(nz.range, x * 1.3 + 7, y * 1.3 - 3, 3)) * fade;
     const h = 0.02 + 0.12 * hills * hills + 0.9 * range * this.ridged(nz.range, x * 2.2, y * 2.2, 7);
     return land * h + (1 - land) * WILD_LOOK.oceanFloor;
   }
@@ -2763,7 +2745,7 @@ class WildTerrain {
   }
 
   forestNoise(u, v) {
-    return this.smoothstep(0.02, 0.2, this.fbm(this.noise.forest, (u + 1) * 6, (v + 1) * 6, 4));
+    return smoothstep(0.02, 0.2, this.fbm(this.noise.forest, (u + 1) * 6, (v + 1) * 6, 4));
   }
 }
 
@@ -3211,7 +3193,7 @@ function coastHeight(x, z, h, b, floor) {
   const k = Math.min(1, Math.min(b.maxX - b.minX, b.maxZ - b.minZ) / 500);
   const d = Math.min(x - b.minX, b.maxX - x, z - b.minZ, b.maxZ - z);
   const w = (wildTerrain.valueNoise(x / 90 + 3.7, z / 90 - 5.2) * 2 - 1) * COAST_WOBBLE * k;
-  const t = wildTerrain.smoothstep(COAST_SEA * k, (COAST_SEA + COAST_LAND) * k, d + w);
+  const t = smoothstep(COAST_SEA * k, (COAST_SEA + COAST_LAND) * k, d + w);
   return floor + (h - floor) * t;
 }
 
@@ -3251,7 +3233,7 @@ class WildWater {
         const fx = (x / size) * cells, fy = (y / size) * cells;
         const ix = Math.floor(fx), iy = Math.floor(fy);
         const tx = fx - ix, ty = fy - iy;
-        const ux = tx * tx * (3 - 2 * tx), uy = ty * ty * (3 - 2 * ty);
+        const ux = smooth01(tx), uy = smooth01(ty);
         const x0 = wrap(ix), x1 = wrap(ix + 1), y0 = wrap(iy), y1 = wrap(iy + 1);
         const a = hash2(x0, y0), b = hash2(x1, y0), c = hash2(x0, y1), d = hash2(x1, y1);
         const top = a + (b - a) * ux, bot = c + (d - c) * ux;
@@ -3492,11 +3474,6 @@ vec2 waterSlope(vec2 p) {
   }
 }
 
-// Shared by the drawn cabin and its collision boxes
-const CABIN = {
-  W: 80, D: 60, logR: 2.5, wallH: 44, floorY: 2, plinth: 4, doorW: 18, doorH: 42, roofBase: 42, ridgeH: 34, eave: 8,
-  chimney: { x: -18, z: -12, size: 11, above: 20 }
-};
 const CABIN_PAINT = {
   log: 0xa0693a, cut: 0xc79a66, chink: 0xb3a88f, trim: 0x6b4226, shingle: 0x4a3828, stone: 0x9a9080,
   indoor: 0.4,   // share of daylight on faces inside the room, since Low has no shadows to block the sun
@@ -3701,7 +3678,7 @@ function placeCabins(count, first, firstYaw, pick, heightAt, level) {
     cover.add(ob.solids.filter(w => !w.walkable));
     collision.obstacleThroats.push(ob.throat);
     shelters.list.push(ob.shelter);
-    placed.push({ x: cx, z: cz, y: gy, yaw: rotY, floor: gy + 2 * scale });
+    placed.push({ x: cx, z: cz, y: gy, yaw: rotY, floor: gy + CABIN.floorY * scale });
   }
   return placed;
 }
@@ -3816,7 +3793,7 @@ export class CityWorld {
   build() {
     const f = this.features;
     // The base reaches past the radius, where the wilderness world walks on
-    const h = elevation.active ? Math.min(this.radius + ELEV_MARGIN, elevation.half) : this.radius;
+    const h = elevation.halfFor(this.radius);
     cityWater.build(f, -h, -h, h, h);
     waterClip.set(cityWater);
     this.buildWaterBed();
@@ -3897,7 +3874,7 @@ export class CityWorld {
     const segs = [];
     let total = 0;
     for (const r of roads) {
-      const half = (r.width ?? ROAD_WIDTH[r.kind]) / 2;
+      const half = roadWidth(r) / 2;
       const path = PATH_KINDS.has(r.kind);
       for (let i = 0; i < r.pts.length - 1; i++) {
         const [x0, z0] = r.pts[i], [x1, z1] = r.pts[i + 1];
@@ -4043,7 +4020,7 @@ export class WildernessWorld {
     this.opts = opts;
     this.seed = seed;
     this.R = city ? city.radius : 0;
-    this.h = !city ? 0 : elevation.active ? Math.min(this.R + ELEV_MARGIN, elevation.half) : this.R;
+    this.h = city ? elevation.halfFor(this.R) : 0;
     const ring = Math.min(MIX_RING_MAX, Math.max(MIX_RING_MIN,
       0.6 * Math.max(CONFIG.worldWidth, CONFIG.worldHeight) * NPC_UNIT));
     // Divides the measured square's half, so the wild mesh meets the city's on a grid line
@@ -4083,9 +4060,9 @@ export class WildernessWorld {
     const cx = Math.max(-h, Math.min(h, x)), cz = Math.max(-h, Math.min(h, z));
     const edge = elevation.active ? elevation.at(cx, cz) : 0;
     if (d <= 0) return edge;
-    const real = edge + (this.edgeMean - edge) * wildTerrain.smoothstep(0, MIX_BLEND * 0.6, d);
+    const real = edge + (this.edgeMean - edge) * smoothstep(0, MIX_BLEND * 0.6, d);
     const n = wildTerrain.valueNoise(x / 170 + 11.3, z / 170 - 7.1);
-    const t = wildTerrain.smoothstep(0, MIX_BLEND, d * (0.6 + 0.8 * n));
+    const t = smoothstep(0, MIX_BLEND, d * (0.6 + 0.8 * n));
     const proc = this.island.at(x, z) + this.offset;
     return real + (proc - real) * t;
   }
@@ -4136,7 +4113,7 @@ export class WildernessWorld {
   }
 
   bakeGround() {
-    const g = this.grid, n = g.nx, Y = g.data, c2 = 2 * g.step, A = WILD_LOOK.ao, B = WILD_LOOK.biome, sm = wildTerrain.smoothstep;
+    const g = this.grid, n = g.nx, Y = g.data, c2 = 2 * g.step, A = WILD_LOOK.ao, B = WILD_LOOK.biome;
     const ny = new Float32Array(n * n), ao = new Float32Array(n * n), forest = new Float32Array(n * n);
     const shore = new Float32Array(n * n);
     const avg = boxBlur(Y, n, A.radius), tl = B.treeline * this.peak, half = this.bounds.maxX;
@@ -4148,10 +4125,10 @@ export class WildernessWorld {
         ny[k] = 1 / Math.hypot(dx, 1, dz);
         ao[k] = Math.max(A.min, Math.min(1, 1 - (avg[k] - Y[k]) * A.strength));
         // Forest, beach and seabed colours keep out of the city
-        const wild = this.city ? sm(0, MIX_BLEND, Math.max(Math.abs(x), Math.abs(z)) - this.h) : 1;
+        const wild = this.city ? smoothstep(0, MIX_BLEND, Math.max(Math.abs(x), Math.abs(z)) - this.h) : 1;
         shore[k] = wild;
-        forest[k] = wildTerrain.forestNoise(x / half, z / half) * sm(B.beach, B.beach * 2, y) * (1 - sm(tl * 0.8, tl, y))
-          * sm(0.8, 0.9, ny[k]) * wild;
+        forest[k] = wildTerrain.forestNoise(x / half, z / half) * smoothstep(B.beach, B.beach * 2, y) * (1 - smoothstep(tl * 0.8, tl, y))
+          * smoothstep(0.8, 0.9, ny[k]) * wild;
       }
     }
     this.ny = ny;
@@ -4187,7 +4164,7 @@ export class WildernessWorld {
 
   treeStep() {
     const T = WILD_LOOK.trees, g = this.grid, n = g.nx, rnd = wildTerrain.rnd;
-    const beach = WILD_LOOK.biome.beach * 2, tl = WILD_LOOK.biome.treeline * this.peak, clear = 44 * CABIN_SCALE * CABIN_M;
+    const beach = WILD_LOOK.biome.beach * 2, tl = WILD_LOOK.biome.treeline * this.peak, clear = CABIN_SIDE_REACH * CABIN_SCALE * CABIN_M;
     const list = [], solids = [], candidates = n * n * T.candidatesPerCell;
     for (let c = 0; c < candidates && list.length < T.max; c++) {
       const gx = rnd() * (n - 1), gz = rnd() * (n - 1), k = Math.round(gz) * n + Math.round(gx);
@@ -4207,7 +4184,7 @@ export class WildernessWorld {
 
   cabinSite() {
     const b = this.bounds, dry = this.level + 4 * NPC_UNIT;
-    const reach = 44 * CABIN_SCALE * CABIN_M + CAR_WID + 4.5;
+    const reach = CABIN_SIDE_REACH * CABIN_SCALE * CABIN_M + CAR_WID + 4.5;
     const N = 72;
     for (let t = this.h + 25; t <= b.maxX - reach - 20; t += 10) {
       let best = null;

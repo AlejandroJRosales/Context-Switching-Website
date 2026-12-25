@@ -8,7 +8,7 @@ import {
 } from './2-core.js';
 import {
   scene, camera, renderer, rig, perf
-} from './3-gfx-io.js';
+} from './3-gfx.js';
 import {
   buildGunMesh, buildMagMesh, gunMagWell
 } from './3d-gun-model.js';

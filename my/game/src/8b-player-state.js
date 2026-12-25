@@ -5,7 +5,7 @@ import {
   KEY_BINDINGS, CAM_FOLLOW, CAM_LOOK_HOLD, CAM_PITCH, CAM_SETTLE_RATE, FOOT_CAM_TURN_RATE
 } from './1-config.js';
 import {
-  tools, wake
+  tools, wake, shortestTurn
 } from './2-core.js';
 import {
   humanLook, customizeHumanLook, ecosystem, humanMassKg, humanFightMassKg, personInfoKey
@@ -142,8 +142,7 @@ export const chaseCam = {
     this.lookYaw += dYaw;
     this.lookPitch += dPitch;
 
-    let dy = heading - this.camYaw;
-    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    const dy = shortestTurn(heading - this.camYaw);
     this.camYaw += dy * (1 - Math.exp(-CAM_FOLLOW * dt));
     if (lookIdle && moving) {
       const k = Math.exp(-CAM_SETTLE_RATE * dt);

@@ -132,6 +132,9 @@ export function rowCrossings(pts, z, out) {
   return out;
 }
 
+// `dot` is start-to-point dotted with start-to-end, and 0 to 1 is how far along the closest point lies
+export function shareAlongSegment(dot, lengthSq) { return clamp01(lengthSq > 0 ? dot / lengthSq : 0); }
+
 const near = { x: 0, z: 0, d: 0, inside: false };   // `inside` is filled by wallContact in 5-collision
 export function closestOnRing(pts, x, z) {
   let best = Infinity, bx = x, bz = z;
@@ -140,8 +143,7 @@ export function closestOnRing(pts, x, z) {
     const xi = pi[0], zi = pi[1], xj = pj[0], zj = pj[1];
     const dx = xi - xj, dz = zi - zj;
     const len2 = dx * dx + dz * dz;
-    let t = len2 > 0 ? ((x - xj) * dx + (z - zj) * dz) / len2 : 0;
-    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const t = shareAlongSegment((x - xj) * dx + (z - zj) * dz, len2);
     const px = xj + dx * t, pz = zj + dz * t;
     const d = (x - px) * (x - px) + (z - pz) * (z - pz);
     if (d < best) { best = d; bx = px; bz = pz; }
@@ -149,8 +151,10 @@ export function closestOnRing(pts, x, z) {
   near.x = bx; near.z = bz; near.d = Math.sqrt(best);
   return near;
 }
-export const fightEase = x => x * x * (3 - 2 * x);
-export const fightClamp01 = x => x < 0 ? 0 : x > 1 ? 1 : x;
+
+export function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+export function smooth01(x) { return x * x * (3 - 2 * x); }
+export function smoothstep(from, to, x) { return smooth01(clamp01((x - from) / (to - from))); }
 
 export const TWO_PI = Math.PI * 2;
 
@@ -158,6 +162,9 @@ export function wrapAngle(a) {
   a %= TWO_PI;
   return a < 0 ? a + TWO_PI : a;
 }
+
+// The signed turn within half a circle, so nothing turns the long way round
+export function shortestTurn(angle) { return Math.atan2(Math.sin(angle), Math.cos(angle)); }
 
 export function turnToward(from, to, maxStep) {
   let d = (to - from) % TWO_PI;

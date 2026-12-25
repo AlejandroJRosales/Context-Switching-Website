@@ -4,7 +4,7 @@ import {
   COVER_CELL, OCC_TILE_BITS, OCC_TILE_MASK, OCC_TILE_WORDS, SPAWN_CLEAR, STREET_STEP
 } from './1-config.js';
 import {
-  gridOf, cellKey, bounds, pointInRing, closestOnRing, rowCrossings
+  gridOf, cellKey, bounds, pointInRing, closestOnRing, rowCrossings, shareAlongSegment
 } from './2-core.js';
 import {
   groundAt, isWaterAt, baseAt
@@ -609,8 +609,7 @@ export const occ = {
       const zc = (r + 0.5) * OCC_CELL, along = (zc - z0) * dz;
       for (let c = c0; c <= c1; c++) {
         const xc = (c + 0.5) * OCC_CELL;
-        let t = l2 > 0 ? ((xc - x0) * dx + along) / l2 : 0;
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const t = shareAlongSegment((xc - x0) * dx + along, l2);
         const ex = xc - (x0 + dx * t), ez = zc - (z0 + dz * t);
         if (ex * ex + ez * ez < h2) this.set(c, r);
       }

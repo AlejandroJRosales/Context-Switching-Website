@@ -1,17 +1,19 @@
 // Imports point down only. Files 1 to 8 declare, and this one starts the game
 import * as THREE from 'three';
 import {
-  EYE_HEIGHT, GAME_START_HOUR, TIMES, SKIES, VITALS_CYCLES, LOW_LABEL_TICKS, HIGH_LABEL_TICKS, LOW_MORE_INFO_TICKS, HIGH_MORE_INFO_TICKS, NPC_TICK_S,
+  EYE_HEIGHT, GAME_START_HOUR, TIMES, SKIES, VITALS_CYCLES, LOW_RAY_TARGET_TICKS, HIGH_RAY_TARGET_TICKS, LOW_MORE_INFO_TICKS, HIGH_MORE_INFO_TICKS, NPC_TICK_S,
   NPC_TICK_SLACK, LOW_RENDER_FPS, LOW_WATER_FPS, CONFIG, WILDERNESS_STEPS, CITY_STEPS, FEATURES_VERSION,
-  CITY_FILE_RADIUS, ELEV_MARGIN, MIX_HABITAT, MIX_BLEND, PICKS, RANDOM_CITIES, KEY_BINDINGS, GRAPHICS_LEVELS
+  CITY_FILE_RADIUS, MIX_HABITAT, MIX_BLEND, PICKS, RANDOM_CITIES, KEY_BINDINGS, GRAPHICS_LEVELS
 } from './1-config.js';
 import {
   loop, sound, invalidate, wake, perfProbe, fmt
 } from './2-core.js';
 import {
-  renderer, camera, perf, msaa, scene, viewPos, viewQuat, resetGroundPlane, cityFileFor, geocode, fetchTerrain,
-  fetchCityFile, featuresFrom, makeProjector, fetchBuildings
-} from './3-gfx-io.js';
+  renderer, camera, perf, msaa, scene, viewPos, viewQuat, resetGroundPlane
+} from './3-gfx.js';
+import {
+  cityFileFor, geocode, fetchTerrain, fetchCityFile, featuresFrom, makeProjector, fetchBuildings
+} from './3e-map-data.js';
 import {
   providers, _surf, groundAt
 } from './4-provider.js';
@@ -27,7 +29,7 @@ import {
   simSky, plantView, ecosystem, presetHour, personInfoFields, personBodyFields
 } from './7b-sim.js';
 import {
-  updateSky, graphics, plantRenderer, skyChoice, raysEl, RAY_VIS_MODES, labels, healthBars, gfxEl, animalRenderer, blobShadows,
+  updateSky, graphics, plantRenderer, skyChoice, raysEl, RAY_VIS_MODES, rayTargets, healthBars, gfxEl, animalRenderer, blobShadows,
   foodBoxView, visionRays, tracers, placeSkyBodies, avgFps, skyFade, rainTick, rainClock, rainAnimating, conditions,
   clockText, skyInstant, populationText, disposeRain, avgFpsEl
 } from './8a-render.js';
@@ -47,7 +49,7 @@ import {
   dotEl, povEl, pov, vr
 } from './8f-view.js';
 import {
-  bindCar, updateCarButton
+  bindCar, updatePlayButtons
 } from './8g-buttons.js';
 import {
   bindInventory, survivorHud
@@ -304,7 +306,7 @@ bindChip(povEl, view, nextView);
 addEventListener('keydown', e => {
   if (KEY_BINDINGS.view.includes(e.code) && !e.repeat && !e.ctrlKey && !e.metaKey && play.active) view.choose(nextView());
 });
-const rays = draftSetting(() => labels.rayVisMode, mode => labels.showRayVis(mode), mode => { labels.setRayVis(mode); invalidate(); });
+const rays = draftSetting(() => rayTargets.rayVisMode, mode => rayTargets.showRayVis(mode), mode => { rayTargets.setRayVis(mode); invalidate(); });
 bindChip(raysEl, rays, () => nextIn(RAY_VIS_MODES, rays.value));
 // Only from taps, since iOS starts audio only then, so the chip acts at once rather than as a draft
 function setSound(on) {
@@ -389,8 +391,8 @@ function setHud(on) {
   showPressed(hudBtnEl, hudOn);
   if (!hudOn) { vitalsBeforeHud = healthBars.mode; setVitals('off'); }
   else setVitals(vitalsBeforeHud);
-  if (!hudOn) { raysBeforeHud = labels.rayVisMode; labels.setRayVis('off'); }
-  else labels.setRayVis(raysBeforeHud);
+  if (!hudOn) { raysBeforeHud = rayTargets.rayVisMode; rayTargets.setRayVis('off'); }
+  else rayTargets.setRayVis(raysBeforeHud);
   invalidate();
 }
 bindToggle(hudBtnEl, draftSetting(() => hudOn, on => showPressed(hudBtnEl, on), setHud));
@@ -454,7 +456,7 @@ function showControls(on) {
   climbEl.classList.toggle('on', on && player.flying);
   gearEl.classList.toggle('on', on);
   if (!on) setSettingsOpen(false);
-  updateCarButton();
+  updatePlayButtons();
 }
 const drawnPos = new THREE.Vector3(NaN, NaN, NaN);
 let drawnYaw = NaN, drawnPitch = NaN, drawnCrouch = NaN;
@@ -474,7 +476,7 @@ function drawEcosystem(dt) {
   foodBoxView.render();
   plantRenderer.update(ecosystem.plants);
   healthBars.update(ecosystem.animals);
-  if (ecosystem.ticks % (perf.lowPower ? LOW_LABEL_TICKS : HIGH_LABEL_TICKS) === 0) labels.updateTarget();
+  if (ecosystem.ticks % (perf.lowPower ? LOW_RAY_TARGET_TICKS : HIGH_RAY_TARGET_TICKS) === 0) rayTargets.updateTarget();
   visionRays.update(ecosystem.animals);
   tracers.update(ecosystem.projectiles.list);
   if (ecosystem.populationChanged()) refreshMoreInfo();
@@ -690,7 +692,7 @@ function teardownWorld() {
   disposeRain();
   cat.reset();
   car.reset();
-  labels.reset();
+  rayTargets.reset();
   placeLabel = ''; buildingCount = 0;
   providers.version++;
   graphics.apply();
@@ -706,7 +708,7 @@ async function finishLoad(provider) {
   steps.start('scene');
   await paint();
   cat.place(provider.companion);
-  labels.setRayVis(hudOn ? provider.rays : 'off');
+  rayTargets.setRayVis(hudOn ? provider.rays : 'off');
   raysBeforeHud = provider.rays;
   graphics.apply();
   camera.position.copy(player.pos);
@@ -1001,7 +1003,7 @@ async function fetchMap(place, cityFile, hosted, ladder) {
 
 // Null when none are mapped there
 async function buildMeasuredCity(features, radius, o) {
-  const measuredHalf = elevation.active ? Math.min(radius + ELEV_MARGIN, elevation.half) : radius;
+  const measuredHalf = elevation.halfFor(radius);
   // Before anything is draped on it
   if (elevation.active) cityWater.levelGround(features, measuredHalf);
 
@@ -1104,7 +1106,7 @@ function setPlayMode(survivor) {
   updateSky();
   refreshMoreInfo();
   if (game.on && player.flying) toggleFly();
-  updateCarButton();
+  updatePlayButtons();
   wake();
 }
 
@@ -1206,5 +1208,5 @@ loadIntroScene();
 graphics.apply();
 drawCardPictures();
 for (const change of ['click', 'input']) playerPickEl.addEventListener(change, () => customFigure.change());   // after the rows' own handlers
-labels.bind();
+rayTargets.bind();
 vr.bind();

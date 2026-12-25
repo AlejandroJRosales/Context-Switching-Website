@@ -5,11 +5,11 @@ import {
   CAT_PET_SETTLED, CAT_PET_TURN_RATE, HUMAN_PET, CAT_HEAD_TOP, SPECIES, PET_BEND_LEVELS, CAT_HEAD_FWD
 } from './1-config.js';
 import {
-  loop, fightEase, fightClamp01
+  loop, smooth01, clamp01, shortestTurn
 } from './2-core.js';
 import {
   scene
-} from './3-gfx-io.js';
+} from './3-gfx.js';
 import {
   providers, _surf
 } from './4-provider.js';
@@ -179,7 +179,6 @@ class CatCompanion {
     return [CAT_DOOR, 0];
   }
 
-  static wrap(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
 
   legs(swing, tuck) {
     const legs = this.mesh.userData.legs;
@@ -226,7 +225,7 @@ class CatCompanion {
           if (d > 1e-6) {
             this.position.x += dx / d * step;
             this.position.z += dz / d * step;
-            this.yaw += CatCompanion.wrap(Math.atan2(dx, dz) - this.yaw) * Math.min(1, dt * 10);
+            this.yaw += shortestTurn(Math.atan2(dx, dz) - this.yaw) * Math.min(1, dt * 10);
           }
           this.blockByWalls();
           this.position.y = this.groundAt(this.position.x, this.position.z);
@@ -236,14 +235,14 @@ class CatCompanion {
     }
     if (b.jump >= 0) {
       b.jump = Math.min(1, b.jump + dt / CAT_JUMP_TIME);
-      const k = b.jump, e = k * k * (3 - 2 * k);
+      const k = b.jump, e = smooth01(k);
       car.mesh.updateMatrixWorld();
       const f = b.from;
       this._seat.set(f.x + (CAT_SEAT.x - f.x) * e, f.y + (CAT_SEAT.y - f.y) * e + Math.sin(Math.PI * k) * 0.45,
         f.z + (CAT_SEAT.z - f.z) * e);
       this.position.copy(car.mesh.localToWorld(this._seat));
       const target = k < 0.5 ? car.yaw - Math.PI / 2 : car.yaw + Math.PI;
-      this.yaw += CatCompanion.wrap(target - this.yaw) * Math.min(1, dt * 12);
+      this.yaw += shortestTurn(target - this.yaw) * Math.min(1, dt * 12);
       this.legs(0, Math.sin(Math.PI * k) * 0.6);
       if (k >= 1) { this.seat(); return; }
     }
@@ -318,7 +317,7 @@ class CatCompanion {
 
   // Set by the gap alone, so he settles at whatever speed the player keeps
   followSpeed(gap) {
-    const { walk, run } = GAIT_MS.cat, share = fightClamp01((gap - CAT_FOLLOW_M.near) / (CAT_FOLLOW_M.far - CAT_FOLLOW_M.near));
+    const { walk, run } = GAIT_MS.cat, share = clamp01((gap - CAT_FOLLOW_M.near) / (CAT_FOLLOW_M.far - CAT_FOLLOW_M.near));
     return walk + (run - walk) * share;
   }
 
@@ -349,7 +348,7 @@ class CatCompanion {
         this.position.z += hz / hd * step;
       }
       if (hd > CAT_PET_SETTLED) speed = CAT_PET_STEP_SPEED;
-      this.yaw += CatCompanion.wrap(h.yaw - this.yaw) * Math.min(1, deltaTime * CAT_PET_TURN_RATE);
+      this.yaw += shortestTurn(h.yaw - this.yaw) * Math.min(1, deltaTime * CAT_PET_TURN_RATE);
     } else if (distToPlayer > catchUpDist) {
       const warpX = px + Math.sin(player.heading) * followDist * 0.3;
       const warpZ = pz + Math.cos(player.heading) * followDist * 0.3;
@@ -441,7 +440,7 @@ export const petting = {
     const ox = hand.x * kp, oz = hand.z * kp + CAT_HEAD_FWD;
     const toWorld = h => [-Math.cos(h) * ox - Math.sin(h) * oz, Math.sin(h) * ox - Math.cos(h) * oz];
     const [wx, wz] = toWorld(player.heading);
-    player.heading += CatCompanion.wrap(Math.atan2(cat.position.x - player.pos.x, cat.position.z - player.pos.z) - Math.atan2(wx, wz));
+    player.heading += shortestTurn(Math.atan2(cat.position.x - player.pos.x, cat.position.z - player.pos.z) - Math.atan2(wx, wz));
     const [cx, cz] = toWorld(player.heading);
     cat.hold(player.pos.x + cx, player.pos.z + cz, player.heading);
     this.at.copy(player.pos);
@@ -468,7 +467,7 @@ export const petting = {
   act() {
     if (!this.on) return 0;
     const P = HUMAN_PET, t = this.t;
-    const share = fightEase(fightClamp01(Math.min(t, this.duration - t) / P.reachS));
+    const share = smooth01(clamp01(Math.min(t, this.duration - t) / P.reachS));
     const strokes = Math.max(0, Math.min(P.strokes, (t - P.reachS) / P.strokeS));
     return humanPetPack(share, this.bendLevel, this.a1, -this.turnAmp * Math.cos(2 * Math.PI * strokes));
   }

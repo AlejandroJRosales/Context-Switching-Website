@@ -1,17 +1,17 @@
 import * as THREE from 'three';
 import {
   CAR_MAX_HEALTH, CAR_SCALE, CAR_WID, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, CAR_CIRCLES, CAR_R, CAR_STEP_UP,
-  CAR_TOP, PATH_KINDS, ROAD_WIDTH, STREET_STEP, CABIN_SCALE, CABIN_M, CABIN_CAR_GAP, CABIN_CAR_WALKWAY, CAR_MASS_KG,
+  CAR_TOP, PATH_KINDS, roadWidth, STREET_STEP, CABIN, CABIN_FRONT_REACH, CABIN_SCALE, CABIN_M, CABIN_CAR_GAP, CABIN_CAR_WALKWAY, CAR_MASS_KG,
   CAR_STEER_MAX, CAR_STEER_FALL, CAR_STEER_RATE, CAR_BRAKE, CAR_ACCEL_MAX, CAR_POWER, CAR_REV_MAX, CAR_REV_ACCEL,
   CAR_ROLL, carDragPerM, CAR_ENGINE_BRK, CAR_HANDBRAKE, CAR_G, CAR_DRIFT, CAR_GRIP, CAR_SUBSTEP, CAR_GLANCE, CAR_ALIGN,
   EYE_HEIGHT, CAR_REACH, LAND_EPS, HEAD_CLEAR, PLAYER_RADIUS
 } from './1-config.js';
 import {
-  loop, invalidate
+  loop, invalidate, shortestTurn
 } from './2-core.js';
 import {
   scene
-} from './3-gfx-io.js';
+} from './3-gfx.js';
 import {
   paintedMaterial
 } from './3b-painted-parts.js';
@@ -112,7 +112,7 @@ export function placeCar(roads, x, z) {
   const cands = [];
   for (const r of roads || []) {
     if (PATH_KINDS.has(r.kind)) continue;
-    const half = (r.width || ROAD_WIDTH[r.kind]) / 2;
+    const half = roadWidth(r) / 2;
     const side = Math.max(0, half - CAR_WID / 2 - 0.3);
     for (let i = 0; i < r.pts.length - 1; i++) {
       const [x0, z0] = r.pts[i], [x1, z1] = r.pts[i + 1];
@@ -157,8 +157,8 @@ function setCar(spot) {
 export function parkBesideCabin(c, yaw) {
   const s = CABIN_SCALE * CABIN_M;
   const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
-  const halfDoor = 9 * s;   // Cabin DOOR_WIDTH / 2 in metres
-  const floorFront = 34 * s;
+  const halfDoor = CABIN.doorW / 2 * s;
+  const floorFront = CABIN_FRONT_REACH * s;
   const carBack = -CAR_CIRCLES[0] + CAR_R;
   const ahead = floorFront + CABIN_CAR_GAP + carBack;
   const side = halfDoor + CABIN_CAR_WALKWAY + CAR_WID / 2;
@@ -272,8 +272,7 @@ export function carPhysics(dt, throttle, steer, handbrake) {
         if (Math.abs(dot) < CAR_GLANCE) {
           let tx = -nz, tz = nx;
           if (tx * fx + tz * fz < 0) { tx = -tx; tz = -tz; }
-          let dy = Math.atan2(-tx, -tz) - car.yaw;
-          dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+          const dy = shortestTurn(Math.atan2(-tx, -tz) - car.yaw);
           car.yaw += dy * CAR_ALIGN;
         }
       }

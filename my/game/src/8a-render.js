@@ -18,17 +18,17 @@ import {
   BAR_H_M, LOBE_RADIUS, LOBE_COLS, BRAIN_SCALE, BRAIN_HALF_H, BRAIN_ABOVE, VITALS_MODES, VITALS_CYCLES, BRAIN_DIM,
   BRAIN_BUILDS_PER_TICK, SKIES, SKY, SKY_DIST, SKY_FAR_FRACTION, SKY_BODY_DEG, SKY_TEX, SKY_FADE_S,
   RAIN_SPAN, RAIN_HEIGHT, RAIN_FPS_IDLE, RAIN_FADE_S, RAIN_TIME_WRAP, ROOF_MAP_N, ROOF_MAP_SIZE, ROOF_MAP_SNAP,
-  RAIN_BY_CODE, SPECIES, NPC_FALL_S, NPC_GETUP_S, HUMAN_RAG_DRAWN, PLAYER_RAGDOLL_ANCHOR_PER_S, HUMAN_RAG_ROWS,
+  RAIN_BY_CODE, SPECIES, NEED_FULL, NPC_FALL_S, NPC_GETUP_S, HUMAN_RAG_DRAWN, PLAYER_RAGDOLL_ANCHOR_PER_S, HUMAN_RAG_ROWS,
   BULLET_MAX, TRACER_M, TRACER_COLOR, HUMAN_LEAN, HUMAN_BOB, GUN_POSE, GUN_WAIST, GUN_DRAW, GUN_RELOAD,
   RULE_PEOPLE, ZOMBIES, QUADRUPED_SHAPE, QUADRUPED_LOOK, QUADRUPED_BODY_HALF, QUADRUPED_FOOT_R, QUADRUPED_TILE, QUADRUPED_RECTS, HIT_ZONES, HIT_POSE_ROOM, NPC_SIZE
 } from './1-config.js';
 import {
-  fmt, cellKey, TWO_PI, fightClamp01, fightEase, invalidate, solarVector, moonVector, sound, footfallBetween
+  fmt, cellKey, TWO_PI, clamp01, smooth01, smoothstep, invalidate, solarVector, moonVector, sound, footfallBetween
 } from './2-core.js';
 import {
   renderer, scene, camera, viewPos, viewQuat, hemi, sun, MOON_FALLBACK, moon, msaa, perf, radialAlphaCanvas,
   detailOn, lightUnits, sunShade, savedGraphics, hazeOff, snapToTexels
-} from './3-gfx-io.js';
+} from './3-gfx.js';
 import {
   buildGunMesh
 } from './3d-gun-model.js';
@@ -96,7 +96,7 @@ function geometryView(geo, slot) {
   return views[slot] = g;
 }
 export const petBendAt = level => HUMAN_PET.bend[0] + (HUMAN_PET.bend[1] - HUMAN_PET.bend[0]) * level / (PET_BEND_LEVELS - 1);
-const petQuant = (v, lo, hi, steps) => Math.round(fightClamp01((v - lo) / (hi - lo)) * steps);
+const petQuant = (v, lo, hi, steps) => Math.round(clamp01((v - lo) / (hi - lo)) * steps);
 export function humanPetPack(share, bendLevel, shoulder, turn) {
   const P = HUMAN_PET;
   return petQuant(share, 0, 1, 63) + 64 * bendLevel + 256 * petQuant(shoulder, P.shoulder[0], P.shoulder[1], 255) +
@@ -125,10 +125,9 @@ export function humanGunPack(aim, pitch, reach, hold, reload) {
     (reloading ? P.reloading[0] : 0));
 }
 // keyGlsl writes the same sum for the shader, so the drawn arms and the meshes placed here agree
-const smoothShare = (a, b, u) => { const x = Math.min(1, Math.max(0, (u - a) / (b - a))); return x * x * (3 - 2 * x); };
 export function keyAt(keys, c, u) {
   let v = keys[0][c];
-  for (let i = 0; i + 1 < keys.length; i++) v += (keys[i + 1][c] - keys[i][c]) * smoothShare(keys[i][0], keys[i + 1][0], u);
+  for (let i = 0; i + 1 < keys.length; i++) v += (keys[i + 1][c] - keys[i][c]) * smoothstep(keys[i][0], keys[i + 1][0], u);
   return v;
 }
 const keyGlsl = (keys, c, u) => '(' + keys.slice(1).reduce((s, k, i) => k[c] === keys[i][c] ? s :
@@ -142,9 +141,9 @@ function gunReloadPose(u, out) {
 }
 export const gunMagShown = reload => reload >= GUN_RELOAD.magAt[0] && reload < GUN_RELOAD.magAt[1];
 export function gunDrawShares(p, out) {
-  const g = GUN_DRAW.grabAt, ease = x => x * x * (3 - 2 * x);
-  out.hold = ease(Math.min(1, p / g));
-  out.reach = p < g ? 1 : 1 - ease((p - g) / (1 - g));
+  const g = GUN_DRAW.grabAt;
+  out.hold = smooth01(Math.min(1, p / g));
+  out.reach = p < g ? 1 : 1 - smooth01((p - g) / (1 - g));
   out.inHand = p >= g;   // before the grab the gun is still in the waistband
   return out;
 }
@@ -436,7 +435,7 @@ const blotch = (x, y) => {
   const a = texelHash(ix, iy), b = texelHash(ix + 1, iy), c = texelHash(ix, iy + 1), d = texelHash(ix + 1, iy + 1);
   return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
 };
-const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const ss = smoothstep;   // kept short, since nearly every term the painters below add uses it
 const tent = (x, w) => Math.max(0, 1 - Math.abs(x) / w);
 const fold = (u, v) => Math.max(0, Math.sin(u * 47 + v * 13 + Math.sin(u * 9 + v * 5) * 2) - 0.55) * 2.2;
 
@@ -1081,7 +1080,7 @@ function billboardMaterials(atlases, grid) {
 }
 
 // Over the hold's last NPC_GETUP_S
-const ragdollRise = (a, now) => fightEase(fightClamp01(1 - (a.downUntil - now) / NPC_GETUP_S));
+const ragdollRise = (a, now) => smooth01(clamp01(1 - (a.downUntil - now) / NPC_GETUP_S));
 
 class BoxRagdollPose {
   constructor() {
@@ -2223,7 +2222,7 @@ export const avgFpsEl = document.getElementById('avg-fps');
 
 export const RAY_VIS_MODES = ['off', 'single', 'all'];
 
-class StatLabelSystem {
+class RayTargetPicker {
   constructor() {
     this.current = null;
     this.locked = null;
@@ -2382,11 +2381,11 @@ class VisionRaySystem {
     const col = this.colorArr;
     const fpos = this.fillPos;
     const rim = this._rimPts;
-    const target = labels.locked || labels.current;
+    const target = rayTargets.locked || rayTargets.current;
 
     const rayAnimals = this._list;
     rayAnimals.length = 0;
-    if (labels.rayVisMode === 'all') {
+    if (rayTargets.rayVisMode === 'all') {
       for (const a of animals) {
         if (!a.alive) continue;
         rayAnimals.push(a);
@@ -2678,7 +2677,7 @@ export const graphics = {
   }
 };
 
-export const labels = new StatLabelSystem();
+export const rayTargets = new RayTargetPicker();
 export const visionRays = new VisionRaySystem();
 
 class TracerRenderer {
@@ -2993,8 +2992,8 @@ class HealthBars {
     const q = v => Math.floor(Math.max(0, Math.min(1, v)) * BAR_STEPS);
     const alive = a.alive;
     vals[0] = alive ? q(a.health / a.maxHealth) : 0;
-    vals[1] = q(1 - Math.min(a.foodNeed, 100) / 100);
-    vals[2] = q(1 - Math.min(a.waterNeed, 100) / 100);
+    vals[1] = q(1 - Math.min(a.foodNeed, NEED_FULL) / NEED_FULL);
+    vals[2] = q(1 - Math.min(a.waterNeed, NEED_FULL) / NEED_FULL);
     vals[3] = q(a.mateFill(alive ? now : a.diedAt));
     arrows[1] = alive ? this.heading(a, a.targets.food) : -1;
     arrows[2] = alive ? this.heading(a, a.targets.water) : -1;

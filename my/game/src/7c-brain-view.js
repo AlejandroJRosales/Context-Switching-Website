@@ -6,7 +6,7 @@ import {
   BRAIN_DENDRITE, BRAIN_AXON, BRAIN_SPIKE, BRAIN_LIGHT
 } from './1-config.js';
 import { seededRandom, TWO_PI } from './2-core.js';
-import { scene, renderer } from './3-gfx-io.js';
+import { scene, renderer } from './3-gfx.js';
 import { brains, SpikingNetwork } from './7a-ml.js';
 import { Animal } from './7b-sim.js';
 
@@ -144,7 +144,7 @@ const CELL_FRAGMENT = `
   }
 `;
 
-// Three fills in the fog values, and the game's onBuild (3-gfx-io) the haze switch
+// Three fills in the fog values, and the game's onBuild (3-gfx) the haze switch
 const sharedUniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uViewHeight: { value: 1 } };
 const _viewSize = new THREE.Vector2();
 

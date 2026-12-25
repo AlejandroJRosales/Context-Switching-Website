@@ -302,11 +302,11 @@ async function observer(g) {
     const ticks = await g.until(() => {
       const T = Z.L.tickFood;
       if (T.length < 300 && Z.watch.a.alive) return false;
-      const exact = T.filter(r => Math.abs(r.d - r.inc * (r.runs ? Z.cfg.DEER_SPRINT_ENERGY : 1)) < 1e-12).length;
+      const exact = T.filter(r => Math.abs(r.d - r.inc * (r.runs ? Z.cfg.RULE_SPRINT_ENERGY : 1)) < 1e-12).length;
       return { n: T.length, exact, alive: Z.watch.a.alive };
     });
     await g.page.evaluate(() => { Z.watch = null; });
-    check('a lone zombie\'s food need rises by its rate each tick (x DEER_SPRINT_ENERGY sprinting)', ticks.exact === ticks.n && ticks.n > 0,
+    check('a lone zombie\'s food need rises by its rate each tick (x RULE_SPRINT_ENERGY sprinting)', ticks.exact === ticks.n && ticks.n > 0,
       `${ticks.exact} of ${ticks.n} ticks exact`);
   });
   await section('broken bones', async () => {

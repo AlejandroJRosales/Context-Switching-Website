@@ -7,7 +7,7 @@ import {
 } from './2-core.js';
 import {
   renderer, scene, MSAA_SAMPLES, sun, sunShade, hemi, moon, camera, msaa, viewPos
-} from './3-gfx-io.js';
+} from './3-gfx.js';
 import {
   providers
 } from './4-provider.js';

@@ -11,11 +11,11 @@ import {
   SOUND_MODELS
 } from './1b-sound-models.js';
 import {
-  wake, sound
+  wake, sound, shortestTurn, smooth01
 } from './2-core.js';
 import {
   camera, renderer
-} from './3-gfx-io.js';
+} from './3-gfx.js';
 import {
   groundAt, providers, _surf
 } from './4-provider.js';
@@ -44,7 +44,7 @@ import {
   gunView, pov, vr, syncDot
 } from './8f-view.js';
 import {
-  updateCarButton
+  updatePlayButtons
 } from './8g-buttons.js';
 
 // Its last breakpoint is where the engine loop takes over
@@ -109,14 +109,13 @@ const seatFeetY = () => car.y + CAR_TOP - CAR_TRANSIT.headroomM - (PLAYER_HEIGHT
 function stepCarTransit(dt) {
   const T = car.transit;
   T.t += dt;
-  const ease = x => x * x * (3 - 2 * x);
   let x, z, feet, heading = player.heading;
   if (T.entering && T.t < T.walkS) {
     const u = T.t / T.walkS, d = carDoor(_carAt);
     x = T.x0 + (d.x - T.x0) * u; z = T.z0 + (d.z - T.z0) * u; feet = groundAt(x, z);
     if (d.x !== T.x0 || d.z !== T.z0) heading = Math.atan2(T.x0 - d.x, T.z0 - d.z);
   } else {
-    const u = ease(Math.min(1, (T.t - (T.entering ? T.walkS : 0)) / CAR_TRANSIT.slideS)), k = T.entering ? u : 1 - u;   // 0 outside, 1 seated
+    const u = smooth01(Math.min(1, (T.t - (T.entering ? T.walkS : 0)) / CAR_TRANSIT.slideS)), k = T.entering ? u : 1 - u;   // 0 outside, 1 seated
     const out = T.entering ? carDoor(_carAt) : { x: T.x1, z: T.z1 }, ox = out.x, oz = out.z, s = carSeat(_carAt);
     x = ox + (s.x - ox) * k; z = oz + (s.z - oz) * k;
     feet = groundAt(ox, oz) + (seatFeetY() - groundAt(ox, oz)) * k;
@@ -156,7 +155,7 @@ function boardCar() {
   controls.jumpQueued = false;
   touchMove.z = 0;
   cat.board();
-  updateCarButton();
+  updatePlayButtons();
   wake();
 }
 
@@ -178,7 +177,7 @@ function exitCar() {
     stance.squat(CAR_TRANSIT.slideS);
     car.transit = { entering: false, t: 0, walkS: 0, x0: s.x, z0: s.z, x1: px, z1: pz };
     cat.alight();
-    updateCarButton();
+    updatePlayButtons();
     wake();
     return;
   }
@@ -190,7 +189,7 @@ function landFromCar() {
   const gun = gunView.carGun;
   gunView.carGun = null;
   if (gun && (game.on ? game.inventory.includes(gun) : game.weaponChoice)) gunView.draw(gun);
-  updateCarButton();
+  updatePlayButtons();
   wake();
 }
 
@@ -289,8 +288,7 @@ function turnView(m, dt) {
 function turnBody(dx, dz, knockedDown, dt) {
   if (!inThirdPerson()) { if (!knockedDown) player.heading = player.yaw; }
   else if (dx !== 0 || dz !== 0) {
-    let dh = Math.atan2(-dx, -dz) - player.heading;
-    dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+    const dh = shortestTurn(Math.atan2(-dx, -dz) - player.heading);
     const maxTurn = FOOT_TURN_RATE * dt;
     player.heading += Math.max(-maxTurn, Math.min(maxTurn, dh));
   }
@@ -384,7 +382,7 @@ function inCarStep(dt) {
   gunView.stow();
   syncDot();
   driveStep(dt);
-  updateCarButton();
+  updatePlayButtons();
   vr.placeRig();
 }
 
@@ -445,7 +443,7 @@ function poseFrame(dt) {
   gunView.place();
   syncDot();
   vr.placeRig();
-  updateCarButton();
+  updatePlayButtons();
 }
 
 export function movementHeld() {

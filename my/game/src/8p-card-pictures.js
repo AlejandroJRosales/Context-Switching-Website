@@ -8,7 +8,7 @@ import {
 } from './2-core.js';
 import {
   renderer, camera, msaa, scene, viewPos, rig, sun, moon, hemi, hazeOff
-} from './3-gfx-io.js';
+} from './3-gfx.js';
 import {
   Animal, ecosystem
 } from './7b-sim.js';
