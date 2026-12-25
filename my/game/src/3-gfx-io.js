@@ -6,7 +6,7 @@ import {
   TERRAIN_MAX_TILES, TERRAIN_TIMEOUT_MS, ELEV_STEP, ELEV_MARGIN, BEND_STEP, SPIKE_SLOPE, SPIKE_HALF_WIDTH_M, SPIKE_FILL_M, SPIKE_FILL_SWEEPS, ROAD_WIDTH,
   AREA_COLOR, WATERWAY_WIDTH, BARRIER, TREE_ROW_SPACING, LANDUSE_RE, LEISURE_RE, BARRIER_RE, PLACE_KEYS, PLACE_OF,
   PLACE_RE, LOW_PIXEL_RATIO, POWER_PREFERENCE, FOG_DENSITY, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, CAMERA_FOV, CAMERA_NEAR, LOW_NPC_LOD_DIST,
-  LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, TINYWORLD_LIGHT, SHADOW_EDGE_FADE,
+  LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, TINYWORLD_LIGHT, DAY_FILL, SHADOW_EDGE_FADE,
   SHADOW_DEPTH, SHADOW_BIAS_M, GROUND_CELL_M, CITY_FILE_DIR, CITY_FILES, AREA_KEYS, HIGH_NPC_LOD_DIST,
   HIGH_FAR_STAT_DIST, DETAIL, WILD_LOOK, STATIC_SHADOW_LAYER, GRAPHICS_LEVELS
 } from './1-config.js';
@@ -32,14 +32,18 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 export const MSAA_SAMPLES = Math.min(MSAA_SAMPLES_WANTED, renderer.capabilities.maxSamples || 4);
 
 // Tinyworld lights in display values and three in linear ones, so its sun is fitted to match flat ground
+// More fill takes the same amount from the sun, so sunlit flat ground never changes brightness
 export const lightUnits = (() => {
   const T = TINYWORLD_LIGHT, toLinear = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
   const up = T.sunDir[1] / Math.hypot(...T.sunDir);
-  const sun = T.sun.map((c, i) => (toLinear(c * up + T.ambient[i]) - toLinear(T.ambient[i])) / up);
+  const sunlitGround = T.sun.map((c, i) => toLinear(c * up + T.ambient[i]));
+  const sun = sunlitGround.map((c, i) => (c - toLinear(T.ambient[i]) * DAY_FILL.sky) / up);
+  const bounce = sunlitGround.map((c, i) => c * toLinear(DAY_FILL.bounce[i]) / DAY_FILL.sky);   // ambientPower multiplies it back
   const peak = Math.max(...sun);
   return {
     sunColor: new THREE.Color(sun[0] / peak, sun[1] / peak, sun[2] / peak), sunPower: peak * Math.PI,
-    ambientColor: new THREE.Color().setRGB(...T.ambient, THREE.SRGBColorSpace), ambientPower: Math.PI,
+    ambientColor: new THREE.Color().setRGB(...T.ambient, THREE.SRGBColorSpace), ambientPower: DAY_FILL.sky * Math.PI,
+    bounceColor: new THREE.Color(...bounce),
     horizon: new THREE.Color().setRGB(...T.horizon, THREE.SRGBColorSpace)
   };
 })();
@@ -69,8 +73,7 @@ scene.add(rig);
 // In VR this is the headset's pose inside the rig
 export const viewPos = new THREE.Vector3();
 export const viewQuat = new THREE.Quaternion();
-// No light from below, as in Tinyworld
-export const hemi = new THREE.HemisphereLight(lightUnits.ambientColor, 0x000000, lightUnits.ambientPower);
+export const hemi = new THREE.HemisphereLight(lightUnits.ambientColor, lightUnits.bounceColor, lightUnits.ambientPower);
 scene.add(hemi);
 export const sun = new THREE.DirectionalLight(lightUnits.sunColor, lightUnits.sunPower);
 sun.position.set(-0.5, 1, 0.4).multiplyScalar(100);

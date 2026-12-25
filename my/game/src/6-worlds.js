@@ -3487,6 +3487,7 @@ const CABIN = {
 };
 const CABIN_PAINT = {
   log: 0xa0693a, cut: 0xc79a66, chink: 0xb3a88f, trim: 0x6b4226, shingle: 0x4a3828, stone: 0x9a9080,
+  indoor: 0.4,   // share of daylight on faces inside the room, since Low has no shadows to block the sun
   // brightness between neighbours
   vary: { log: 0.16, shingle: 0.24, stone: 0.22 }
 };
@@ -3499,10 +3500,17 @@ function cabinGeometry() {
   const at = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
   const block = (w, h, d, bevel, color, x, y, z, look = {}, hidden = null) => parts.add(softBox(w, h, d, bevel, hidden), color, { matrix: at(x, y, z), grain: [0.3, 0.3, 0.3], ...look });
 
+  // Darkens the faces that point along `inward`, the direction from a wall into the room
+  const roomShade = (inward, matrix = null) => {
+    const dir = new THREE.Vector3(...inward);
+    if (matrix) dir.transformDirection(matrix.clone().invert());
+    return (_, n) => n.dot(dir) > 0.1 ? K.indoor : 1;
+  };
+
   // `cuts` lists the ends in view, -1 for `from` and 1 for `to`
-  const log = (from, to, radius = R, cuts = [-1, 1]) => {
+  const log = (from, to, { inward = null, radius = R, cuts = [-1, 1] } = {}) => {
     const len = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]), tint = vary(K.vary.log), matrix = between(from, to);
-    parts.add(new THREE.CylinderGeometry(radius * vary(0.05), radius * vary(0.05), len, LOG_SIDES, 1, true), K.log, { matrix, tint, grain: [0.55, 0.05, 0.55], mottle: 0.45 });
+    parts.add(new THREE.CylinderGeometry(radius * vary(0.05), radius * vary(0.05), len, LOG_SIDES, 1, true), K.log, { matrix, tint, grain: [0.55, 0.05, 0.55], mottle: 0.45, shade: inward && roomShade(inward, matrix) });
     for (const end of cuts) {
       const cut = new THREE.CircleGeometry(radius * 0.97, LOG_SIDES);
       cut.rotateX(-end * Math.PI / 2);
@@ -3519,27 +3527,29 @@ function cabinGeometry() {
   const jamb = 2.5;   // wide enough to hide the cut logs
   for (let y = C.floorY + R; roofHalfAt(y + R) > 5; y += course) {
     const half = Math.min(halfW + course, roofHalfAt(y + R));
-    log([-half, y, -halfD], [half, y, -halfD]);
-    if (y - R < doorTop) for (const s of [-1, 1]) log([s * (halfDoor + 1.2), y, halfD], [s * half, y, halfD], R, [1]);   // the door posts cover the other end
-    else log([-half, y, halfD], [half, y, halfD]);
+    log([-half, y, -halfD], [half, y, -halfD], { inward: [0, 0, 1] });
+    if (y - R < doorTop) for (const s of [-1, 1]) log([s * (halfDoor + 1.2), y, halfD], [s * half, y, halfD], { inward: [0, 0, -1], cuts: [1] });   // the door posts cover the other end
+    else log([-half, y, halfD], [half, y, halfD], { inward: [0, 0, -1] });
   }
   // Half a course lower, so the corners interlock
   for (let y = C.floorY; y <= wallTop; y += course) {
     const reach = halfD + (y > C.floorY ? course : C.plinth - 0.5);   // the lowest is half sunk, so it ends inside the plinth
-    for (const s of [-1, 1]) log([s * halfW, y, -reach], [s * halfW, y, reach]);
+    for (const s of [-1, 1]) log([s * halfW, y, -reach], [s * halfW, y, reach], { inward: [-s, 0, 0] });
   }
 
-  const clay = (pts, depth, matrix) => {
+  const clay = (pts, depth, matrix, inward) => {
     const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))), { depth, bevelEnabled: false });
     g.translate(0, 0, -depth / 2);
-    parts.add(mergeVertices(g), K.chink, { matrix, grain: [0.4, 0.4, 0.4], mottle: 0.35 });
+    parts.add(mergeVertices(g), K.chink, { matrix, grain: [0.4, 0.4, 0.4], mottle: 0.35, shade: roomShade(inward) });
   };
   const peak = [0, C.roofBase + C.ridgeH - 2], corner = [halfW, wallTop], thick = 1.6;
-  clay([[-halfW, C.floorY], [halfW, C.floorY], corner, peak, [-halfW, wallTop]], thick, at(0, 0, -halfD));
+  clay([[-halfW, C.floorY], [halfW, C.floorY], corner, peak, [-halfW, wallTop]], thick, at(0, 0, -halfD), [0, 0, 1]);
   const gap = halfDoor + 1;   // behind the posts, clear of their inner faces
   clay([[gap, C.floorY], [halfW, C.floorY], corner, peak, [-halfW, wallTop], [-halfW, C.floorY], [-gap, C.floorY], [-gap, doorTop + 1], [gap, doorTop + 1]],
-    thick, at(0, 0, halfD));
-  for (const s of [-1, 1]) block(thick, wallTop - C.floorY, C.D, 0.1, K.chink, s * halfW, (wallTop + C.floorY) / 2, 0, { grain: [0.4, 0.4, 0.4], mottle: 0.35 });
+    thick, at(0, 0, halfD), [0, 0, -1]);
+  for (const s of [-1, 1]) block(thick, wallTop - C.floorY, C.D, 0.1, K.chink, s * halfW, (wallTop + C.floorY) / 2, 0, { grain: [0.4, 0.4, 0.4], mottle: 0.35, shade: roomShade([-s, 0, 0]) });
+  const floor = new THREE.PlaneGeometry(C.W, C.D).rotateX(-Math.PI / 2);
+  parts.add(floor, K.trim, { matrix: at(0, C.floorY + 0.05, 0), grain: [0.05, 0.4, 0.4], mottle: 0.4, tint: K.indoor });
 
   const wood = { grain: [0.5, 0.06, 0.5], mottle: 0.4 };
   for (const s of [-1, 1]) block(jamb, C.doorH + 2, 2 * R + 2, 0.5, K.trim, s * (halfDoor + jamb / 2), C.floorY + C.doorH / 2 + 1, halfD, wood);
@@ -3563,17 +3573,18 @@ function cabinGeometry() {
     }
     for (const end of [-1, 1]) put(softBox(slope + 1, 3.4, 1.6, 0.4), K.trim, slope / 2, -0.4, end * roofLen / 2, 0, { grain: [0.06, 0.5, 0.5], mottle: 0.4 });
   }
-  log([0, C.roofBase + C.ridgeH + 1, -roofLen / 2 - 1], [0, C.roofBase + C.ridgeH + 1, roofLen / 2 + 1], 1.7);
+  log([0, C.roofBase + C.ridgeH + 1, -roofLen / 2 - 1], [0, C.roofBase + C.ridgeH + 1, roofLen / 2 + 1], { radius: 1.7 });
 
   // Turned a quarter each course, so no joint runs up the stack
   const H = C.chimney, top = C.roofBase + C.ridgeH + H.above, stoneH = 8, courses = Math.ceil((top - C.floorY) / stoneH), rise = (top - C.floorY) / courses;
+  const roofAtChimney = C.roofBase + C.ridgeH * (1 - Math.abs(H.x) / run);
   block(H.size - 1.2, top - C.floorY, H.size - 1.2, 0.2, K.chink, H.x, (top + C.floorY) / 2, H.z, { tint: 0.75 });
   for (let i = 0; i < courses; i++) {
-    const split = (rnd() - 0.5) * 3, y = C.floorY + (i + 0.5) * rise;
+    const split = (rnd() - 0.5) * 3, y = C.floorY + (i + 0.5) * rise, light = y + rise / 2 < roofAtChimney ? K.indoor : 1;
     for (const face of [-1, 1]) for (const half of [-1, 1]) {
       const len = H.size / 2 - half * split - 0.35, along = half * (H.size - len) / 2, off = face * H.size / 4;
       const w = i % 2 ? len : H.size / 2 - 0.35, d = i % 2 ? H.size / 2 - 0.35 : len;
-      block(w + 0.4 * rnd(), rise - 0.35, d + 0.4 * rnd(), 0.8, K.stone, H.x + (i % 2 ? along : off), y, H.z + (i % 2 ? off : along), { tint: vary(K.vary.stone), mottle: 0.35 }, [i % 2 ? 2 : 0, -face]);   // the side in the stack is hidden
+      block(w + 0.4 * rnd(), rise - 0.35, d + 0.4 * rnd(), 0.8, K.stone, H.x + (i % 2 ? along : off), y, H.z + (i % 2 ? off : along), { tint: light * vary(K.vary.stone), mottle: 0.35 }, [i % 2 ? 2 : 0, -face]);   // the side in the stack is hidden
     }
   }
   block(H.size + 4, 2.5, H.size + 4, 0.7, K.stone, H.x, top + 1.25, H.z, { tint: 0.72, mottle: 0.35 });

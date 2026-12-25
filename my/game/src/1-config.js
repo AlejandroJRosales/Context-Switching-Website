@@ -309,6 +309,8 @@ export const DEBUG_COPY_FEEDBACK_MS = 1500;
 export const TINYWORLD_LIGHT = {
   sun: [1.25, 1.15, 0.98], sunDir: [0.55, 0.42, 0.3], ambient: [0.35, 0.42, 0.55], horizon: [0.72, 0.80, 0.88]
 };
+// Shade is Tinyworld's sky light times `sky`, and `bounce` is the display colour of light coming up off sunlit ground
+export const DAY_FILL = { sky: 2, bounce: [0.42, 0.42, 0.34] };
 export const HEMI_NIGHT = { sky: 0xbdd3e6, ground: 0x4a4640, intensity: 0.8 };
 export const MOON_MAX = 0.9;
 export const SHADOW_BOX_HALF = 120;   // ~190 m ahead, ~6 cm per texel at 4096
@@ -1068,7 +1070,7 @@ export const MIX_SINK = 0.6;
 export const BLOB_DIST = 40;
 export const BLOB_MAX = 2048;
 export const BLOB_OPACITY = 0.42;
-export const BLOB_FULL_SUN = 0.84;
+export const BLOB_FULL_SUN = 0.64;
 export const BLOB_LIFT = 0.04;
 export const BLOB_SPREAD = 1.25;
 
@@ -1520,8 +1522,8 @@ export const SKY = [
   [-6, 0x101a2e, 0x46587c, 0.00],
   [-2, 0x34405e, 0xc27a52, 0.04],
   [0, 0x6e6b74, 0xff8c46, 0.22],
-  [4, 0x98979f, 0xffb271, 0.53],
-  [12, null, null, 0.84],
+  [4, 0x98979f, 0xffb271, 0.40],
+  [12, null, null, 0.64],
   [30, null, null, 1.00]
 ];
 

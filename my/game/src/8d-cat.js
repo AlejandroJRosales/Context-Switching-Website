@@ -20,7 +20,7 @@ import {
   ecosystem
 } from './7b-sim.js';
 import {
-  graphics, humanPetHand, petBendAt, humanPetPack
+  graphics, daylight, humanPetHand, petBendAt, humanPetPack
 } from './8a-render.js';
 import {
   player, physique, stance
@@ -28,6 +28,8 @@ import {
 import {
   car
 } from './8c-car.js';
+
+const CAT_EYE_GLOW = 0.3;   // at night, fading to none by day
 
 class CatCompanion {
   constructor() {
@@ -142,9 +144,10 @@ class CatCompanion {
       group.userData.tailSegments.push(seg);
     }
 
-    const eyeGlow = new THREE.PointLight(0x88ee00, 0.3, 30);
+    const eyeGlow = new THREE.PointLight(0x88ee00, CAT_EYE_GLOW, 30);
     eyeGlow.position.set(0, 9, 13);
     group.add(eyeGlow);
+    group.userData.eyeGlow = eyeGlow;
 
     group.scale.setScalar(CAT_SCALE);
     return group;
@@ -313,7 +316,9 @@ class CatCompanion {
   }
 
   update(deltaTime) {
-    if (!this.active || this.inCar) return;
+    if (!this.active) return;
+    this.mesh.userData.eyeGlow.intensity = CAT_EYE_GLOW * (1 - daylight.share);
+    if (this.inCar) return;
     if (this.boarding) { this.updateBoarding(deltaTime); return; }
     this.animTime += deltaTime;
     providers.active.surface(this.position.x, this.position.z, _surf);

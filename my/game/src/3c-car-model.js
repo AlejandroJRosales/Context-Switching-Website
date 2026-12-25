@@ -51,7 +51,7 @@ export const TRUCK_SHAPE = {
   // The floor clears the wheel wells, and `half` is a share of the half width
   bed: { front: 0.52, back: 2.4, half: 0.88, floor: 0.84 }
 };
-export const CAR_PAINT = { body: 0x1d4a2b, glass: 0x2c3843, trim: 0x2a2c30, dark: 0x141517, tyre: 0x1d1e20, hub: 0x9a9da0, head: 0xf2ecd8, tail: 0xb3261e };
+export const CAR_PAINT = { body: 0x1d4a2b, glass: 0x2c3843, trim: 0x2a2c30, dark: 0x141517, tyre: 0x1d1e20, hub: 0x9a9da0, head: 0xb4b5ae, tail: 0xb3261e };
 // `tyre` and `hub` are [radius, across] outlines of one side of the wheel at WHEEL_R
 const WHEEL_R = 0.33;
 export const CAR_DETAIL = {

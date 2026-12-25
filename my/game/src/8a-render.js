@@ -3300,7 +3300,7 @@ const sunCol = new THREE.Color();
 const scratch = new THREE.Color();
 const OVERCAST = new THREE.Color(0x8b8f96);
 // By day the hemisphere light is Tinyworld's ambient
-const NIGHT_SKY = new THREE.Color(HEMI_NIGHT.sky), NIGHT_GROUND = new THREE.Color(HEMI_NIGHT.ground), NO_LIGHT = new THREE.Color(0);
+const NIGHT_SKY = new THREE.Color(HEMI_NIGHT.sky), NIGHT_GROUND = new THREE.Color(HEMI_NIGHT.ground);
 const FOGGY = new THREE.Color(0xb9bcc0);
 
 function skyDisc(canvas) {
@@ -3422,6 +3422,8 @@ export const skyFade = {
   }
 };
 
+export const daylight = { share: 1 };   // 0 at night to 1 by day
+
 export function updateSky() {
   if (!simSky.site) return;
 
@@ -3431,6 +3433,7 @@ export function updateSky() {
   let power = sampleSky(s.altDeg);
 
   const day = Math.min(Math.max((s.altDeg + 6) / 12, 0), 1);
+  daylight.share = day;
   const c = conditions();
   skyFade.aim(c ? c.cloud / 100 : 0, c && c.kind === 'fog' ? 1 : 0);
   const cloud = skyFade.cloud, fog = skyFade.fog;
@@ -3451,7 +3454,7 @@ export function updateSky() {
   // On at dusk and under heavy cloud
   streets.setGlow(Math.min(Math.max(((1 - day) + 0.35 * cloud - 0.3) / 0.45, 0), 1));
   hemi.color.copy(NIGHT_SKY).lerp(lightUnits.ambientColor, day);
-  hemi.groundColor.copy(NIGHT_GROUND).lerp(NO_LIGHT, day);
+  hemi.groundColor.copy(NIGHT_GROUND).lerp(lightUnits.bounceColor, day);
   hemi.intensity = HEMI_NIGHT.intensity + (lightUnits.ambientPower - HEMI_NIGHT.intensity) * day;
 
   const hour = simSky.hour;

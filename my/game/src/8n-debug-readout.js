@@ -22,6 +22,7 @@ const debugEl = document.getElementById('debug');
 const debugInfoEl = document.getElementById('debuginfo');
 const debugCopyEl = document.getElementById('debugcopy');
 const settingsEl = document.getElementById('settings');
+const GAME_VERSION = document.getElementById('gameversion').textContent;
 const DEBUG_PROBE_BG = new THREE.Color(1, 0, 1);   // magenta, so any drawn texel counts
 const debugErrors = [];
 const debugError = msg => { debugErrors.push(msg); if (debugErrors.length > 5) debugErrors.shift(); };
@@ -161,7 +162,7 @@ const debugReadout = {
       const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
       const size = renderer.getDrawingBufferSize(new THREE.Vector2());
       const yn = b => (b ? 'yes' : 'no'), f3 = a => Array.from(a, v => +v.toFixed(3)).join(', ');
-      lines.push(`Nova Orbis debug, ${new Date().toISOString()}`,
+      lines.push(`Nova Orbis ${GAME_VERSION} debug, ${new Date().toISOString()}`,
         `GPU: ${ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)} | ${gl.getParameter(gl.VERSION)} | context lost: ${yn(gl.isContextLost())}`,
         `Browser: ${navigator.userAgent}`,
         `Screen: ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}, render scale ${renderer.getPixelRatio()}, buffer ${size.x}x${size.y}`,
