@@ -793,7 +793,6 @@ const LIGHTNESS_SPREAD = 0.16;
 const SPIKE_SPEED       = 4;    // world units per second along a fiber
 const SPIKE_TAIL        = 0.3;  // length of the fading glow behind the front
 const RESTING_ALPHA     = 0.2;  // opacity of a neuron that is not firing, rising to 1 where a spike passes
-const SPIKES_PER_NEURON = 4;    // most recent spikes shown at once, one per RGBA channel
 const CLICK_RADIUS      = 0.12; // how close to a soma a click must land
 
 // NEUROTRANSMITTER PROFILES, in the order the legend lists them
@@ -939,11 +938,7 @@ const brainTables = {
       inputs: new Map(),                      // source neuron -> synapse
       outputs: new Map(),                     // target neuron -> the same synapse object
       tickInput: 0,                           // input arriving this tick
-      smoothPotential: 0,                     // EMA for visuals
       fired: false,
-      look: neuronLook(row.id, lobeDef),
-      slot: null,                             // column in the state texture, set when drawn
-      spikeSlot: 0,                           // next spike time channel to overwrite
     };
     this.neurons.push(neuron);
     this.neuronsById.set(row.id, neuron);
@@ -1369,8 +1364,7 @@ function connectBrain() {
   brainOffset = new Vec3(0, -(BRAIN_TOP + BRAIN_BOTTOM) / 2 * brainScale, 0);
   wireSensorsAndSpeaker();
   legendCounts.clear(); // changes are counted within one brain, never between two
-  releaseSlots(drawnNeurons);
-  drawnNeurons = [];
+  removeVisuals([...neuronVisuals.keys()]);
   showTopology();
 }
 
@@ -1605,22 +1599,67 @@ const NEURON_SHADING_GLSL = `
   }
 `;
 
-const NEURON_SLOTS = MAX_NEURON_COUNT * 2; // the drawing on screen and the one being prepared can share few neurons
-const NEURON_STATE_ROWS = 2; // row 0 holds recent spike times, row 1 holds activity (r) and render rank (g)
+// Per-neuron values the shaders read from a texture, with a column per slot and all knowledge of its layout kept in here
+function createNeuronStateTable(slotCount) {
+  const CHANNELS = 4; // values per RGBA texel, and so also how many recent spikes a neuron can show
+  const SPIKE_ROW = 0, LEVEL_ROW = 1, ROW_COUNT = 2;
+  const ACTIVITY_CHANNEL = 0, RENDER_RANK_CHANNEL = 1;
+  const LONG_AGO = -1e6; // spike time in seconds whose glow has faded completely
 
-// Vertex shader part shared by fibers and somas, which reads the per-neuron state texture
-const NEURON_VERTEX_GLSL = `
-  precision highp float;
+  const data = new Float32Array(slotCount * CHANNELS * ROW_COUNT);
+  const nextSpikeChannel = new Uint8Array(slotCount); // holds the oldest spike time of each slot
+  const freeSlots = Array.from({ length: slotCount }, (_, slot) => slot).reverse();
+  const texelStart = (row, slot) => (row * slotCount + slot) * CHANNELS;
+
+  return {
+    texture: { data, width: slotCount, height: ROW_COUNT },
+
+    takeSlot(renderRank) {
+      const slot = freeSlots.pop();
+      const spikeStart = texelStart(SPIKE_ROW, slot);
+      data.fill(LONG_AGO, spikeStart, spikeStart + CHANNELS);
+      nextSpikeChannel[slot] = 0;
+      data[texelStart(LEVEL_ROW, slot) + RENDER_RANK_CHANNEL] = renderRank;
+      return slot;
+    },
+
+    releaseSlot(slot) { freeSlots.push(slot); },
+
+    recordSpike(slot, time) {
+      data[texelStart(SPIKE_ROW, slot) + nextSpikeChannel[slot]] = time;
+      nextSpikeChannel[slot] = (nextSpikeChannel[slot] + 1) % CHANNELS;
+    },
+
+    setActivity(slot, activity) { data[texelStart(LEVEL_ROW, slot) + ACTIVITY_CHANNEL] = activity; },
+
+    glsl: `
   uniform highp sampler2D uNeuronState;
-  uniform mat4 uProjection, uModelView;
-  uniform float uNeuronSlots, uTime, uRenderFrac;
+  struct NeuronLevels { float activity, renderRank; };
 
   // Samples texel centers, because WebGL 1 can only look textures up by fraction
-  vec4 neuronState(float neuron, float row) {
-    return texture2D(uNeuronState, (vec2(neuron, row) + 0.5) / vec2(uNeuronSlots, ${NEURON_STATE_ROWS.toFixed(1)}));
+  vec4 neuronTexel(float row, float slot) {
+    return texture2D(uNeuronState, (vec2(slot, row) + 0.5) / vec2(${slotCount.toFixed(1)}, ${ROW_COUNT.toFixed(1)}));
   }
-  float spikeGlow(float neuron, float dist) {
-    vec4 behindFront = (uTime - neuronState(neuron, 0.0)) * ${SPIKE_SPEED.toFixed(2)} - dist;
+  vec4 spikeTimesOf(float slot) { return neuronTexel(${SPIKE_ROW.toFixed(1)}, slot); }
+  NeuronLevels levelsOf(float slot) {
+    vec4 texel = neuronTexel(${LEVEL_ROW.toFixed(1)}, slot);
+    return NeuronLevels(texel[${ACTIVITY_CHANNEL}], texel[${RENDER_RANK_CHANNEL}]);
+  }
+`,
+  };
+}
+const neuronStateTable = createNeuronStateTable(MAX_NEURON_COUNT * 2); // the drawing on screen and the one being prepared can share few neurons
+renderer.setState(neuronStateTable.texture);
+
+// Vertex shader part shared by fibers and somas
+const NEURON_VERTEX_GLSL = `
+  precision highp float;
+  ${neuronStateTable.glsl}
+  uniform mat4 uProjection, uModelView;
+  uniform float uTime, uRenderFrac;
+
+  float spikeGlow(float slot, float dist) {
+    vec4 behindFront = (uTime - spikeTimesOf(slot)) * ${SPIKE_SPEED.toFixed(2)} - dist;
     vec4 glow = step(0.0, behindFront) * exp(-behindFront / ${SPIKE_TAIL.toFixed(2)});
     return max(max(glow.x, glow.y), max(glow.z, glow.w));
   }
@@ -1651,7 +1690,7 @@ const FIBER_SHADER = {
     vColor    = mix(uBackground, fiberColor, max(ribbon.y / radius, 0.35));
     vAcross   = ribbon.x;
     if (origin.z > uRenderFrac) { gl_Position = CULLED_POSITION; return; }
-    vActivity = neuronState(origin.x, 1.0).r;
+    vActivity = levelsOf(origin.x).activity;
     vGlow     = spikeGlow(origin.x, origin.y);
     mv.xyz   += vSide * ribbon.x * radius;
     gl_Position = uProjection * mv;
@@ -1687,9 +1726,9 @@ const SOMA_SHADER = {
     vNormal    = toViewDirection(normalize(dir - 0.42 * cos(phase) - 0.5 * somaStretch * dot(dir, somaStretch)));
     vColor     = somaColor;
     vDepth     = -mv.z;
-    vec4 state = neuronState(somaShape.y, 1.0);
-    if (state.g > uRenderFrac) { gl_Position = CULLED_POSITION; return; }
-    vActivity  = state.r;
+    NeuronLevels levels = levelsOf(somaShape.y);
+    if (levels.renderRank > uRenderFrac) { gl_Position = CULLED_POSITION; return; }
+    vActivity  = levels.activity;
     vGlow      = spikeGlow(somaShape.y, 0.0);
     gl_Position = uProjection * mv;
   }
@@ -1706,7 +1745,6 @@ const SOMA_SHADER = {
 
 const neuronUniforms = {
   uNeuronState: 0, // texture unit
-  uNeuronSlots: NEURON_SLOTS,
   uTime:        0,
   uCameraDist:  1,
   uBrainRadius: 1,
@@ -1716,11 +1754,7 @@ const neuronUniforms = {
   uProjection:  null,
   uModelView:   null,
 };
-const STATE_ROW_LENGTH = NEURON_SLOTS * 4; // 4 values per neuron in each row
-const neuronState   = new Float32Array(STATE_ROW_LENGTH * NEURON_STATE_ROWS); // data behind the state texture
-renderer.setState({ data: neuronState, width: NEURON_SLOTS, height: NEURON_STATE_ROWS });
-const freeSlots     = Array.from({ length: NEURON_SLOTS }, (_, slot) => slot).reverse(); // texture columns no drawn neuron uses
-let drawnNeurons    = [];     // neurons on screen or about to be, which can lag behind the wiring for a few seconds
+const neuronVisuals = new Map(); // neuron on screen or about to be -> its drawing data, which can lag behind the wiring for a few seconds
 let visualTime  = 0;    // seconds of rendered animation
 
 const randRange  = ([lo, hi]) => lo + random() * (hi - lo);
@@ -1749,9 +1783,9 @@ function neuronLook(id, lobe) {
 
 // Redraws the given neurons as they are wired at the first step, each yield being a point where a frame may cut in
 function* redrawSteps(neurons) {
-  const newNeurons = neurons.filter(n => n.slot === null);
-  newNeurons.forEach(assignSlot);
-  drawnNeurons = [...drawnNeurons, ...newNeurons];
+  for (const n of neurons) {
+    if (!neuronVisuals.has(n)) neuronVisuals.set(n, createVisual(n));
+  }
   const inputsToDraw = neurons.map(strongestInputs);
   yield;
 
@@ -1763,41 +1797,48 @@ function* redrawSteps(neurons) {
   yield* renderer.replaceMeshes([fiberMesh(fibers), somaMesh(neurons)]);
 
   const redrawn = new Set(neurons);
-  releaseSlots(drawnNeurons.filter(n => !redrawn.has(n)));
-  drawnNeurons = neurons;
+  removeVisuals([...neuronVisuals.keys()].filter(n => !redrawn.has(n)));
   neuronUniforms.uBrainRadius = BRAIN.cerebrum.radii.z * brainScale;
   applyRenderFrac();
 }
 
-function releaseSlots(neurons) {
-  for (const n of neurons) freeSlots.push(n.slot);
+function createVisual(n) {
+  return {
+    look: neuronLook(n.id, n.lobeDef),
+    slot: neuronStateTable.takeSlot(n.renderRank),
+    smoothPotential: 0, // EMA of the membrane potential
+    fiberCache: null,   // set by fibersOf
+  };
 }
 
-function assignSlot(n) {
-  n.slot = freeSlots.pop();
-  neuronState.fill(-1e6, n.slot * 4, n.slot * 4 + 4); // spike times start far in the past
-  neuronState[STATE_ROW_LENGTH + n.slot * 4 + 1] = n.renderRank; // row 1, g channel
+function removeVisuals(neurons) {
+  for (const n of neurons) {
+    neuronStateTable.releaseSlot(slotOf(n));
+    neuronVisuals.delete(n);
+  }
 }
+
+const lookOf = n => neuronVisuals.get(n).look;
+const slotOf = n => neuronVisuals.get(n).slot;
 
 // The dendrites of a neuron and the axons landing on them, regrown only when its strongest inputs change
 function fibersOf(n, inputs) {
   const inputKey = inputs.map(input => input.id).join();
-  if (n.fiberCache?.inputKey !== inputKey) {
+  const visual = neuronVisuals.get(n);
+  if (visual.fiberCache?.inputKey !== inputKey) {
     const fibers = { position: [], tangentDir: [], fiberColor: [], ribbon: [], origin: [], index: [] };
     withSeed(n.id, () => {
       for (const { input, tip } of growDendrites(fibers, n, inputs)) drawAxon(fibers, input, n, tip.pos);
     });
-    n.fiberCache = { inputKey, fibers: Object.fromEntries(Object.entries(fibers).map(([name, values]) => [name, new FIBER_ARRAYS[name](values)])) };
+    visual.fiberCache = { inputKey, fibers: Object.fromEntries(Object.entries(fibers).map(([name, values]) => [name, new FIBER_ARRAYS[name](values)])) };
   }
-  return n.fiberCache.fibers;
+  return visual.fiberCache.fibers;
 }
 
-// Each sim tick, stores the time of every spike over that neuron's oldest stored one
+// Each sim tick, shows every spike of a neuron that has been drawn, which leaves out those born since the last redraw
 function recordVisualSpikes(firing) {
   for (const n of firing) {
-    if (n.slot === null) continue; // born since the last redraw
-    neuronState[n.slot * 4 + n.spikeSlot] = visualTime;
-    n.spikeSlot = (n.spikeSlot + 1) % SPIKES_PER_NEURON;
+    if (neuronVisuals.has(n)) neuronStateTable.recordSpike(slotOf(n), visualTime);
   }
 }
 
@@ -1807,6 +1848,7 @@ function addFiber(fibers, points, neuron, partners, color) {
   const fiberRank = Math.max(neuron.renderRank, Math.min(...partners.map(n => n.renderRank)));
   const first = fibers.position.length / 3;
   const colorBytes = color.map(channel => channel * 255);
+  const slot = slotOf(neuron);
   for (const [i, { pos, radius, dist }] of points.entries()) {
     const prev = points[Math.max(i - 1, 0)].pos, next = points[Math.min(i + 1, points.length - 1)].pos;
     const tangent = directionTo(prev, next);
@@ -1815,7 +1857,7 @@ function addFiber(fibers, points, neuron, partners, color) {
       fibers.tangentDir.push(tangent.x, tangent.y, tangent.z);
       fibers.fiberColor.push(colorBytes[0], colorBytes[1], colorBytes[2]);
       fibers.ribbon.push(side, radius);
-      fibers.origin.push(neuron.slot, dist, fiberRank);
+      fibers.origin.push(slot, dist, fiberRank);
     }
     if (i > 0) {
       const v = first + i * 2;
@@ -1827,7 +1869,7 @@ function addFiber(fibers, points, neuron, partners, color) {
 // The inputs drawn for a neuron, strongest synapses first
 const strongestInputs = n => [...n.inputs.values()]
   .sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
-  .slice(0, n.look.trunks * TIPS_PER_TRUNK)
+  .slice(0, lookOf(n).trunks * TIPS_PER_TRUNK)
   .map(synapse => synapse.source);
 
 const directionTo = (from, to) => to.clone().sub(from).normalize();
@@ -1854,7 +1896,7 @@ function bundleInputs({ pos }, inputs) {
 // Returns [{ input, tip }], the branch end where each input's axon must land
 function growDendrites(fibers, neuron, inputs) {
   const synapses = [];
-  const { color, somaRadius, reach } = neuron.look;
+  const { color, somaRadius, reach } = lookOf(neuron);
   const region = neuron.lobeDef.region;
   const inRegion = (p, overshoot) =>
     regionOf(p.clone().scale(1 / brainScale)) === region ||
@@ -1915,7 +1957,8 @@ function flareIntoSoma(points, somaRadius) {
 
 // Fiber from the source soma to a dendrite tip of the target, direct within a lobe and through the white matter between lobes
 function drawAxon(fibers, source, target, end) {
-  const { pos: start, look: { color }, typeDef, lobeDef } = source;
+  const { pos: start, typeDef, lobeDef } = source;
+  const { color } = lookOf(source);
   const length = start.distanceTo(end);
   const center = BRAIN.cerebrum.center.clone().scale(brainScale);
   const inwardPull = target.lobeDef === lobeDef ? 0 : AXON.whiteMatterPull; // 0 keeps a same-lobe axon headed at its target
@@ -2013,9 +2056,9 @@ function somaMesh(neurons) {
     attributes: [
       { name: 'position', size: 3, makeData: () => new Float32Array(position) },
       perSoma('somaCenter',  3, n => n.pos.toArray()),
-      perSoma('somaStretch', 3, n => n.look.somaStretch.toArray()),
-      perSoma('somaColor',   3, n => n.look.color),
-      perSoma('somaShape',   2, n => [n.look.somaRadius, n.slot]),
+      perSoma('somaStretch', 3, n => lookOf(n).somaStretch.toArray()),
+      perSoma('somaColor',   3, n => lookOf(n).color),
+      perSoma('somaShape',   2, n => [lookOf(n).somaRadius, slotOf(n)]),
     ],
     makeIndex: () => new Uint32Array(index),
     instanceCount: neurons.length,
@@ -2269,13 +2312,13 @@ function showTickStats() {
 
 // RENDER UPDATE
 // Visual activity 0..1; magnitude so inhibited (negative) neurons still show activity
-const activityLevel = n => Math.min(Math.abs(n.smoothPotential) / n.threshold, 1.0);
+const activityLevel = (smoothPotential, threshold) => Math.min(Math.abs(smoothPotential) / threshold, 1.0);
 
 function updateVisuals() {
-  drawnNeurons.forEach(n => {
-    n.smoothPotential += (n.membranePotential - n.smoothPotential) * SMOOTH_POTENTIAL_RATE;
-    neuronState[STATE_ROW_LENGTH + n.slot * 4] = activityLevel(n); // second texture row, after the spike times
-  });
+  for (const [n, visual] of neuronVisuals) {
+    visual.smoothPotential += (n.membranePotential - visual.smoothPotential) * SMOOTH_POTENTIAL_RATE;
+    neuronStateTable.setActivity(visual.slot, activityLevel(visual.smoothPotential, n.threshold));
+  }
 
   neuronUniforms.uTime = visualTime;
   neuronUniforms.uCameraDist = zoomDist;
@@ -2389,7 +2432,7 @@ function updateCamera() {
 // Closest neuron to the camera whose soma lies within CLICK_RADIUS of the line of sight, or null
 function neuronInDirection(direction) {
   let best = null, bestDist = Infinity;
-  for (const n of drawnNeurons) {
+  for (const n of neuronVisuals.keys()) {
     const toSoma = n.pos.clone().add(brainOffset).sub(camera.position);
     const dist   = toSoma.length();
     const missBy = toSoma.addScaled(direction, -toSoma.dot(direction)).length();
