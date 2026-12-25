@@ -27,7 +27,7 @@ svg{display:block;width:var(--knob)}
 <div id=hud><button id=chipWalk class=chip aria-pressed=false><i></i></button><button id=refresh class=icon aria-label="New world"><svg viewBox="0 0 24 24"><path fill=none stroke=currentColor stroke-width=2.9 d="M19.42 4.58A10.5 10.5 0 1 0 21.87 15.59"/><path fill=currentColor d="M24 0V10.6H13.5Z"/></svg></button></div>
 <button id=fullscreen class=icon aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3m7 0h3a2 2 0 0 1 2 2v3m0 7v3a2 2 0 0 1-2 2h-3m-7 0h-3a2 2 0 0 1-2-2v-3"/></svg></button>
 <button id=shoot class=icon hidden>Shoot</button>
-<div id=version>0.0.1</div>
+<div id=version>0.0.1-opt</div>
 <div id=load>Generating world...</div>
 <script type="module">
 
@@ -501,7 +501,10 @@ function program([shared,vertex,frag]){
 	});
 	gl.linkProgram(p);
 	if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error([gl.getProgramInfoLog(p),...shaders.map(s=>gl.getShaderInfoLog(s))]);
-	return assign(p,{used:entries(uni).map(([name])=>[name,gl.getUniformLocation(p,name)])})
+	return assign(p,{sends:entries(uni).flatMap(([name,{length}])=>{ // only what this program reads
+		const loc=gl.getUniformLocation(p,name),send=length?`uniform${length}fv`:'uniform1f';
+		return!loc?[]:name==='uVP'?()=>gl.uniformMatrix4fv(loc,false,clip):()=>gl[send](loc,uni[name])
+	})})
 }
 
 for(const name in SHADERS)P[name]=program(SHADERS[name]);
@@ -531,10 +534,13 @@ drawItem=(prog,buffers,idx)=>{
 	vaos.bindVertexArrayOES(null);
 	return item
 },
-// replaces the per-instance data of things that move
-refill=(item,data)=>{
-	gl.bindBuffer(gl.ARRAY_BUFFER,item.buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.DYNAMIC_DRAW);
-	item.copies=data.length/item.floats
+// replaces the per-instance data of things that move, reusing one array
+refill=(item,bodies)=>{
+	const{floats,buf}=item,size=bodies.length*floats;
+	if(size>packed.length)packed=new Float32Array(2*size);
+	bodies.forEach((body,row)=>packed.set([body.x,body.y,body.z,body.yaw,body.swing,body.gunYaw,body.gunPitch,...plane(body)],row*floats));
+	gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,packed.subarray(0,size),gl.DYNAMIC_DRAW);
+	item.copies=bodies.length
 },
 // unit-height pine, a trunk and two cones
 treeMesh=(sides=7)=>{
@@ -565,7 +571,7 @@ toHalf=floats=>Uint16Array.from(new Int32Array(floats.buffer),bits=>{
 	return rest<0x38800000?sign:sign|(rest-0x38000000+0x1000)>>13
 });
 
-let world,G;
+let world,G,packed=new Float32Array(0);
 
 const modelMesh=model=>model.flatMap(([swing,part,pivot])=>partFaces(part).flatMap(f=>
 	fan(f,([s,t])=>[...onFace(f,s,t),...f.n,...f.paint,swing,+!!pivot,...pivot??[0,part[1][1]+part[2][1]]]))),
@@ -711,18 +717,19 @@ canvas.onwheel=e=>{
 	zoomTo(cam.dist*exp(e.deltaY*cam.zoom))
 };
 // pushes a body out of walls, lowers its ceiling to what is overhead, returns the floor under it
-const enter=({design,x,y,z,into,outOf},body)=>{
-	const p=into([body.x-x,0,body.z-z]);let floorY=-Infinity;
-	if(len(...p)>design.radius+MOVE.radius)return floorY;
+const enter=(site,body)=>{
+	const{design,x,y,z,into,outOf}=site,dx=body.x-x,dz=body.z-z,reach=design.radius+MOVE.radius;let floorY=-Infinity;
+	if(abs(dx)>reach||abs(dz)>reach||len(dx,dz)>reach)return floorY; // most buildings are far away
+	const p=into([dx,0,dz]),inside=(k,at,size)=>size[k]/2+MOVE.radius-abs(p[k]-at[k]); // how deep along one axis
 	for(const[,at,size,,,room]of design.parts){
 		if(room&&abs(p[0]-room[0])<room[2]/2&&abs(p[2]-room[1])<room[3]/2)body.indoors=true;
-		const base=y+at[1],top=base+size[1],[inX,inZ]=[0,2].map(k=>size[k]/2+MOVE.radius-abs(p[k]-at[k]));
+		const base=y+at[1],top=base+size[1],inX=inside(0,at,size),inZ=inside(2,at,size);
 		if(min(inX,inZ)<=0)continue;
 		if(base>body.y+MOVE.height)body.ceiling=min(body.ceiling,base);
 		else if(top<=body.y+MOVE.step)floorY=max(floorY,top);
 		else{const k=inX<inZ?0:2;p[k]+=min(inX,inZ)*(p[k]<at[k]?-1:1)}
 	}
-	const[dx,,dz]=outOf(p);body.x=x+dx;body.z=z+dz;
+	const[outX,,outZ]=outOf(p);body.x=x+outX;body.z=z+outZ;
 	return floorY
 },
 // moves a body along a heading, over ground and around walls
@@ -733,7 +740,9 @@ moveBody=(body,yaw,dist,dt)=>{
 		body.x=onMap(body.x+sin(yaw)*stride);
 		body.z=onMap(body.z-cos(yaw)*stride);
 		body.indoors=false;body.ceiling=Infinity; // enter sets them
-		body.ground=max(...world.sites.map(site=>enter(site,body)),groundAt(body.x,body.z))
+		let floorY=-Infinity;
+		for(const site of world.sites)floorY=max(floorY,enter(site,body));
+		body.ground=max(floorY,groundAt(body.x,body.z))
 	}
 	body.vy-=MOVE.gravity*dt;body.y+=body.vy*dt;
 	const roofY=body.ceiling-MOVE.height-.01, // the gap keeps a roof from counting as a wall
@@ -743,7 +752,9 @@ moveBody=(body,yaw,dist,dt)=>{
 // normal and height of the surface under a body, its shadow falls there
 plane=({x,z,ground})=>{
 	const slope=[0,0],flat=ground>sample(world.Y,cells(x),cells(z),slope)+.01;
-	return[...flat?[0,1,0]:unit([-slope[0]/CELL,1,-slope[1]/CELL]),ground]
+	if(flat)return[0,1,0,ground];
+	const nx=-slope[0]/CELL,nz=-slope[1]/CELL,l=len(nx,1,nz);
+	return[nx/l,1/l,nz/l,ground]
 },
 // jumps from the ground, or just above it since running downhill leaves the ground for moments
 jump=()=>{
@@ -844,8 +855,16 @@ spawn=()=>{
 	}
 },
 
+// keeps the crowd from merging into one body
+pushApart=(zombie,other)=>{
+	const dx=zombie.x-other.x,dz=zombie.z-other.z,reach=2*MOVE.radius;
+	if(abs(dx)>=reach||abs(dz)>=reach)return; // true for nearly every pair
+	const apart=len(dx,dz),push=reach-apart;
+	if(push<=0||!apart)return;
+	zombie.x+=dx/apart*push;zombie.z+=dz/apart*push
+},
+
 moveHorde=dt=>{
-	const reach=2*MOVE.radius;
 	wait-=dt;
 	if(wait<=0){
 		for(let k=min(ZOMBIE.first+ZOMBIE.more*waves++,ZOMBIE.max-zombies.length);k--;)spawn();
@@ -854,12 +873,9 @@ moveHorde=dt=>{
 	zombies.forEach((zombie,idx)=>{
 		const far=gap(zombie,me),yaw=yawTo(zombie,me);
 		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
-		moveBody(zombie,yaw,clamp(far-reach,0,ZOMBIE.speed*dt),dt);
-		for(let k=-1;k<idx;k++){ // keeps the crowd from merging into one body
-			const other=zombies[k]??me,apart=gap(zombie,other),push=reach-apart;
-			if(push<=0||!apart)continue;
-			zombie.x+=(zombie.x-other.x)/apart*push;zombie.z+=(zombie.z-other.z)/apart*push
-		}
+		moveBody(zombie,yaw,clamp(far-2*MOVE.radius,0,ZOMBIE.speed*dt),dt);
+		pushApart(zombie,me);
+		for(let k=0;k<idx;k++)pushApart(zombie,zombies[k])
 	})
 },
 // yaw 0 faces -z, positive pitch looks up
@@ -895,10 +911,7 @@ clipRow=(row,axis,scale,off)=>{
 },
 draw=(name,tex=G.shade)=>{ // every texture is read from unit 0
 	const item=G[name];gl.useProgram(item.prog);
-	for(const[key,loc]of item.prog.used){
-		const v=[uni[key]].flat();
-		if(key==='uVP')gl.uniformMatrix4fv(loc,false,clip);else gl[`uniform${v.length}fv`](loc,v)
-	}
+	for(const send of item.prog.sends)send();
 	gl.bindTexture(gl.TEXTURE_2D,tex);vaos.bindVertexArrayOES(item.vao);
 	if(item.indices)gl.drawElements(gl.TRIANGLES,item.indices,gl.UNSIGNED_INT,0);
 	else inst.drawArraysInstancedANGLE(gl.TRIANGLES,0,item.count,item.copies)
@@ -918,7 +931,7 @@ frame=now=>{
 		moveHorde(dt);
 		bullets=bullets.filter(bullet=>flyBullet(bullet,dt));
 		for(const[name,bodies]of entries({player:[me],zombies,bullets}))
-			refill(G[name],bodies.flatMap(body=>[body.x,body.y,body.z,body.yaw,body.swing,body.gunYaw,body.gunPitch,...plane(body)]))
+			refill(G[name],bodies)
 	}
 	assign(uni,{uFocus:[...center,+walk],uHidden:+(walk&&isHidden(isoYaw)),
 		uCut:walk&&me.indoors?SITE.knee:1e3,uFog:V.fog,uSize:walk?V.far:EDGE,uTime:now/1000});
