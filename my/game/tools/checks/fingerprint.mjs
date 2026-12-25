@@ -15,8 +15,8 @@ const CHECKPOINTS = 6;   // so a difference can be placed in time
 
 async function runInPage({ ticks, checkpoints }) {
   const NEED_AT_START = 60;
-  const [{ ecosystem, simSky }, { collision, occ, cover }, { NPC_TICK_S }, { foodBoxes }, { surfaceY }] =
-    await Promise.all(['7b-sim', '5-collision', '1-config', '5b-food-boxes', '4-provider'].map(name => import(`/src/${name}.js`)));
+  const [{ ecosystem }, { simSky }, { collision, occ, cover }, { NPC_TICK_S }, { foodBoxes }, { surfaceY }] =
+    await Promise.all(['7f-sim', '7e-sky-clock', '5-collision', '1-config', '5b-food-boxes', '4-provider'].map(name => import(`/src/${name}.js`)));
   // Two 32-bit FNV-1a sums over the exact bits of every number
   const float = new Float64Array(1), words = new Uint32Array(float.buffer);
   let h1, h2;

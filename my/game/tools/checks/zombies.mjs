@@ -15,7 +15,7 @@ function check(name, ok, detail) {
 
 async function instrument(page) {
   await page.evaluate(async () => {
-    const sim = await import('/src/7b-sim.js'), cfg = await import('/src/1-config.js');
+    const sim = await import('/src/7f-sim.js'), cfg = await import('/src/1-config.js');
     const col = await import('/src/5-collision.js'), pg = { ...await import('/src/8b-player-state.js'), ...await import('/src/8e-survivor.js') };
     const E = sim.ecosystem, A = sim.Animal, game = pg.game;
     const L = { hits: [], turns: [], mates: [], meals: [], shots: [], violations: new Set(), tickFood: [], death: null };

@@ -1,43 +1,74 @@
 // Imports point down only. Files 1 to 8 declare, and this one starts the game
 import * as THREE from 'three';
 import {
-  EYE_HEIGHT, GAME_START_HOUR, TIMES, SKIES, VITALS_CYCLES, LOW_RAY_TARGET_TICKS, HIGH_RAY_TARGET_TICKS, LOW_MORE_INFO_TICKS, HIGH_MORE_INFO_TICKS, NPC_TICK_S,
-  NPC_TICK_SLACK, LOW_RENDER_FPS, LOW_WATER_FPS, CONFIG, WILDERNESS_STEPS, CITY_STEPS, FEATURES_VERSION,
-  CITY_FILE_RADIUS, MIX_HABITAT, MIX_BLEND, PICKS, RANDOM_CITIES, KEY_BINDINGS, GRAPHICS_LEVELS
+  EYE_HEIGHT, GAME_START_HOUR, LOW_RAY_TARGET_TICKS, HIGH_RAY_TARGET_TICKS, LOW_MORE_INFO_TICKS, HIGH_MORE_INFO_TICKS,
+  NPC_TICK_S, NPC_TICK_SLACK, LOW_WATER_FPS, LOW_RENDER_FPS, CONFIG, WILDERNESS_STEPS, CITY_STEPS, PICKS, RANDOM_CITIES
 } from './1-config.js';
 import {
   loop, sound, invalidate, wake, perfProbe, fmt
 } from './2-core.js';
 import {
-  renderer, camera, perf, msaa, scene, viewPos, viewQuat, resetGroundPlane
+  renderer, camera, perf, msaa, scene, viewPos, viewQuat
 } from './3-gfx.js';
 import {
-  cityFileFor, geocode, fetchTerrain, fetchCityFile, featuresFrom, makeProjector, fetchBuildings
+  cityFileFor
 } from './3e-map-data.js';
 import {
-  providers, _surf, groundAt
+  providers, _surf
 } from './4-provider.js';
 import {
-  resetObstacles, occ, cover, streetSpawn, outdoorSpawn, resolveCollisions
-} from './5-collision.js';
+  elevation
+} from './6a-heights.js';
 import {
-  IntroWorld, INTRO_SCENE, wildWater, clearLayers, clearWildLayers, groundBake, pebbles, shelters, cityWater, paving, waterClip,
-  indoorClip, streets, lampLight, elevation, layers, WildernessWorld, groundMatch, buildCity, buildTerrainBase,
-  groundLook, CityWorld
-} from './6-worlds.js';
+  layers
+} from './6b-layers.js';
 import {
-  simSky, plantView, ecosystem, presetHour, personInfoFields, personBodyFields
-} from './7b-sim.js';
+  wildWater
+} from './6e-wild-water.js';
 import {
-  updateSky, graphics, plantRenderer, skyChoice, raysEl, RAY_VIS_MODES, rayTargets, healthBars, gfxEl, animalRenderer, blobShadows,
-  foodBoxView, visionRays, tracers, placeSkyBodies, avgFps, skyFade, rainTick, rainClock, rainAnimating, conditions,
-  clockText, skyInstant, populationText, disposeRain, avgFpsEl
-} from './8a-render.js';
+  IntroWorld, INTRO_SCENE
+} from './6n-worlds.js';
 import {
-  player, facePlayer, play, keys, touchKnob, chaseCam, stance, physique, controls
+  simSky
+} from './7e-sky-clock.js';
+import {
+  plantView, ecosystem
+} from './7f-sim.js';
+import {
+  animalRenderer
+} from './7n-animal-renderer.js';
+import {
+  plantRenderer, foodBoxView
+} from './7o-plant-renderer.js';
+import {
+  rayTargets, visionRays, raysEl
+} from './7p-vision-rays.js';
+import {
+  tracers
+} from './7q-tracers.js';
+import {
+  healthBars
+} from './7r-health-bars.js';
+import {
+  skyChoice
+} from './7s-weather-clock.js';
+import {
+  rainTick, rainClock, rainAnimating
+} from './7t-rain.js';
+import {
+  graphics, avgFps, avgFpsEl
+} from './7u-graphics.js';
+import {
+  updateSky, placeSkyBodies, skyFade
+} from './7v-sky.js';
+import {
+  blobShadows
+} from './7w-blob-shadows.js';
+import {
+  player, facePlayer, play, keys, touchKnob, chaseCam, stance, controls
 } from './8b-player-state.js';
 import {
-  car, setPlayerInCar, parkBesideCabin, placeCar
+  car
 } from './8c-car.js';
 import {
   cat
@@ -46,7 +77,7 @@ import {
   game
 } from './8e-survivor.js';
 import {
-  dotEl, povEl, pov, vr
+  dotEl, vr, pov
 } from './8f-view.js';
 import {
   bindCar, updatePlayButtons
@@ -58,7 +89,7 @@ import {
   bindKeys, bindMouseLook, bindMouseButtons, bindTouch, climbEl, knobEl, toggleFly
 } from './8i-input.js';
 import {
-  toggleCar, playerBumps, carHits, playerStep, movementHeld
+  toggleCar, playerStep, movementHeld
 } from './8j-player-step.js';
 import {
   audio
@@ -73,20 +104,36 @@ import {
   bindDebugReadout
 } from './8n-debug-readout.js';
 import {
-  playerBodyChoice, nextPlayMode, worldSizeChoice, loadOpts, seedValue, seedEl, bindStartScreen, showCardPage, firstPage, launchPage, playerPickEl
+  showCardPage, firstPage, nextPlayMode, worldSizeChoice, loadOpts, seedValue, seedEl, bindStartScreen, launchPage,
+  playerPickEl
 } from './8o-start-screen.js';
 import {
-  drawCardPictures, customFigure
+  customFigure, drawCardPictures
 } from './8p-card-pictures.js';
+import {
+  moreInfo
+} from './8q-more-info.js';
+import {
+  settingsOpen, setSettingsOpen, showPressed, gearEl, syncAudioPause
+} from './8r-settings-sheet.js';
+import {
+  bindSettingsChips, timesEl, skiesEl, setWorldRays, collisionEl, animalDmgEl, hudBtnEl, applyPause, vitalsCycle,
+  setVitals, weaponEl, moreBtnEl, showMoreInfo, hudOn, setHud, applyCollision, setSound
+} from './8s-settings-chips.js';
+import {
+  storedPlace, shortLabel, resolvePlace, startTerrain, loadFeatures
+} from './8t-place-data.js';
+import {
+  populate, teardownWorld, say, peopleText, populateWorld, startInCabin, buildWilderness, startOnStreet,
+  buildMeasuredCity, growWilderness, populateCity
+} from './8u-world-builder.js';
 
 loop.frame = frame;
 // Only a world in play has sound, so the intro scene stays silent
 const playSound = audio.emit.bind(audio), noSound = () => {};
 function soundInPlay(on) { sound.emit = on ? playSound : noSound; }
 simSky.onSkyStep = updateSky;
-simSky.onMinute = refreshMoreInfo;
-
-let storedPlace = localStorage.getItem('lastPlace') ? JSON.parse(localStorage.getItem('lastPlace')) : null;
+simSky.onMinute = () => moreInfo.refresh();
 if (storedPlace) {
   document.getElementById('addr').value = storedPlace.label;
 }
@@ -95,17 +142,6 @@ const panel = document.getElementById('panel');
 const addrEl = document.getElementById('addr');
 const goEl = document.getElementById('go');
 const goLabel = goEl.textContent;   // put back after a 'Try again'
-const statEl = document.getElementById('status');
-const moreInfoEl = document.getElementById('moreinfo');
-const gearEl = document.getElementById('gear');
-const settingsEl = document.getElementById('settings');
-const timesEl = document.getElementById('times');
-const skiesEl = document.getElementById('skies');
-
-function say(msg, isError) {
-  statEl.textContent = msg;
-  statEl.className = isError ? 'error' : '';
-}
 
 document.body.appendChild(renderer.domElement);
 
@@ -123,14 +159,15 @@ addEventListener('resize', () => {
   repaint();
 });
 renderer.domElement.addEventListener('webglcontextrestored', repaint);
-const vitalsEl = document.getElementById('vitals');
-const collisionEl = document.getElementById('collision');   // Ragdoll at load
-const animalDmgEl = document.getElementById('animaldmg');   // off at load
-const hudBtnEl = document.getElementById('hudbtn');
 const fsEl = document.getElementById('fs');
-const soundEl = document.getElementById('sound');
 const newEcoEl = document.getElementById('neweco');
 const tintEl = document.getElementById('water-tint');
+
+// With no place known, this device's time zone places the sun
+function deviceSite() {
+  const minutesEast = -new Date().getTimezoneOffset();
+  return { lat: 40, lon: minutesEast / 60 * 15, offset: minutesEast * 60 };
+}
 
 function loadIntroScene() {
   soundInPlay(false);
@@ -139,8 +176,7 @@ function loadIntroScene() {
   iw.build();
   providers.active = iw;
   populate(iw);
-  const tz = -new Date().getTimezoneOffset();
-  simSky.site = { lat: 40, lon: tz / 60 * 15, offset: tz * 60 };
+  simSky.site = deviceSite();
   iw.prevHour = simSky.hour;
   iw.clock = simSky;   // gets its hour back at teardown
   simSky.hour = GAME_START_HOUR;   // so the intro has its sun and shadows
@@ -200,239 +236,8 @@ bindTouch();
 
 bindCar(toggleCar);
 
-// Applied when the sheet closes, so passing through Ultra on the way to Low costs nothing
-const drafts = new Set();   // in the order they were last changed
-function draftSetting(live, show, apply) {
-  let drafted;
-  const setting = {
-    get value() { return drafts.has(setting) ? drafted : live(); },
-    choose(value) {
-      show(value);
-      if (!settingsOpen()) { apply(value); return; }
-      drafted = value;
-      drafts.delete(setting);   // re-added at the end, to keep that order
-      drafts.add(setting);
-    },
-    commit() { apply(drafted); }
-  };
-  return setting;
-}
-function applyDrafts() {
-  const changed = [...drafts];
-  drafts.clear();
-  for (const setting of changed) setting.commit();
-}
-const nextIn = (list, current) => list[(list.indexOf(current) + 1) % list.length];
-function showPressed(el, on) {
-  el.classList.toggle('sel', on);
-  el.setAttribute('aria-pressed', String(on));
-}
-function bindChip(el, setting, next) {
-  el.addEventListener('click', () => { setting.choose(next()); el.blur(); });
-}
-const bindToggle = (el, setting) => bindChip(el, setting, () => !setting.value);
-
-function chips(host, names, live, pick) {
-  const showChosen = name => { for (const b of host.children) b.classList.toggle('sel', b.textContent === name); };
-  const setting = draftSetting(live, showChosen, name => { pick(name); updateSky(); refreshMoreInfo(); });
-  for (const name of names) {
-    const b = document.createElement('button');
-    b.textContent = name;
-    bindChip(b, setting, () => name);
-    host.appendChild(b);
-  }
-  showChosen(live());
-}
-
-let timeChoice = 'Game';
-chips(timesEl, TIMES, () => timeChoice, n => { timeChoice = n; if (n !== 'Game') simSky.setHour(presetHour(n)); });
-chips(skiesEl, Object.keys(SKIES), () => skyChoice.sky, n => { skyChoice.sky = n; });
-
-// Survivor's clock and weather always run
-const pauseTimeEl = document.getElementById('pauseTime');
-const pauseSkyEl = document.getElementById('pauseSky');
-const pauseChosen = { clock: false, weather: false };
-function applyPause() {
-  simSky.clockPaused = pauseChosen.clock && !game.on;
-  simSky.weatherPaused = pauseChosen.weather && !game.on;
-}
-function pauseChip(el, key) {
-  bindToggle(el, draftSetting(() => pauseChosen[key], on => showPressed(el, on), on => {
-    pauseChosen[key] = on;
-    applyPause();
-  }));
-}
-pauseChip(pauseTimeEl, 'clock');
-pauseChip(pauseSkyEl, 'weather');
-
-function backToIntro() {
-  if (!play.active || busy) return;
-  setSettingsOpen(false);
-  returnToIntro();
-  showCardPage(firstPage);
-  loadIntroScene();   // populate resets the game later
-}
-
-for (const id of ['tomenu', 'runIntro']) {
-  document.getElementById(id).addEventListener('click', e => {
-    e.currentTarget.blur();
-    backToIntro();
-  });
-}
-
-const settingsOpen = () => settingsEl.classList.contains('on');
-function setSettingsOpen(open) {
-  const wasOpen = settingsOpen();
-  settingsEl.classList.toggle('on', open);
-  gearEl.classList.toggle('open', open);
-  gearEl.setAttribute('aria-label', open ? 'Close settings' : 'Settings');
-  if (wasOpen && !open) { applyDrafts(); wake(); }
-  syncAudioPause();
-}
-
-// The audio stops whenever the world does
-function syncAudioPause() {
-  audio.setPaused(document.hidden || (!renderer.xr.isPresenting && settingsOpen()));
-}
-
-gearEl.addEventListener('click', () => {
-  setSettingsOpen(!settingsOpen());
-  gearEl.blur();
-});
-
-const view = draftSetting(() => pov.mode, mode => pov.showMode(mode), mode => pov.setMode(mode));
-const nextView = () => nextIn(pov.modes(), view.value);
-bindChip(povEl, view, nextView);
-addEventListener('keydown', e => {
-  if (KEY_BINDINGS.view.includes(e.code) && !e.repeat && !e.ctrlKey && !e.metaKey && play.active) view.choose(nextView());
-});
-const rays = draftSetting(() => rayTargets.rayVisMode, mode => rayTargets.showRayVis(mode), mode => { rayTargets.setRayVis(mode); invalidate(); });
-bindChip(raysEl, rays, () => nextIn(RAY_VIS_MODES, rays.value));
-// Only from taps, since iOS starts audio only then, so the chip acts at once rather than as a draft
-function setSound(on) {
-  audio.setEnabled(on);
-  showPressed(soundEl, audio.enabled);
-}
-showPressed(soundEl, audio.enabled);
-soundEl.addEventListener('click', () => { setSound(!audio.enabled); soundEl.blur(); });
-const vitalsCycle = () => VITALS_CYCLES[game.on ? 'survivor' : 'observer'];
-const showVitals = m => { vitalsEl.textContent = `Vitals: ${vitalsCycle().labels[m]}`; };
-function setVitals(m) {
-  healthBars.setMode(m);
-  showVitals(m);
-  invalidate();
-}
-setVitals(vitalsCycle().start);
-const vitals = draftSetting(() => healthBars.mode, showVitals, setVitals);
-bindChip(vitalsEl, vitals, () => nextIn(Object.keys(vitalsCycle().labels), vitals.value));
-// Disabled while the collision mode has no hits
-function setAnimalDamage(on) {
-  game.animalDamage = on;
-  showPressed(animalDmgEl, on);
-}
-const animalDamage = draftSetting(() => game.animalDamage, on => showPressed(animalDmgEl, on), setAnimalDamage);
-bindToggle(animalDmgEl, animalDamage);
-const weaponEl = document.createElement('button');
-weaponEl.id = 'weapon';
-weaponEl.className = animalDmgEl.className.replace(/\bsel\b/, '').trim();   // styled like the Animal damage chip
-weaponEl.textContent = 'Weapon';
-weaponEl.setAttribute('aria-pressed', 'false');
-animalDmgEl.after(weaponEl);
-function setWeaponChoice(on) {
-  game.chooseWeapon(on);
-  showPressed(weaponEl, on);
-}
-bindToggle(weaponEl, draftSetting(() => game.weaponChoice, on => showPressed(weaponEl, on), setWeaponChoice));
-
-const cheatsEl = document.getElementById('cheats');
-const cheatCodeEl = document.getElementById('cheatcode');
-const CHEAT_CODES = {   // by lowercase code
-  // Observer's gun comes from the Weapon chip, so turn it on first
-  gun() { if (!game.on && !game.weaponChoice) setWeaponChoice(true); return game.armCheat(); },
-  immunity() { game.immune = !game.immune; return true; }
-};
-// Turning the chip off ends Immunity, but a gun already given stays
-function setCheats(on) {
-  cheatsEl.classList.toggle('sel', on);
-  cheatsEl.setAttribute('aria-pressed', String(on));
-  cheatCodeEl.hidden = !on;
-  if (on) cheatCodeEl.focus();
-  else { game.immune = false; cheatCodeEl.value = ''; }
-}
-cheatsEl.addEventListener('click', () => {
-  setCheats(cheatCodeEl.hidden);
-  cheatsEl.blur();
-});
-cheatCodeEl.addEventListener('keydown', e => {
-  if (e.code !== 'Escape') e.stopPropagation();   // keys here do not steer the player
-  if (e.key !== 'Enter') return;
-  const code = cheatCodeEl.value.trim().toLowerCase();
-  if (Object.hasOwn(CHEAT_CODES, code) && CHEAT_CODES[code]()) cheatCodeEl.value = '';
-});
-
-const moreBtnEl = document.getElementById('morebtn');
-function showMoreInfo(on) {
-  moreInfoEl.hidden = !on;
-  showPressed(moreBtnEl, on);
-}
-moreBtnEl.addEventListener('click', () => {
-  showMoreInfo(moreInfoEl.hidden);
-  moreBtnEl.blur();
-});
-
+bindSettingsChips();
 bindDebugReadout();
-
-// The Vitals chip still cycles with the HUD off, and the HUD on restores the vitals it turned off
-let hudOn = true, raysBeforeHud = 'off', vitalsBeforeHud = VITALS_CYCLES.observer.start;
-function setHud(on) {
-  if (on === hudOn) return;
-  hudOn = on;
-  document.body.classList.toggle('hud-off', !hudOn);
-  showPressed(hudBtnEl, hudOn);
-  if (!hudOn) { vitalsBeforeHud = healthBars.mode; setVitals('off'); }
-  else setVitals(vitalsBeforeHud);
-  if (!hudOn) { raysBeforeHud = rayTargets.rayVisMode; rayTargets.setRayVis('off'); }
-  else rayTargets.setRayVis(raysBeforeHud);
-  invalidate();
-}
-bindToggle(hudBtnEl, draftSetting(() => hudOn, on => showPressed(hudBtnEl, on), setHud));
-const quality = draftSetting(() => graphics.level, level => graphics.showLevel(level), level => graphics.choose(level));
-bindChip(gfxEl, quality, () => nextIn(GRAPHICS_LEVELS, quality.value));
-// Without `hits` the player and car pass through animals. `deathFall` false leaves a dead player's body standing
-const COLLISION_MODES = {
-  none: { label: 'None', hits: false, ragdolls: false, deathFall: false },
-  fall: { label: 'Fall', hits: true, ragdolls: false, deathFall: true },
-  ragdoll: { label: 'Ragdoll', hits: true, ragdolls: true, deathFall: true }
-};
-const COLLISION_ORDER = Object.keys(COLLISION_MODES);
-const SURVIVOR_NO_HITS_MODE = 'ragdoll';   // in place of None
-let collisionChoice = 'ragdoll';
-function activeCollision() {
-  return game.on && !COLLISION_MODES[collisionChoice].hits ? SURVIVOR_NO_HITS_MODE : collisionChoice;
-}
-function showCollision(choice) {
-  collisionEl.textContent = `Collision: ${COLLISION_MODES[choice].label}`;
-  animalDmgEl.disabled = !COLLISION_MODES[choice].hits;
-}
-function applyCollision() {
-  const mode = COLLISION_MODES[activeCollision()];
-  ecosystem.setRagdolls(mode.ragdolls);
-  game.deathFall = mode.deathFall;
-  if (!mode.hits) setAnimalDamage(false);   // showCollision keeps it from being turned on
-  for (const hook of [playerBumps, carHits]) {
-    const hooked = ecosystem.afterContacts.indexOf(hook);
-    if (mode.hits && hooked < 0) ecosystem.afterContacts.push(hook);
-    else if (!mode.hits && hooked >= 0) ecosystem.afterContacts.splice(hooked, 1);
-  }
-  showCollision(collisionChoice);
-}
-const collision = draftSetting(() => collisionChoice, showCollision, choice => {
-  collisionChoice = choice;
-  applyCollision();
-  invalidate();
-});
-bindChip(collisionEl, collision, () => nextIn(COLLISION_ORDER, collision.value));
-collisionEl.addEventListener('click', () => { if (!COLLISION_MODES[collision.value].hits) animalDamage.choose(false); });
 
 function fullscreenElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
 // Landscape lock needs fullscreen
@@ -449,6 +254,21 @@ fsEl.addEventListener('click', () => {
 const syncFullscreen = () => { showPressed(fsEl, !!fullscreenElement()); markFullscreen(); };
 document.addEventListener('fullscreenchange', syncFullscreen);
 document.addEventListener('webkitfullscreenchange', syncFullscreen);
+function backToIntro() {
+  if (!play.active || busy) return;
+  setSettingsOpen(false);
+  returnToIntro();
+  showCardPage(firstPage);
+  loadIntroScene();   // populate resets the game later
+}
+
+for (const id of ['tomenu', 'runIntro']) {
+  document.getElementById(id).addEventListener('click', e => {
+    e.currentTarget.blur();
+    backToIntro();
+  });
+}
+
 newEcoEl.addEventListener('click', () => { newEcoEl.blur(); newEcosystem(); });
 
 function showControls(on) {
@@ -467,7 +287,6 @@ let npcAcc = 0;
 let npcElapsed = 0;
 
 let fpsFrames = 0, fpsAt = 0;
-let shownFps = 0;
 
 // Runs before endTick, so everything drawn reads the same tick
 function drawEcosystem(dt) {
@@ -479,8 +298,63 @@ function drawEcosystem(dt) {
   if (ecosystem.ticks % (perf.lowPower ? LOW_RAY_TARGET_TICKS : HIGH_RAY_TARGET_TICKS) === 0) rayTargets.updateTarget();
   visionRays.update(ecosystem.animals);
   tracers.update(ecosystem.projectiles.list);
-  if (ecosystem.populationChanged()) refreshMoreInfo();
-  if (ecosystem.ticks % (perf.lowPower ? LOW_MORE_INFO_TICKS : HIGH_MORE_INFO_TICKS) === 0) refreshMoreInfo();
+  if (ecosystem.populationChanged()) moreInfo.refresh();
+  if (ecosystem.ticks % (perf.lowPower ? LOW_MORE_INFO_TICKS : HIGH_MORE_INFO_TICKS) === 0) moreInfo.refresh();
+}
+
+// Gives whether a tick ran
+function stepEcosystem(dt) {
+  npcAcc += dt;
+  npcElapsed += dt;
+  if (npcAcc < NPC_TICK_S - NPC_TICK_SLACK) return false;
+  const tStep = perfProbe.t();
+  const ticked = ecosystem.step(npcElapsed);
+  perfProbe.add('step', tStep);
+  if (ticked) {
+    perfProbe.count('ticks');
+    // A provider that drives its own walkers (the intro) only moves them, so only they are drawn
+    if (providers.active && providers.active.drive) { animalRenderer.update(ecosystem.animals, npcElapsed); blobShadows.update(ecosystem.animals); }
+    else {
+      const tDraw = perfProbe.t();
+      drawEcosystem(npcElapsed);
+      perfProbe.add('drawEcosystem', tDraw);
+      ecosystem.endTick();
+    }
+  }
+  // Bank at most one tick, so there is no burst to catch up
+  npcAcc = Math.max(-NPC_TICK_SLACK, Math.min(npcAcc - NPC_TICK_S, NPC_TICK_S));
+  npcElapsed = 0;
+  return ticked;
+}
+
+function renderScene(xr) {
+  if (graphics.highOrUltra && !xr) msaa.render();
+  else renderer.render(scene, camera);
+}
+
+function drawWorld(now, xr) {
+  customFigure.redraw();
+  placeSkyBodies();
+  if (graphics.highOrUltra || now - waterAt >= 1000 / LOW_WATER_FPS) {
+    waterAt = now;
+    wildWater.update(now * 0.001);
+  }
+  graphics.update(now);
+  if (providers.active) {
+    providers.active.surface(viewPos.x, viewPos.z, _surf);
+    tintEl.classList.toggle('on', _surf.dip < 0 && viewPos.y < _surf.base);
+  }
+  const tRender = perfProbe.t();
+  renderScene(xr);
+  perfProbe.add('render', tRender);
+}
+
+function showFps(now, xr) {
+  const fps = Math.round(fpsFrames * 1000 / (now - fpsAt));
+  if (game.on) avgFps.show();
+  else if (fps !== moreInfo.fps) { moreInfo.fps = fps; moreInfo.refresh(); }
+  if (xr) vr.updateHud();
+  fpsFrames = 0; fpsAt = now;
 }
 
 function frame(now) {
@@ -494,8 +368,7 @@ function frame(now) {
     if (repaintPaused) {
       placeSkyBodies();
       graphics.update(now);
-      if (graphics.highOrUltra) msaa.render();
-      else renderer.render(scene, camera);
+      renderScene(xr);
       repaintPaused = false;
     }
     return;
@@ -524,28 +397,7 @@ function frame(now) {
   // False until Go, so the simulation starts only once the player has chosen
   const simRuns = play.active || !!(providers.active && providers.active.drive);
   const npcLive = simRuns && ecosystem.ready && ecosystem.animals.length > 0;
-  let npcDue = false;
-  if (npcLive) {
-    npcAcc += dt;
-    npcElapsed += dt;
-    if (npcAcc >= NPC_TICK_S - NPC_TICK_SLACK) {
-      const tStep = perfProbe.t();
-      npcDue = ecosystem.step(npcElapsed);
-      perfProbe.add('step', tStep);
-      if (npcDue) perfProbe.count('ticks');
-      // A provider that drives its own walkers (the intro) only moves them, so only they are drawn
-      if (npcDue && providers.active && providers.active.drive) { animalRenderer.update(ecosystem.animals, npcElapsed); blobShadows.update(ecosystem.animals); }
-      else if (npcDue) {
-        const tDraw = perfProbe.t();
-        drawEcosystem(npcElapsed);
-        perfProbe.add('drawEcosystem', tDraw);
-        ecosystem.endTick();
-      }
-      // Bank at most one tick, so there is no burst to catch up
-      npcAcc = Math.max(-NPC_TICK_SLACK, Math.min(npcAcc - NPC_TICK_S, NPC_TICK_S));
-      npcElapsed = 0;
-    }
-  }
+  const npcDue = npcLive && stepEcosystem(dt);
   const posed = !player.pos.equals(drawnPos) || player.yaw !== drawnYaw || player.pitch !== drawnPitch ||
     player.crouchY !== drawnCrouch;
   const wantDraw = xr || posed || loop.sceneDirty || rainDue || npcDue || drawPending;
@@ -558,21 +410,7 @@ function frame(now) {
   }
   if (wantDraw && !capped) {
     drawnAt = now;
-    customFigure.redraw();
-    placeSkyBodies();
-    if (graphics.highOrUltra || now - waterAt >= 1000 / LOW_WATER_FPS) {
-      waterAt = now;
-      wildWater.update(now * 0.001);
-    }
-    graphics.update(now);
-    if (providers.active) {
-      providers.active.surface(viewPos.x, viewPos.z, _surf);
-      tintEl.classList.toggle('on', _surf.dip < 0 && viewPos.y < _surf.base);
-    }
-    const tRender = perfProbe.t();
-    if (graphics.highOrUltra && !xr) msaa.render();
-    else renderer.render(scene, camera);
-    perfProbe.add('render', tRender);
+    drawWorld(now, xr);
     drawnPos.copy(player.pos); drawnYaw = player.yaw; drawnPitch = player.pitch; drawnCrouch = player.crouchY;
     loop.sceneDirty = false;
     rainClock.drawn = now;
@@ -584,13 +422,7 @@ function frame(now) {
     perfProbe.cur.interval = sinceLastMs;
     perfProbe.frameEnd();
   }
-  if (now - fpsAt >= 1000) {
-    const fps = Math.round(fpsFrames * 1000 / (now - fpsAt));
-    if (game.on) avgFps.show();
-    else if (fps !== shownFps) { shownFps = fps; refreshMoreInfo(); }
-    if (xr) vr.updateHud();
-    fpsFrames = 0; fpsAt = now;
-  }
+  if (now - fpsAt >= 1000) showFps(now, xr);
   if (xr) return;
 
   // Falling rain and live NPCs keep the loop awake
@@ -615,88 +447,9 @@ document.addEventListener('visibilitychange', () => {
 });
 wake();
 
-let placeLabel = '';
-let buildingCount = 0;
-
-function refreshMoreInfo() {
-  if (!providers.active || providers.active.details === false) { perf.setText(moreInfoEl, ''); return; }
-  let head;
-  if (!providers.active.city) head = `Wilderness, seed ${providers.active.seed}`;
-  else {
-    head = `${fmt(buildingCount)} buildings ${placeLabel}`;
-    head += `, wilderness seed ${providers.active.seed}`;
-  }
-  const c = conditions(), info = game.on ? -1 : physique.infoKey();
-  const sky = simSky.site ? `${clockText(skyInstant())}${c ? '  ' + c.label : ''}` : '';
-  const stats = info >= 0 ? [...personInfoFields(info, physique.sex), ...personBodyFields(info, physique.sex, physique.look)] : [];
-  const last = [sky, ...stats].filter(Boolean).join(', ');
-  const fps = !game.on && shownFps ? `, ${shownFps} fps` : '';
-  perf.setText(moreInfoEl, head + '\n' + populationText() + fps + (last ? '\n' + last : ''));
-}
-
 let busy = false;
-let lastTerrain = null;
 let lastQuery = '';
 let startMode = 'city';
-
-// The renderers must be ready before the first plant
-function populate(provider) {
-  game.reset();
-  pov.newBody(playerBodyChoice());
-  animalRenderer.init();
-  plantRenderer.init(provider.bounds);
-  ecosystem.initialize(provider);
-  // Written now so compileAsync warms the instance-colour shader
-  animalRenderer.update(ecosystem.animals, 0);
-  blobShadows.update(ecosystem.animals);
-  foodBoxView.render();
-  plantRenderer.update(ecosystem.plants);
-  if (ecosystem.populationChanged()) refreshMoreInfo();
-}
-
-function clearEcosystem() {
-  ecosystem.clear();
-  animalRenderer.update(ecosystem.animals, 0);
-  blobShadows.update(ecosystem.animals);
-  plantRenderer.rebuild(ecosystem.plants);
-  plantRenderer.update(ecosystem.plants);
-  healthBars.update(ecosystem.animals);
-  tracers.update(ecosystem.projectiles.list);
-  if (ecosystem.populationChanged()) refreshMoreInfo();
-}
-
-function teardownWorld() {
-  clearEcosystem();
-  if (providers.active && providers.active.teardown) providers.active.teardown();
-  providers.active = null;
-  clearLayers();
-  clearWildLayers();
-  wildWater.reset();
-  groundBake.reset();
-  pebbles.reset();
-  shelters.reset();
-  resetObstacles();
-  occ.reset();
-  cityWater.reset();
-  paving.reset();
-  waterClip.reset();
-  indoorClip.reset();
-  streets.reset();
-  cover.reset();
-  lampLight.reset();
-  elevation.reset();
-  resetGroundPlane();
-  simSky.stop();
-  skyFade.reset();
-  simSky.site = null;
-  disposeRain();
-  cat.reset();
-  car.reset();
-  rayTargets.reset();
-  placeLabel = ''; buildingCount = 0;
-  providers.version++;
-  graphics.apply();
-}
 
 function setBusy(on) {
   busy = on;
@@ -708,8 +461,7 @@ async function finishLoad(provider) {
   steps.start('scene');
   await paint();
   cat.place(provider.companion);
-  rayTargets.setRayVis(hudOn ? provider.rays : 'off');
-  raysBeforeHud = provider.rays;
+  setWorldRays(provider.rays);
   graphics.apply();
   camera.position.copy(player.pos);
   camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
@@ -725,7 +477,7 @@ async function finishLoad(provider) {
     // Only the warm-up failed, so the scene still draws and compiles on first use
     console.warn('Shader warm-up failed:', e);
   }
-  refreshMoreInfo();
+  moreInfo.refresh();
   steps.done('scene');
   steps.finish(true);
   await waitForGo();
@@ -746,19 +498,6 @@ async function finishLoad(provider) {
   if (controls.pointerType === 'mouse') renderer.domElement.requestPointerLock();
   invalidate();
 }
-
-function populationMade() {
-  const made = { human: 0, coyote: 0, deer: 0, zombie: 0, ruled: 0, armed: 0 };
-  for (const a of ecosystem.animals) {
-    made[a.type]++;
-    if (a.zombie) made.zombie++;
-    else if (a.type === 'human' && !a.brain) { made.ruled++; if (a.gun) made.armed++; }
-  }
-  return made;
-}
-const peopleText = m =>
-  `${fmt(m.human)} people: ${fmt(m.human - m.ruled - m.zombie)} with a two-lobe brain, ${fmt(m.ruled)} without (${fmt(m.armed)} armed), ` +
-  `${fmt(m.zombie)} zombies`;
 
 // `failText` shows on the step it failed on
 async function runLoad(stepList, failText, build, onFail = () => {}) {
@@ -782,38 +521,6 @@ async function runLoad(stepList, failText, build, onFail = () => {}) {
   }
 }
 
-const plannedCount = (plan, type) => plan.reduce((n, g) => n + (g.type === type ? g.count : 0), 0);
-
-// planText gets the planned count per type, and madeText the made one
-async function populateWorld(provider, plan, planText, madeText) {
-  steps.current = 'people';
-  steps.start('people', planText(type => plannedCount(plan, type)));
-  await paint();
-  populate(provider);
-  steps.done('people', madeText(populationMade()));
-}
-
-function startInCabin(world, pitch, roads, withCar) {
-  setPlayerInCar(false);
-  const st = world.playerStart();
-  player.pos.set(st.x, st.y + EYE_HEIGHT, st.z);
-  player.vel.set(0, 0, 0);
-  facePlayer(st.yaw, pitch);
-  player.grounded = false;
-  if (withCar && !parkBesideCabin(world.cabins[0], st.yaw)) placeCar(roads, player.pos.x, player.pos.z);
-}
-
-function startOnStreet(roads, withCar) {
-  setPlayerInCar(false);
-  const [sx, sz] = streetSpawn(roads, 0, 0) ?? outdoorSpawn(0, 0);
-  player.pos.set(sx, groundAt(sx, sz) + EYE_HEIGHT, sz);
-  player.vel.set(0, 0, 0);
-  facePlayer(0, 0);
-  player.grounded = false;
-  resolveCollisions(player.pos);
-  if (withCar) placeCar(roads, player.pos.x, player.pos.z);
-}
-
 async function loadWilderness(seed) {
   if (busy) return;
   const o = { ...loadOpts };
@@ -825,41 +532,13 @@ async function loadWilderness(seed) {
       made => `${peopleText(made)}; ${fmt(made.coyote)} coyotes and ` +
         `${fmt(made.deer)} deer; ${fmt(ecosystem.plants.length)} plants.`);
 
-    // No place is known, so this device's time zone places the sun
-    const tz = -new Date().getTimezoneOffset();
-    simSky.site = { lat: 40, lon: tz / 60 * 15, offset: tz * 60 };
+    simSky.site = deviceSite();
     updateSky();
     startInCabin(w, -0.3, [], o.car);
 
     steps.current = 'scene';
     await finishLoad(w);
   });
-}
-
-async function buildWilderness(seed, o) {
-  steps.current = 'terrain';
-  const w = new WildernessWorld(null, seed, o);
-  steps.start('terrain', `Seed ${seed}, map size ${CONFIG.scale}\u2026`);
-  await paint();
-  w.terrainStep();
-  providers.active = w;
-  const b = w.bounds;
-  steps.done('terrain', `${Math.round(b.maxX - b.minX)} \u00d7 ${Math.round(b.maxZ - b.minZ)} m of land from seed ${seed}.`);
-
-  steps.current = 'water';
-  steps.start('water');
-  await paint();
-  w.waterStep();
-  steps.done('water', `${w.locations.length} shore points where the water can be seen.`);
-
-  steps.current = 'cabins';
-  steps.start('cabins');
-  await paint();
-  w.cabinStep();
-  const pines = w.treeStep();
-  steps.done('cabins', `${w.cabins.length} cabins, ${fmt(pines)} pines, ` +
-    `${fmt(pebbles.data.length)} pebbles.`);
-  return w;
 }
 
 async function loadPlace(query) {
@@ -884,188 +563,13 @@ async function loadPlace(query) {
     if (world.cabins.length) startInCabin(world, 0, features.roads, o.car);
     else startOnStreet(features.roads, o.car);
 
-    buildingCount = built.count;
-    placeLabel = `for ${shortLabel(place)} (${built.skipped} skipped)`;
+    moreInfo.buildingCount = built.count;
+    moreInfo.placeLabel = `for ${shortLabel(place)} (${built.skipped} skipped)`;
 
     steps.current = 'scene';
     await finishLoad(world);
     goEl.textContent = goLabel;
   }, () => { goEl.textContent = 'Try again'; });
-}
-
-const shortLabel = place => place.label.split(',').slice(0, 3).join(',').trim();
-
-async function resolvePlace(query) {
-  steps.current = 'address';
-  // A suggested place carries its own coordinates, so it needs no geocoder
-  const pick = cityFileFor(query);
-  if (pick) {
-    steps.done('address', 'Suggested place, no lookup needed.');
-    return { place: { lat: pick.lat, lon: pick.lon, label: pick.label }, pick };
-  }
-  // The saved label is Nominatim's own, so submitting it again skips the geocoder
-  if (storedPlace && storedPlace.v === FEATURES_VERSION && query.trim() === storedPlace.label) {
-    steps.done('address', 'Saved place, no lookup needed.');
-    return { place: { lat: storedPlace.lat, lon: storedPlace.lon, label: storedPlace.label }, pick };
-  }
-  steps.start('address', `Looking up "${query.trim()}"\u2026`);
-  const place = await geocode(query);
-  steps.done('address', `${shortLabel(place)} ` +
-    `(${place.lat.toFixed(4)}, ${place.lon.toFixed(4)})`);
-  return { place, pick };
-}
-
-// Resolves to null for flat ground
-function startTerrain(place, radius, wanted) {
-  if (!wanted) {
-    steps.off('terrain', 'Turned off; the ground stays flat.');
-    return Promise.resolve(null);
-  }
-  const key = `${place.lat},${place.lon},${radius}`;
-  const reused = lastTerrain && lastTerrain.key === key;
-  steps.start('terrain', reused ? 'Reusing heights from the last load.' : undefined);
-  const grid = reused ? Promise.resolve(lastTerrain.grid) : fetchTerrain(place.lat, place.lon, radius, d => steps.note('terrain', d));
-  return grid.then(g => {
-    if (g) {
-      lastTerrain = { key, grid: g };
-      steps.done('terrain', `${g.tiles} tiles, ground from ${g.min.toFixed(1)} to ` +
-        `${g.max.toFixed(1)} m around the start, sampled every ${g.step} m.`);
-    } else {
-      const why = steps.rows.terrain.querySelector('.detail').textContent;
-      steps.off('terrain', `${why} Unavailable; the ground stays flat.`);
-    }
-    return g;
-  }).catch(() => { steps.off('terrain', 'Unavailable; the ground stays flat.'); return null; });
-}
-
-function cachedFeatures(place, wantedRadius) {
-  // Entries saved without `want` were Medium
-  const fits = storedPlace && (storedPlace.want ?? 500) === wantedRadius && place.label === storedPlace.label &&
-    storedPlace.v === FEATURES_VERSION;
-  return fits ? localStorage.getItem('lastFeatures') : null;
-}
-
-function cacheFeatures(place, radius, wantedRadius, features) {
-  try {
-    storedPlace = { label: place.label, lat: place.lat, lon: place.lon, radius, want: wantedRadius, v: FEATURES_VERSION };
-    localStorage.setItem('lastPlace', JSON.stringify(storedPlace));
-    localStorage.setItem('lastFeatures', JSON.stringify(features));
-  } catch (e) {
-    // Over quota, so nothing is cached for next time
-    localStorage.removeItem('lastFeatures');
-    storedPlace = null;
-  }
-}
-
-// This site's own file or the device cache first, so the public map servers are asked last
-async function loadFeatures(place, pick, ladder) {
-  steps.current = 'map';
-  const cityFile = pick && ladder[0] === CITY_FILE_RADIUS ? pick.file : null;
-  let hosted = null;
-  if (cityFile) {
-    steps.start('map', `Looking for ${cityFile} on this site\u2026`);
-    hosted = await fetchCityFile(cityFile);
-  }
-  const cached = hosted ? null : cachedFeatures(place, ladder[0]);
-  let features, radius;
-  if (cached) {
-    radius = storedPlace.radius;
-    steps.done('map', `Loaded from this device's cache (${radius} m radius).`);
-    steps.current = 'sort';
-    steps.start('sort', 'Reading the cached features\u2026');
-    await paint();
-    features = JSON.parse(cached);
-  } else {
-    const map = await fetchMap(place, cityFile, hosted, ladder);
-    radius = map.radius;
-    steps.current = 'sort';
-    steps.start('sort');
-    await paint();
-    features = featuresFrom(map.json, makeProjector(place.lat, place.lon));
-    cacheFeatures(place, radius, ladder[0], features);
-  }
-  steps.done('sort', `${fmt(features.buildings.length)} buildings, ${fmt(features.roads.length)} roads and paths, ` +
-    `${fmt(features.trees.length)} trees, ${fmt(features.places.length)} places.`);
-  return { features, radius };
-}
-
-async function fetchMap(place, cityFile, hosted, ladder) {
-  if (hosted) {
-    steps.done('map', `${fmt(hosted.elements.length)} map elements within ${CITY_FILE_RADIUS} m, from ${cityFile} on this site.`);
-    return { json: hosted, radius: CITY_FILE_RADIUS };
-  }
-  if (!cityFile) steps.start('map');
-  const map = await fetchBuildings(place.lat, place.lon, ladder, msg => steps.note('map',
-    cityFile ? `${cityFile} is not on this site. ${msg}` : msg));
-  steps.done('map', `${fmt((map.json.elements || []).length)} map elements within ${map.radius} m.`);
-  return map;
-}
-
-// Null when none are mapped there
-async function buildMeasuredCity(features, radius, o) {
-  const measuredHalf = elevation.halfFor(radius);
-  // Before anything is draped on it
-  if (elevation.active) cityWater.levelGround(features, measuredHalf);
-
-  steps.current = 'build';
-  steps.start('build');
-  await paint();
-  resetObstacles();
-  groundMatch.half = measuredHalf;
-  const { count, skipped } = buildCity(o.buildings ? features : { ...features, buildings: [] }, measuredHalf);
-  // Painted like the wild ground, so the city sits in the same land
-  buildTerrainBase(radius, () => groundLook.apply(new THREE.MeshLambertMaterial(), groundLook.TERRAIN));
-
-  if (!o.buildings) steps.done('build', 'Buildings turned off; streets, ground and trees only.');
-  else if (count) {
-    steps.done('build', `${fmt(count)} buildings standing` +
-      (skipped ? `, ${fmt(skipped)} skipped (slivers or broken outlines).` : '.'));
-  } else {
-    steps.error('build', `No mapped buildings within ${radius} m.`);
-    say(`That spot has no mapped buildings within ${radius} m. Try somewhere more built up.`, true);
-    steps.finish(false);
-    teardownWorld();
-    return null;
-  }
-  return { count, skipped };
-}
-
-async function growWilderness(features, radius, o, seed) {
-  const city = new CityWorld(features, radius, o, MIX_HABITAT);
-  city.build();
-  providers.active = city;
-  steps.current = 'wilderness';
-  steps.start('wilderness', `Seed ${seed}, map size ${CONFIG.scale}\u2026`);
-  await paint();
-  const world = new WildernessWorld(city, seed);
-  world.terrainStep();
-  providers.active = world;
-  world.waterStep();
-  world.cabinStep();
-  const pines = world.treeStep();
-  const b = world.bounds;
-  steps.done('wilderness', `${Math.round(b.maxX - b.minX)} m square of wilderness from seed ${seed}, blended into the ` +
-    `measured ground over ${MIX_BLEND} m; ${world.cabins.length} cabins, ${world.locations.length} shore points, ` +
-    `${fmt(pines)} pines.`);
-  return world;
-}
-
-async function populateCity(world) {
-  const plan = world.population();
-  if (!plan.some(g => g.count > 0)) {
-    clearEcosystem();
-    steps.off('people', 'Turned off.');
-    return;
-  }
-  const kinds = [['human', 'people'], ['coyote', 'coyotes'], ['deer', 'deer'], ['plant', 'plants']];
-  await populateWorld(world, plan,
-    planned => `Spawning up to ${kinds.filter(([type]) => planned(type)).map(([type, name]) => `${fmt(planned(type))} ${name}`).join(', ')}\u2026`,
-    made => [
-      made.human && peopleText(made),
-      made.coyote && `${fmt(made.coyote)} coyotes`,
-      made.deer && `${fmt(made.deer)} deer`,
-      `${fmt(ecosystem.plants.length)} plants`
-    ].filter(Boolean).join(', ') + '.');
 }
 
 // The fresh seed is for the next world
@@ -1104,7 +608,7 @@ function setPlayMode(survivor) {
   if (game.on) avgFps.show();
   newEcoEl.hidden = !game.on;
   updateSky();
-  refreshMoreInfo();
+  moreInfo.refresh();
   if (game.on && player.flying) toggleFly();
   updatePlayButtons();
   wake();

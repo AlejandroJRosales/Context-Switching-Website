@@ -4,7 +4,7 @@ import {
   COVER_CELL, OCC_TILE_BITS, OCC_TILE_MASK, OCC_TILE_WORDS, SPAWN_CLEAR, STREET_STEP
 } from './1-config.js';
 import {
-  gridOf, cellKey, bounds, pointInRing, closestOnRing, rowCrossings, shareAlongSegment
+  gridOf, fileInGrid, flattenCells, cellKey, bounds, pointInRing, closestOnRing, rowCrossings, shareAlongSegment
 } from './2-core.js';
 import {
   groundAt, isWaterAt, baseAt
@@ -63,19 +63,7 @@ export function addSolids(list) {
   if (!list.length) return;
   const first = collision.gridWalls.length;
   collision.gridWalls = collision.gridWalls.concat(list);
-  for (let i = 0; i < list.length; i++) {
-    const w = list[i];
-    const x0 = Math.floor(w.minX / GRID_CELL), x1 = Math.floor(w.maxX / GRID_CELL);
-    const z0 = Math.floor(w.minZ / GRID_CELL), z1 = Math.floor(w.maxZ / GRID_CELL);
-    for (let cx = x0; cx <= x1; cx++) {
-      for (let cz = z0; cz <= z1; cz++) {
-        const k = cellKey(cx, cz);
-        let bucket = collision.wallGrid.get(k);
-        if (!bucket) collision.wallGrid.set(k, bucket = []);
-        bucket.push(first + i);
-      }
-    }
-  }
+  fileInGrid(collision.wallGrid, list, GRID_CELL, first);
   collision.solidStamp = new Uint32Array(collision.gridWalls.length);
   collision.stampNo = 0;
   fileWallBoxes();
@@ -426,40 +414,14 @@ export const cover = {
       }
     }
     this.items = this.items.concat(list);
-    for (let i = 0; i < list.length; i++) {
-      const w = list[i];
-      const x0 = Math.floor(w.minX / COVER_CELL), x1 = Math.floor(w.maxX / COVER_CELL);
-      const z0 = Math.floor(w.minZ / COVER_CELL), z1 = Math.floor(w.maxZ / COVER_CELL);
-      for (let cx = x0; cx <= x1; cx++) {
-        for (let cz = z0; cz <= z1; cz++) {
-          const k = cellKey(cx, cz);
-          let bucket = this.grid.get(k);
-          if (!bucket) this.grid.set(k, bucket = []);
-          bucket.push(first + i);
-        }
-      }
-    }
+    fileInGrid(this.grid, list, COVER_CELL, first);
     this.stamp = new Uint32Array(this.items.length);
     this.no = 0;
     this.index();
   },
 
   index() {
-    let c0 = Infinity, c1 = -Infinity, r0 = Infinity, r1 = -Infinity;
-    for (const k of this.grid.keys()) {
-      const cx = Math.floor(k / 16384) - 8192, cz = k % 16384 - 8192;
-      if (cx < c0) c0 = cx;
-      if (cx > c1) c1 = cx;
-      if (cz < r0) r0 = cz;
-      if (cz > r1) r1 = cz;
-    }
-    if (c0 > c1) { this.flat = []; this.fw = this.fh = 0; return; }
-    this.fx0 = c0; this.fz0 = r0; this.fw = c1 - c0 + 1; this.fh = r1 - r0 + 1;
-    const flat = this.flat = new Array(this.fw * this.fh).fill(null);
-    for (const [k, bucket] of this.grid) {
-      const cx = Math.floor(k / 16384) - 8192, cz = k % 16384 - 8192;
-      flat[(cz - r0) * this.fw + (cx - c0)] = bucket;
-    }
+    ({ x0: this.fx0, z0: this.fz0, cols: this.fw, rows: this.fh, cells: this.flat } = flattenCells(this.grid));
   },
 
   // Cyrus-Beck clip against each piece on the line's cells
@@ -528,22 +490,7 @@ export const occ = {
   },
 
   index() {
-    this.flat = null;
-    if (this.tiles.size === 0) { this.fw = this.fh = 0; this.flat = []; return; }
-    let c0 = Infinity, c1 = -Infinity, r0 = Infinity, r1 = -Infinity;
-    for (const k of this.tiles.keys()) {
-      const tc = Math.floor(k / 16384) - 8192, tr = k - (tc + 8192) * 16384 - 8192;
-      if (tc < c0) c0 = tc; if (tc > c1) c1 = tc;
-      if (tr < r0) r0 = tr; if (tr > r1) r1 = tr;
-    }
-    const fw = c1 - c0 + 1, fh = r1 - r0 + 1;
-    const flat = new Array(fw * fh).fill(null);
-    for (const [k, t] of this.tiles) {
-      const tc = Math.floor(k / 16384) - 8192, tr = k - (tc + 8192) * 16384 - 8192;
-      flat[(tr - r0) * fw + (tc - c0)] = t;
-    }
-    this.fc0 = c0; this.fr0 = r0; this.fw = fw; this.fh = fh;
-    this.flat = flat;
+    ({ x0: this.fc0, z0: this.fr0, cols: this.fw, rows: this.fh, cells: this.flat } = flattenCells(this.tiles));
   },
 
   build() {

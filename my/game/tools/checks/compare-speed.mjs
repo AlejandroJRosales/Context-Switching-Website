@@ -11,7 +11,7 @@ const BLOCK_TICKS = 20, WARM_BLOCKS = 12;   // the first blocks run while the br
 
 // Every frame runs one tick, since the frames are one tick apart on the game's own clock
 async function runBlock({ ticks, stepsOnly }) {
-  const [{ ecosystem }, { perfProbe }, { NPC_TICK_S }] = await Promise.all(['7b-sim', '2-core', '1-config'].map(name => import(`/src/${name}.js`)));
+  const [{ ecosystem }, { perfProbe }, { NPC_TICK_S }] = await Promise.all(['7f-sim', '2-core', '1-config'].map(name => import(`/src/${name}.js`)));
   window.gameNow ??= 1000;
   perfProbe.setOn(true);
   perfProbe.rows.length = 0;

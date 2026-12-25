@@ -1,4 +1,4 @@
-// Never calls the sim or render. Animal (7b-sim) feeds it inputs and rewards
+// Never calls the sim or render. Animal (7f-sim) feeds it inputs and rewards
 import { tools } from './2-core.js';
 
 // Two-lobe spiking network. Input feeds A and B, A and B feed each other, and both feed Output.

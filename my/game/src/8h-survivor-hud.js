@@ -1,9 +1,15 @@
 import {
-  ICON_STYLE, SURVIVOR_CONFIG, CAR_MAX_HEALTH
+  ICON_STYLE, CAR_MAX_HEALTH
 } from './1-config.js';
 import {
+  SURVIVOR_CONFIG
+} from './1f-survivor-config.js';
+import {
+  itemDef
+} from './5c-loot.js';
+import {
   personInfoFields, personBodyFields
-} from './7b-sim.js';
+} from './7d-human-body.js';
 import {
   player, physique, play
 } from './8b-player-state.js';
@@ -97,12 +103,12 @@ export const survivorHud = {
       needInfoEl.replaceChildren(...spans(personInfoFields(info, physique.sex)));
       needBodyEl.replaceChildren(...spans(personBodyFields(info, physique.sex, physique.look)));
     }
-    const roundsOf = it => it && SURVIVOR_CONFIG.inventory.items[it.kind].weapon ? roundsText(it.mag + it.reserve) : '';
+    const roundsOf = it => it && itemDef(it.kind).weapon ? roundsText(it.mag + it.reserve) : '';
     const slots = game.inventory.map(it => it ? it.kind + roundsOf(it) : '').join(',') + '|' + game.inventory.indexOf(game.weapon);
     if (slots !== this._shownSlots) {
       this._shownSlots = slots;
       game.inventory.forEach((it, i) => {
-        const el = slotEls[i], item = it && SURVIVOR_CONFIG.inventory.items[it.kind];
+        const el = slotEls[i], item = it && itemDef(it.kind);
         showIcon(el.querySelector('span'), item ? item.icon : '', ICON_STYLE.slotPx);
         el.querySelector('.rounds').textContent = roundsOf(it);
         el.disabled = !item;
@@ -110,7 +116,7 @@ export const survivorHud = {
       });
       // Inventory changes can free or fill a needed slot
       updatePlayButtons();
-      const c = game.craftable(), made = c && SURVIVOR_CONFIG.inventory.items[c.recipe.makes];
+      const c = game.craftable(), made = c && itemDef(c.recipe.makes);
       showIcon(craftEl.querySelector('span'), made ? made.icon : '', ICON_STYLE.slotPx);
       craftEl.disabled = !made;
       craftEl.setAttribute('aria-label', made ? `Craft ${made.label.toLowerCase()}` : 'Nothing to craft');
@@ -158,7 +164,7 @@ export const survivorHud = {
     const row = (k, v) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v; runStatsEl.append(dt, dd); };
     row('Days survived', (r.hours / 24).toFixed(1));
     for (const [kind, n] of eaten) {
-      const def = SURVIVOR_CONFIG.inventory.items[kind];   // none for kills
+      const def = itemDef(kind);   // none for kills
       row(`${def ? SURVIVOR_ACTIONS[def.action].past : 'Ate'} (${def?.label.toLowerCase() ?? kind})`, n);
     }
     if (!eaten.length) row('Ate', 'nothing');

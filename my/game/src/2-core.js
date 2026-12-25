@@ -71,8 +71,8 @@ export function offsetRing(pts, t) {
   return { pts, inner, E, t, ok };
 }
 
-export function gridOf(items, cell) {
-  const g = new Map();
+// Files each item's index, counted from `first`, under every cell its box touches
+export function fileInGrid(grid, items, cell, first = 0) {
   for (let i = 0; i < items.length; i++) {
     const w = items[i];
     const x0 = Math.floor(w.minX / cell), x1 = Math.floor(w.maxX / cell);
@@ -80,14 +80,16 @@ export function gridOf(items, cell) {
     for (let cx = x0; cx <= x1; cx++) {
       for (let cz = z0; cz <= z1; cz++) {
         const k = cellKey(cx, cz);
-        let bucket = g.get(k);
-        if (!bucket) g.set(k, bucket = []);
-        bucket.push(i);
+        let bucket = grid.get(k);
+        if (!bucket) grid.set(k, bucket = []);
+        bucket.push(first + i);
       }
     }
   }
-  return g;
+  return grid;
 }
+
+export function gridOf(items, cell) { return fileInGrid(new Map(), items, cell); }
 
 export function hash01(i) {
   const v = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
@@ -105,8 +107,27 @@ export function seededRandom(seed) {
   };
 }
 
-// An integer key avoids string building, and is unique while |cx| and |cz| stay under 8192
-export function cellKey(cx, cz) { return (cx + 8192) * 16384 + (cz + 8192); }
+// An integer key avoids string building, and is unique while |cx| and |cz| stay under CELL_LIMIT
+const CELL_LIMIT = 8192, CELL_SPAN = 2 * CELL_LIMIT;
+export function cellKey(cx, cz) { return (cx + CELL_LIMIT) * CELL_SPAN + (cz + CELL_LIMIT); }
+function cellOfKey(key) { return [Math.floor(key / CELL_SPAN) - CELL_LIMIT, key % CELL_SPAN - CELL_LIMIT]; }
+
+// Lays a cellKey map out as rows of `cols`, so a hot lookup indexes an array instead of hashing a key
+export function flattenCells(map) {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const key of map.keys()) {
+    const [cx, cz] = cellOfKey(key);
+    x0 = Math.min(x0, cx); x1 = Math.max(x1, cx);
+    z0 = Math.min(z0, cz); z1 = Math.max(z1, cz);
+  }
+  if (x0 > x1) return { x0: 0, z0: 0, cols: 0, rows: 0, cells: [] };
+  const cols = x1 - x0 + 1, rows = z1 - z0 + 1, cells = new Array(cols * rows).fill(null);
+  for (const [key, value] of map) {
+    const [cx, cz] = cellOfKey(key);
+    cells[(cz - z0) * cols + (cx - x0)] = value;
+  }
+  return { x0, z0, cols, rows, cells };
+}
 
 export function pointInRing(pts, x, z) {
   let inside = false;

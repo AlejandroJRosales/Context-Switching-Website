@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import {
   NPC_UNIT, CAT_RADIUS, CAT_BODY_H, STEP_UP, CAT_SCALE, CAT_RUN_FROM, CAR_LEN, CAT_DOOR, CAR_WID, CAT_BOARD_TIMEOUT,
-  CAT_WALK_WITHIN, CAT_FOLLOW_M, GAIT_MS, CAT_JUMP_TIME, CAT_SEAT, EYE_HEIGHT, CAT_PET_STEP_SPEED,
-  CAT_PET_SETTLED, CAT_PET_TURN_RATE, HUMAN_PET, CAT_HEAD_TOP, SPECIES, PET_BEND_LEVELS, CAT_HEAD_FWD
+  CAT_WALK_WITHIN, CAT_FOLLOW_M, GAIT_MS, CAT_JUMP_TIME, CAT_SEAT, EYE_HEIGHT, CAT_PET_STEP_SPEED, CAT_PET_SETTLED,
+  CAT_PET_TURN_RATE, HUMAN_PET, CAT_HEAD_TOP, SPECIES, PET_BEND_LEVELS, CAT_HEAD_FWD
 } from './1-config.js';
 import {
   loop, smooth01, clamp01, shortestTurn
@@ -18,10 +18,16 @@ import {
 } from './5-collision.js';
 import {
   ecosystem
-} from './7b-sim.js';
+} from './7f-sim.js';
 import {
-  graphics, daylight, humanPetHand, petBendAt, humanPetPack
-} from './8a-render.js';
+  humanPetHand, petBendAt, humanPetPack
+} from './7i-human-pose.js';
+import {
+  daylight
+} from './7s-weather-clock.js';
+import {
+  graphics
+} from './7u-graphics.js';
 import {
   player, physique, stance
 } from './8b-player-state.js';
@@ -178,7 +184,6 @@ class CatCompanion {
     if (lx < CAR_WID / 2 + 0.1) return [Math.min(lx, -CAT_DOOR), end];
     return [CAT_DOOR, 0];
   }
-
 
   legs(swing, tuck) {
     const legs = this.mesh.userData.legs;

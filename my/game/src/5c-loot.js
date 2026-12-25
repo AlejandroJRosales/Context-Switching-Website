@@ -1,13 +1,19 @@
 import {
-  SURVIVOR_CONFIG, WEAPONS, FOOD_BOX_HEIGHT, FOOD_BOX_REACH
+  WEAPONS, FOOD_BOX_HEIGHT, FOOD_BOX_REACH
 } from './1-config.js';
+import {
+  SURVIVOR_CONFIG
+} from './1f-survivor-config.js';
 import {
   tools
 } from './2-core.js';
 
 // `own` overrides the food and water
+// A kind's row in the item table, or undefined for one that is not an item
+export const itemDef = kind => SURVIVOR_CONFIG.inventory.items[kind];
+
 export function makeItem(kind, own = null) {
-  const def = SURVIVOR_CONFIG.inventory.items[kind], gun = def.weapon ? WEAPONS[def.weapon] : null;   // null unless a weapon
+  const def = itemDef(kind), gun = def.weapon ? WEAPONS[def.weapon] : null;   // null unless a weapon
   return {
     kind, food: def.food ?? 0, water: def.water ?? 0, cures: def.cures ?? [],
     mag: gun ? gun.magazine : 0, reserve: gun ? gun.reserve : 0, ...own

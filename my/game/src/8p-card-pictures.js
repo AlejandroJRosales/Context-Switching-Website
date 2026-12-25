@@ -11,13 +11,19 @@ import {
 } from './3-gfx.js';
 import {
   Animal, ecosystem
-} from './7b-sim.js';
+} from './7f-sim.js';
 import {
   BrainView
-} from './7c-brain-view.js';
+} from './7g-brain-view.js';
 import {
-  animalRenderer, blobShadows, graphics
-} from './8a-render.js';
+  animalRenderer
+} from './7n-animal-renderer.js';
+import {
+  graphics
+} from './7u-graphics.js';
+import {
+  blobShadows
+} from './7w-blob-shadows.js';
 import {
   playerBodyOf
 } from './8b-player-state.js';

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
-  GLOBAL_VIEW, HUMAN_GAIT_EASE, NPC_TICK_S, HUMAN_LEG, EYE_HEIGHT, NPC_UNIT, SPECIES, CROUCH_DROP,
-  TPP_BACK, TPP_UP, LOOK_PITCH_MAX, GUN_RECOIL, CAMERA_FOV, GUN_DRAW, GUN_POSE, GUN_VIEW, GUN_RELOAD
+  GLOBAL_VIEW, HUMAN_GAIT_EASE, NPC_TICK_S, HUMAN_LEG, EYE_HEIGHT, NPC_UNIT, SPECIES, CROUCH_DROP, TPP_BACK, TPP_UP,
+  LOOK_PITCH_MAX, GUN_RECOIL, CAMERA_FOV, GUN_DRAW, GUN_POSE, GUN_VIEW, GUN_RELOAD
 } from './1-config.js';
 import {
   footfallBetween, sound, wake, loop
@@ -19,13 +19,30 @@ import {
   supportAt, shellAt, collision, solidOverlap
 } from './5-collision.js';
 import {
-  humanFightAct, ecosystem
-} from './7b-sim.js';
+  humanFightAct
+} from './7c-body-poses.js';
 import {
-  animalRenderer, HUMAN_INSTANCE_ATTRS, writeHumanLook, stepGait, graphics, blobShadows, humanGunPack, populationText,
-  gunDrawShares, GUN_PACK, humanGaitTerms, humanGunWaist, humanGunHand, gunMagShown,
+  ecosystem
+} from './7f-sim.js';
+import {
+  stepGait, humanGunPack, gunDrawShares, GUN_PACK, humanGaitTerms, humanGunWaist, humanGunHand, gunMagShown,
   humanSupportHand, keyAt
-} from './8a-render.js';
+} from './7i-human-pose.js';
+import {
+  HUMAN_INSTANCE_ATTRS, writeHumanLook
+} from './7l-figure-materials.js';
+import {
+  animalRenderer
+} from './7n-animal-renderer.js';
+import {
+  populationText
+} from './7r-health-bars.js';
+import {
+  graphics
+} from './7u-graphics.js';
+import {
+  blobShadows
+} from './7w-blob-shadows.js';
 import {
   physique, player, play, bodyYaw, controls
 } from './8b-player-state.js';

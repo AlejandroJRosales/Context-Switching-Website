@@ -22,7 +22,7 @@ async function section(name, fn) {
 
 const g = await openGame({ rootDir, threeDir, mode: 'zombies' });
 await g.page.evaluate(async () => {
-  const sim = await import('/src/7b-sim.js'), cfg = await import('/src/1-config.js'), col = await import('/src/5-collision.js');
+  const sim = await import('/src/7f-sim.js'), cfg = await import('/src/1-config.js'), col = await import('/src/5-collision.js');
   const pg = { ...await import('/src/8b-player-state.js'), ...await import('/src/8e-survivor.js'), ...await import('/src/8h-survivor-hud.js'), ...await import('/src/5c-loot.js') };
   const E = sim.ecosystem, shots = [];
   const strike = E.projectiles.strike.bind(E.projectiles);
@@ -155,7 +155,7 @@ await section('gun rounds merge', async () => {
 
 await section('zombie skin', async () => {
   await g.page.evaluate(async () => {
-    F.r = await import('/src/8a-render.js');
+    F.r = { ...await import('/src/7n-animal-renderer.js'), ...await import('/src/7l-figure-materials.js') };
     const z = F.E.animals.find(a => a.alive && a.type === 'human' && !a.zombie && a.gun === null);
     z.turn(); z.foodNeed = 0;
     F.cur = { z };
@@ -240,7 +240,7 @@ await g.close();
 const g2 = await openGame({ rootDir, threeDir });
 await section('Observer defaults', async () => {
   const r = await g2.page.evaluate(async () => {
-    const E = (await import('/src/7b-sim.js')).ecosystem, people = E.animals.filter(a => a.type === 'human');
+    const E = (await import('/src/7f-sim.js')).ecosystem, people = E.animals.filter(a => a.type === 'human');
     return { people: people.length, brainless: people.filter(a => a.brain === null).length, armed: people.filter(a => a.gun !== null).length };
   });
   check('Observer starts with every person brained, none armed', r.people > 0 && r.brainless === 0 && r.armed === 0, `${r.brainless} brainless, ${r.armed} armed of ${r.people}`);

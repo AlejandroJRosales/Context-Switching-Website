@@ -1,6 +1,8 @@
 // Reads emitting bodies and never writes them, so sound cannot change the sim
 import * as THREE from 'three';
-import { SOUND } from './1-config.js';
+import {
+  SOUND
+} from './1-config.js';
 import { SOUND_MODELS } from './1b-sound-models.js';
 import { seededRandom } from './2-core.js';
 

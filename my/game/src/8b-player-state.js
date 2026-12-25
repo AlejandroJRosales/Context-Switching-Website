@@ -8,8 +8,11 @@ import {
   tools, wake, shortestTurn
 } from './2-core.js';
 import {
-  humanLook, customizeHumanLook, ecosystem, humanMassKg, humanFightMassKg, personInfoKey
-} from './7b-sim.js';
+  humanLook, customizeHumanLook, humanMassKg, humanFightMassKg, personInfoKey
+} from './7d-human-body.js';
+import {
+  ecosystem
+} from './7f-sim.js';
 
 // The look is a copy, so a later change to the choices leaves this body as it is
 export function playerBodyOf(custom) {

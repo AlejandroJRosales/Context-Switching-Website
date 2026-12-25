@@ -1,12 +1,14 @@
-// Fills 8a-render's renderInputs and the sim's car box
+// Fills 7h-view-frustum's renderInputs and the sim's car box
 import * as THREE from 'three';
 import {
-  SOUND, CAR_R, NPC_RADIUS, CAR_CIRCLES, NPC_UNIT, CAR_STEP_UP, CAR_TOP, CAR_HEALTH_PER_J, SURVIVOR_CONFIG,
-  CAR_DOOR_SPOTS, CAR_SCALE, CAR_TRANSIT, PLAYER_HEIGHT, CROUCH_DROP, EYE_HEIGHT, WALK_SPEED, JOG_SPEED, PLAYER_RADIUS, HEAD_CLEAR,
-  CAM_PITCH, CAM_PIVOT, CAM_DIST, FOOT_TURN_RATE, STEP_UP, SWIM_DRAG, SWIM_JUMP, SWIM_FLOAT, GRAVITY, GROUND_SNAP,
-  SWIM_DEPTH, bodyJumpSpeed, JUMP_SPEED, SWIM_SPEED, CROUCH_SPEED, RUN_SPEED, FLY_SPEED, CROUCH_RATE, DOWN_VIEW,
-  CAR_LEN, CAR_WID
+  SOUND, CAR_R, NPC_RADIUS, CAR_CIRCLES, NPC_UNIT, CAR_STEP_UP, CAR_TOP, CAR_HEALTH_PER_J, CAR_DOOR_SPOTS, CAR_SCALE,
+  CAR_TRANSIT, PLAYER_HEIGHT, CROUCH_DROP, EYE_HEIGHT, WALK_SPEED, JOG_SPEED, PLAYER_RADIUS, HEAD_CLEAR, CAM_PITCH,
+  CAM_PIVOT, CAM_DIST, FOOT_TURN_RATE, STEP_UP, SWIM_DRAG, SWIM_JUMP, SWIM_FLOAT, GRAVITY, GROUND_SNAP, SWIM_DEPTH,
+  bodyJumpSpeed, JUMP_SPEED, SWIM_SPEED, CROUCH_SPEED, RUN_SPEED, FLY_SPEED, CROUCH_RATE, DOWN_VIEW, CAR_LEN, CAR_WID
 } from './1-config.js';
+import {
+  SURVIVOR_CONFIG
+} from './1f-survivor-config.js';
 import {
   SOUND_MODELS
 } from './1b-sound-models.js';
@@ -24,10 +26,10 @@ import {
 } from './5-collision.js';
 import {
   ecosystem, Ecosystem
-} from './7b-sim.js';
+} from './7f-sim.js';
 import {
   renderInputs
-} from './8a-render.js';
+} from './7h-view-frustum.js';
 import {
   play, player, stance, chaseCam, controls, touchMove, facePlayer, held, pedal, physique
 } from './8b-player-state.js';

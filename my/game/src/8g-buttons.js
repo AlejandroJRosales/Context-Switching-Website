@@ -1,12 +1,15 @@
 import {
-  ICON_STYLE, ICONS, GUN_BUTTON_FACE, AIM_BUTTON_GAP_PX
+  ICON_STYLE, GUN_BUTTON_FACE, AIM_BUTTON_GAP_PX
 } from './1-config.js';
+import {
+  ICONS
+} from './1e-icons.js';
 import {
   wake
 } from './2-core.js';
 import {
   ecosystem
-} from './7b-sim.js';
+} from './7f-sim.js';
 import {
   pedal, controls, play, player, touchUi
 } from './8b-player-state.js';

@@ -3,7 +3,7 @@ import {
 } from './1-config.js';
 import {
   feetInches, humanLook
-} from './7b-sim.js';
+} from './7d-human-body.js';
 import {
   cardEl
 } from './8m-load-steps.js';

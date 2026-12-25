@@ -1,11 +1,16 @@
 // Draws nothing, and reaches the gun view and HUD through gamePorts
 import * as THREE from 'three';
 import {
-  ICONS, NEED_FULL, SURVIVOR_CONFIG, RULE_PEOPLE, HUMAN_KIND_ID, NPC_GENE_START, NPC_FIGHT_MOVES,
-  HUNTS_MASK, NIGHT_PREY_MASK, ZOMBIES, DIET_WATER_SHARE, WEAPONS, OBSERVER_WEAPON, CHEAT_GUN, BULLET_AIM_M, GRAVITY,
-  EYE_HEIGHT, HEAD_CLEAR, HUMAN_GAIT_JUMP, PLAYER_RADIUS, NPC_RADIUS, NPC_ATTACK_COOLDOWN_S, CARRION_MASK,
-  HUMAN_TYPE_ID, playerPlantFood
+  NEED_FULL, RULE_PEOPLE, HUMAN_KIND_ID, NPC_GENE_START, NPC_FIGHT_MOVES, HUNTS_MASK, NIGHT_PREY_MASK, ZOMBIES,
+  DIET_WATER_SHARE, WEAPONS, OBSERVER_WEAPON, CHEAT_GUN, BULLET_AIM_M, GRAVITY, EYE_HEIGHT, HEAD_CLEAR, HUMAN_GAIT_JUMP,
+  PLAYER_RADIUS, NPC_RADIUS, NPC_ATTACK_COOLDOWN_S, CARRION_MASK, HUMAN_TYPE_ID
 } from './1-config.js';
+import {
+  ICONS
+} from './1e-icons.js';
+import {
+  SURVIVOR_CONFIG, playerPlantFood
+} from './1f-survivor-config.js';
 import {
   tools, sound
 } from './2-core.js';
@@ -22,17 +27,26 @@ import {
   foodBoxes
 } from './5b-food-boxes.js';
 import {
-  makeItem, rollLoot, searchBody, hasLoot, groundItems
+  makeItem, itemDef, rollLoot, searchBody, hasLoot, groundItems
 } from './5c-loot.js';
 import {
   shelters
-} from './6-worlds.js';
+} from './6f-cabins.js';
 import {
-  ecosystem, startFightMove, conditionShare, regenStep, simSky, Ecosystem
-} from './7b-sim.js';
+  startFightMove
+} from './7c-body-poses.js';
+import {
+  conditionShare, regenStep
+} from './7d-human-body.js';
+import {
+  simSky
+} from './7e-sky-clock.js';
+import {
+  ecosystem, Ecosystem
+} from './7f-sim.js';
 import {
   plantRenderer
-} from './8a-render.js';
+} from './7o-plant-renderer.js';
 import {
   play, player, bodyYaw, physique, stance
 } from './8b-player-state.js';
@@ -100,7 +114,7 @@ export const SURVIVOR_FIELD_ACTIONS = {
     run: () => petting.start()
   }
 };
-const RULE_GUN_KIND = Object.keys(SURVIVOR_CONFIG.inventory.items).find(k => SURVIVOR_CONFIG.inventory.items[k].weapon === RULE_PEOPLE.weapon);
+const RULE_GUN_KIND = Object.keys(SURVIVOR_CONFIG.inventory.items).find(k => itemDef(k).weapon === RULE_PEOPLE.weapon);
 // Each count is nextShare as likely as the one below it
 function rollLootRounds() {
   const { max, nextShare } = RULE_PEOPLE.lootRounds;
@@ -310,14 +324,17 @@ export const game = {
   },
 
   giveStartGun() {
-    const S = SURVIVOR_CONFIG.startGun, free = this.inventory.indexOf(null);
+    const S = SURVIVOR_CONFIG.startGun, free = this.freeSlot();
     if (free < 0) return;
-    const gun = WEAPONS[SURVIVOR_CONFIG.inventory.items[S.item].weapon];
+    const gun = WEAPONS[itemDef(S.item).weapon];
     this.inventory[free] = this.makeItem(S.item, { mag: gun.magazine, reserve: gun.magazine * S.spareMags });
   },
 
+  // -1 with every slot full
+  freeSlot() { return this.inventory.indexOf(null); },
+
   carriedGun() {
-    if (this.on) return this.inventory.find(it => it !== null && SURVIVOR_CONFIG.inventory.items[it.kind].weapon) ?? null;
+    if (this.on) return this.inventory.find(it => it !== null && itemDef(it.kind).weapon) ?? null;
     if (!this.weaponChoice) return null;
     return this.observerGun ??= this.makeItem(OBSERVER_WEAPON.item, { reserve: OBSERVER_WEAPON.reserve });
   },
@@ -325,7 +342,7 @@ export const game = {
   armCheat() {
     let gun = this.carriedGun();
     if (!gun && this.on) {
-      const free = this.inventory.indexOf(null);
+      const free = this.freeSlot();
       if (free >= 0) gun = this.inventory[free] = this.makeItem(CHEAT_GUN.item);
     }
     if (!gun) return false;
@@ -337,7 +354,7 @@ export const game = {
     return true;
   },
 
-  gunOf(item) { return WEAPONS[SURVIVOR_CONFIG.inventory.items[item.kind].weapon]; },
+  gunOf(item) { return WEAPONS[itemDef(item.kind).weapon]; },
 
   startReload(w, gun, now) { if (w.reserve > 0 && w.mag < gun.magazine) this.reloadUntil = now + gun.reloadS; },
   finishReload(w, gun) {
@@ -618,33 +635,33 @@ export const game = {
   // The body stays, and an armed one's gun is already on the ground
   loot(body) {
     if (!this.canLoot()) return;
-    const free = this.inventory.indexOf(null);
+    const free = this.freeSlot();
     const found = searchBody(body).pop();   // undefined when it had nothing
     if (found) this.takeItem(found, free);
   },
 
   // An armed body's gun is on the ground, so only a free slot matters
-  canLoot() { return this.inventory.includes(null); },
+  canLoot() { return this.freeSlot() >= 0; },
   // A gun needs no free slot when it merges into a carried one of its kind
   canTake(item) {
-    return this.inventory.includes(null) || (!!SURVIVOR_CONFIG.inventory.items[item.kind].weapon && this.carries(item.kind));
+    return this.freeSlot() >= 0 || (!!itemDef(item.kind).weapon && this.carries(item.kind));
   },
   pickUp(drop) {
     if (!this.canTake(drop.item)) return;
     groundItems.take(drop);
-    this.takeItem(drop.item, this.inventory.indexOf(null));
+    this.takeItem(drop.item, this.freeSlot());
   },
   carries(kind) { return this.inventory.some(it => it !== null && it.kind === kind); },
   // Leaves slot i empty when a gun's rounds merge
   takeItem(item, i) {
-    const isGun = !!SURVIVOR_CONFIG.inventory.items[item.kind].weapon;
+    const isGun = !!itemDef(item.kind).weapon;
     const same = isGun ? this.inventory.find((it, k) => it !== null && k !== i && it.kind === item.kind) : undefined;
     if (same) { same.reserve += item.mag + item.reserve; if (i >= 0) this.inventory[i] = null; }
     else this.inventory[i] = item;
   },
 
   butcher(body) {
-    const free = this.inventory.indexOf(null);
+    const free = this.freeSlot();
     if (free < 0) return;
     ecosystem.removeCorpse(body);
     this.inventory[free] = this.makeItem('meat');
@@ -658,7 +675,7 @@ export const game = {
   atWater(px, pz) { return (player.grounded || player.swimming) && isWaterAt(px, pz); },
 
   harvest(p) {
-    const free = this.inventory.indexOf(null);
+    const free = this.freeSlot();
     if (free < 0) return;
     const food = playerPlantFood(p.health);
     p.health = 0;
@@ -670,18 +687,18 @@ export const game = {
 
   // The crate moves elsewhere, as when eaten
   collect(crate) {
-    const free = this.inventory.indexOf(null);
+    const free = this.freeSlot();
     if (free < 0) return;
     foodBoxes.eat(crate);
     this.inventory[free] = this.makeItem('crate');
   },
 
-  verbOf(it) { return it === this.weapon ? 'Holster' : SURVIVOR_ACTIONS[SURVIVOR_CONFIG.inventory.items[it.kind].action].verb; },
+  verbOf(it) { return it === this.weapon ? 'Holster' : SURVIVOR_ACTIONS[itemDef(it.kind).action].verb; },
 
   useSlot(i) {
     const item = this.inventory[i];
     if (!item || this.dead) return;
-    const act = SURVIVOR_ACTIONS[SURVIVOR_CONFIG.inventory.items[item.kind].action];
+    const act = SURVIVOR_ACTIONS[itemDef(item.kind).action];
     if (act.consumed) { this.inventory[i] = null; this.tally(item.kind); }
     act.run(this, i, item);
     gamePorts.hud.draw();
@@ -707,7 +724,7 @@ export const game = {
     if (!item || !this.on) return;
     if (this.weapon === item) this.equip(null);
     this.inventory[i] = null;
-    if (SURVIVOR_CONFIG.inventory.items[item.kind].ground) groundItems.put(item, player.pos.x, player.pos.y - EYE_HEIGHT, player.pos.z);
+    if (itemDef(item.kind).ground) groundItems.put(item, player.pos.x, player.pos.y - EYE_HEIGHT, player.pos.z);
   },
 
   die(cause) {

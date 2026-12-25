@@ -13,10 +13,16 @@ import {
 } from './4-provider.js';
 import {
   ecosystem
-} from './7b-sim.js';
+} from './7f-sim.js';
 import {
-  graphics, animalRenderer, npcOnScreen
-} from './8a-render.js';
+  npcOnScreen
+} from './7h-view-frustum.js';
+import {
+  animalRenderer
+} from './7n-animal-renderer.js';
+import {
+  graphics
+} from './7u-graphics.js';
 
 const debugEl = document.getElementById('debug');
 const debugInfoEl = document.getElementById('debuginfo');

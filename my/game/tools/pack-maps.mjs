@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import assert from 'node:assert';
-import { AREA_KEYS, PLACE_KEYS, PLACE_OF, SMALL_BUILDINGS } from '../src/1-config.js';
+import { AREA_KEYS, PLACE_KEYS, PLACE_OF } from '../src/1-config.js';
+import { SMALL_BUILDINGS } from '../src/1c-small-buildings.js';
 
 const [inDir, outDir] = process.argv.slice(2);
 if (!inDir || !outDir) { console.error('usage: node tools/pack-maps.mjs <downloadedDir> <outDir>'); process.exit(2); }
