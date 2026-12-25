@@ -1,111 +1,113 @@
 <!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<html lang=en>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Tiny Town</title>
 <style>
 :root{--knob:20px;--overhang:2px}
-html,body{margin:0;height:100%;background:#333;overflow:hidden;overscroll-behavior:none;font:13px/1.5 system-ui,sans-serif;color:#eee;-webkit-user-select:none;user-select:none}
-canvas{display:block;width:100%;height:100%;touch-action:none}
-#hud{position:fixed;left:12px;top:10px;pointer-events:none;display:flex;align-items:center;gap:14px}
+html,body{margin:0;background:#333;overflow:hidden;overscroll-behavior:none;font:20px/1.5 system-ui,sans-serif;color:#eee;-webkit-user-select:none;user-select:none}
+body>*{position:fixed}
+canvas{width:100%;height:100%;touch-action:none}
+#hud{left:12px;top:10px;pointer-events:none;display:flex;align-items:center;gap:14px}
 .icon,.chip{pointer-events:auto;cursor:pointer;color:inherit;background:none;border:0;touch-action:manipulation}
-.icon svg{display:block}
-#fullscreen{position:fixed;top:calc(8px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));padding:4px}
-#fullscreen svg{width:23px;height:23px}
+svg{display:block;width:var(--knob)}
+#fullscreen{top:calc(8px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));padding:4px}
+#fullscreen svg{width:23px}
 #refresh{padding:1px}
-#refresh svg{width:var(--knob);height:var(--knob)}
-.chip{font:inherit;padding:0 2px 0 12px;display:inline-flex;align-items:center;
+.chip{padding:0 2px 0 12px;display:inline-flex;align-items:center;
 	i{position:relative;width:30px;height:14px;border-radius:7px;background:#ffffff59;transition:background .15s;
 	&::after{content:'';position:absolute;top:calc(50% - var(--knob)/2);left:calc(-1*var(--overhang));width:var(--knob);height:var(--knob);border-radius:50%;background:#fff;transition:left .15s}}
 	&[aria-pressed=true] i{background:#6fc283;&::after{left:calc(100% + var(--overhang) - var(--knob))}}}
-@media (max-width:600px){#hud{font-size:11px;left:8px;top:8px}}
-#shoot{position:fixed;right:calc(24px + env(safe-area-inset-right));bottom:calc(28px + env(safe-area-inset-bottom));width:76px;height:76px;border-radius:50%;background:#0006;font:inherit;font-size:15px}
-#load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:20px;background:#282828bf}
+@media (max-width:600px){#hud{left:8px;top:8px}}
+#shoot{right:calc(24px + env(safe-area-inset-right));bottom:calc(28px + env(safe-area-inset-bottom));width:76px;height:76px;border-radius:50%;background:#0006;font:inherit;font-size:15px}
+#load{inset:0;display:grid;place-content:center;background:#282828bf}
 </style>
-</head>
-<body>
-<canvas id="c"></canvas>
-<div id="hud"><button id="chipWalk" class="chip" aria-pressed="false"><i></i></button><button id="refresh" class="icon" aria-label="New world"><svg viewBox="0 0 24 24"><path d="M19.42 4.58A10.5 10.5 0 1 0 21.87 15.59" fill="none" stroke="currentColor" stroke-width="2.9"/><path d="M24 0V10.6H13.5Z" fill="currentColor"/></svg></button></div>
-<button id="fullscreen" class="icon" aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5V5.5a2 2 0 0 1 2-2h3M15.5 3.5h3a2 2 0 0 1 2 2v3M20.5 15.5v3a2 2 0 0 1-2 2h-3M8.5 20.5h-3a2 2 0 0 1-2-2v-3"/></svg></button>
-<button id="shoot" class="icon" hidden>Shoot</button>
-<div id="load">Generating world...</div>
+<canvas id=c></canvas>
+<div id=hud><button id=chipWalk class=chip aria-pressed=false><i></i></button><button id=refresh class=icon aria-label="New world"><svg viewBox="0 0 24 24"><path fill=none stroke=currentColor stroke-width=2.9 d="M19.42 4.58A10.5 10.5 0 1 0 21.87 15.59"/><path fill=currentColor d="M24 0V10.6H13.5Z"/></svg></button></div>
+<button id=fullscreen class=icon aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3m7 0h3a2 2 0 0 1 2 2v3m0 7v3a2 2 0 0 1-2 2h-3m-7 0h-3a2 2 0 0 1-2-2v-3"/></svg></button>
+<button id=shoot class=icon hidden>Shoot</button>
+<div id=load>Generating world...</div>
 <script type="module">
 
-const{PI,abs,asin,atan2,ceil,cos,exp,floor,imul,max,min,random,round,sin,sqrt,tan}=Math,
-	doc=document,byId=id=>doc.getElementById(id),upTo=n=>[...Array(n).keys()],
-	hypot=(x,y,z=0)=>sqrt(x*x+y*y+z*z); // far cheaper than Math.hypot
+const{PI,abs,asin,atan2,ceil,cos,exp,floor,fround,imul,max,min,random,round,sin,sqrt,tan}=Math,
+	{assign,entries}=Object,doc=document,upTo=n=>[...Array(n).keys()],
+	len=(x,y,z=0)=>sqrt(x*x+y*y+z*z), // far cheaper than Math.hypot
+clamp=(x,a,b)=>x<a?a:x>b?b:x,
+	mix=(a,b,t)=>a*(1-t)+b*t,
+	ease=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)},
+	dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
+	arc=(from,to)=>atan2(sin(to-from),cos(to-from)), // the short way around
+	turnTo=(from,to,t)=>from+arc(from,to)*min(1,t),
+	add=(p,dir,t)=>p.map((x,k)=>x+dir[k]*t),
+	unit=v=>{const l=len(...v);return v.map(x=>x/l)},
+	gap=(a,b)=>len(a.x-b.x,a.z-b.z),
+	turnBy=yaw=>{const c=cos(yaw),s=sin(yaw);return([x,y,z])=>[x*c-z*s,y,x*s+z*c]},
 // every tunable number lives here
-const CFG={
-	grid:512, // vertices per side of the heightmap
-	cell:5, // meters between vertices
-	heightScale:520, // meters at the highest peak
-	oceanFloor:-.25, // normalized height of open ocean floor
-	erosion:{dropsPerCell:.8,radius:2,inertia:.05,capacity:4,minCapacity:.01,
-		erode:.3,deposit:.3,evaporate:.01,gravity:4,lifetime:30},
-	smoothPasses:1, // 3x3 blur passes after erosion, more is rounder
-	sun:[.55,.42,.3], // direction toward the sun
-	softness:8, // higher = sharper shadow edges
-	shadowBias:1,
-	ao:{radius:6,strength:.012,min:.45},
-	biome:{treeline:.42,snowline:.55,beach:4,flatness:[.8,.9]}, // fractions of heightScale, beach in meters
-	trees:{max:30000,perCell:1.2,minSize:9,maxSize:18,scattered:.01,sink:.03,shadow:.4,shadowRes:4}, // shadow is sun left under a tree, shadowRes is texels per cell
-	buildings:{count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // meters, maxHeight is a fraction of heightScale, knee is the wall height left while indoors
+N=512, // vertices per side of the heightmap
+	CELL=5, // meters between vertices
+	H=520, // meters at the highest peak
+	SEABED=-.25, // normalized height of open ocean floor
+	RAIN={drops:.8,radius:2,inertia:.05,capacity:4,minCap:.01,
+		erode:.3,deposit:.3,dry:.01,gravity:4,steps:30},
+	BLURS=1, // 3x3 blur passes after erosion, more is rounder
+	SUN=unit([.55,.42,.3]), // direction toward the sun
+	SOFT=8, // higher = sharper shadow edges
+	BIAS=1,
+	AO={radius:6,gain:.012,min:.45},
+	BIOME={treeline:.42,snowline:.55,beach:4,flatness:[.8,.9]}, // fractions of H, beach in meters
+	TREE={max:30000,perCell:1.2,minSize:9,maxSize:18,stray:.01,sink:.03,shadow:.4,shadowRes:4}, // shadow is sun left under a tree, shadowRes is texels per cell
+	SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // meters, maxHeight is a fraction of H, knee is the wall height left while indoors
 		bake:{tile:160,rays:24,reach:30}}, // lightmap texels, sky rays, shadow length
-	player:{walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swing:.7,cadence:1.2, // jump is takeoff speed, wade is floating depth
+	MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swing:.7,pace:1.2, // jump is takeoff speed, wade is floating depth
 		radius:.4,height:1.9,step:.7,stride:.25},
-	zombies:{every:15,first:3,more:1,max:200,speed:15,screenEdge:1.1,searchStep:4}, // a wave each `every` seconds, each has `more` than the last, screenEdge 1 is the exact edge
-	gun:{shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,range:200,step:.5,hitRadius:1,turn:30,tolerance:.1,hold:.5}, // shoulder is right, up, the gun pivots there and bullets start muzzle meters ahead of it, spread is how far to each side the gun looks for a target, hold is seconds spent facing the target, a mouse takes over right after the shot
-	orbit:{dist:3400,minDist:300,maxDist:9000,yaw:.6,elev:.55,minElev:.05,maxElev:1.5,drag:.005,zoom:.001},
-	view:{
-		orbit:{fov:40,near:2,far:20000,fog:.00002},
-		walk:{size:55,startYaw:PI/4,turn:4,searchStep:PI/12,pitch:-.6155,dist:160,near:1,far:4000,fog:0,
-			blur:[.3,1.3,.018]}, // start and peak from center to edge, radius
-	},
-	background:[.2,.2,.2],
-	touch:{stickRadius:60,rightFrom:.5,doubleTap:300}, // radius in CSS px, rightFrom is the fraction of the screen where the stick side ends and the sprint and jump side starts, doubleTap is the most milliseconds between taps
-	maxDpr:{mouse:2,touch:1.5}, // lower on phones for frame rate
-};
+	ZOMBIE={every:15,first:3,more:1,max:200,speed:15,screenEdge:1.1,probe:4}, // a wave each `every` seconds, each has `more` than the last, screenEdge 1 is the exact edge
+	GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,range:200,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5}, // shoulder is right, up, the gun pivots there and bullets start muzzle meters ahead of it, spread is how far to each side the gun looks for a target, hold is seconds spent facing the target, a mouse takes over right after the shot
+	cam={dist:3400,minDist:300,maxDist:9000,yaw:-.6,pitch:-.55,minPitch:-1.5,maxPitch:-.05,drag:.005,zoom:.001,
+		fov:40,near:2,far:20000,fog:.00002},
+	WALK={size:55,yaw:PI/4,turn:4,probe:PI/12,pitch:-.6155,dist:160,near:1,far:4000,fog:0,
+		blur:[.3,1.3,.018]}, // start and peak from center to edge, radius
+	BG=[.2,.2,.2],
+	TOUCH={radius:60,rightFrom:.5,doubleTap:300}, // radius in CSS px, rightFrom is the fraction of the screen where the stick side ends and the sprint and jump side starts, doubleTap is the most milliseconds between taps
+	MAX_DPR={mouse:2,touch:1.5}, // lower on phones for frame rate
 
-const{grid:N,cell:CELL,heightScale:H,biome:BIOME,buildings:SITE,trees:TREE,player:MOVE,zombies:ZOMBIE,gun:GUN,orbit:ORBIT,touch:TOUCH,view:{walk:WALK}}=CFG,
-	HALF=(N-1)/2,MAP_HALF=HALF*CELL,LIMIT=MAP_HALF-CELL,
-	SEA_DEPTH=-CFG.oceanFloor*H*1.3, // diorama base below sea level
+HALF=(N-1)/2,EDGE=HALF*CELL,LIMIT=EDGE-CELL,
+	BASE=-SEABED*H*1.3, // diorama base below sea level
 	meters=cells=>(cells-HALF)*CELL, // grid units to world position
 	cells=m=>m/CELL+HALF, // and back
 	TREELINE=BIOME.treeline*H,
 	PINE=[[.07,0,.3,0],[.36,.15,.72,1],[.25,.45,1,1]], // [radius, bottom, top, part] at unit height, trunk then foliage
-	PINE_RADIUS=max(...PINE.map(c=>c[0]));
+	PINE_R=max(...PINE.map(c=>c[0])),
 
 // convex outlines swept along one axis to fill a unit cube on y = 0
-const alongZ=(a,b,c)=>[a,b,c],alongX=(a,b,c)=>[c,b,-a],alongY=(a,b,c)=>[a,c+.5,.5-b],
-	GABLE=[[0,1],[-.5,0],[.5,0]],ROOF_HALVES=[[[0,1],[-.5,.2],[-.5,0],[0,.8]],[[0,1],[0,.8],[.5,0],[.5,.2]]],
-	BOX={outline:[[.5,1],[-.5,1],[-.5,0],[.5,0]]},
-	BARN_ROOF={outline:[[0,1],[-.3,.78],[-.5,0],[.5,0],[.3,.78]]},
-	ROUND={outline:upTo(10).map(k=>[cos(k*PI/5)/2,sin(k*PI/5)/2+.5]),sweep:alongY};
+alongZ=(a,b,c)=>[a,b,c],alongX=(a,b,c)=>[c,b,-a],alongY=(a,b,c)=>[a,c+.5,.5-b],
+	GABLE=[[0,1],[-.5,0],[.5,0]],SLOPES=[[[0,1],[-.5,.2],[-.5,0],[0,.8]],[[0,1],[0,.8],[.5,0],[.5,.2]]],
+	BOX={shape:[[.5,1],[-.5,1],[-.5,0],[.5,0]]},
+	BARN_ROOF={shape:[[0,1],[-.3,.78],[-.5,0],[.5,0],[.3,.78]]},
+	ROUND={shape:upTo(10).map(k=>[cos(k*PI/5)/2,sin(k*PI/5)/2+.5]),sweep:alongY},
 // percent of red, green and blue
-const orange=[74,25,12],rust=[50,17,11],brick=[45,17,12],timber=[27,19,16],teal=[15,34,37],skin=[80,58,43],
-	weathered=[52,45,37],slate=[27,29,31],metal=[58,63,65],stack=[45,64,68],white=[70,72,74],
-	moss=[32,56,22],bark=[22,30,17],tracer=[150,140,95];
+orange=[74,25,12],rust=[50,17,11],brick=[45,17,12],wood=[27,19,16],teal=[15,34,37],skin=[80,58,43],
+	grey=[52,45,37],slate=[27,29,31],metal=[58,63,65],stack=[45,64,68],white=[70,72,74],
+	moss=[32,56,22],bark=[22,30,17],tracer=[150,140,95],
 
 // parts are [paint, base center, [width, height, depth], solid, has windows, footprint of the room they start] in meters
-const{bay,sill,door:[doorW,doorH],wall}=SITE,PANE=[.6,sill,doorH].map(m=>m/bay),
-	block=(paint,at,size)=>[[paint,at,size,BOX,true]];
-const room=(paint,[x,y,z],[w,h,d])=>{
+{bay,sill,door:[doorW,doorH],wall}=SITE,PANE=[.6,sill,doorH].map(m=>m/bay),
+	block=(paint,at,size)=>[[paint,at,size,BOX,true]],
+room=(paint,[x,y,z],[w,h,d])=>{
 	const front=z+(d-wall)/2,side=(w-doorW)/2;
 	return[[paint,[x,y,z-(d-wall)/2],[w,h,wall],BOX,true,[x,z,w,d]],[paint,[x,y+doorH,front],[doorW,h-doorH,wall]],
-		...[-1,1].flatMap(k=>[...block(paint,[x+k*(w-wall)/2,y,z],[wall,h,d-2*wall]),...block(paint,[x+k*(side+doorW)/2,y,front],[side,h,wall])])];
-};
-const flatRoofed=(body,paint,[x,y,z],[w,h,d])=>[...body(paint,[x,y,z],[w,h,d]),[slate,[x,y+h,z],[w+.8,.6,d+.8]]];
-const roofed=(body,sweep,paint,roof,[x,y,z],[w,h,d],rise,eave=1)=>{
+		...[-1,1].flatMap(k=>[...block(paint,[x+k*(w-wall)/2,y,z],[wall,h,d-2*wall]),...block(paint,[x+k*(side+doorW)/2,y,front],[side,h,wall])])]
+},
+flatTop=(body,paint,[x,y,z],[w,h,d])=>[...body(paint,[x,y,z],[w,h,d]),[slate,[x,y+h,z],[w+.8,.6,d+.8]]],
+roofed=(body,sweep,paint,roof,[x,y,z],[w,h,d],rise,eave=1)=>{
 	const top=y+h,grow=1+2*eave/(sweep===alongX?d:w);
-	return[...body(paint,[x,y,z],[w,h,d]),[paint,[x,top,z],[w,rise,d],{outline:GABLE,sweep}],
-		...ROOF_HALVES.map(outline=>[roof,[x,top-rise*(grow-1),z],[w+2*eave,rise*grow*1.25,d+2*eave],{outline,sweep}])];
-};
+	return[...body(paint,[x,y,z],[w,h,d]),[paint,[x,top,z],[w,rise,d],{shape:GABLE,sweep}],
+		...SLOPES.map(shape=>[roof,[x,top-rise*(grow-1),z],[w+2*eave,rise*grow*1.25,d+2*eave],{shape,sweep}])]
+},
 // each design is [width, depth, parts, floor height]
-const DESIGNS=[
+DESIGNS=[
 	[31,21,[ // lodge
 		...roofed(room,alongX,brick,orange,[0,0,0],[26,6,15],1.6,1.3),
-		...roofed(block,alongX,timber,orange,[-5,7,0],[11,5.5,8],1.3),
+		...roofed(block,alongX,wood,orange,[-5,7,0],[11,5.5,8],1.3),
 		...roofed(block,alongZ,rust,rust,[4,6.7,-3],[6,5.5,6],3,.4),
 		[stack,[9,0,1],[2.8,17,2.8],ROUND],[white,[9,17,1],[3.6,1,3.6],ROUND]]],
 	[19,20,[ // barn
@@ -114,336 +116,308 @@ const DESIGNS=[
 	[23,17,[ // lookout tower
 		...roofed(room,alongZ,teal,rust,[-3,0,-2],[6.5,12.5,7],3),
 		...roofed(room,alongX,teal,orange,[5.9,0,1],[8.9,5.5,8],2.4,1.2),
-		...flatRoofed(room,teal,[-8.9,0,2],[5,3.6,8]),
+		...flatTop(room,teal,[-8.9,0,2],[5,3.6,8]),
 		[slate,[-7,4,-1],[.35,16,.35]],[slate,[-7,18.5,-1],[6,.5,.5]]]],
 	[29,17,[ // mill
-		...flatRoofed(room,weathered,[0,0,0],[25,5.5,12]),
-		...flatRoofed(block,teal,[-8.5,6,-2],[6,8.5,6.5]),
-		...flatRoofed(block,weathered,[-2.5,6,-2.5],[6,6,5]),
-		...roofed(block,alongZ,timber,slate,[5,6,-1.5],[7,3.5,7],3,.6)]],
-	[11,13,roofed(room,alongZ,timber,rust,[0,0,0],[7,3.6,9],3)], // cabin
-].map(([w,d,parts,floor=0])=>({radius:hypot(w,d)/2,floor,parts:[[white,[0,-4,0],[w,4,d]],...parts]}));
+		...flatTop(room,grey,[0,0,0],[25,5.5,12]),
+		...flatTop(block,teal,[-8.5,6,-2],[6,8.5,6.5]),
+		...flatTop(block,grey,[-2.5,6,-2.5],[6,6,5]),
+		...roofed(block,alongZ,wood,slate,[5,6,-1.5],[7,3.5,7],3,.6)]],
+	[11,13,roofed(room,alongZ,wood,rust,[0,0,0],[7,3.6,9],3)], // cabin
+].map(([w,d,parts,floor=0])=>({radius:len(w,d)/2,floor,parts:[[white,[0,-4,0],[w,4,d]],...parts]})),
 
 // [swing direction, part, pivot of parts that aim], other limbs hang from their top, -z is forward
-const arm=(k,sleeve)=>[k,[sleeve,[k*.36,.8,0],[.15,.62,.2]]],
-	GUN_ARM=[[0,[orange,[.36,1.24,-.26],[.15,.18,.62]],GUN.shoulder],[0,[metal,[.36,1.27,-.85],[.1,.14,.7]],GUN.shoulder],[0,[slate,[.36,1.06,-.62],[.1,.24,.14]],GUN.shoulder]],
-	figure=(skin,shirt,leftArm,rightArm)=>[...[-1,1].map(k=>[-k,[slate,[k*.14,0,0],[.22,.85,.26]]]),leftArm,...rightArm,
+arm=(k,sleeve)=>[k,[sleeve,[k*.36,.8,0],[.15,.62,.2]]],
+	GUN_ARM=[[orange,[.36,1.24,-.26],[.15,.18,.62]],[metal,[.36,1.27,-.85],[.1,.14,.7]],[slate,[.36,1.06,-.62],[.1,.24,.14]]].map(part=>[0,part,GUN.shoulder]),
+	figure=(skin,shirt,sleeve,arms)=>[...[-1,1].map(k=>[-k,[slate,[k*.14,0,0],[.22,.85,.26]]]),arm(-1,sleeve),...arms,
 		[0,[shirt,[0,.8,0],[.56,.65,.32]]],[0,[teal,[0,.9,.26],[.42,.5,.22]]],
-		[0,[skin,[0,1.45,0],[.32,.36,.32]]],[0,[timber,[0,1.72,.04],[.36,.18,.36]]]],
+		[0,[skin,[0,1.45,0],[.32,.36,.32]]],[0,[wood,[0,1.72,.04],[.36,.18,.36]]]],
 	MODELS={ // everything the figure shader draws, by draw name
-		player:figure(skin,orange,arm(-1,orange),GUN_ARM),
-		zombies:figure(moss,bark,arm(-1,moss),[arm(1,moss)]),
+		player:figure(skin,orange,orange,GUN_ARM),
+		zombies:figure(moss,bark,moss,[arm(1,moss)]),
 		bullets:[[1,[tracer,[0,0,0],[.14,.14,2]]]],
-	};
+	},
 
-const clamp=(x,a,b)=>x<a?a:x>b?b:x,
-	smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);},
-	dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
-	angleTo=(from,to)=>atan2(sin(to-from),cos(to-from)), // the short way around
-	turnToward=(from,to,amount)=>from+angleTo(from,to)*min(1,amount),
-	along=(p,dir,t)=>p.map((x,k)=>x+dir[k]*t),
-	norm3=v=>{const l=hypot(...v);return v.map(x=>x/l);},
-	SUN=norm3(CFG.sun);
+grid=(channels=1)=>new Float32Array(N*N*channels),
 
-const grid=(channels=1)=>new Float32Array(N*N*channels);
-
-const mulberry32=a=>()=>{
+mulberry32=a=>()=>{
 	a=a+0x6D2B79F5|0;let t=imul(a^a>>>15,1|a);
-	t=t+imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/2**32;
-};
+	t=t+imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/2**32
+},
 
-function makeNoise(rnd){
-	const perm=upTo(256);
-	for(let i=255;i>0;i--){const j=rnd()*(i+1)|0;[perm[i],perm[j]]=[perm[j],perm[i]];}
-	const p=new Uint8Array([...perm,...perm]),GX=[1,-1,1,-1,1,-1,0,0],GY=[1,1,-1,-1,0,0,1,-1],
-		fade=t=>t*t*t*(t*(t*6-15)+10);
+noise=rnd=>{
+	const perm=upTo(256),GX=[1,-1,1,-1,1,-1,0,0],GY=[1,1,-1,-1,0,0,1,-1],fade=t=>t*t*t*(t*(t*6-15)+10);
+	for(let i=255;i>0;i--){const j=rnd()*(i+1)|0;[perm[i],perm[j]]=[perm[j],perm[i]]}
 	return(x,y)=>{
-		const xi=floor(x),yi=floor(y),xf=x-xi,yf=y-yi,u=fade(xf),
-			grad=(i,j)=>{const h=p[p[(xi&255)+i]+(yi&255)+j]&7;return GX[h]*(xf-i)+GY[h]*(yf-j);},
-			row=j=>{const a=grad(0,j);return a+u*(grad(1,j)-a);},top=row(0);
-		return top+fade(yf)*(row(1)-top);
-	};
-}
-function fbm(n,x,y,oct){
-	let s=0,amp=1,f=1,total=0;
-	for(;oct--;f*=2,amp/=2){s+=amp*n(x*f,y*f);total+=amp;}
-	return s/total;
-}
+		const xi=floor(x),yi=floor(y),xf=x-xi,yf=y-yi,
+			grad=(i,j)=>{const h=perm[perm[xi+i&255]+yi+j&255]&7;return GX[h]*(xf-i)+GY[h]*(yf-j)},
+			row=j=>{const a=grad(0,j);return a+fade(xf)*(grad(1,j)-a)},top=row(0);
+		return top+fade(yf)*(row(1)-top)
+	}
+},
+fbm=(n,x,y,oct)=>{
+	let s=0,amp=1,f=1;
+	for(;oct--;f*=2,amp/=2)s+=amp*n(x*f,y*f);
+	return s/(2-2*amp)
+},
 // ridges where noise crosses zero, octaves weighted by the last so valleys stay smooth
-function ridged(n,x,y,oct){
+ridged=(n,x,y,oct)=>{
 	let s=0,amp=.5,f=1,w=1;
 	for(;oct--;f*=2,amp/=2){
 		let r=1-abs(n(x*f,y*f));r*=r*w;
-		w=clamp(r*2,0,1);s+=r*amp;
+		w=clamp(r*2,0,1);s+=r*amp
 	}
-	return s;
-}
-
-// normalized height at u,v in [-1,1], an island with one dominant mountain range
-function shape({warp,coast,range},u,v){
-	const x=u+.45*fbm(warp,u*1.2+3.1,v*1.2-1.7,4),y=v+.45*fbm(warp,u*1.2-5.3,v*1.2+2.9,4),
-		land=1-smooth(.7,1.05,hypot(x,y*1.1)+.35*fbm(coast,u*2.5,v*2.5,5)),hills=fbm(coast,x*4,y*4,6)+.5,
-		peaks=smooth(0,.35,fbm(range,x*1.3+7,y*1.3-3,3));
-	return land*(.02+.12*hills*hills+.9*peaks*ridged(range,x*2.2,y*2.2,7))+(1-land)*CFG.oceanFloor;
-}
-
+	return s
+},
 // rescale land to peak at 1 so snow and tree lines stay meaningful
-function toPeak1(map){
+toPeak1=map=>{
 	const peak=map.reduce((a,b)=>max(a,b));
-	return map.map(h=>h>0?h/peak:h);
-}
+	return map.map(h=>h>0?h/peak:h)
+},
 
-function sample(A,x,z,gradOut){
+sample=(A,x,z,out)=>{
 	x=clamp(x,0,N-1.001);z=clamp(z,0,N-1.001);
 	const i=x|0,j=z|0,fx=x-i,fz=z-j,k=j*N+i,a=A[k],b=A[k+1],c=A[k+N],d=A[k+N+1];
-	if(gradOut){gradOut[0]=(b-a)*(1-fz)+(d-c)*fz;gradOut[1]=(c-a)*(1-fx)+(d-b)*fx;}
-	return(a*(1-fx)+b*fx)*(1-fz)+(c*(1-fx)+d*fx)*fz;
-}
-
+	if(out){out[0]=mix(b-a,d-c,fz);out[1]=mix(c-a,d-b,fx)}
+	return mix(mix(a,b,fx),mix(c,d,fx),fz)
+},
 // droplet erosion (after Sebastian Lague / Hans Beyer)
-function erode(map,rnd){
-	const E=CFG.erosion,R=E.radius,offsets=[],weights=[],grad=new Float32Array(2);
-	for(let oy=-R;oy<=R;oy++)for(let ox=-R;ox<=R;ox++){
-		const w=R-hypot(ox,oy);if(w>0){offsets.push([ox,oy]);weights.push(w);}
-	}
-	const wsum=weights.reduce((s,w)=>s+w),brush=new Float32Array(weights.map(w=>w/wsum));
+erode=(map,rnd)=>{
+	const E=RAIN,R=E.radius,brush=[],grad=new Float32Array(2);let total=0;
+	around(R,R,R,2*R+1,(i,j)=>{const w=R-len(i-R,j-R);if(w>0){brush.push({ox:i-R,oy:j-R,w});total+=w}});
+	for(const cell of brush)cell.w=fround(cell.w/total);
 
-	for(let drops=floor(N*N*E.dropsPerCell);drops--;){
+	for(let drops=floor(N*N*E.drops);drops--;){
 		let x=rnd()*(N-1),y=rnd()*(N-1),dx=0,dy=0,speed=1,water=1,sed=0;
-		for(let life=0;life<E.lifetime;life++){
+		for(let life=E.steps;life--;){
 			const i=x|0,j=y|0,fx=x-i,fy=y-j,k=j*N+i,h=sample(map,x,y,grad);
 			dx=dx*E.inertia-grad[0]*(1-E.inertia);
 			dy=dy*E.inertia-grad[1]*(1-E.inertia);
-			const len=hypot(dx,dy);
-			if(!len)break;
-			dx/=len;dy/=len;x+=dx;y+=dy;
-			if(min(x,y)<0||max(x,y)>=N-1)break;
-			const dh=sample(map,x,y)-h,cap=max(-dh*speed*water*E.capacity,E.minCapacity);
+			const l=len(dx,dy);
+			dx/=l;dy/=l;x+=dx;y+=dy;
+			if(!l||min(x,y)<0||max(x,y)>=N-1)break;
+			const dh=sample(map,x,y)-h,cap=max(-dh*speed*water*E.capacity,E.minCap);
 			if(sed>cap||dh>0){
 				const amt=dh>0?min(dh,sed):(sed-cap)*E.deposit;
 				sed-=amt;
-				map[k]+=amt*(1-fx)*(1-fy);map[k+1]+=amt*fx*(1-fy);map[k+N]+=amt*(1-fx)*fy;map[k+N+1]+=amt*fx*fy;
+				map[k]+=amt*(1-fx)*(1-fy);map[k+1]+=amt*fx*(1-fy);map[k+N]+=amt*(1-fx)*fy;map[k+N+1]+=amt*fx*fy
 			}else{
 				const amt=min((cap-sed)*E.erode,-dh);
-				offsets.forEach(([ox,oy],b)=>{
-					const bi=i+ox,bj=j+oy;
-					if(min(bi,bj)<0||max(bi,bj)>=N)return;
-					const take=amt*brush[b]; // no clamp to zero, ocean floor is negative
-					map[bj*N+bi]-=take;sed+=take;
-				});
+				brush.forEach(({ox,oy,w})=>{
+					const bi=i+ox,bj=j+oy,take=amt*w;
+					if(min(bi,bj)<0||max(bi,bj)>=N)return; // no clamp to zero, ocean floor is negative
+					map[bj*N+bi]-=take;sed+=take
+				})
 			}
 			speed=sqrt(max(0,speed*speed-dh*E.gravity));
-			water*=1-E.evaporate;
+			water*=1-E.dry
 		}
 	}
-}
+},
 
-function boxBlur(src,r){
+boxBlur=(src,r)=>{
 	const pass=(from,step)=>from.map((_,k)=>{
 		const p=floor(k/step)%N;let s=0,c=0;
-		for(let o=max(-r,-p);o<=r&&p+o<N;o++){s+=from[k+o*step];c++;}
-		return s/c;
+		for(let o=max(-r,-p);o<=r&&p+o<N;o++){s+=from[k+o*step];c++}
+		return s/c
 	});
-	return pass(pass(src,1),N);
-}
-
+	return pass(pass(src,1),N)
+},
 // vertex attributes as name and size
-const ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:4,aSwing:1,aAim:2,aGround:4};
-
-function pickSites(Y,rnd){
-	const sites=[],anywhere=()=>(rnd()*2-1)*LIMIT;
-	for(let n=0;n<SITE.tries&&sites.length<SITE.count;n++){
-		const design=DESIGNS[sites.length%DESIGNS.length],x=anywhere(),z=anywhere(),y=heightAt(x,z,Y);
-		if(y<BIOME.beach*2||y>SITE.maxHeight*H||[{x:0,z:0},...sites].some(s=>hypot(s.x-x,s.z-z)<SITE.spacing))continue;
-		let drop=0;
-		for(let a=0;a<2*PI;a+=PI/4)drop=max(drop,abs(heightAt(x+cos(a)*design.radius,z+sin(a)*design.radius,Y)-y));
-		if(drop>SITE.maxDrop)continue;
-		const yaw=rnd()*2*PI,c=cos(yaw),s=sin(yaw);
-		sites.push({design,x,y:y+SITE.slab,z,inward:(a,b,d)=>[a*c-d*s,b,a*s+d*c],outward:([a,b,d])=>[a*c+d*s,b,d*c-a*s]});
-	}
-	return sites;
-}
-
-// visits the cells of a size x size grid within r of x, z
-function eachNear(x,z,r,size,visit){
-	for(let j=max(0,floor(z-r));j<=min(size-1,z+r);j++)for(let i=max(0,floor(x-r));i<=min(size-1,x+r);i++)visit(i,j,j*size+i);
-}
-const eachCell=visit=>eachNear(0,0,N,N,visit);
-
+ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:4,aSwing:1,aAim:2,aGround:4},
 // flattens each site, returns a mask
-function levelSites(Y,sites){
-	const plot=grid();
-	for(const{design,x,y,z}of sites){
-		const flat=design.radius+CELL,reach=flat*1.8;
-		eachNear(cells(x),cells(z),reach/CELL,N,(i,j,k)=>{
-			const w=1-smooth(flat,reach,hypot(meters(i)-x,meters(j)-z));
-			Y[k]+=(y-SITE.slab-Y[k])*w;plot[k]=max(plot[k],w);
+pickSites=(Y,rnd)=>{
+	const sites=[],plot=grid(),spot=()=>(rnd()*2-1)*LIMIT;
+	for(let n=SITE.tries;n--&&sites.length<SITE.count;){
+		const design=DESIGNS[sites.length%DESIGNS.length],x=spot(),z=spot(),y=yAt(x,z,Y);
+		if(y<BIOME.beach*2||y>SITE.maxHeight*H||[{x:0,z:0},...sites].some(s=>gap(s,{x,z})<SITE.spacing)
+			||upTo(8).some(k=>abs(yAt(x+cos(k*PI/4)*design.radius,z+sin(k*PI/4)*design.radius,Y)-y)>SITE.maxDrop))continue;
+		const yaw=rnd()*2*PI,flat=design.radius+CELL,reach=flat*1.8;
+		around(cells(x),cells(z),reach/CELL,N,(i,j,k)=>{
+			const w=1-ease(flat,reach,len(meters(i)-x,meters(j)-z));
+			Y[k]+=(y-Y[k])*w;plot[k]=max(plot[k],w)
 		});
+		sites.push({design,x,y:y+SITE.slab,z,into:turnBy(yaw),outOf:turnBy(-yaw)})
 	}
-	return plot;
-}
+	return[sites,plot]
+},
+// visits the cells of a size x size grid within r of x, z
+around=(x,z,r,size,visit)=>{
+	for(let j=max(0,floor(z-r));j<=min(size-1,z+r);j++)for(let i=max(0,floor(x-r));i<=min(size-1,x+r);i++)visit(i,j,j*size+i)
+},
+eachCell=visit=>around(0,0,N,N,visit),
 
 // a point on a face is o + s * u + t * v, st lists its corners
-function partFaces([paint,at,size,{outline,sweep=alongZ}=BOX,glazed]){
-	const place=(...p)=>sweep(...p).map((v,k)=>at[k]+v*size[k]);
-	const face=(st,o,...ends)=>{
-		const[u,v]=ends.map(end=>along(end,o,-1)),lengths=[hypot(...u),hypot(...v)],
-			n=norm3([u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]);
-		return{st,o,u,v,n,d:dot(n,o),paint:paint.map(v=>v/100),lengths,base:at[1],columns:glazed&&abs(n[1])<.5?round(lengths[0]/bay):0};
+partFaces=([paint,at,size,{shape,sweep=alongZ}=BOX,glazed])=>{
+	const place=(...p)=>sweep(...p).map((v,k)=>at[k]+v*size[k]),
+		face=(st,o,...ends)=>{
+		const[u,v]=ends.map(end=>add(end,o,-1)),spans=[len(...u),len(...v)],
+			n=unit([u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]);
+		return{st,o,u,v,n,d:dot(n,o),paint:paint.map(v=>v/100),spans,base:at[1],cols:glazed&&abs(n[1])<.5?round(spans[0]/bay):0}
 	};
-	return[...[.5,-.5].map(c=>face(outline.map(([a,b])=>[.5+2*a*c,b]),place(-c,0,c),place(c,0,c),place(-c,1,c))),
-		...outline.map(([a,b],i)=>face([[0,0],[1,0],[1,1],[0,1]],place(a,b,.5),place(a,b,-.5),place(...outline[(i+1)%outline.length],.5)))];
-}
-const fan=(f,corner)=>f.st.slice(2).flatMap((_,k)=>[0,k+1,k+2].flatMap(v=>corner(f.st[v]))),
-	onFace=({o,u,v},s,t)=>along(along(o,u,s),v,t),
-	windowCell=(f,s,y)=>[s*f.columns,(y-f.base)/bay];
+	return[...[.5,-.5].map(c=>face(shape.map(([a,b])=>[.5+2*a*c,b]),place(-c,0,c),place(c,0,c),place(-c,1,c))),
+		...shape.map(([a,b],i)=>face([[0,0],[1,0],[1,1],[0,1]],place(a,b,.5),place(a,b,-.5),place(...shape[(i+1)%shape.length],.5)))]
+},
+fan=(f,corner)=>f.st.slice(2).flatMap((_,k)=>[0,k+1,k+2].flatMap(v=>corner(f.st[v]))),
+	onFace=({o,u,v},s,t)=>add(add(o,u,s),v,t),
+	paneAt=(f,s,y)=>[s*f.cols,(y-f.base)/bay],
 
 // whether a ray leaves the building, through panes too
-const escapes=(solids,p,dir)=>solids.every(faces=>{
-	let near=0,far=Infinity,entry;
+escapes=(solids,p,dir)=>solids.every(faces=>{
+	let near=0,far=Infinity,via;
 	for(const f of faces){
 		const above=dot(f.n,p)-f.d,slope=dot(f.n,dir),t=-above/slope;
-		if(slope<0){if(t>near){near=t;entry=f;}}else if(slope>0)far=min(far,t);else if(above>0)far=-1;
+		if(slope<0){if(t>near){near=t;via=f}}else if(slope>0)far=min(far,t);else if(above>0)far=-1
 	}
 	if(near>=far)return true;
-	if(!entry?.columns||far-near>1)return false;
-	const hit=along(along(p,dir,near),entry.o,-1),[column,row]=windowCell(entry,dot(hit,entry.u)/entry.lengths[0]**2,hit[1]+entry.o[1]);
-	return abs(column%1-.5)<=PANE[0]&&row%1>=PANE[1]&&row%1<=PANE[2];
-});
+	if(!via?.cols||far-near>1)return false;
+	const hit=add(add(p,dir,near),via.o,-1),[col,row]=paneAt(via,dot(hit,via.u)/via.spans[0]**2,hit[1]+via.o[1]);
+	return abs(col%1-.5)<=PANE[0]&&row%1>=PANE[1]&&row%1<=PANE[2]
+}),
 
 // packs faces into a lightmap tile and bakes open sky once, yaw never changes it
-function bakeDesign(design){
+bakeDesign=design=>{
 	const{tile,rays}=SITE.bake,solids=design.parts.map(partFaces),faces=solids.flat(),texels=[],sky=new Uint8Array(tile*tile);
-	for(let texel=.2,bottom=Infinity;bottom>tile;texel*=1.05){
-		let x=0,y=0;bottom=0;
+	for(let px=.2,low=Infinity;low>tile;px*=1.05){
+		let x=0,y=0;low=0;
 		for(const f of faces){
-			const[w,h]=f.lengths.map(l=>min(tile,ceil(l/texel)+1));
-			if(x+w>tile){x=0;y=bottom;}
-			f.chart=[x,y,w,h];x+=w;bottom=max(bottom,y+h);
+			const[w,h]=f.spans.map(l=>min(tile,ceil(l/px)+1));
+			if(x+w>tile){x=0;y=low}
+			f.chart=[x,y,w,h];x+=w;low=max(low,y+h)
 		}
 	}
-	const sphere=upTo(rays).map(k=>{const y=1-(2*k+1)/rays,r=sqrt(1-y*y);return[r*cos(k*2.4),y,r*sin(k*2.4)];});
+	const ball=upTo(rays).map(k=>{const y=1-(2*k+1)/rays,r=sqrt(1-y*y);return[r*cos(k*2.4),y,r*sin(k*2.4)]});
 	for(const f of faces){
-		const{n,chart:[x,y,w,h]}=f,dirs=sphere.map(q=>norm3(along(q,n,1)));
+		const{n,chart:[x,y,w,h]}=f,dirs=ball.map(q=>unit(add(q,n,1)));
 		for(let j=0;j<h;j++)for(let i=0;i<w;i++){
-			const p=along(onFace(f,clamp(i/(w-1),.02,.98),clamp(j/(h-1),.02,.98)),n,.02),at=(y+j)*tile+x+i;
-			texels.push({p,at,n});sky[at]=255*dirs.filter(dir=>escapes(solids,p,dir)).length/rays;
+			const p=add(onFace(f,clamp(i/(w-1),.02,.98),clamp(j/(h-1),.02,.98)),n,.02),at=(y+j)*tile+x+i;
+			texels.push({p,at,n});sky[at]=255*dirs.filter(dir=>escapes(solids,p,dir)).length/rays
 		}
 	}
-	Object.assign(design,{solids,faces,texels,sky});
-}
-
+	assign(design,{solids,faces,texels,sky})
+},
 // meshes buildings, bakes sun and ground shadows
-function bakeSites(sites,sunAt,shade,SR){
-	const{tile,reach}=SITE.bake,across=ceil(sqrt(SITE.count)),size=across*tile,light=new Uint8Array(size*size*2),mesh=[];
-	sites.forEach(({design,x,y,z,inward,outward},index)=>{
+bakeSites=(sites,lit,shade,SR)=>{
+	const{tile,reach}=SITE.bake,cols=ceil(sqrt(SITE.count)),size=cols*tile,light=new Uint8Array(size*size*2),mesh=[];
+	sites.forEach(({design,x,y,z,into,outOf},idx)=>{
 		if(!design.sky)bakeDesign(design);
-		const{solids,texels,sky,faces,floor:floorY,radius}=design,left=index%across*tile,top=floor(index/across)*tile,sun=inward(...SUN),open=255*sunAt(x,z);
+		const{solids,texels,sky,faces,floor:floorY,radius}=design,left=idx%cols*tile,top=floor(idx/cols)*tile,sun=into(SUN),open=255*lit[(round(cells(z))*N+round(cells(x)))*3];
 		for(const{p,at,n}of texels)
 			light.set([dot(n,sun)>0&&escapes(solids,p,sun)?open:0,sky[at]],((top+floor(at/tile))*size+left+at%tile)*2);
 		for(const f of faces){
-			const[cx,cy,w,h]=f.chart,n=outward(f.n);
+			const[cx,cy,w,h]=f.chart,n=outOf(f.n);
 			mesh.push(...fan(f,([s,t])=>{
-				const at=onFace(f,s,t),p=outward(at);
-				return[x+p[0],y+p[1],z+p[2],...n,...f.paint,at[1]-floorY,...windowCell(f,s,at[1]),(left+cx+.5+s*(w-1))/size,(top+cy+.5+t*(h-1))/size];
-			}));
+				const at=onFace(f,s,t),p=outOf(at);
+				return[x+p[0],y+p[1],z+p[2],...n,...f.paint,at[1]-floorY,...paneAt(f,s,at[1]),(left+cx+.5+s*(w-1))/size,(top+cy+.5+t*(h-1))/size]
+			}))
 		}
-		const texel=2*MAP_HALF/SR,gx=(x+MAP_HALF)/texel,gz=(z+MAP_HALF)/texel;
-		eachNear(gx,gz,(radius+reach)/texel,SR,(i,j,k)=>{
-			const lit=[[0,.25],[.75,0],[.25,1],[1,.75]].filter(([a,b])=>escapes(solids,inward((i+a-gx)*texel,0,(j+b-gz)*texel),sun)).length;
-			shade[k]=min(shade[k],255*lit/4);
-		});
+		const px=2*EDGE/SR,gx=(x+EDGE)/px,gz=(z+EDGE)/px;
+		around(gx,gz,(radius+reach)/px,SR,(i,j,k)=>{
+			shade[k]=min(shade[k],255/4*[[0,.25],[.75,0],[.25,1],[1,.75]].filter(([a,b])=>escapes(solids,into([(i+a-gx)*px,0,(j+b-gz)*px]),sun)).length)
+		})
 	});
-	return{mesh,light,size};
-}
+	return{mesh,light,size}
+},
 
-function generate(seed){
-	const rnd=mulberry32(seed),[warp,coast,range,forest]=upTo(4).map(()=>makeNoise(rnd));
+build=seed=>{
+	const rnd=mulberry32(seed),[warp,coast,range,forest]=upTo(4).map(()=>noise(rnd));
 	let map=grid();
-	eachCell((i,j,k)=>{map[k]=shape({warp,coast,range},i/HALF-1,j/HALF-1);});
+	// normalized height at u,v in [-1,1], an island with one dominant mountain range
+	eachCell((i,j,k)=>{
+		const u=i/HALF-1,v=j/HALF-1,x=u+.45*fbm(warp,u*1.2+3.1,v*1.2-1.7,4),y=v+.45*fbm(warp,u*1.2-5.3,v*1.2+2.9,4),
+			land=1-ease(.7,1.05,len(x,y*1.1)+.35*fbm(coast,u*2.5,v*2.5,5)),hills=fbm(coast,x*4,y*4,6)+.5,
+			peaks=ease(0,.35,fbm(range,x*1.3+7,y*1.3-3,3));
+		map[k]=mix(SEABED,.02+.12*hills*hills+.9*peaks*ridged(range,x*2.2,y*2.2,7),land)
+	});
 	map=toPeak1(map);
 	erode(map,rnd);
-	for(let pass=0;pass<CFG.smoothPasses;pass++)map=boxBlur(map,1);
+	for(let pass=BLURS;pass--;)map=boxBlur(map,1);
 
 	const Y=toPeak1(map).map(h=>h*H), // heights in meters
-		sites=pickSites(Y,rnd),plot=levelSites(Y,sites),
-		nrm=grid(3),nearest=(i,j)=>Y[clamp(j,0,N-1)*N+clamp(i,0,N-1)];
-	eachCell((i,j,k)=>nrm.set(norm3([(nearest(i-1,j)-nearest(i+1,j))/(2*CELL),1,(nearest(i,j-1)-nearest(i,j+1))/(2*CELL)]),k*3));
+		[sites,plot]=pickSites(Y,rnd),nrm=grid(3),nearest=(i,j)=>Y[clamp(j,0,N-1)*N+clamp(i,0,N-1)];
+	eachCell((i,j,k)=>nrm.set(unit([(nearest(i-1,j)-nearest(i+1,j))/(2*CELL),1,(nearest(i,j-1)-nearest(i,j+1))/(2*CELL)]),k*3));
 
 	// per-vertex triples of soft sun shadow, cavity occlusion and forest density
-	const lit=grid(3),hl=hypot(SUN[0],SUN[2]),sdx=SUN[0]/hl,sdz=SUN[2]/hl,rise=CELL*SUN[1]/hl,
-		avg=boxBlur(Y,CFG.ao.radius),habitat=k=>smooth(BIOME.beach,BIOME.beach*2,Y[k])*(1-smooth(TREELINE*.8,TREELINE,Y[k]))*smooth(...BIOME.flatness,nrm[k*3+1])*(1-plot[k]);
+	const lit=grid(3),hl=len(SUN[0],SUN[2]),sdx=SUN[0]/hl,sdz=SUN[2]/hl,rise=CELL*SUN[1]/hl,
+		avg=boxBlur(Y,AO.radius),wild=k=>ease(BIOME.beach,BIOME.beach*2,Y[k])*(1-ease(TREELINE*.8,TREELINE,Y[k]))*ease(...BIOME.flatness,nrm[k*3+1])*(1-plot[k]);
 	eachCell((i,j,k)=>{
 		let res=1,x=i,z=j;
 		for(let t=1;res>0;t++){
 			x+=sdx;z+=sdz;
-			const ry=Y[k]+CFG.shadowBias+rise*t;
+			const ry=Y[k]+BIAS+rise*t;
 			if(min(x,z)<0||max(x,z)>N-1||ry>H)break;
-			res=max(0,min(res,CFG.softness*(ry-sample(Y,x,z))/(t*CELL)));
+			res=max(0,min(res,SOFT*(ry-sample(Y,x,z))/(t*CELL)))
 		}
-		lit.set([res*res*(3-2*res),clamp(1-(avg[k]-Y[k])*CFG.ao.strength,CFG.ao.min,1),smooth(.02,.2,fbm(forest,i/HALF*6,j/HALF*6,4))*habitat(k)],k*3);
+		lit.set([ease(0,1,res),clamp(1-(avg[k]-Y[k])*AO.gain,AO.min,1),ease(.02,.2,fbm(forest,i/HALF*6,j/HALF*6,4))*wild(k)],k*3)
 	});
 
 	// trees follow the ground shader's forest mask
-	const placed=[]; // [gx, gz, k, size, tint] per tree, in grid units
-	for(let n=0;n<N*N*TREE.perCell&&placed.length<TREE.max;n++){
+	const pines=[]; // [gx, gz, k, size, tint] per tree, in grid units
+	for(let n=0;n<N*N*TREE.perCell&&pines.length<TREE.max;n++){
 		const gx=rnd()*(N-1),gz=rnd()*(N-1),k=round(gz)*N+round(gx);
-		if(rnd()<=lit[k*3+2]*.9+TREE.scattered*habitat(k))placed.push([gx,gz,k,TREE.minSize+rnd()*(TREE.maxSize-TREE.minSize),rnd()]);
+		if(rnd()<=lit[k*3+2]*.9+TREE.stray*wild(k))pines.push([gx,gz,k,TREE.minSize+rnd()*(TREE.maxSize-TREE.minSize),rnd()])
 	}
 
 	// tree shadows, finer than the terrain grid
 	const SR=N*TREE.shadowRes,tc=(N-1)/SR,shade=new Uint8Array(SR*SR).fill(255), // tc is cells per texel
-		crown=size=>PINE_RADIUS*size/CELL; // canopy radius in cells
-	for(const[gx,gz,,size]of placed){
-		const len=size/rise,ex=-sdx*len,ez=-sdz*len,r=crown(size); // tip offset in cells, away from the sun
-		eachNear((gx+ex/2)/tc,(gz+ez/2)/tc,(len/2+r)/tc,SR,(i,j,k)=>{
+		crown=size=>PINE_R*size/CELL; // canopy radius in cells
+	for(const[gx,gz,,size]of pines){
+		const l=size/rise,ex=-sdx*l,ez=-sdz*l,r=crown(size); // tip offset in cells, away from the sun
+		around((gx+ex/2)/tc,(gz+ez/2)/tc,(l/2+r)/tc,SR,(i,j,k)=>{
 			const px=(i+.5)*tc-gx,pz=(j+.5)*tc-gz,
-				f=clamp((px*ex+pz*ez)/(len*len),0,1),w=r*(1-f), // nearest shadow point, cone width there
-				d=hypot(px-ex*f,pz-ez*f);
-			if(d<w+tc)shade[k]=min(shade[k],255*(TREE.shadow+(1-TREE.shadow)*smooth(w-tc,w+tc,d)));
-		});
+				f=clamp((px*ex+pz*ez)/(l*l),0,1),w=r*(1-f), // nearest shadow point, cone width there
+				d=len(px-ex*f,pz-ez*f);
+			if(d<w+tc)shade[k]=min(shade[k],255*mix(TREE.shadow,1,ease(w-tc,w+tc,d)))
+		})
 	}
-	const buildings=bakeSites(sites,(x,z)=>lit[(round(cells(z))*N+round(cells(x)))*3],shade,SR);
+	const built=bakeSites(sites,lit,shade,SR);
 	// light is read last, just sunward of each tree's own shadow
-	const trees=placed.flatMap(([gx,gz,k,size,tint])=>{
+	const trees=pines.flatMap(([gx,gz,k,size,tint])=>{
 		const o=crown(size)+tc,light=lit[k*3]*shade[((gz+sdz*o)/tc|0)*SR+((gx+sdx*o)/tc|0)]/255;
-		return[meters(gx),sample(Y,gx,gz)-size*TREE.sink,meters(gz),size,light,tint];
+		return[meters(gx),sample(Y,gx,gz)-size*TREE.sink,meters(gz),size,light,tint]
 	});
 
-	return{Y,nrm,lit,shade,trees,sites,buildings};
-}
+	upload(Y,nrm,lit,shade,trees,built);
+	return{Y,sites}
+},
 
-const canvas=byId('c'),load=byId('load'),gl=canvas.getContext('webgl',{stencil:true});
+[canvas,walkBtn,refresh,fullBtn,shootBtn,load]=doc.querySelectorAll('canvas,button,#load'),gl=canvas.getContext('webgl',{stencil:true}),
 // asking for an extension enables it
-const extensions=['ANGLE_instanced_arrays','OES_vertex_array_object','OES_texture_half_float','OES_texture_half_float_linear','OES_element_index_uint'].map(name=>gl?.getExtension(name)),
-	[instancer,arrays,halfFloat]=extensions,canRender=extensions.every(Boolean);
-if(!canRender)load.textContent='WebGL or a required extension is not available in this browser.';
+exts=['ANGLE_instanced_arrays','OES_vertex_array_object','OES_texture_half_float','OES_texture_half_float_linear','OES_element_index_uint'].map(name=>gl?.getExtension(name)),
+	[inst,vaos,halfFloat]=exts;
+if(!exts.every(Boolean))throw load.textContent='WebGL or a required extension is not available in this browser.';
 
-const GLSL_HEAD=`precision highp float;varying vec3 vW,vN; // world position and normal
-uniform mat4 uVP;uniform sampler2D uMap;uniform vec4 uBlur,uFocus; // the player's feet, then 1 while walking or 0 in orbit
-uniform vec3 uSun,uEye,uBg,uFwd,uPane;
-uniform float uFog,uDepth,uMapHalf,uHidden,uTreeline,uSnowline,uBeach,uWallTop,uExtent,uTime,uShadow; // uShadow is 1 while figures draw as shadows
-`;
-const VERT=`${Object.entries(ATTRS).map(([name,size])=>`attribute ${size>1?'vec'+size:'float'} ${name};`).join('')}
+const P={},eye=[0,0,0],fwd=[0,0,0],clip=new Float32Array(16),uni={
+	uVP:clip,uSun:SUN,uEye:eye,uBg:BG,uDepth:BASE,uEdge:EDGE,
+	uFwd:fwd,uTrees:TREELINE,uSnow:BIOME.snowline*H,uBeach:BIOME.beach,uPane:PANE,
+	uFog:0,uHidden:0,uCut:0,uSize:0,uTime:0,uBlur:[0,0,0,0],
+	uFocus:[0,0,0,0], // the player's feet, then 1 while walking or 0 in orbit
+	uShadow:0, // uShadow is 1 while figures draw as shadows
+},
+decl=(kind,name,size)=>`${kind} ${size>4?'mat4':size>1?'vec'+size:'float'} ${name};`,
+HEAD=`precision highp float;varying vec3 vW,vN; // world position and normal
+uniform sampler2D uMap;${entries(uni).map(([name,v])=>decl('uniform',name,v.length)).join('')}
+`,
+VERT=`${entries(ATTRS).map(([name,size])=>decl('attribute',name,size)).join('')}
 mat2 turn(float a){return mat2(cos(a),sin(a),-sin(a),cos(a));}
 void place(vec3 w,vec3 n){vW=w;vN=n;gl_Position=uVP*vec4(w,1);}
-`;
-const FRAG=`const vec3 SUNC=vec3(1.25,1.15,.98),AMB=vec3(.35,.42,.55),EARTH=vec3(.17,.13,.1);
+`,
+FRAG=`const vec3 SUNC=vec3(1.25,1.15,.98),AMB=vec3(.35,.42,.55),EARTH=vec3(.17,.13,.1);
 void finish(vec3 c){
 	gl_FragColor=vec4(mix(c,uBg,1.-exp(-length(vW-uEye)*uFog)),1);
 }
 vec3 sunlight(vec3 n){return SUNC*max(dot(n,uSun),0.);}
-vec2 tileUV(vec3 p){return p.xz/(2.*uMapHalf)+.5;}
+vec2 tileUV(vec3 p){return p.xz/(2.*uEdge)+.5;}
 vec3 builtLight(vec3 n,float sun,float sky){return sunlight(n)*sun+AMB*(.8+.2*n.y)*(.7+.6*sky)+vec3(.24,.2,.15)*(1.-sky);} // buildings and figures, sun and sky run from 0 to 1
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float vnoise(vec2 p){
 	vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
 	return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
 }
-`;
+`,
 
 // [varyings and helpers, vertex main, fragment main]
-const SHADERS={
+SHADERS={
 	terrain:['varying vec3 vL;','place(aPos,aNrm);vL=aLit;',
 	`
 	if(uFocus.w>0.&&!gl_FrontFacing){ // inside a hill sliced by the near plane
@@ -452,15 +426,15 @@ const SHADERS={
 	}
 	vec3 n=normalize(vN);
 	float y=vW.y,slope=1.-n.y,d=vnoise(vW.xz*2.)*.15+vnoise(vW.xz*.35)*.35+vnoise(vW.xz*.06)*.3+vnoise(vW.xz*.012)*.2;
-	vec3 grass=vec3(.36,.5,.2),dry=vec3(.56,.55,.31),forest=vec3(.15,.28,.11);
-	vec3 sand=vec3(.78,.71,.52),seabed=vec3(.45,.42,.32),rock=vec3(.42,.39,.36),snow=vec3(.95,.96,1);
+	vec3 grass=vec3(.36,.5,.2),dry=vec3(.56,.55,.31),forest=vec3(.15,.28,.11),
+		sand=vec3(.78,.71,.52),seabed=vec3(.45,.42,.32),rock=vec3(.42,.39,.36),snow=vec3(.95,.96,1);
 	vec3 c=mix(grass,dry,smoothstep(.45,.8,d)*.8);
 	c=mix(c,forest,vL.z);
 	c=mix(c,sand,1.-smoothstep(uBeach*.5,uBeach+d*3.,y));
 	c=mix(c,seabed,1.-smoothstep(-4.,0.,y));
-	float alpine=smoothstep(uTreeline*.85,uTreeline*1.2,y+d*40.);
+	float alpine=smoothstep(uTrees*.85,uTrees*1.2,y+d*40.);
 	c=mix(c,rock*(.75+.5*d),max(smoothstep(.28,.45,slope+d*.1),alpine*.7));
-	c=mix(c,snow,smoothstep(uSnowline,uSnowline*1.12,y+d*60.)*(1.-smoothstep(.45,.65,slope)));
+	c=mix(c,snow,smoothstep(uSnow,uSnow*1.12,y+d*60.)*(1.-smoothstep(.45,.65,slope)));
 	finish(c*(sunlight(n)*vL.x*texture2D(uMap,tileUV(vW)).r+AMB*(.5+.5*n.y)*vL.y));`],
 
 	trees:['varying float vPart,vSh,vTint,vY;',`
@@ -474,7 +448,7 @@ const SHADERS={
 	buildings:['varying vec4 vPaint,vWall;', // aPaint ends in height above the floor, aWall is window cell, then lightmap position
 	'place(aPos,aNrm);vPaint=aPaint;vWall=aWall;',
 	`
-	if(vPaint.a>uWallTop)discard;
+	if(vPaint.a>uCut)discard;
 	vec3 n=gl_FrontFacing?normalize(vN):vec3(0,1,0); // the inside of a cut wall passes for its top
 	float x=abs(fract(vWall.x)-.5),y=fract(vWall.y),pane=step(x,uPane.x)*step(uPane.y,y)*step(y,uPane.z)*step(.025,x);
 	vec2 baked=texture2D(uMap,vWall.zw).ra;
@@ -487,10 +461,8 @@ const SHADERS={
 	finish(mix(earth,water,vKind)*(.7+.45*max(dot(normalize(vN),uSun),0.)));`],
 
 	water:['vec2 wave(vec2 dir,float freq,float speed,float amp){return dir*cos(dot(vW.xz,dir)*freq+uTime*speed)*amp;}',
-	'place(aPos*uExtent,vec3(0));',`
-	vec2 uv=tileUV(vW);
-	bool inside=all(greaterThan(uv,vec2(0)))&&all(lessThan(uv,vec2(1)));
-	float ground=inside?texture2D(uMap,mix(vec2(.5),uv,${1-1/N})).r:-uDepth,depth=max(0.,-ground); // at texel centers
+	'place(aPos*uSize,vec3(0));',`
+	float ground=max(abs(vW.x),abs(vW.z))<uEdge?texture2D(uMap,mix(vec2(.5),tileUV(vW),${1-1/N})).r:-uDepth,depth=max(0.,-ground); // at texel centers
 	if(ground>0.){gl_FragColor=vec4(EARTH,1);return;}
 	vec2 g=wave(vec2(.8,.6),.12,1.1,.5)+wave(vec2(-.5,.85),.21,1.5,.35)+wave(vec2(.3,-.95),.43,2.1,.2)+wave(vec2(-.9,-.4),.9,2.8,.1);
 	vec3 n=normalize(vec3(-g.x*.25,1,-g.y*.25)),v=normalize(uEye-vW);
@@ -507,8 +479,8 @@ const SHADERS={
 	gl_FragColor=vec4(c/24.,1);`],
 
 	figure:['varying vec3 vColor,vFeet;',` // aInst is feet, then heading, aLimb is swing direction, 1 if it aims, then pivot, aAim is gun yaw and pitch
-	vec3 pivot=vec3(aLimb.zw,0);mat2 tilt=turn(aLimb.x*aSwing+aLimb.y*aAim.y),aim=turn(aLimb.y*aAim.x),heading=turn(aInst.w);
-	vec3 p=aPos-pivot,n=aNrm;p.yz=tilt*p.yz;p.xz=aim*p.xz;p.xz=heading*(p.xz+pivot.xz);n.yz=tilt*n.yz;n.xz=heading*(aim*n.xz);
+	vec3 pivot=vec3(aLimb.zw,0);mat2 tilt=turn(aLimb.x*aSwing+aLimb.y*aAim.y),aim=turn(aLimb.y*aAim.x),face=turn(aInst.w);
+	vec3 p=aPos-pivot,n=aNrm;p.yz=tilt*p.yz;p.xz=aim*p.xz;p.xz=face*(p.xz+pivot.xz);n.yz=tilt*n.yz;n.xz=face*(aim*n.xz);
 	vec3 w=aInst.xyz+p+vec3(0,pivot.y,0);
 	if(uShadow>0.){w-=uSun*dot(w-vec3(aInst.x,aGround.w,aInst.z),aGround.xyz)/max(dot(uSun,aGround.xyz),.25);w.y+=.08;} // slides along the sun onto the ground
 	place(w,n);vColor=aColor;vFeet=aInst.xyz;`,
@@ -518,520 +490,467 @@ const SHADERS={
 	finish(vColor*builtLight(normalize(vN),sun,1.));`],
 };
 
-function program([shared,vertex,fragment]){
-	const p=gl.createProgram(),shaders=[[gl.VERTEX_SHADER,VERT,vertex],[gl.FRAGMENT_SHADER,FRAG,fragment]].map(([type,head,main])=>{
-		const s=gl.createShader(type);gl.shaderSource(s,`${GLSL_HEAD}${shared}${head}void main(){${main}\n}`);gl.compileShader(s);gl.attachShader(p,s);
-		return s;
+function program([shared,vertex,frag]){
+	const p=gl.createProgram(),shaders=[[gl.VERTEX_SHADER,VERT,vertex],[gl.FRAGMENT_SHADER,FRAG,frag]].map(([type,head,main])=>{
+		const s=gl.createShader(type);gl.shaderSource(s,`${HEAD}${shared}${head}void main(){${main}\n}`);gl.compileShader(s);gl.attachShader(p,s);
+		return s
 	});
 	gl.linkProgram(p);
-	if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error([gl.getProgramInfoLog(p),...shaders.map(s=>gl.getShaderInfoLog(s)+gl.getShaderSource(s))].join('\n'));
-	return{p,used:upTo(gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS)).map(i=>gl.getActiveUniform(p,i).name).filter(name=>name!=='uMap').map(name=>[name,gl.getUniformLocation(p,name)])};
+	if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error([gl.getProgramInfoLog(p),...shaders.map(s=>gl.getShaderInfoLog(s))]);
+	return assign(p,{used:entries(uni).map(([name])=>[name,gl.getUniformLocation(p,name)])})
 }
 
+for(const name in SHADERS)P[name]=program(SHADERS[name]);
 // GL objects of this world, released on regenerate
 let owned=[];
-const own=(kind,api=gl)=>{const o=api['create'+kind]();owned.push(()=>api['delete'+kind](o));return o;};
-function buffer(data,target=gl.ARRAY_BUFFER){
-	const handle=own('Buffer');
-	gl.bindBuffer(target,handle);gl.bufferData(target,data,gl.STATIC_DRAW);
-	return handle;
-}
+const own=(kind,api=gl)=>{const o=api['create'+kind]();owned.push(()=>api['delete'+kind](o));return o},
+buffer=(data,target=gl.ARRAY_BUFFER)=>{
+	const buf=own('Buffer');
+	gl.bindBuffer(target,buf);gl.bufferData(target,data,gl.STATIC_DRAW);
+	return buf
+},
 // buffers lists [data, attribute names, divisor], interleaved in that order
-function drawItem(prog,buffers,index){
-	const vao=own('VertexArrayOES',arrays),item={vao,indices:index.length};
-	arrays.bindVertexArrayOES(vao);
-	for(const[data,attributes,divisor=0]of buffers){
-		const names=attributes.split(' '),floats=names.reduce((sum,name)=>sum+ATTRS[name],0);let offset=0;
-		const handle=buffer(new Float32Array(data));item[divisor?'instances':'count']=data.length/floats;
-		if(divisor)Object.assign(item,{handle,floats});
+drawItem=(prog,buffers,idx)=>{
+	const item={prog,vao:own('VertexArrayOES',vaos),indices:idx.length,copies:1};
+	vaos.bindVertexArrayOES(item.vao);
+	for(const[data,attrs,per=0]of buffers){
+		const names=attrs.split(' '),floats=names.reduce((sum,name)=>sum+ATTRS[name],0);let off=0;
+		const buf=buffer(new Float32Array(data));item[per?'copies':'count']=data.length/floats;
+		if(per)assign(item,{buf,floats});
 		for(const name of names){
-			const loc=gl.getAttribLocation(prog.p,name),size=ATTRS[name];
-			gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,floats*4,offset);instancer.vertexAttribDivisorANGLE(loc,divisor);
-			offset+=size*4;
+			const loc=gl.getAttribLocation(prog,name),size=ATTRS[name];
+			gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,floats*4,off);inst.vertexAttribDivisorANGLE(loc,per);
+			off+=size*4
 		}
 	}
-	if(index)buffer(new Uint32Array(index),gl.ELEMENT_ARRAY_BUFFER);
-	arrays.bindVertexArrayOES(null);
-	return item;
-}
-
+	if(idx)buffer(new Uint32Array(idx),gl.ELEMENT_ARRAY_BUFFER);
+	vaos.bindVertexArrayOES(null);
+	return item
+},
 // replaces the per-instance data of things that move
-function setInstances(item,data){
-	gl.bindBuffer(gl.ARRAY_BUFFER,item.handle);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.DYNAMIC_DRAW);
-	item.instances=data.length/item.floats;
-}
-
+refill=(item,data)=>{
+	gl.bindBuffer(gl.ARRAY_BUFFER,item.buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.DYNAMIC_DRAW);
+	item.copies=data.length/item.floats
+},
 // unit-height pine, a trunk and two cones
-function treeMesh(sides=7){
+treeMesh=(sides=7)=>{
 	const out=[],turn=2*PI/sides;
 	for(const[r,y0,y1,part]of PINE)for(let s=0;s<sides;s++){
-		const h=y1-y0,a=s*turn,end=a=>[...norm3([cos(a)*h,r,sin(a)*h]),part],rim=a=>[cos(a)*r,y0,sin(a)*r,...end(a)];
-		out.push(...rim(a+turn),...rim(a),0,y1,0,...end(a+turn/2));
+		const h=y1-y0,a=s*turn,end=a=>[...unit([cos(a)*h,r,sin(a)*h]),part],rim=a=>[cos(a)*r,y0,sin(a)*r,...end(a)];
+		out.push(...rim(a+turn),...rim(a),0,y1,0,...end(a+turn/2))
 	}
-	return out;
-}
-
+	return out
+},
 // diorama walls, earth below terrain and water down to the seabed
-function sidesMesh(Y){
+sidesMesh=Y=>{
 	const out=[],edges=[[k=>[k,0],[0,0,-1]],[k=>[k,N-1],[0,0,1]],[k=>[0,k],[-1,0,0]],[k=>[N-1,k],[1,0,0]]];
 	for(const[at,n]of edges)for(let k=0;k<N-1;k++){
-		const a=at(k),b=at(k+1),[ya,yb]=[a,b].map(([i,j])=>Y[j*N+i]);
-		const quad=(topA,topB,botA,botB,kind)=>{
-			for(const[[i,j],y]of[[a,botA],[b,botB],[b,topB],[a,botA],[b,topB],[a,topA]])out.push(meters(i),y,meters(j),...n,kind);
-		};
-		quad(ya,yb,-SEA_DEPTH,-SEA_DEPTH,0);
-		if(min(ya,yb)<0)quad(0,0,min(ya,0),min(yb,0),1);
+		const a=at(k),b=at(k+1),[ya,yb]=[a,b].map(([i,j])=>Y[j*N+i]),
+			quad=(topA,topB,botA,botB,kind)=>{
+				for(const[[i,j],y]of[[a,botA],[b,botB],[b,topB],[a,botA],[b,topB],[a,topA]])out.push(meters(i),y,meters(j),...n,kind)
+			};
+		quad(ya,yb,-BASE,-BASE,0);
+		if(min(ya,yb)<0)quad(0,0,min(ya,0),min(yb,0),1)
 	}
-	return out;
-}
+	return out
+},
 
 // WebGL 1 takes half floats as raw bits, heights under 0.06 mm become zero
-const toHalfFloats=floats=>Uint16Array.from(new Int32Array(floats.buffer),bits=>{
-	const sign=bits>>16&0x8000,magnitude=bits&0x7FFFFFFF;
-	return magnitude<0x38800000?sign:sign|(magnitude-0x38000000+0x1000)>>13;
+toHalf=floats=>Uint16Array.from(new Int32Array(floats.buffer),bits=>{
+	const sign=bits>>16&0x8000,rest=bits&0x7FFFFFFF;
+	return rest<0x38800000?sign:sign|(rest-0x38000000+0x1000)>>13
 });
 
 let world,G;
 
-const modelMesh=model=>model.flatMap(([swing,part,aimPivot])=>partFaces(part).flatMap(f=>
-	fan(f,([s,t])=>[...onFace(f,s,t),...f.n,...f.paint,swing,+!!aimPivot,...aimPivot??[0,part[1][1]+part[2][1]]])));
+const modelMesh=model=>model.flatMap(([swing,part,pivot])=>partFaces(part).flatMap(f=>
+	fan(f,([s,t])=>[...onFace(f,s,t),...f.n,...f.paint,swing,+!!pivot,...pivot??[0,part[1][1]+part[2][1]]]))),
 
-function upload(w){
-	owned.forEach(release=>release());owned=[];
+upload=(Y,nrm,lit,shade,trees,built)=>{
+	for(const free of owned)free();owned=[];
 	const pos=grid(3),idx=[];
 	eachCell((i,j,k)=>{
-		pos.set([meters(i),w.Y[k],meters(j)],k*3);
-		if(max(i,j)<N-1)idx.push(k,k+N,k+1,k+1,k+N,k+N+1);
+		pos.set([meters(i),Y[k],meters(j)],k*3);
+		if(max(i,j)<N-1)idx.push(k,k+N,k+1,k+1,k+N,k+N+1)
 	});
 
 	// square texture, one channel unless told otherwise
-	const texture=(size,data,format=gl.LUMINANCE,type=gl.UNSIGNED_BYTE)=>{
+	const tex=(size,data,format=gl.LUMINANCE,type=gl.UNSIGNED_BYTE)=>{
 		const t=own('Texture'),target=gl.TEXTURE_2D;
 		gl.bindTexture(target,t);
 		gl.texImage2D(target,0,format,size,size,0,format,type,data);
 		gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
 		for(const axis of'ST')gl.texParameteri(target,gl['TEXTURE_WRAP_'+axis],gl.CLAMP_TO_EDGE);
-		return t;
+		return t
 	};
 
-	const quad=[[[-1,0,-1,1,0,-1,1,0,1,-1,0,-1,1,0,1,-1,0,1],'aPos']];
-	const meshes={
-		terrain:[[pos,'aPos'],[w.nrm,'aNrm'],[w.lit,'aLit']],
-		trees:[[treeMesh(),'aPos aNrm aPart'],[w.trees,'aInst aInst2',1]],
-		buildings:[[w.buildings.mesh,'aPos aNrm aPaint aWall']],
-		sides:[[sidesMesh(w.Y),'aPos aNrm aKind']],
+	const quad=[[[-1,0,-1,1,0,-1,1,0,1,-1,0,-1,1,0,1,-1,0,1],'aPos']],
+		meshes={
+		terrain:[[pos,'aPos'],[nrm,'aNrm'],[lit,'aLit']],
+		trees:[[treeMesh(),'aPos aNrm aPart'],[trees,'aInst aInst2',1]],
+		buildings:[[built.mesh,'aPos aNrm aPaint aWall']],
+		sides:[[sidesMesh(Y),'aPos aNrm aKind']],
 		water:quad,blur:quad,
 	};
 	for(const name in MODELS)meshes[name]=[[modelMesh(MODELS[name]),'aPos aNrm aColor aLimb'],[[],'aInst aSwing aAim aGround',1]];
 	G={
-		height:texture(N,toHalfFloats(w.Y),gl.LUMINANCE,halfFloat.HALF_FLOAT_OES),
-		scene:texture(1,null),
-		shade:texture(N*TREE.shadowRes,w.shade),
-		light:texture(w.buildings.size,w.buildings.light,gl.LUMINANCE_ALPHA),
+		height:tex(N,toHalf(Y),gl.LUMINANCE,halfFloat.HALF_FLOAT_OES),
+		scene:tex(1,null),
+		shade:tex(N*TREE.shadowRes,shade),
+		light:tex(built.size,built.light,gl.LUMINANCE_ALPHA),
 	};
-	for(const name in meshes)G[name]=drawItem(P[name],meshes[name],name==='terrain'&&idx);
-}
+	for(const name in meshes)G[name]=drawItem(P[name]??P.figure,meshes[name],name==='terrain'&&idx)
+},
 
-const cam={...ORBIT,walking:false},
-	newBody=(x,y,z,yaw)=>({x,y,z,yaw,vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,ceiling:Infinity,indoors:false}), // gunYaw and gunPitch are measured from pointing straight ahead
-	me=newBody(0,0,0,0),
-	iso={yaw:0,goalYaw:0,moveYaw:0}, // yaw eases to goalYaw, moveYaw is what W means until the player lets go
-	newFight=()=>({zombies:[],bullets:[],wait:0,waves:0,target:null,hold:0,shotQueued:false}), // wait is seconds to the next wave, target is null when the shot goes straight, shotQueued fires once the player faces the target
-	keys={},held=code=>+!!keys[code];
+newBody=(x,y,z,yaw)=>({x,y,z,yaw,vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0}), // gunYaw and gunPitch are measured from pointing straight ahead
+	keys={},axis=(plus,minus)=>(keys[plus]||0)-(keys[minus]||0);
 
-let fight=newFight();
+let walk=false,me=newBody(0,0,0,0),
+	isoYaw,goalYaw,moveYaw, // yaw eases to goalYaw, moveYaw is what W means until the player lets go
+	zombies,bullets,wait,waves,target,hold,queued; // wait is seconds to the next wave, target is null when the shot goes straight, queued fires once the player faces the target
 
-const onMap=m=>clamp(m,-LIMIT,LIMIT),heightAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cells(z)),
-	groundAt=(x,z)=>max(heightAt(x,z),-MOVE.wade); // bodies float in deep water
+const onMap=m=>clamp(m,-LIMIT,LIMIT),yAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cells(z)),
+	groundAt=(x,z)=>max(yAt(x,z),-MOVE.wade), // bodies float in deep water
 
 // walking starts at the map center
-function land(){
-	const yaw=WALK.startYaw;
-	Object.assign(me,{x:0,y:heightAt(0,0),z:0,vy:0,yaw:yaw+PI});
-	iso.yaw=iso.goalYaw=yaw;
-	fight=newFight();
-}
+land=()=>{
+	isoYaw=goalYaw=WALK.yaw;
+	me=newBody(0,yAt(0,0),0,isoYaw+PI);
+	zombies=[];bullets=[];wait=waves=hold=0;target=null;queued=false
+},
 
-function toggleMode(){
-	cam.walking=!cam.walking;
-	pointers.clear();dropStick();sprintFinger=null;
-	if(cam.walking)land();
-	walkSwitch.setAttribute('aria-pressed',cam.walking);
-	shootButton.hidden=!(cam.walking&&isTouch); // a mouse shoots with left click
-}
+toggle=()=>{
+	walk=!walk;
+	drags.clear();letGo();runFinger=null;
+	if(walk)land();
+	walkBtn.ariaPressed=walk;
+	shootBtn.hidden=!(walk&&isTouch) // a mouse shoots with left click
+},
 
-const isTouch=matchMedia('(pointer: coarse)').matches,walkSwitch=byId('chipWalk'),shootButton=byId('shoot'),
-	on=(target,events,action,options)=>{for(const name of events.split(' '))target.addEventListener(name,action,options);};
+isTouch=matchMedia('(pointer: coarse)').matches;
 
-on(window,'keydown',e=>{
-	keys[e.code]=true;
-	({KeyV:toggleMode,KeyR:newWorld,Space:()=>e.repeat||jump()})[e.code]?.();
-});
-on(window,'keyup',e=>{keys[e.code]=false;});
+window.onkeydown=e=>{
+	keys[e.code]=1;
+	({KeyV:toggle,KeyR:newWorld,Space:()=>e.repeat||jump()})[e.code]?.()
+};
+window.onkeyup=e=>{keys[e.code]=0};
 
-const onPress=(button,action)=>{button.onclick=()=>{action();button.blur();};}; // blur so Space does not press it again
-onPress(walkSwitch,toggleMode);
-onPress(byId('refresh'),newWorld);
-on(shootButton,'pointerdown',shoot); // click misses a second finger while the first is on the stick
+const onPress=(btn,act)=>{btn.onclick=()=>{act();btn.blur()}}; // blur so Space does not press it again
+onPress(walkBtn,toggle);
+onPress(refresh,newWorld);
+shootBtn.onpointerdown=shoot; // click misses a second finger while the first is on the stick
 
 // browsers only allow the landscape lock while fullscreen
-const fullButton=byId('fullscreen'),root=doc.documentElement,
-	enterFull=root.requestFullscreen||root.webkitRequestFullscreen, // prefixed on older iPad Safari
+const root=doc.documentElement,
+	goFull=root.requestFullscreen||root.webkitRequestFullscreen, // prefixed on older iPad Safari
 	exitFull=doc.exitFullscreen||doc.webkitExitFullscreen,
 	isFull=()=>doc.fullscreenElement||doc.webkitFullscreenElement;
-if(!enterFull)fullButton.style.display='none'; // iPhone Safari has none
-onPress(fullButton,async()=>{
+fullBtn.hidden=!goFull; // iPhone Safari has none
+onPress(fullBtn,async()=>{
 	try{
 		if(isFull())return await exitFull.call(doc);
-		await enterFull.call(root);
-		if(isTouch)await screen.orientation?.lock?.('landscape');
+		await goFull.call(root);
+		if(isTouch)await screen.orientation?.lock?.('landscape')
 	}catch{} // a refused lock leaves things as they are
 });
-on(doc,'fullscreenchange webkitfullscreenchange',()=>{if(!isFull())screen.orientation?.unlock?.();});
-
+doc.onfullscreenchange=doc.onwebkitfullscreenchange=()=>isFull()||screen.orientation?.unlock?.();
 // orbit pointers by id, while walking the left side is the stick, the right side sprints while held and jumps on a double tap
-const pointers=new Map(),
-	stick={id:null,dx:0,dy:0}; // dx, dy in [-1, 1], screen down = +dy
-let sprintFinger=null, // pointer id held on the right side
+const drags=new Map(),
+	stick={}, // dx, dy in [-1, 1], screen down = +dy
+
+span=()=>{const[a,b]=drags.values();return max(len(a.x-b.x,a.y-b.y),1)},
+	zoomTo=dist=>{cam.dist=clamp(dist,cam.minDist,cam.maxDist)},
+	letGo=()=>assign(stick,{id:null,dx:0,dy:0});
+letGo();
+let runFinger=null, // pointer id held on the right side
 	lastTap=-Infinity, // when the right side was last touched
 	mouse=null; // last position in CSS px, stays null on touch devices
-on(window,'pointermove',({pointerType,clientX:x,clientY:y})=>{if(pointerType==='mouse'&&!isTouch)mouse={x,y};});
+window.onpointermove=({pointerType,clientX:x,clientY:y})=>{if(pointerType==='mouse'&&!isTouch)mouse={x,y}};
 
-const fingerSpan=()=>{const[a,b]=pointers.values();return max(hypot(a.x-b.x,a.y-b.y),1);},
-	zoomTo=dist=>{cam.dist=clamp(dist,ORBIT.minDist,ORBIT.maxDist);},
-	dropStick=()=>Object.assign(stick,{id:null,dx:0,dy:0});
-
-on(canvas,'pointerdown',({pointerId:id,clientX:x,clientY:y,pointerType,button,timeStamp})=>{
+canvas.onpointerdown=({pointerId:id,clientX:x,clientY:y,pointerType,button:btn,timeStamp})=>{
 	canvas.setPointerCapture(id);
-	if(!cam.walking){pointers.set(id,{x,y});return;}
-	if(pointerType==='mouse'){if(button===0)shoot();return;} // left click shoots, only touch uses the stick
+	if(!walk){drags.set(id,{x,y});return}
+	if(pointerType==='mouse'){if(btn===0)shoot();return} // left click shoots, only touch uses the stick
 	if(x>canvas.clientWidth*TOUCH.rightFrom){
-		sprintFinger??=id;
+		runFinger??=id;
 		if(timeStamp-lastTap<TOUCH.doubleTap)jump();
-		lastTap=timeStamp;
-	}else if(stick.id===null)Object.assign(stick,{id,x0:x,y0:y});
-});
-on(canvas,'pointermove',({pointerId:id,clientX:x,clientY:y})=>{
+		lastTap=timeStamp
+	}else if(stick.id===null)assign(stick,{id,x0:x,y0:y})
+};
+canvas.onpointermove=({pointerId:id,clientX:x,clientY:y})=>{
 	if(id===stick.id){
-		const dx=x-stick.x0,dy=y-stick.y0,reach=max(hypot(dx,dy),TOUCH.stickRadius);
-		stick.dx=dx/reach;stick.dy=dy/reach;
+		const dx=x-stick.x0,dy=y-stick.y0,reach=max(len(dx,dy),TOUCH.radius);
+		stick.dx=dx/reach;stick.dy=dy/reach
 	}
-	const p=pointers.get(id);if(!p)return;
-	const dx=x-p.x,dy=y-p.y,pinching=pointers.size===2,oldSpan=pinching&&fingerSpan();
+	const p=drags.get(id);if(!p)return;
+	const dx=x-p.x,dy=y-p.y,pinch=drags.size===2,old=pinch&&span();
 	p.x=x;p.y=y;
-	if(pinching)zoomTo(cam.dist*oldSpan/fingerSpan());
-	else if(pointers.size===1){
-		cam.yaw-=dx*ORBIT.drag;
-		cam.elev=clamp(cam.elev+dy*ORBIT.drag,ORBIT.minElev,ORBIT.maxElev);
+	if(pinch)zoomTo(cam.dist*old/span());
+	else if(drags.size===1){
+		cam.yaw+=dx*cam.drag;
+		cam.pitch=clamp(cam.pitch-dy*cam.drag,cam.minPitch,cam.maxPitch)
 	}
-});
-on(canvas,'pointerup pointercancel',({pointerId:id})=>{
-	if(id===stick.id)dropStick();
-	if(id===sprintFinger)sprintFinger=null;
-	pointers.delete(id);
-});
-on(canvas,'wheel',e=>{
+};
+canvas.onpointerup=canvas.onpointercancel=({pointerId:id})=>{
+	if(id===stick.id)letGo();
+	if(id===runFinger)runFinger=null;
+	drags.delete(id)
+};
+canvas.onwheel=e=>{
 	e.preventDefault();
-	zoomTo(cam.dist*exp(e.deltaY*ORBIT.zoom));
-},{passive:false});
-
+	zoomTo(cam.dist*exp(e.deltaY*cam.zoom))
+};
 // pushes a body out of walls, lowers its ceiling to what is overhead, returns the floor under it
-function enterBuilding({design,x,y,z,inward,outward},body){
-	if(hypot(body.x-x,body.z-z)>design.radius+MOVE.radius)return-Infinity;
-	const p=inward(body.x-x,0,body.z-z);
-	let floorY=-Infinity;
+const enter=({design,x,y,z,into,outOf},body)=>{
+	const p=into([body.x-x,0,body.z-z]);let floorY=-Infinity;
+	if(len(...p)>design.radius+MOVE.radius)return floorY;
 	for(const[,at,size,,,room]of design.parts){
 		if(room&&abs(p[0]-room[0])<room[2]/2&&abs(p[2]-room[1])<room[3]/2)body.indoors=true;
 		const base=y+at[1],top=base+size[1],[inX,inZ]=[0,2].map(k=>size[k]/2+MOVE.radius-abs(p[k]-at[k]));
 		if(min(inX,inZ)<=0)continue;
-		if(base>body.y+MOVE.height){body.ceiling=min(body.ceiling,base);continue;}
-		if(top<=body.y+MOVE.step){floorY=max(floorY,top);continue;}
-		const k=inX<inZ?0:2;p[k]+=min(inX,inZ)*(p[k]<at[k]?-1:1);
+		if(base>body.y+MOVE.height)body.ceiling=min(body.ceiling,base);
+		else if(top<=body.y+MOVE.step)floorY=max(floorY,top);
+		else{const k=inX<inZ?0:2;p[k]+=min(inX,inZ)*(p[k]<at[k]?-1:1)}
 	}
-	const[dx,,dz]=outward(p);body.x=x+dx;body.z=z+dz;
-	return floorY;
-}
-
-// moves a body along a unit direction, over ground and around walls
-function moveBody(body,dirX,dirZ,distance,dt){
-	const steps=ceil(distance/MOVE.stride)||1,stride=distance/steps;
-	body.walked+=distance;body.swing=distance&&MOVE.swing*sin(body.walked*MOVE.cadence);
-	let ground;
-	for(let k=0;k<steps;k++){ // short strides so running never skips a wall
-		body.x=onMap(body.x+dirX*stride);
-		body.z=onMap(body.z+dirZ*stride);
-		body.indoors=false;body.ceiling=Infinity; // enterBuilding sets them
-		ground=max(...world.sites.map(site=>enterBuilding(site,body)),groundAt(body.x,body.z));
+	const[dx,,dz]=outOf(p);body.x=x+dx;body.z=z+dz;
+	return floorY
+},
+// moves a body along a heading, over ground and around walls
+moveBody=(body,yaw,dist,dt)=>{
+	const steps=ceil(dist/MOVE.stride)||1,stride=dist/steps;
+	body.walked+=dist;body.swing=dist&&MOVE.swing*sin(body.walked*MOVE.pace);
+	for(let k=steps;k--;){ // short strides so running never skips a wall
+		body.x=onMap(body.x+sin(yaw)*stride);
+		body.z=onMap(body.z-cos(yaw)*stride);
+		body.indoors=false;body.ceiling=Infinity; // enter sets them
+		body.ground=max(...world.sites.map(site=>enter(site,body)),groundAt(body.x,body.z))
 	}
-	body.ground=ground;
 	body.vy-=MOVE.gravity*dt;body.y+=body.vy*dt;
-	const highest=body.ceiling-MOVE.height-.01; // the gap keeps a roof from counting as a wall
-	if(body.y>highest){body.y=highest;body.vy=0;}
-	if(body.y<=ground){body.y=ground;body.vy=0;}
-}
-
+	const roofY=body.ceiling-MOVE.height-.01, // the gap keeps a roof from counting as a wall
+		y=clamp(body.y,body.ground,roofY);
+	if(y!==body.y)assign(body,{y,vy:0})
+},
 // normal and height of the surface under a body, its shadow falls there
-function groundPlane({x,z,ground=0}){
-	const slope=[0,0],onFloor=ground>sample(world.Y,cells(x),cells(z),slope)+.01;
-	return[...onFloor?[0,1,0]:norm3([-slope[0]/CELL,1,-slope[1]/CELL]),ground];
-}
-
+plane=({x,z,ground})=>{
+	const slope=[0,0],flat=ground>sample(world.Y,cells(x),cells(z),slope)+.01;
+	return[...flat?[0,1,0]:unit([-slope[0]/CELL,1,-slope[1]/CELL]),ground]
+},
 // jumps from the ground, or just above it since running downhill leaves the ground for moments
-function jump(){
-	if(cam.walking&&me.vy<=0&&me.y-me.ground<MOVE.step)me.vy=MOVE.jump;
-}
+jump=()=>{
+	if(walk&&me.vy<=0&&me.y-me.ground<MOVE.step)me.vy=MOVE.jump
+},
 
-function updatePlayer(dt){
+updatePlayer=dt=>{
 	// keys and stick share a move vector capped at length 1
-	const fw=held('KeyW')-held('KeyS')-stick.dy,st=held('KeyD')-held('KeyA')+stick.dx,push=hypot(fw,st);
-	if(!push)iso.moveYaw=iso.yaw; // held input keeps its direction while the camera turns
-	const fwdX=sin(iso.moveYaw),fwdZ=-cos(iso.moveYaw),moveX=fwdX*fw-fwdZ*st,moveZ=fwdZ*fw+fwdX*st,
-		running=keys.ShiftLeft||keys.ShiftRight||sprintFinger!==null,
-		distance=(running?MOVE.run:MOVE.walk)*dt*min(push,1);
-	moveBody(me,moveX/(push||1),moveZ/(push||1),distance,dt);
-	const aimAt=fight.hold>0?fight.target:mouse&&mouseTarget(), // null when only the walking direction matters
-		facing=aimAt?yawToAim(aimAt):distance?atan2(moveX,-moveZ):me.yaw;
-	me.yaw=turnToward(me.yaw,facing,(aimAt?GUN.turn:MOVE.turn)*dt);
+	const fw=axis('KeyW','KeyS')-stick.dy,st=axis('KeyD','KeyA')+stick.dx,push=len(fw,st);
+	if(!push)moveYaw=isoYaw; // held input keeps its direction while the camera turns
+	const way=moveYaw+atan2(st,fw),
+		dist=(keys.ShiftLeft||keys.ShiftRight||runFinger!==null?MOVE.run:MOVE.walk)*dt*min(push,1);
+	moveBody(me,way,dist,dt);
+	const aimAt=hold>0?target:mouse&&mouseAim(), // null when only the walking direction matters
+		goal=aimAt?yawToAim(aimAt):dist?way:me.yaw;
+	me.yaw=turnTo(me.yaw,goal,(aimAt?GUN.turn:MOVE.turn)*dt);
 	aimGun(aimAt,dt);
-	fight.hold-=dt;
-	if(fight.shotQueued&&(!aimAt||abs(angleTo(me.yaw,facing))<GUN.tolerance))fire();
-}
+	hold-=dt;
+	if(queued&&(!aimAt||abs(arc(me.yaw,goal))<GUN.tolerance))fire()
+},
 
-const gap=(a,b)=>hypot(a.x-b.x,a.z-b.z),yawTo=(from,to)=>atan2(to.x-from.x,from.z-to.z),
-	chest=body=>[body.x,body.y+MOVE.height/2,body.z];
+yawTo=(from,to)=>atan2(to.x-from.x,from.z-to.z),
+	chest=body=>[body.x,body.y+MOVE.height/2,body.z],
 
+// a spot [right, up, back] from the player's feet
+beside=(yaw,offset)=>{
+	const[x,y,z]=turnBy(yaw)(offset);
+	return{x:me.x+x,y:me.y+y,z:me.z+z}
+},
 // where the gun pivots
-function gunShoulder(){
-	const[right,up]=GUN.shoulder;
-	return{x:me.x+cos(me.yaw)*right,y:me.y+up,z:me.z+sin(me.yaw)*right};
-}
+gunAt=()=>beside(me.yaw,[...GUN.shoulder,0]),
 // the spot under the mouse at gun height, shaped like a body whose center is there so the gun stays level
-function mouseTarget(){
-	const{clientWidth:width,clientHeight:height}=canvas,{size,pitch}=WALK,[,gunHeight]=GUN.shoulder,
-		metersPerPixel=size/min(width,height), // the player's feet are at the center of the screen
-		right=(mouse.x-width/2)*metersPerPixel,up=(height/2-mouse.y)*metersPerPixel,
-		ahead=(up-gunHeight*cos(pitch))/sin(-pitch), // undoes the camera's tilt
-		s=sin(iso.yaw),c=cos(iso.yaw);
-	return{x:me.x+c*right+s*ahead,y:me.y+gunHeight-MOVE.height/2,z:me.z+s*right-c*ahead};
-}
+mouseAim=()=>{
+	const{clientWidth:w,clientHeight:h}=canvas,{size,pitch}=WALK,gunUp=GUN.shoulder[1],
+		perPixel=size/min(w,h), // the player's feet are at the center of the screen
+		right=(mouse.x-w/2)*perPixel,up=(h/2-mouse.y)*perPixel,
+		ahead=(up-gunUp*cos(pitch))/sin(-pitch); // undoes the camera's tilt
+	return beside(isoYaw,[right,gunUp-MOVE.height/2,-ahead])
+},
 // angles the gun from straight ahead to the center of the target's body, or back when there is none
-function aimGun(target,dt){
-	let yaw=0,pitch=0;
-	if(target){
-		const shoulder=gunShoulder();
-		yaw=angleTo(me.yaw,yawTo(shoulder,target));
-		pitch=atan2(chest(target)[1]-shoulder.y,gap(shoulder,target));
-	}
-	const amount=fight.hold>0||fight.shotQueued?1:GUN.turn*dt; // a shot needs the exact angle, otherwise the gun eases
-	me.gunYaw=turnToward(me.gunYaw,yaw,amount);
-	me.gunPitch=turnToward(me.gunPitch,pitch,amount);
-}
+aimGun=(target,dt)=>{
+	const from=gunAt(),t=hold>0||queued?1:GUN.turn*dt; // a shot needs the exact angle, otherwise the gun eases
+	me.gunYaw=turnTo(me.gunYaw,target?arc(me.yaw,yawTo(from,target)):0,t);
+	me.gunPitch=turnTo(me.gunPitch,target?atan2(chest(target)[1]-from.y,gap(from,target)):0,t)
+},
 // the heading that points the straight gun at a body, allowing for the gun being held to the right
-const yawToAim=body=>yawTo(me,body)-asin(min(1,GUN.shoulder[0]/gap(me,body)));
+yawToAim=body=>yawTo(me,body)-asin(min(1,GUN.shoulder[0]/gap(me,body))),
 
 // the zombie closest in angle to the mouse, or to where the player faces without one, or null when none is within the spread
-function zombieInSpread(){
-	const shoulder=gunShoulder(),heading=mouse?yawTo(shoulder,mouseTarget()):me.yaw;
-	let best=null,bestAngle=Infinity;
-	for(const zombie of fight.zombies){
-		const far=gap(shoulder,zombie),angle=abs(angleTo(heading,yawTo(shoulder,zombie))),halfWidth=asin(min(1,MOVE.radius/far));
-		if(far<GUN.range&&angle<GUN.spread+halfWidth&&angle<bestAngle){best=zombie;bestAngle=angle;}
+findTarget=()=>{
+	const from=gunAt(),way=mouse?yawTo(from,mouseAim()):me.yaw;
+	let best=null,least=Infinity;
+	for(const zombie of zombies){
+		const far=gap(from,zombie),angle=abs(arc(way,yawTo(from,zombie))),slack=asin(min(1,MOVE.radius/far));
+		if(far<GUN.range&&angle<GUN.spread+slack&&angle<least){best=zombie;least=angle}
 	}
-	return best;
-}
-
+	return best
+};
 // picks a target, updatePlayer then turns the player and fires
 function shoot(){
-	const target=zombieInSpread();
-	Object.assign(fight,{target,hold:target?GUN.hold:0,shotQueued:true});
+	target=findTarget();hold=target?GUN.hold:0;queued=true
 }
 
-function fire(){
-	const yaw=me.yaw+me.gunYaw,pitch=me.gunPitch,dir=lookAlong(yaw,pitch),{x,y,z}=gunShoulder(); // bullets leave along the gun
-	fight.bullets.push({...newBody(...along([x,y,z],dir,GUN.muzzle),yaw),dir,swing:pitch,range:GUN.range}); // swing tilts a bullet up or down
-	fight.shotQueued=false;
-	if(mouse)fight.hold=0;
-}
+const fire=()=>{
+	const yaw=me.yaw+me.gunYaw,dir=look(yaw,me.gunPitch),{x,y,z}=gunAt(); // bullets leave along the gun
+	bullets.push({...newBody(...add([x,y,z],dir,GUN.muzzle),yaw),dir,swing:me.gunPitch,range:GUN.range}); // swing tilts a bullet up or down
+	queued=false;
+	if(mouse)hold=0
+},
 
-const isInWall=p=>world.sites.some(({design,x,y,z,inward})=>{
-	if(hypot(p.x-x,p.z-z)>design.radius)return false;
-	const q=inward(p.x-x,p.y-y,p.z-z);
-	return design.parts.some(([,at,size])=>abs(q[0]-at[0])<size[0]/2&&abs(q[2]-at[2])<size[2]/2&&q[1]>at[1]&&q[1]<at[1]+size[1]);
-});
+inWall=p=>world.sites.some(({design,x,y,z,into})=>{
+	const q=into([p.x-x,p.y-y,p.z-z]);
+	return len(q[0],q[2])<design.radius&&design.parts.some(([,at,size])=>[0,size[1]/2,0].every((lift,k)=>abs(q[k]-at[k]-lift)<size[k]/2))
+}),
 
 // moves a bullet in short steps so it never skips a target, returns whether it still flies
-function flyBullet(bullet,dt){
-	const{zombies}=fight;
+flyBullet=(bullet,dt)=>{
 	for(let left=GUN.speed*dt;left>0;left-=GUN.step){
-		const at=[bullet.x,bullet.y,bullet.z],hit=zombies.findIndex(zombie=>hypot(...along(chest(zombie),at,-1))<GUN.hitRadius);
-		if(hit>=0){zombies.splice(hit,1);return false;}
-		if(bullet.range<=0||bullet.y<heightAt(bullet.x,bullet.z)||isInWall(bullet))return false;
-		[bullet.x,bullet.y,bullet.z]=along(at,bullet.dir,GUN.step);bullet.range-=GUN.step;
+		const at=[bullet.x,bullet.y,bullet.z],hit=zombies.findIndex(zombie=>len(...add(chest(zombie),at,-1))<GUN.hitDist);
+		if(hit>=0)zombies.splice(hit,1);
+		if(hit>=0||bullet.range<=0||bullet.y<yAt(bullet.x,bullet.z)||inWall(bullet))return false;
+		[bullet.x,bullet.y,bullet.z]=add(at,bullet.dir,GUN.step);bullet.range-=GUN.step
 	}
-	return true;
-}
-
+	return true
+},
 // the walk camera is orthographic, so clip space needs no divide
-const isOnScreen=(x,y,z)=>[0,1].every(row=>abs(viewProj[row]*x+viewProj[4+row]*y+viewProj[8+row]*z+viewProj[12+row])<ZOMBIE.screenEdge);
+onScreen=(x,y,z)=>[0,1].every(row=>abs(clip[row]*x+clip[4+row]*y+clip[8+row]*z+clip[12+row])<ZOMBIE.screenEdge),
 
 // steps away from the player until off screen, tries another direction if the map ends first
-function spawnZombie(){
-	for(let tries=0;tries<50;tries++){
+spawn=()=>{
+	for(let tries=50;tries--;){
 		const angle=random()*2*PI;
-		for(let reach=0;;reach+=ZOMBIE.searchStep){
+		for(let reach=0;;reach+=ZOMBIE.probe){
 			const x=me.x+sin(angle)*reach,z=me.z-cos(angle)*reach,y=groundAt(x,z);
 			if(max(abs(x),abs(z))>LIMIT)break;
-			if(isOnScreen(x,y,z))continue;
-			fight.zombies.push({...newBody(x,y,z,angle+PI),walked:random()*2*PI}); // out of step with each other
-			return;
+			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI),walked:random()*2*PI}) // out of step with each other
 		}
 	}
-}
+},
 
-function updateZombies(dt){
-	const{zombies}=fight,touching=2*MOVE.radius;
-	fight.wait-=dt;
-	if(fight.wait<=0){
-		const wave=min(ZOMBIE.first+ZOMBIE.more*fight.waves++,ZOMBIE.max-zombies.length);
-		for(let k=0;k<wave;k++)spawnZombie();
-		fight.wait+=ZOMBIE.every;
+moveHorde=dt=>{
+	const reach=2*MOVE.radius;
+	wait-=dt;
+	if(wait<=0){
+		for(let k=min(ZOMBIE.first+ZOMBIE.more*waves++,ZOMBIE.max-zombies.length);k--;)spawn();
+		wait+=ZOMBIE.every
 	}
-	zombies.forEach((zombie,index)=>{
+	zombies.forEach((zombie,idx)=>{
 		const far=gap(zombie,me),yaw=yawTo(zombie,me);
-		zombie.yaw=turnToward(zombie.yaw,yaw,MOVE.turn*dt);
-		moveBody(zombie,sin(yaw),-cos(yaw),clamp(far-touching,0,ZOMBIE.speed*dt),dt);
-		for(let k=-1;k<index;k++){ // keeps the crowd from merging into one body
-			const other=zombies[k]??me,apart=gap(zombie,other),push=touching-apart;
+		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
+		moveBody(zombie,yaw,clamp(far-reach,0,ZOMBIE.speed*dt),dt);
+		for(let k=-1;k<idx;k++){ // keeps the crowd from merging into one body
+			const other=zombies[k]??me,apart=gap(zombie,other),push=reach-apart;
 			if(push<=0||!apart)continue;
-			zombie.x+=(zombie.x-other.x)/apart*push;zombie.z+=(zombie.z-other.z)/apart*push;
+			zombie.x+=(zombie.x-other.x)/apart*push;zombie.z+=(zombie.z-other.z)/apart*push
 		}
-	});
-}
-
+	})
+},
 // yaw 0 faces -z, positive pitch looks up
-const lookAlong=(yaw,pitch)=>[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)];
+look=(yaw,pitch)=>[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)],
 
 // whether ground between the player and a walk camera at this yaw hides the player
-function isHidden(yaw){
-	const{pitch,dist}=WALK,[dx,dy,dz]=lookAlong(yaw,pitch);
-	for(let d=1;d<dist;d++)if(heightAt(me.x-dx*d,me.z-dz*d)>me.y+1-dy*d)return true;
-	return false;
-}
-
+isHidden=yaw=>{
+	const{pitch,dist}=WALK,[dx,dy,dz]=look(yaw,pitch);
+	for(let d=1;d<dist;d++)if(yAt(me.x-dx*d,me.z-dz*d)>me.y+1-dy*d)return true;
+	return false
+},
 // turns to the nearest yaw that shows the player, or stays put when none does
-function updateCam(dt){
-	const{turn,searchStep}=WALK,start=iso.goalYaw;
-	for(let offset=0;offset<=PI;offset+=searchStep){
-		const clear=[start+offset,start-offset].find(yaw=>!isHidden(yaw));
-		if(clear!==undefined){iso.goalYaw=clear;break;}
+updateCam=dt=>{
+	const{turn,probe}=WALK;
+	for(let off=0;off<=PI;off+=probe){
+		const clear=[goalYaw+off,goalYaw-off].find(yaw=>!isHidden(yaw));
+		if(clear!==undefined){goalYaw=clear;break}
 	}
-	iso.yaw=turnToward(iso.yaw,iso.goalYaw,turn*dt);
-}
-
-function resize(){
-	const dpr=min(devicePixelRatio,CFG.maxDpr[isTouch?'touch':'mouse']),width=round(canvas.clientWidth*dpr),height=round(canvas.clientHeight*dpr);
-	if(canvas.width!==width||canvas.height!==height)Object.assign(canvas,{width,height});
-}
-
-let last=performance.now();
-const eye=[0,0,0],fwd=[0,0,0],viewProj=new Float32Array(16);
-
-// rows are scaled camera axes, so one matrix does view and projection
-function aimCamera(target,yaw,pitch,dist,halfView,aspect,{near,far,size:flat}){
-	const sy=sin(yaw),cy=cos(yaw),sp=sin(pitch),depth=far-near;
-	Object.assign(fwd,lookAlong(yaw,pitch));
-	fwd.forEach((v,k)=>{eye[k]=target[k]-v*dist;});
-	clipRow(0,[cy,0,sy],1/halfView/aspect,0);clipRow(1,[-sy*sp,cos(pitch),cy*sp],1/halfView,0);
-	clipRow(2,fwd,(flat?2:far+near)/depth,(flat?-far-near:-2*far*near)/depth);clipRow(3,fwd,+!flat,+!!flat);
-}
-function clipRow(row,axis,scale,offset){
-	for(let k=0;k<3;k++){const v=viewProj[k*4+row]=axis[k]*scale;offset-=v*eye[k];}
-	viewProj[12+row]=offset;
-}
-const uniforms={
-	uVP:viewProj,uSun:SUN,uEye:eye,uBg:CFG.background,uDepth:SEA_DEPTH,uMapHalf:MAP_HALF,
-	uFwd:fwd,uTreeline:TREELINE,uSnowline:BIOME.snowline*H,uBeach:BIOME.beach,uPane:PANE,uShadow:0,
+	isoYaw=turnTo(isoYaw,goalYaw,turn*dt)
 };
-const P={};
-if(canRender){
-	for(const name in SHADERS)P[name]=program(SHADERS[name]);
-	for(const name in MODELS)P[name]=P.figure;
-}
-function draw(name,texture=G.shade){ // every texture is read from unit 0
-	const prog=P[name],item=G[name];gl.useProgram(prog.p);
-	for(const[key,location]of prog.used){
-		const v=uniforms[key];
-		if(v.length===16)gl.uniformMatrix4fv(location,false,v);
-		else if(v.length)gl[`uniform${v.length}fv`](location,v);else gl.uniform1f(location,v);
+
+let last=0;
+// rows are scaled camera axes, so one matrix does view and projection
+const aimCamera=(target,yaw,half,aspect,{pitch,dist,near,far,size:flat})=>{
+	const sy=sin(yaw),cy=cos(yaw),sp=sin(pitch),depth=far-near;
+	assign(fwd,look(yaw,pitch));assign(eye,add(target,fwd,-dist));
+	clipRow(0,[cy,0,sy],1/half/aspect,0);clipRow(1,[-sy*sp,cos(pitch),cy*sp],1/half,0);
+	clipRow(2,fwd,(flat?2:far+near)/depth,(flat?-far-near:-2*far*near)/depth);clipRow(3,fwd,+!flat,+!!flat)
+},
+clipRow=(row,axis,scale,off)=>{
+	for(let k=0;k<3;k++){const v=clip[k*4+row]=axis[k]*scale;off-=v*eye[k]}
+	clip[12+row]=off
+},
+draw=(name,tex=G.shade)=>{ // every texture is read from unit 0
+	const item=G[name];gl.useProgram(item.prog);
+	for(const[key,loc]of item.prog.used){
+		const v=[uni[key]].flat();
+		if(key==='uVP')gl.uniformMatrix4fv(loc,false,clip);else gl[`uniform${v.length}fv`](loc,v)
 	}
-	gl.bindTexture(gl.TEXTURE_2D,texture);arrays.bindVertexArrayOES(item.vao);
+	gl.bindTexture(gl.TEXTURE_2D,tex);vaos.bindVertexArrayOES(item.vao);
 	if(item.indices)gl.drawElements(gl.TRIANGLES,item.indices,gl.UNSIGNED_INT,0);
-	else if(item.handle)instancer.drawArraysInstancedANGLE(gl.TRIANGLES,0,item.count,item.instances);
-	else gl.drawArrays(gl.TRIANGLES,0,item.count);
-}
-// the stencil darkens each pixel once however many parts overlap
-function drawShadows(){
-	uniforms.uShadow=1;
-	gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,1);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);gl.depthMask(false);
-	draw('player');draw('zombies');
-	gl.depthMask(true);gl.disable(gl.STENCIL_TEST);
-	uniforms.uShadow=0;
-}
-function frame(now){
+	else inst.drawArraysInstancedANGLE(gl.TRIANGLES,0,item.count,item.copies)
+},
+frame=now=>{
 	requestAnimationFrame(frame);
 	if(!G)return;
 	const dt=min((now-last)/1000,.05);last=now;
-	resize();
-	const{width,height}=canvas,{walking}=cam,V=CFG.view[walking?'walk':'orbit'],aspect=width/height,
-		halfView=(walking?V.size/2:tan(V.fov*PI/360))/min(aspect,1); // portrait still fits the same width
-	if(walking){updatePlayer(dt);updateCam(dt);}
-	const uFocus=[me.x,me.y,me.z,+walking];
-	aimCamera(...walking?[uFocus,iso.yaw,V.pitch,V.dist]:[[0,0,0],-cam.yaw,-cam.elev,cam.dist],halfView,aspect,V);
-	if(walking){ // after aimCamera, spawning needs this frame's view
-		updateZombies(dt);
-		fight.bullets=fight.bullets.filter(bullet=>flyBullet(bullet,dt));
-		for(const[name,bodies]of Object.entries({player:[me],zombies:fight.zombies,bullets:fight.bullets}))
-			setInstances(G[name],bodies.flatMap(body=>[body.x,body.y,body.z,body.yaw,body.swing,body.gunYaw,body.gunPitch,...groundPlane(body)]));
+	const dpr=min(devicePixelRatio,MAX_DPR[isTouch?'touch':'mouse']),width=round(canvas.clientWidth*dpr),height=round(canvas.clientHeight*dpr);
+	if(canvas.width!==width||canvas.height!==height)assign(canvas,{width,height});
+	const V=walk?WALK:cam,aspect=width/height,
+		half=(walk?V.size/2:tan(V.fov*PI/360))/min(aspect,1); // portrait still fits the same width
+	if(walk){updatePlayer(dt);updateCam(dt)}
+	const center=walk?[me.x,me.y,me.z]:[0,0,0];
+	aimCamera(center,walk?isoYaw:cam.yaw,half,aspect,V);
+	if(walk){ // after aimCamera, spawning needs this frame's view
+		moveHorde(dt);
+		bullets=bullets.filter(bullet=>flyBullet(bullet,dt));
+		for(const[name,bodies]of entries({player:[me],zombies,bullets}))
+			refill(G[name],bodies.flatMap(body=>[body.x,body.y,body.z,body.yaw,body.swing,body.gunYaw,body.gunPitch,...plane(body)]))
 	}
-	Object.assign(uniforms,{uFocus,uHidden:+(walking&&isHidden(iso.yaw)),
-		uWallTop:walking&&me.indoors?SITE.knee:1e3,uFog:V.fog,uExtent:walking?V.far:MAP_HALF,uTime:now/1000});
+	assign(uni,{uFocus:[...center,+walk],uHidden:+(walk&&isHidden(isoYaw)),
+		uCut:walk&&me.indoors?SITE.knee:1e3,uFog:V.fog,uSize:walk?V.far:EDGE,uTime:now/1000});
 
 	gl.viewport(0,0,width,height);
-	gl.clearColor(...CFG.background,1);
+	gl.clearColor(...BG,1);
 	gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);
 	gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
 	draw('terrain');
-	if(walking)for(const name in MODELS)draw(name);
+	if(walk)for(const name in MODELS)draw(name);
 	draw('trees');
 	draw('buildings',G.light);
-	if(!walking)draw('sides');
+	if(!walk)draw('sides');
 
 	gl.enable(gl.BLEND);
 	gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
-	if(walking)drawShadows();
+	if(walk){ // the stencil darkens each pixel once however many parts overlap
+		uni.uShadow=1;
+		gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,1);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);gl.depthMask(false);
+		draw('player');draw('zombies');
+		gl.depthMask(true);gl.disable(gl.STENCIL_TEST);
+		uni.uShadow=0
+	}
 	draw('water',G.height);
 	if(!V.blur)return;
-	uniforms.uBlur=[...V.blur,aspect];
+	uni.uBlur=[...V.blur,aspect];
 	gl.disable(gl.DEPTH_TEST);
 	gl.bindTexture(gl.TEXTURE_2D,G.scene);
-	for(let pass=0;pass<2;pass++){ // twice hides the sample pattern
+	for(let pass=2;pass--;){ // twice hides the sample pattern
 		gl.copyTexImage2D(gl.TEXTURE_2D,0,gl.RGB,0,0,width,height,0);
-		draw('blur',G.scene);
+		draw('blur',G.scene)
 	}
-}
+};
 
 function newWorld(){
-	load.style.display='flex';
+	load.style.display='grid';
 	setTimeout(()=>{ // lets the overlay paint first
-		const built=generate(random()*1e9|0);
-		upload(built);
-		world={Y:built.Y,sites:built.sites}; // the rest is on the GPU
-		if(cam.walking)land();
-		load.style.display='none';
-	},30);
+		world=build(random()*1e9|0); // the rest is on the GPU
+		if(walk)land();
+		load.style.display='none'
+	},30)
 }
 
-if(canRender){newWorld();requestAnimationFrame(frame);}
+newWorld();frame();
 </script>
-</body>
-</html>
