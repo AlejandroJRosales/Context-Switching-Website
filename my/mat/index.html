@@ -278,7 +278,7 @@
     cursor: pointer;
     transition: border-color 0.2s, background 0.2s;
   }
-  #btn-fullscreen { flex-basis: 100%; } /* takes its own line under the other two */
+  #btn-fullscreen, #btn-share { flex-basis: 100%; } /* each takes its own line under the other two */
   .btn-row button:hover {
     border-color: var(--accent);
     background: var(--accent-bg);
@@ -376,7 +376,7 @@
     </svg>
   </button>
   <!-- Speaker toggle -->
-  <button id="speak-prompt" class="feed-btn feed-btn--off" title="Toggle speaker -> Cerebellum picks tones, Brainstem sets volume">
+  <button id="speak-prompt" class="feed-btn feed-btn--off" title="Toggle speaker -> Cerebellum picks tones, Motor Cortex sets volume">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <path d="M4 9h4l5-4v14l-5-4H4z"/>
       <path d="M16.5 8.5a5 5 0 0 1 0 7"/>
@@ -429,6 +429,7 @@
   <div class="btn-row">
     <button id="btn-save" disabled>Save Brain</button>
     <button id="btn-load" disabled>Load Brain</button>
+    <button id="btn-share">Share Settings</button>
   </div>
 
   <div class="panel-divider"></div>
@@ -612,7 +613,7 @@ const LOBE_DEFS = [
   // Prefrontal Cortex: anterior, superior; large frontal mass
   { name: 'prefrontal',  label: 'Prefrontal Cortex',   task: 'planning / decision',      baseNeurons: 18, connP: 0.25, crossP: 0.12, color: '#2fffa0', region: 'cortex',    anchor: [ 0,     0.35,  0.90 ] },
   // Motor Cortex: precentral gyrus; just posterior to prefrontal, still superior
-  { name: 'motor',       label: 'Motor Cortex',         task: 'action control',           baseNeurons: 14, connP: 0.20, crossP: 0.10, color: '#ff6fa0', region: 'cortex',    anchor: [ 0,     0.90,  0.15 ] },
+  { name: 'motor',       label: 'Motor Cortex',         task: 'action control',           baseNeurons: 14, connP: 0.20, crossP: 0.10, color: '#ff6fa0', region: 'cortex',    anchor: [ 0,     0.90,  0.15 ], output: 'driver' },
   // Parietal Lobe: superior, posterior to motor (post-central gyrus and beyond)
   { name: 'parietal',    label: 'Parietal Lobe',        task: 'sensory integration',      baseNeurons: 12, connP: 0.18, crossP: 0.09, color: '#a06fff', region: 'cortex',    anchor: [ 0,     0.75, -0.50 ] },
   // Occipital Lobe: most posterior; visual cortex at the very back
@@ -624,7 +625,7 @@ const LOBE_DEFS = [
   // Thalamus: deep midline, central relay; neuromodulator-heavy, fewer interneurons
   { name: 'thalamus',    label: 'Thalamus',             task: 'inter-lobe routing',       baseNeurons:  8, connP: 0.30, crossP: 0.25, color: '#e8e8e8', region: 'deep',      anchor: [ 0,     0,     0    ], inhibFrac: 0.10, input: 'vision', relayTo: 'occipital' },
   // Brainstem: inferior, posterior; neuromodulator-heavy, fewer interneurons
-  { name: 'brainstem',   label: 'Brainstem',            task: 'reflex / survival drives', baseNeurons:  6, connP: 0.35, crossP: 0.18, color: '#ff4444', region: 'brainstem', anchor: [ 0,     0,     0    ], inhibFrac: 0.10, output: 'driver' },
+  { name: 'brainstem',   label: 'Brainstem',            task: 'reflex / survival drives', baseNeurons:  6, connP: 0.35, crossP: 0.18, color: '#ff4444', region: 'brainstem', anchor: [ 0,     0,     0    ], inhibFrac: 0.10 },
   // Cerebellum: posterior-inferior, under the occipital lobe; Purkinje output is GABAergic
   { name: 'cerebellum',  label: 'Cerebellum',           task: 'motor coordination / timing', baseNeurons: 12, connP: 0.25, crossP: 0.10, color: '#b4ff39', region: 'cerebellum', anchor: [ 0,     0,     0    ], inhibFrac: 0.30, output: 'tones' },
 ];
@@ -2465,14 +2466,14 @@ audioPromptEl.addEventListener('click', async () => {
 });
 
 // SPEAKER OUTPUT
-// Cerebellum picks which tones sound (one per listener Mid-row column); brainstem gates speech and sets the master volume
+// Cerebellum picks which tones sound (one per listener Mid-row column); motor cortex gates speech and sets the master volume
 const SPEAK_BAND       = AUDIO_BANDS.find(b => b.name === 'Mid'); // listener row the tones land on
 const SPEAK_TONE_COUNT = AUDIO_COLS;
 const SYMBOL_S         = 0.1;   // seconds per symbol slot
 const SCHEDULE_AHEAD_S = 0.1;   // must exceed one frame (FRAME_MS) so each slot is queued before it starts
 const TONE_RAMP_S      = 0.005; // gain ramp time constant, avoids clicks at slot edges
-const SPEAK_THRESHOLD  = 0.15;  // fraction of brainstem neurons that must fire in a slot for the brain to speak
-const FULL_VOLUME_FRAC = 0.5;   // brainstem fraction at which volume reaches SPEAK_MAX_GAIN
+const SPEAK_THRESHOLD  = 0.15;  // fraction of motor cortex neurons that must fire in a slot for the brain to speak
+const FULL_VOLUME_FRAC = 0.5;   // motor cortex fraction at which volume reaches SPEAK_MAX_GAIN
 const SPEAK_MAX_GAIN   = 0.5;
 const MIC_ECHO_TAIL_S  = 0.15;  // mic stays muted this long after a spoken slot, while room echo decays
 
@@ -2512,7 +2513,7 @@ function scheduleSpeech() {
     const start = nextSlotTime, end = start + SYMBOL_S;
     const activeTones = sum(tonesFiredInSlot);
     const driverFrac  = driverNeurons.length ? sum(driversFiredInSlot) / driverNeurons.length : 0;
-    const speaking    = activeTones > 0 && driverFrac >= SPEAK_THRESHOLD; // the brainstem's collective decision to speak
+    const speaking    = activeTones > 0 && driverFrac >= SPEAK_THRESHOLD; // the motor cortex's collective decision to speak
     const volume      = speaking ? SPEAK_MAX_GAIN * Math.min(1, driverFrac / FULL_VOLUME_FRAC) : 0;
 
     // Active tones share the volume evenly so the summed signal can't clip
@@ -2672,6 +2673,34 @@ function bindSliders() {
   }
 }
 
+// SHARING SETTINGS
+const urlParamOf = slider => slider.id.replace('sl-', ''); // sl-speed is shared as speed
+
+// Sets every slider named in the page address, the browser keeping each value within its slider's range and step
+function applyUrlSettings() {
+  const params = new URLSearchParams(location.search);
+  for (const slider of SLIDERS) {
+    const value = parseFloat(params.get(urlParamOf(slider)));
+    if (isNumber(value)) sliderInput(slider).value = value;
+  }
+}
+
+function settingsUrl() {
+  const url = new URL(location.href);
+  for (const slider of SLIDERS) url.searchParams.set(urlParamOf(slider), sliderInput(slider).value);
+  return url.href;
+}
+
+async function shareSettings() {
+  const url = settingsUrl();
+  try {
+    await navigator.clipboard.writeText(url);
+  } catch (err) {
+    window.prompt('Copy this link', url); // browsers can refuse clipboard access, such as on pages without https
+    throw err;
+  }
+}
+
 // STARTING, SAVING AND LOADING
 // Restarts everything around the brain that prepare() builds or loads
 function startBrain(prepare) {
@@ -2718,7 +2747,7 @@ const saveBtn = document.getElementById('btn-save');
 const loadBtn = document.getElementById('btn-load');
 
 // Runs a button's action, then shows the outcome on the button for a moment
-function bindStorageButton(button, action, doneText, failedText) {
+function bindActionButton(button, action, doneText, failedText) {
   const label = button.textContent;
   button.addEventListener('click', async () => {
     button.disabled = true;
@@ -2749,8 +2778,9 @@ async function loadBrain() {
   }
 }
 
-bindStorageButton(saveBtn, saveBrain, 'Saved', 'Save failed');
-bindStorageButton(loadBtn, loadBrain, 'Loaded', 'Load failed');
+bindActionButton(saveBtn, saveBrain, 'Saved', 'Save failed');
+bindActionButton(loadBtn, loadBrain, 'Loaded', 'Load failed');
+bindActionButton(document.getElementById('btn-share'), shareSettings, 'Link copied', 'Copy failed');
 
 // The buttons stay disabled without storage, and Load also until something was saved
 async function enableStorageButtons() {
@@ -2805,6 +2835,7 @@ window.addEventListener('resize', () => {
 });
 
 // INIT
+applyUrlSettings();
 bindSliders();
 birthBrain();
 enableStorageButtons();
