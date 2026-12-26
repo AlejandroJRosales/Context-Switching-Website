@@ -59,7 +59,7 @@ N=512, // vertices per side of the heightmap
 	BIOME={treeline:.42,snowline:.55,beach:4,flatness:[.8,.9]}, // fractions of H, beach in meters
 	TREE={max:30000,perCell:1.2,minSize:9,maxSize:18,stray:.01,sink:.03,shadow:.4,shadowRes:4}, // shadow is sun left under a tree, shadowRes is texels per cell
 	SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // meters, maxHeight is a fraction of H, knee is the wall height left while indoors
-		bake:{tile:160,rays:24,reach:30}}, // lightmap texels, sky rays, shadow length
+		bake:{tile:160,rays:24,reach:35}}, // lightmap texels, sky rays, sun ray length
 	MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swing:.7,pace:1.2, // jump is takeoff speed, wade is floating depth
 		radius:.4,height:1.9,step:.7,stride:.25},
 	ZOMBIE={every:15,first:3,more:1,max:200,speed:15,screenEdge:1.1,probe:4}, // a wave each `every` seconds after a quiet start just as long, each has `more` than the last, screenEdge 1 is the exact edge
@@ -150,13 +150,14 @@ mulberry32=a=>()=>{
 },
 
 noise=rnd=>{
-	const perm=upTo(256),GX=[1,-1,1,-1,1,-1,0,0],GY=[1,1,-1,-1,0,0,1,-1],fade=t=>t*t*t*(t*(t*6-15)+10);
+	const perm=upTo(256),GX=[1,-1,1,-1,1,-1,0,0],GY=[1,1,-1,-1,0,0,1,-1],
+		blend=(a,b,t)=>a+t*t*t*(t*(t*6-15)+10)*(b-a);
 	for(let i=255;i>0;i--){const j=rnd()*(i+1)|0;[perm[i],perm[j]]=[perm[j],perm[i]]}
 	return(x,y)=>{
-		const xi=floor(x),yi=floor(y),xf=x-xi,yf=y-yi,
-			grad=(i,j)=>{const h=perm[perm[xi+i&255]+yi+j&255]&7;return GX[h]*(xf-i)+GY[h]*(yf-j)},
-			row=j=>{const a=grad(0,j);return a+fade(xf)*(grad(1,j)-a)},top=row(0);
-		return top+fade(yf)*(row(1)-top)
+		const xi=floor(x),yi=floor(y),xf=x-xi,yf=y-yi,left=perm[xi&255]+yi,right=perm[xi+1&255]+yi,
+			grad=(h,dx,dy)=>GX[h&=7]*dx+GY[h]*dy,
+			row=j=>blend(grad(perm[left+j&255],xf,yf-j),grad(perm[right+j&255],xf-1,yf-j),xf);
+		return blend(row(0),row(1),yf)
 	}
 },
 fbm=(n,x,y,oct)=>{
@@ -199,7 +200,7 @@ erode=(map,rnd)=>{
 			dy=dy*E.inertia-grad[1]*(1-E.inertia);
 			const l=len(dx,dy);
 			dx/=l;dy/=l;x+=dx;y+=dy;
-			if(!l||min(x,y)<0||max(x,y)>=N-1)break;
+			if(!l||x<0||y<0||x>=N-1||y>=N-1)break;
 			const dh=sample(map,x,y)-h,cap=max(-dh*speed*water*E.capacity,E.minCap);
 			if(sed>cap||dh>0){
 				const amt=dh>0?min(dh,sed):(sed-cap)*E.deposit;
@@ -207,11 +208,11 @@ erode=(map,rnd)=>{
 				map[k]+=amt*(1-fx)*(1-fy);map[k+1]+=amt*fx*(1-fy);map[k+N]+=amt*(1-fx)*fy;map[k+N+1]+=amt*fx*fy
 			}else{
 				const amt=min((cap-sed)*E.erode,-dh);
-				brush.forEach(({ox,oy,w})=>{
+				for(const{ox,oy,w}of brush){
 					const bi=i+ox,bj=j+oy,take=amt*w;
-					if(min(bi,bj)<0||max(bi,bj)>=N)return; // no clamp to zero, ocean floor is negative
+					if(bi<0||bj<0||bi>=N||bj>=N)continue; // no clamp to zero, ocean floor is negative
 					map[bj*N+bi]-=take;sed+=take
-				})
+				}
 			}
 			speed=sqrt(max(0,speed*speed-dh*E.gravity));
 			water*=1-E.dry
@@ -220,11 +221,15 @@ erode=(map,rnd)=>{
 },
 
 boxBlur=(src,r)=>{
-	const pass=(from,step)=>from.map((_,k)=>{
-		const p=floor(k/step)%N;let s=0,c=0;
-		for(let o=max(-r,-p);o<=r&&p+o<N;o++){s+=from[k+o*step];c++}
-		return s/c
-	});
+	const pass=(from,step)=>{
+		const out=grid();
+		for(let k=0;k<N*N;k++){
+			const p=floor(k/step)%N,first=max(-r,-p),last=min(r,N-1-p);let s=0;
+			for(let o=first;o<=last;o++)s+=from[k+o*step];
+			out[k]=s/(last-first+1)
+		}
+		return out
+	};
 	return pass(pass(src,1),N)
 },
 // vertex attributes as name and size
@@ -266,22 +271,27 @@ fan=(f,corner)=>f.st.slice(2).flatMap((_,k)=>[0,k+1,k+2].flatMap(v=>corner(f.st[
 	onFace=({o,u,v},s,t)=>add(add(o,u,s),v,t),
 	paneAt=(f,s,y)=>[s*f.cols,(y-f.base)/bay],
 
+// a ray direction and its slope against every face
+aim=(solids,dir)=>({dir,solids:solids.map(faces=>[faces,faces.map(f=>dot(f.n,dir))])}),
 // whether a ray leaves the building, through panes too
-escapes=(solids,p,dir)=>solids.every(faces=>{
-	let near=0,far=Infinity,via;
+escapes=(p,{dir,solids})=>solids.every(([faces,slopes],s)=>{
+	let near=0,far=Infinity,k=0,via;
 	for(const f of faces){
-		const above=dot(f.n,p)-f.d,slope=dot(f.n,dir),t=-above/slope;
-		if(slope<0){if(t>near){near=t;via=f}}else if(slope>0)far=min(far,t);else if(above>0)far=-1
+		const above=dot(f.n,p)-f.d,slope=slopes[k++],t=-above/slope;
+		if(slope<0){if(t>near){near=t;via=f}}else if(slope>0)far=min(far,t);else if(above>0)far=-1;
+		if(near>=far)return true
 	}
-	if(near>=far)return true;
-	if(!via?.cols||far-near>1)return false;
-	const hit=add(add(p,dir,near),via.o,-1),[col,row]=paneAt(via,dot(hit,via.u)/via.spans[0]**2,hit[1]+via.o[1]);
-	return abs(col%1-.5)<=PANE[0]&&row%1>=PANE[1]&&row%1<=PANE[2]
+	if(via?.cols&&far-near<=1){
+		const hit=add(add(p,dir,near),via.o,-1),[col,row]=paneAt(via,dot(hit,via.u)/via.spans[0]**2,hit[1]+via.o[1]);
+		if(abs(col%1-.5)<=PANE[0]&&row%1>=PANE[1]&&row%1<=PANE[2])return true
+	}
+	[solids[0],solids[s]]=[solids[s],solids[0]]; // it likely blocks the next ray too
+	return false
 }),
 
 // packs faces into a lightmap tile and bakes open sky once, yaw never changes it
 bakeDesign=design=>{
-	const{tile,rays}=SITE.bake,solids=design.parts.map(partFaces),faces=solids.flat(),texels=[],sky=new Uint8Array(tile*tile);
+	const{tile,rays}=SITE.bake,solids=design.parts.map(partFaces),faces=solids.flat(),texels=[];
 	for(let px=.2,low=Infinity;low>tile;px*=1.05){
 		let x=0,y=0;low=0;
 		for(const f of faces){
@@ -292,32 +302,33 @@ bakeDesign=design=>{
 	}
 	const ball=upTo(rays).map(k=>{const y=1-(2*k+1)/rays,r=sqrt(1-y*y);return[r*cos(k*2.4),y,r*sin(k*2.4)]});
 	for(const f of faces){
-		const{n,chart:[x,y,w,h]}=f,dirs=ball.map(q=>unit(add(q,n,1)));
+		const{n,chart:[x,y,w,h]}=f,ahead=solids.filter(part=>part.some(g=>g.st.some(([s,t])=>dot(n,onFace(g,s,t))>f.d))), // parts behind this face cannot block it
+			aims=ball.map(q=>aim(ahead,unit(add(q,n,1))));
 		for(let j=0;j<h;j++)for(let i=0;i<w;i++){
-			const p=add(onFace(f,clamp(i/(w-1),.02,.98),clamp(j/(h-1),.02,.98)),n,.02),at=(y+j)*tile+x+i;
-			texels.push({p,at,n});sky[at]=255*dirs.filter(dir=>escapes(solids,p,dir)).length/rays
+			const p=add(onFace(f,clamp(i/(w-1),.02,.98),clamp(j/(h-1),.02,.98)),n,.02);
+			texels.push({p,n,i:x+i,j:y+j,sky:255*aims.filter(ray=>escapes(p,ray)).length/rays})
 		}
 	}
-	assign(design,{solids,faces,texels,sky})
+	assign(design,{solids,faces,texels})
 },
 // meshes buildings, bakes sun and ground shadows
 bakeSites=(sites,lit,shade,SR)=>{
 	const{tile,reach}=SITE.bake,cols=ceil(sqrt(SITE.count)),size=cols*tile,light=new Uint8Array(size*size*2),mesh=[];
 	sites.forEach(({design,x,y,z,into,outOf},idx)=>{
-		if(!design.sky)bakeDesign(design);
-		const{solids,texels,sky,faces,floor:floorY,radius}=design,left=idx%cols*tile,top=floor(idx/cols)*tile,sun=into(SUN),open=255*lit[(round(cells(z))*N+round(cells(x)))*3];
-		for(const{p,at,n}of texels)
-			light.set([dot(n,sun)>0&&escapes(solids,p,sun)?open:0,sky[at]],((top+floor(at/tile))*size+left+at%tile)*2);
+		if(!design.texels)bakeDesign(design);
+		const{solids,texels,faces,floor:floorY,radius}=design,left=idx%cols*tile,top=floor(idx/cols)*tile,sun=into(SUN),ray=aim(solids,sun),open=255*lit[(round(cells(z))*N+round(cells(x)))*3];
+		for(const{p,n,i,j,sky}of texels)
+			light.set([dot(n,sun)>0&&escapes(p,ray)?open:0,sky],((top+j)*size+left+i)*2);
 		for(const f of faces){
 			const[cx,cy,w,h]=f.chart,n=outOf(f.n);
 			mesh.push(...fan(f,([s,t])=>{
 				const at=onFace(f,s,t),p=outOf(at);
-				return[x+p[0],y+p[1],z+p[2],...n,...f.paint,at[1]-floorY,...paneAt(f,s,at[1]),(left+cx+.5+s*(w-1))/size,(top+cy+.5+t*(h-1))/size]
+				return[...add([x,y,z],p,1),...n,...f.paint,at[1]-floorY,...paneAt(f,s,at[1]),(left+cx+.5+s*(w-1))/size,(top+cy+.5+t*(h-1))/size]
 			}))
 		}
-		const px=2*EDGE/SR,gx=(x+EDGE)/px,gz=(z+EDGE)/px;
-		around(gx,gz,(radius+reach)/px,SR,(i,j,k)=>{
-			shade[k]=min(shade[k],255/4*[[0,.25],[.75,0],[.25,1],[1,.75]].filter(([a,b])=>escapes(solids,into([(i+a-gx)*px,0,(j+b-gz)*px]),sun)).length)
+		const px=2*EDGE/SR,gx=(x+EDGE)/px,gz=(z+EDGE)/px,half=reach/2/px;
+		around(gx-SUN[0]*half,gz-SUN[2]*half,radius/px+half,SR,(i,j,k)=>{
+			shade[k]=min(shade[k],255/4*[[0,.25],[.75,0],[.25,1],[1,.75]].filter(([a,b])=>escapes(into([(i+a-gx)*px,0,(j+b-gz)*px]),ray)).length)
 		})
 	});
 	return{mesh,light,size}
@@ -329,8 +340,9 @@ build=seed=>{
 	// normalized height at u,v in [-1,1], an island with one dominant mountain range
 	eachCell((i,j,k)=>{
 		const u=i/HALF-1,v=j/HALF-1,x=u+.45*fbm(warp,u*1.2+3.1,v*1.2-1.7,4),y=v+.45*fbm(warp,u*1.2-5.3,v*1.2+2.9,4),
-			land=1-ease(.7,1.05,len(x,y*1.1)+.35*fbm(coast,u*2.5,v*2.5,5)),hills=fbm(coast,x*4,y*4,6)+.5,
-			peaks=ease(0,.35,fbm(range,x*1.3+7,y*1.3-3,3));
+			land=1-ease(.7,1.05,len(x,y*1.1)+.35*fbm(coast,u*2.5,v*2.5,5));
+		if(!land)return map[k]=SEABED; // open ocean needs no hills
+		const hills=fbm(coast,x*4,y*4,6)+.5,peaks=ease(0,.35,fbm(range,x*1.3+7,y*1.3-3,3));
 		map[k]=mix(SEABED,.02+.12*hills*hills+.9*peaks*ridged(range,x*2.2,y*2.2,7),land)
 	});
 	map=toPeak1(map);
@@ -338,21 +350,34 @@ build=seed=>{
 	for(let pass=BLURS;pass--;)map=boxBlur(map,1);
 
 	const Y=toPeak1(map).map(h=>h*H), // heights in meters
-		[sites,plot]=pickSites(Y,rnd),nrm=grid(3),nearest=(i,j)=>Y[clamp(j,0,N-1)*N+clamp(i,0,N-1)];
-	eachCell((i,j,k)=>nrm.set(unit([(nearest(i-1,j)-nearest(i+1,j))/(2*CELL),1,(nearest(i,j-1)-nearest(i,j+1))/(2*CELL)]),k*3));
+		[sites,plot]=pickSites(Y,rnd),nrm=grid(3),nearest=(map,i,j)=>map[clamp(j,0,N-1)*N+clamp(i,0,N-1)];
+	eachCell((i,j,k)=>{
+		const x=(nearest(Y,i-1,j)-nearest(Y,i+1,j))/(2*CELL),z=(nearest(Y,i,j-1)-nearest(Y,i,j+1))/(2*CELL),l=len(x,1,z);
+		nrm.set([x/l,1/l,z/l],k*3)
+	});
 
 	// per-vertex triples of soft sun shadow, cavity occlusion and forest density
 	const lit=grid(3),hl=len(SUN[0],SUN[2]),sdx=SUN[0]/hl,sdz=SUN[2]/hl,rise=CELL*SUN[1]/hl,
 		avg=boxBlur(Y,AO.radius),wild=k=>ease(BIOME.beach,BIOME.beach*2,Y[k])*(1-ease(TREELINE*.8,TREELINE,Y[k]))*ease(...BIOME.flatness,nrm[k*3+1])*(1-plot[k]);
+	// tallest ground a sun ray from each cell can meet, built from the corner nearest the sun
+	const px=sdx>0?1:-1,pz=sdz>0?1:-1,level=abs(sdx)>abs(sdz),dx=level?px:0,dz=level?0:pz,tallest=Y.slice();
+	eachCell((a,b)=>{
+		const i=px>0?N-1-a:a,j=pz>0?N-1-b:b;
+		// a ray drifts between straight and diagonal, and sample reads one cell to its side
+		tallest[j*N+i]=max(Y[j*N+i],nearest(Y,i+px-dx,j+pz-dz),nearest(tallest,i+dx,j+dz),nearest(tallest,i+px,j+pz))
+	});
 	eachCell((i,j,k)=>{
+		// past this many steps a ray is too high above that ground to change the shadow
+		const last=(tallest[k]-Y[k]+BIAS)/max(0,rise-CELL/SOFT);
+		const woods=wild(k); // zero where no tree can grow, the noise would be wasted
 		let res=1,x=i,z=j;
-		for(let t=1;res>0;t++){
+		for(let t=1;res>0&&t<=last;t++){
 			x+=sdx;z+=sdz;
 			const ry=Y[k]+BIAS+rise*t;
-			if(min(x,z)<0||max(x,z)>N-1||ry>H)break;
+			if(x<0||z<0||x>N-1||z>N-1||ry>H)break;
 			res=max(0,min(res,SOFT*(ry-sample(Y,x,z))/(t*CELL)))
 		}
-		lit.set([ease(0,1,res),clamp(1-(avg[k]-Y[k])*AO.gain,AO.min,1),ease(.02,.2,fbm(forest,i/HALF*6,j/HALF*6,4))*wild(k)],k*3)
+		lit.set([ease(0,1,res),clamp(1-(avg[k]-Y[k])*AO.gain,AO.min,1),woods&&ease(.02,.2,fbm(forest,i/HALF*6,j/HALF*6,4))*woods],k*3)
 	});
 
 	// trees follow the ground shader's forest mask
@@ -368,6 +393,7 @@ build=seed=>{
 	for(const[gx,gz,,size]of pines){
 		const l=size/rise,ex=-sdx*l,ez=-sdz*l,r=crown(size); // tip offset in cells, away from the sun
 		around((gx+ex/2)/tc,(gz+ez/2)/tc,(l/2+r)/tc,SR,(i,j,k)=>{
+			if(shade[k]<=255*TREE.shadow)return; // under a tree already
 			const px=(i+.5)*tc-gx,pz=(j+.5)*tc-gz,
 				f=clamp((px*ex+pz*ez)/(l*l),0,1),w=r*(1-f), // nearest shadow point, cone width there
 				d=len(px-ex*f,pz-ez*f);
