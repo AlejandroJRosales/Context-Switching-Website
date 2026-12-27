@@ -60,7 +60,7 @@ N=512, // vertices per side of the heightmap
 	TREE={max:30000,perCell:1.2,minSize:9,maxSize:18,stray:.01,sink:.03,shadow:.4,shadowRes:4}, // shadow is sun left under a tree, shadowRes is texels per cell
 	SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // meters, maxHeight is a fraction of H, knee is the wall height left while indoors
 		bake:{tile:160,rays:24,reach:35}}, // lightmap texels, sky rays, sun ray length
-	MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swing:.7,pace:1.2, // jump is takeoff speed, wade is floating depth
+	MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2, // jump is takeoff speed, wade is floating depth, swim is the share of speed kept while floating, climb is the share a vertical slope would cost
 		radius:.4,height:1.9,step:.7,stride:.25},
 	ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.1,probe:4,reach:1,hitEvery:1, // reach is how close a zombie hits the player, hitEvery is seconds between its hits
 		speed:[10,44],burden:.5,health:[1,5],damage:[2,7]}, // expressed from the weakest gene to the strongest, burden is the share of speed that full strength costs, damage is health per hit
@@ -810,8 +810,14 @@ const enter=(site,body)=>{
 	const[outX,,outZ]=outOf(p);body.x=x+outX;body.z=z+outZ;
 	return floorY
 },
+// the share of speed a body keeps on this heading, less uphill in proportion to the angle and less again afloat
+footing=(body,yaw)=>{
+	const[nx,ny,nz,ground]=plane(body),incline=atan2(nz*cos(yaw)-nx*sin(yaw),ny),afloat=ground===-MOVE.wade;
+	return(afloat?MOVE.swim:1)*(1-MOVE.climb*max(0,incline)/(PI/2))
+},
 // moves a body along a heading, over ground and around walls
 moveBody=(body,yaw,dist,dt)=>{
+	dist*=footing(body,yaw);
 	const steps=ceil(dist/MOVE.stride)||1,stride=dist/steps;
 	body.walked+=dist;body.swing=dist&&MOVE.swing*sin(body.walked*MOVE.pace);
 	for(let k=steps;k--;){ // short strides so running never skips a wall
