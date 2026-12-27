@@ -27,7 +27,7 @@ svg{display:block;width:var(--knob)}
 <div id=hud><button id=chipWalk class=chip aria-pressed=false><i></i></button><button id=refresh class=icon aria-label="New world"><svg viewBox="0 0 24 24"><path fill=none stroke=currentColor stroke-width=2.9 d="M19.42 4.58A10.5 10.5 0 1 0 21.87 15.59"/><path fill=currentColor d="M24 0V10.6H13.5Z"/></svg></button></div>
 <button id=fullscreen class=icon aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3m7 0h3a2 2 0 0 1 2 2v3m0 7v3a2 2 0 0 1-2 2h-3m-7 0h-3a2 2 0 0 1-2-2v-3"/></svg></button>
 <button id=shoot class=icon hidden>Shoot</button>
-<div id=version>0.0.1-opt</div>
+<div id=version>0.0.2</div>
 <div id=load>Generating world...</div>
 <script type="module">
 
@@ -62,18 +62,19 @@ N=512, // vertices per side of the heightmap
 		bake:{tile:160,rays:24,reach:35}}, // lightmap texels, sky rays, sun ray length
 	MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swing:.7,pace:1.2, // jump is takeoff speed, wade is floating depth
 		radius:.4,height:1.9,step:.7,stride:.25},
-	ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.1,probe:4,reach:1, // reach is how close a zombie hurts the player
-		speed:[10,30],burden:.5,hits:[1,5],damage:[3,12]}, // expressed from the weakest gene to the strongest, burden is the share of speed that full strength costs, hits is shots to kill, damage is health per second
+	ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.1,probe:4,reach:1,hitEvery:1, // reach is how close a zombie hits the player, hitEvery is seconds between its hits
+		speed:[10,30],burden:.5,health:[1,5],damage:[3,12]}, // expressed from the weakest gene to the strongest, burden is the share of speed that full strength costs, damage is health per hit
 	GENES={codons:6,mutation:.03,vivid:[.1,1],bright:[.3,.75], // mutation is the chance per base, vivid and bright are the saturation and lightness that strength and speed show as
-		pool:20,allTime:.4,recent:.4}, // shares of the pool for the longest lived ever and of the last wave, new random genes fill the rest
+		pool:20,allTime:.4,recent:.4}, // shares of the pool for the fittest ever and of the last wave, new random genes fill the rest
 	HEALTH=100, // the player's, back to full on respawn
 	// a zombie wave comes each `every` seconds after a quiet start just as long, each has `more` than the last, screenEdge 1 is the exact edge
 	GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5}, // shoulder is right, up, the gun pivots there and bullets start muzzle meters ahead of it, spread is how far to each side the gun looks for a target, hold is seconds spent facing the target, a mouse takes over right after the shot
-	WEAPONS={ // spray is the most radians a pellet strays, every is seconds between shots, range is meters, auto keeps firing while the trigger is held
-		rifle:{pellets:1,spray:0,every:0,range:200},
-		shotgun:{pellets:9,spray:.13,every:.7,range:45},
-		mac10:{pellets:1,spray:.05,every:.06,range:90,auto:true}},
-	CRATE={size:[1.8,.9,1],lid:.15,gap:.1,reach:1.8,starter:'rifle',stock:['shotgun','mac10']}, // meters, gap is to the back wall, reach is how close the player swaps weapons, starter is what the player lands with, stock takes turns from house to house
+	PISTOL={pellets:1,damage:1,spray:0,every:.35,range:200}, // the other weapons' damage and shotgun pump follow this one
+	WEAPONS={ // damage is per pellet, spray is the most radians a pellet strays, every is seconds between shots, range is meters, auto keeps firing while the trigger is held
+		pistol:PISTOL,
+		shotgun:{pellets:9,damage:PISTOL.damage*2,spray:.13,every:PISTOL.every*2,range:45},
+		mac10:{pellets:1,damage:PISTOL.damage/2,spray:.05,every:.06,range:90,auto:true}},
+	CRATE={size:[1.8,.9,1],lid:.15,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10']}, // meters, gap is to the back wall, reach is how close the player swaps weapons, starter is what the player lands with, stock takes turns from house to house
 	cam={dist:3400,minDist:300,maxDist:9000,yaw:-.6,pitch:-.55,minPitch:-1.5,maxPitch:-.05,drag:.005,zoom:.001,
 		fov:40,near:2,far:20000,fog:.00002},
 	WALK={size:55,yaw:PI/4,turn:4,probe:PI/12,pitch:-.6155,dist:160,near:1,far:4000,fog:0,
@@ -154,7 +155,7 @@ arm=(k,sleeve)=>[k,[sleeve,[k*.36,.8,0],[.15,.62,.2]]],
 	aimed=parts=>parts.map(part=>[0,part,GUN.shoulder]),
 	GUN_ARM=aimed([[orange,[.36,1.24,-.26],[.15,.18,.62]]]),
 	GUN_PARTS={ // one entry per weapon, placed as the player holds it
-		rifle:[[metal,[.36,1.27,-.85],[.1,.14,.7]],[slate,[.36,1.06,-.62],[.1,.24,.14]]],
+		pistol:[[metal,[.36,1.27,-.85],[.1,.14,.7]],[slate,[.36,1.06,-.62],[.1,.24,.14]]],
 		shotgun:[[slate,[.36,1.3,-1.05],[.12,.12,1.1]],[wood,[.36,1.17,-1.1],[.18,.15,.42]],[metal,[.36,1.22,-.58],[.16,.22,.36]],[wood,[.36,1.05,-.5],[.12,.2,.16]]],
 		mac10:[[slate,[.36,1.22,-.74],[.18,.24,.5]],[metal,[.36,1.29,-1.08],[.1,.1,.2]],[metal,[.36,.8,-.7],[.11,.42,.13]]]},
 	figure=(skin,shirt,sleeve,arms)=>[...[-1,1].map(k=>[-k,[slate,[k*.14,0,0],[.22,.85,.26]]]),arm(-1,sleeve),...arms,
@@ -932,10 +933,10 @@ function shoot(){
 const pull=id=>{trigger=id;shoot()},
 release=id=>{if(id===trigger)trigger=null},
 fire=()=>{
-	const{pellets,spray,every,range}=WEAPONS[held],{x,y,z}=gunAt();
+	const{pellets,damage,spray,every,range}=WEAPONS[held],{x,y,z}=gunAt();
 	for(let k=pellets;k--;){ // each leaves along the gun, off by a random spot in a disc
 		const angle=random()*2*PI,off=sqrt(random())*spray,yaw=me.yaw+me.gunYaw+cos(angle)*off,pitch=me.gunPitch+sin(angle)*off,dir=look(yaw,pitch);
-		bullets.push({...newBody(...add([x,y,z],dir,GUN.muzzle),yaw),dir,swing:pitch,range}) // swing tilts a bullet up or down
+		bullets.push({...newBody(...add([x,y,z],dir,GUN.muzzle),yaw),dir,swing:pitch,range,damage}) // swing tilts a bullet up or down
 	}
 	queued=false;cooldown+=every
 },
@@ -949,7 +950,7 @@ inWall=p=>world.sites.some(({design,x,y,z,into})=>{
 flyBullet=(bullet,dt)=>{
 	for(let left=GUN.speed*dt;left>0;left-=GUN.step){
 		const at=[bullet.x,bullet.y,bullet.z],hit=zombies.findIndex(zombie=>len(...add(chest(zombie),at,-1))<GUN.hitDist);
-		if(hit>=0&&--zombies[hit].hitsLeft<=0)zombies.splice(hit,1);
+		if(hit>=0&&(zombies[hit].health-=bullet.damage)<=0)zombies.splice(hit,1);
 		if(hit>=0||bullet.range<=0||bullet.y<yAt(bullet.x,bullet.z)||inWall(bullet))return false;
 		[bullet.x,bullet.y,bullet.z]=add(at,bullet.dir,GUN.step);bullet.range-=GUN.step
 	}
@@ -968,18 +969,19 @@ hsl=(h,s,l)=>[0,8,4].map(n=>{const k=(n+h*12)%12;return l-s*min(l,1-l)*clamp(min
 express=genes=>{
 	const codon=k=>genes[3*k]*16+genes[3*k+1]*4+genes[3*k+2],
 		[hue,strength,speed]=[0,2,4].map(k=>(codon(k)+codon(k+1))/126),
-		{hits,damage,burden}=ZOMBIE;
+		{health,damage,burden}=ZOMBIE;
 	return{tint:hsl(hue,mix(...GENES.vivid,strength),mix(...GENES.bright,speed)),speed:mix(...ZOMBIE.speed,speed)*(1-burden*strength),
-		hitsLeft:round(mix(...hits,strength)),damage:mix(...damage,strength)}
+		health:round(mix(...health,strength)),damage:mix(...damage,strength)}
 },
-longestLived=(herd,slots)=>[...herd].sort((a,b)=>b.age-a.age).slice(0,slots),
+fitness=zombie=>zombie.age*zombie.hitsLanded, // seconds alive times hits on the player
+fittest=(herd,slots)=>[...herd].sort((a,b)=>fitness(b)-fitness(a)).slice(0,slots),
 // a small herd repeats to fill its slots so the shares always hold
 fillSlots=(herd,slots)=>herd.length?upTo(slots).map(k=>herd[k%herd.length].genes):[],
-// the living count at their age so far, a set keeps anyone from ranking twice
+// the living count at their fitness so far, a set keeps anyone from ranking twice
 breedingPool=()=>{
 	const[best,recent]=[GENES.allTime,GENES.recent].map(share=>round(share*GENES.pool));
-	champions=longestLived(new Set([...champions,...contenders]),best);
-	const pool=[...fillSlots(champions,best),...fillSlots(longestLived(lastWave,recent),recent)];
+	champions=fittest(new Set([...champions,...contenders]),best);
+	const pool=[...fillSlots(champions,best),...fillSlots(fittest(lastWave,recent),recent)];
 	while(pool.length<GENES.pool)pool.push(randomGenes());
 	return pool
 },
@@ -996,7 +998,7 @@ spawn=genes=>{
 		for(let reach=0;;reach+=ZOMBIE.probe){
 			const x=me.x+sin(angle)*reach,z=me.z-cos(angle)*reach,y=groundAt(x,z);
 			if(max(abs(x),abs(z))>LIMIT)break;
-			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI),walked:random()*2*PI,genes,age:0,...express(genes)}) // out of step with each other
+			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI),walked:random()*2*PI,genes,age:0,hitsLanded:0,recovery:0,...express(genes)}) // out of step with each other
 		}
 	}
 },
@@ -1017,12 +1019,14 @@ moveHorde=dt=>{
 		wait+=ZOMBIE.every
 	}
 	zombies.forEach((zombie,idx)=>{
-		zombie.age+=dt;
+		zombie.age+=dt;zombie.recovery-=dt;
 		const far=gap(zombie,me),yaw=yawTo(zombie,me);
 		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
 		moveBody(zombie,yaw,clamp(far-2*MOVE.radius,0,zombie.speed*dt),dt);
 		pushApart(zombie,me);
-		if(gap(zombie,me)<ZOMBIE.reach&&abs(zombie.y-me.y)<MOVE.height)hurt(zombie.damage*dt);
+		if(zombie.recovery<=0&&gap(zombie,me)<ZOMBIE.reach&&abs(zombie.y-me.y)<MOVE.height){
+			hurt(zombie.damage);zombie.hitsLanded++;zombie.recovery=ZOMBIE.hitEvery
+		}
 		for(let k=0;k<idx;k++)pushApart(zombie,zombies[k])
 	})
 },
