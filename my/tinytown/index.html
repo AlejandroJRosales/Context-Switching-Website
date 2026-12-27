@@ -44,67 +44,67 @@ clamp=(x,a,b)=>x<a?a:x>b?b:x,
 	unit=v=>{const l=len(...v);return v.map(x=>x/l)},
 	gap=(a,b)=>len(a.x-b.x,a.z-b.z),
 	turnBy=yaw=>{const c=cos(yaw),s=sin(yaw);return([x,y,z])=>[x*c-z*s,y,x*s+z*c]},
-// every tunable number lives here
-N=512, // vertices per side of the heightmap
-	CELL=5, // meters between vertices
-	H=520, // meters at the highest peak
-	SEABED=-.25, // normalized height of open ocean floor
+// meters, seconds and radians unless noted
+N=512,
+	CELL=5,
+	H=520,
+	SEABED=-.25, // fraction of H
 	RAIN={drops:.8,radius:2,inertia:.05,capacity:4,minCap:.01,
-		erode:.3,deposit:.3,dry:.01,gravity:4,steps:30},
-	BLURS=1, // 3x3 blur passes after erosion, more is rounder
-	SUN=unit([.55,.42,.3]), // direction toward the sun
-	SOFT=8, // higher = sharper shadow edges
+		erode:.3,deposit:.3,dry:.01,gravity:4,steps:30}, // radius in cells
+	BLURS=1,
+	SUN=unit([.55,.42,.3]),
+	SOFT=8, // higher is sharper
 	BIAS=1,
-	AO={radius:6,gain:.012,min:.45},
-	BIOME={treeline:.42,snowline:.55,beach:4,flatness:[.8,.9]}, // fractions of H, beach in meters
-	TREE={max:30000,perCell:1.2,minSize:9,maxSize:18,stray:.01,sink:.03,shadow:.4,shadowRes:4}, // shadow is sun left under a tree, shadowRes is texels per cell
-	SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // meters, maxHeight is a fraction of H, knee is the wall height left while indoors
-		bake:{tile:160,rays:24,reach:35}}, // lightmap texels, sky rays, sun ray length
-	MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2, // jump is takeoff speed, wade is floating depth, swim is the share of speed kept while floating, climb is the share a vertical slope would cost
+	AO={radius:6,gain:.012,min:.45}, // radius in cells
+	BIOME={treeline:.42,snowline:.55,beach:4,flatness:[.8,.9]}, // lines are fractions of H
+	TREE={max:30000,perCell:1.2,minSize:9,maxSize:18,stray:.01,sink:.03,shadow:.4,shadowRes:4}, // shadow is the light left
+	SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // maxHeight is a fraction of H
+		bake:{tile:160,rays:24,reach:35}}, // tile in texels
+	MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2,
 		radius:.4,height:1.9,step:.7,stride:.25},
-	ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,reach:1,hitEvery:1,grace:.5, // reach is how close a zombie hits the player, hitEvery is seconds between its hits, grace is seconds after any hit when no zombie can hit the player
-		speed:[5,20],burden:.5,health:[1,5],damage:[2,7]}, // expressed from the weakest gene to the strongest, speed is meters per second and its top stays below the player's run so running always escapes, burden is the share of speed that full strength costs, damage is health per hit
-	GENES={codons:6,mutation:.06,vivid:[.1,1],bright:[.3,.75], // mutation is the chance per base, vivid and bright are the saturation and lightness that strength and speed show as
-		pool:20,allTime:.45,recent:.45, // shares of the pool for the fittest ever and of the last wave, new random genes fill the rest
-		elite:.35,fade:.9,approach:3, // elite is the share of the last wave that breeds, fade is the weight a result keeps per wave so old ones give way, approach is the damage that closing all the way in counts as
-		alike:.15,memory:200}, // alike is how far apart in strength and speed zombies still count as similar, memory is how many past zombies are compared
-	HEALTH=100, // the player's, back to full on respawn
-	// a zombie wave comes each `every` seconds after a quiet start just as long, each has `more` than the last, screenEdge 1 is the exact edge
-	GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5}, // shoulder is right, up, the gun pivots there and bullets start muzzle meters ahead of it, spread is how far to each side the gun looks for a target, hold is seconds spent facing the target, a mouse takes over right after the shot
-	PISTOL={pellets:1,damage:2,spray:0,every:.35,range:200}, // the other weapons' damage and shotgun pump follow this one
-	WEAPONS={ // damage is per pellet, spray is the most radians a pellet strays, every is seconds between shots, range is meters, auto keeps firing while the trigger is held
+	ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,reach:1,hitEvery:1,grace:.5,
+		speed:[5,20],burden:.5,health:[1,5],damage:[2,7]}, // top speed stays under MOVE.run so running escapes
+	GENES={codons:6,mutation:.06,vivid:[.1,1],bright:[.3,.75],
+		pool:20,allTime:.45,recent:.45,
+		elite:.35,fade:.9,approach:3,
+		alike:.15,memory:200},
+	HEALTH=100,
+	GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5},
+	PISTOL={pellets:1,damage:2,spray:0,every:.35,range:200},
+	WEAPONS={
 		pistol:PISTOL,
 		shotgun:{pellets:9,damage:PISTOL.damage,spray:.13,every:PISTOL.every*2,range:45},
 		mac10:{pellets:1,damage:PISTOL.damage/4,spray:.05,every:.06,range:90,auto:true}},
-	CRATE={size:[1.8,.9,1],lid:.15,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10']}, // meters, gap is to the back wall, reach is how close the player swaps weapons, starter is what the player lands with, stock takes turns from house to house
+	CRATE={size:[1.8,.9,1],lid:.15,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10']}, // too tall to step onto
 	cam={dist:3400,minDist:300,maxDist:9000,yaw:-.6,pitch:-.55,minPitch:-1.5,maxPitch:-.05,drag:.005,zoom:.001,
-		fov:40,near:2,far:20000,fog:.00002},
+		fov:40,near:2,far:20000,fog:.00002}, // fov in degrees
 	WALK={size:44,yaw:PI/4,turn:4,probe:PI/12,pitch:-.6155,dist:160,near:1,far:4000,fog:0,
-		blur:[.3,1.3,.018],blurReads:16,blurTurn:.9}, // blur is start and peak from center to edge, then radius, blurTurn rotates the second pass so its reads fall between the first ones
+		blur:[.3,1.3,.018],blurReads:16,blurTurn:.9},
 	BG=[.2,.2,.2],
-	TOUCH={radius:60,rightFrom:.5,doubleTap:300}, // radius in CSS px, rightFrom is the fraction of the screen where the stick side ends and the sprint and jump side starts, doubleTap is the most milliseconds between taps
-	MAX_DPR={mouse:2,touch:1.5}, // lower in touch mode for phone frame rates
+	TOUCH={radius:60,rightFrom:.5,doubleTap:300}, // CSS px, screen fraction, milliseconds
+	MAX_DPR={mouse:2,touch:1.5}, // lower for phone frame rates
+	MAX_FPS=60,
 
 HALF=(N-1)/2,EDGE=HALF*CELL,LIMIT=EDGE-CELL,
-	BASE=-SEABED*H*1.3, // diorama base below sea level
-	meters=cells=>(cells-HALF)*CELL, // grid units to world position
-	cells=m=>m/CELL+HALF, // and back
+	BASE=-SEABED*H*1.3,
+	meters=cells=>(cells-HALF)*CELL,
+	cells=m=>m/CELL+HALF,
 	TREELINE=BIOME.treeline*H,
-	PINE=[[.07,0,.3,0],[.36,.15,.72,1],[.25,.45,1,1]], // [radius, bottom, top, part] at unit height, trunk then foliage
+	PINE=[[.07,0,.3,0],[.36,.15,.72,1],[.25,.45,1,1]],
 	PINE_R=max(...PINE.map(c=>c[0])),
 
-// convex outlines swept along one axis to fill a unit cube on y = 0
+// outlines must be convex, fan and escapes rely on it
 alongZ=(a,b,c)=>[a,b,c],alongX=(a,b,c)=>[c,b,-a],alongY=(a,b,c)=>[a,c+.5,.5-b],
 	GABLE=[[0,1],[-.5,0],[.5,0]],SLOPES=[[[0,1],[-.5,.2],[-.5,0],[0,.8]],[[0,1],[0,.8],[.5,0],[.5,.2]]],
 	BOX={shape:[[.5,1],[-.5,1],[-.5,0],[.5,0]]},
 	BARN_ROOF={shape:[[0,1],[-.3,.78],[-.5,0],[.5,0],[.3,.78]]},
 	ROUND={shape:upTo(10).map(k=>[cos(k*PI/5)/2,sin(k*PI/5)/2+.5]),sweep:alongY},
-// percent of red, green and blue
+// in percent
 orange=[74,25,12],rust=[50,17,11],brick=[45,17,12],wood=[27,19,16],teal=[15,34,37],skin=[80,58,43],
 	grey=[52,45,37],slate=[27,29,31],metal=[58,63,65],stack=[45,64,68],white=[70,72,74],
 	moss=[32,56,22],plain=[100,100,100],dim=[50,50,50],tracer=[150,140,95],
 
-// parts are [paint, base center, [width, height, depth], solid, has windows, footprint of the room they start, stays whole while walls are cut] in meters
+// [paint, base center, [width, height, depth], shape, has windows, footprint of the room it starts, stays whole while walls are cut]
 {bay,sill,door:[doorW,doorH],wall}=SITE,PANE=[.6,sill,doorH].map(m=>m/bay),
 	block=(paint,at,size)=>[[paint,at,size,BOX,true]],
 room=(paint,[x,y,z],[w,h,d])=>{
@@ -118,14 +118,12 @@ roofed=(body,sweep,paint,roof,[x,y,z],[w,h,d],rise,eave=1)=>{
 	return[...body(paint,[x,y,z],[w,h,d]),[paint,[x,top,z],[w,rise,d],{shape:GABLE,sweep}],
 		...SLOPES.map(shape=>[roof,[x,top-rise*(grow-1),z],[w+2*eave,rise*grow*1.25,d+2*eave],{shape,sweep}])]
 },
-// stands on [x, y, z], sized by its height, the bar is thicker than the post so their faces never flicker
+// the bar is thicker than the post so their faces never flicker
 cross=([x,y,z],h)=>[[slate,[x,y,z],[.35,h,.35]],[slate,[x,y+h*.65,z],[h*.55,.4,.4]]],
-// a weapon box, too tall to step onto
 crate=([x,y,z])=>{
 	const[w,h,d]=CRATE.size,{lid}=CRATE,whole=(paint,at,size)=>[paint,at,size,BOX,false,null,true];
 	return[whole(moss,[x,y,z],[w-.1,h-lid,d-.1]),whole(wood,[x,y+h-lid,z],[w,lid,d])]
 },
-// each design is [width, depth, parts, floor height]
 DESIGNS=[
 	[31,21,[ // lodge
 		...roofed(room,alongX,brick,orange,[0,0,0],[26,6,15],1.6,1.3),
@@ -139,7 +137,7 @@ DESIGNS=[
 		...roofed(room,alongZ,teal,rust,[-3,0,-2],[6.5,12.5,7],3),
 		...roofed(room,alongX,teal,orange,[5.9,0,1],[8.9,5.5,8],2.4,1.2),
 		...flatTop(room,teal,[-8.9,0,2],[5,3.6,8]),
-		...cross([-3,16,-2],3.2)]], // on the tower's ridge, sunk slightly into the roof
+		...cross([-3,16,-2],3.2)]], // sunk slightly into the ridge
 	[29,17,[ // mill
 		...flatTop(room,grey,[0,0,0],[25,5.5,12]),
 		...flatTop(block,teal,[-8.5,6,-2],[6,8.5,6.5]),
@@ -148,24 +146,23 @@ DESIGNS=[
 	[11,13,roofed(room,alongZ,wood,rust,[0,0,0],[7,3.6,9],3)], // cabin
 ].map(([w,d,parts,floor=0])=>{
 	const[roomX,roomZ,,roomD]=parts.find(part=>part[5])[5],
-		box=[roomX,floor,roomZ-roomD/2+wall+CRATE.gap+CRATE.size[2]/2]; // middle of the back wall, across from the door
+		box=[roomX,floor,roomZ-roomD/2+wall+CRATE.gap+CRATE.size[2]/2];
 	return{radius:len(w,d)/2,floor,box,parts:[[white,[0,-4,0],[w,4,d]],...parts,...crate(box)]}
 }),
 
-// [swing direction, part, pivot of parts that aim], other limbs hang from their top, -z is forward
 arm=(k,sleeve)=>[k,[sleeve,[k*.36,.8,0],[.15,.62,.2]]],
 	aimed=parts=>parts.map(part=>[0,part,GUN.shoulder]),
 	GUN_ARM=aimed([[orange,[.36,1.24,-.26],[.15,.18,.62]]]),
-	GUN_PARTS={ // one entry per weapon, placed as the player holds it
+	GUN_PARTS={
 		pistol:[[metal,[.36,1.27,-.85],[.1,.14,.7]],[slate,[.36,1.06,-.62],[.1,.24,.14]]],
 		shotgun:[[slate,[.36,1.3,-1.05],[.12,.12,1.1]],[wood,[.36,1.17,-1.1],[.18,.15,.42]],[metal,[.36,1.22,-.58],[.16,.22,.36]],[wood,[.36,1.05,-.5],[.12,.2,.16]]],
 		mac10:[[slate,[.36,1.22,-.74],[.18,.24,.5]],[metal,[.36,1.29,-1.08],[.1,.1,.2]],[metal,[.36,.8,-.7],[.11,.42,.13]]]},
 	figure=(skin,shirt,sleeve,arms)=>[...[-1,1].map(k=>[-k,[slate,[k*.14,0,0],[.22,.85,.26]]]),arm(-1,sleeve),...arms,
 		[0,[shirt,[0,.8,0],[.56,.65,.32]]],[0,[teal,[0,.9,.26],[.42,.5,.22]]],
 		[0,[skin,[0,1.45,0],[.32,.36,.32]]],[0,[wood,[0,1.72,.04],[.36,.18,.36]]]],
-	MODELS={ // everything the figure shader draws, by draw name
+	MODELS={
 		player:figure(skin,orange,orange,GUN_ARM),
-		zombies:figure(plain,dim,plain,[arm(1,plain)]), // left gray for the genes to color
+		zombies:figure(plain,dim,plain,[arm(1,plain)]), // gray so the genes can color them
 		...Object.fromEntries(entries(GUN_PARTS).map(([name,parts])=>[name,aimed(parts)])),
 		bullets:[[1,[tracer,[0,0,0],[.14,.14,2]]]],
 	},
@@ -193,7 +190,7 @@ fbm=(n,x,y,oct)=>{
 	for(;oct--;f*=2,amp/=2)s+=amp*n(x*f,y*f);
 	return s/(2-2*amp)
 },
-// ridges where noise crosses zero, octaves weighted by the last so valleys stay smooth
+// each octave is weighted by the last so valleys stay smooth
 ridged=(n,x,y,oct)=>{
 	let s=0,amp=.5,f=1,w=1;
 	for(;oct--;f*=2,amp/=2){
@@ -260,9 +257,7 @@ boxBlur=(src,r)=>{
 	};
 	return pass(pass(src,1),N)
 },
-// vertex attributes as name and size
 ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:4,aSwing:1,aAim:2,aGround:4,aTint:3},
-// flattens each site, returns a mask
 pickSites=(Y,rnd)=>{
 	const sites=[],plot=grid(),spot=()=>(rnd()*2-1)*LIMIT;
 	for(let n=SITE.tries;n--&&sites.length<SITE.count;){
@@ -278,13 +273,11 @@ pickSites=(Y,rnd)=>{
 	}
 	return[sites,plot]
 },
-// visits the cells of a size x size grid within r of x, z
 around=(x,z,r,size,visit)=>{
 	for(let j=max(0,floor(z-r));j<=min(size-1,z+r);j++)for(let i=max(0,floor(x-r));i<=min(size-1,x+r);i++)visit(i,j,j*size+i)
 },
 eachCell=visit=>around(0,0,N,N,visit),
 
-// a point on a face is o + s * u + t * v, st lists its corners
 partFaces=([paint,at,size,{shape,sweep=alongZ}=BOX,glazed,,whole])=>{
 	const place=(...p)=>sweep(...p).map((v,k)=>at[k]+v*size[k]),
 		face=(st,o,...ends)=>{
@@ -299,9 +292,8 @@ fan=(f,corner)=>f.st.slice(2).flatMap((_,k)=>[0,k+1,k+2].flatMap(v=>corner(f.st[
 	onFace=({o,u,v},s,t)=>add(add(o,u,s),v,t),
 	paneAt=(f,s,y)=>[s*f.cols,(y-f.base)/bay],
 
-// a ray direction and its slope against every face
 aim=(solids,dir)=>({dir,solids:solids.map(faces=>[faces,faces.map(f=>dot(f.n,dir))])}),
-// whether a ray leaves the building, through panes too
+// panes let light through
 escapes=(p,{dir,solids})=>solids.every(([faces,slopes],s)=>{
 	let near=0,far=Infinity,k=0,via;
 	for(const f of faces){
@@ -317,7 +309,7 @@ escapes=(p,{dir,solids})=>solids.every(([faces,slopes],s)=>{
 	return false
 }),
 
-// packs faces into a lightmap tile and bakes open sky once, yaw never changes it
+// sky light is baked once per design, yaw never changes it
 bakeDesign=design=>{
 	const{tile,rays}=SITE.bake,solids=design.parts.map(partFaces),faces=solids.flat(),texels=[];
 	for(let px=.2,low=Infinity;low>tile;px*=1.05){
@@ -339,7 +331,6 @@ bakeDesign=design=>{
 	}
 	assign(design,{solids,faces,texels})
 },
-// meshes buildings, bakes sun and ground shadows
 bakeSites=(sites,lit,shade,SR)=>{
 	const{tile,reach}=SITE.bake,cols=ceil(sqrt(SITE.count)),size=cols*tile,light=new Uint8Array(size*size*2),mesh=[];
 	sites.forEach(({design,x,y,z,into,outOf},idx)=>{
@@ -365,7 +356,6 @@ bakeSites=(sites,lit,shade,SR)=>{
 build=seed=>{
 	const rnd=mulberry32(seed),[warp,coast,range,forest]=upTo(4).map(()=>noise(rnd));
 	let map=grid();
-	// normalized height at u,v in [-1,1], an island with one dominant mountain range
 	eachCell((i,j,k)=>{
 		const u=i/HALF-1,v=j/HALF-1,x=u+.45*fbm(warp,u*1.2+3.1,v*1.2-1.7,4),y=v+.45*fbm(warp,u*1.2-5.3,v*1.2+2.9,4),
 			land=1-ease(.7,1.05,len(x,y*1.1)+.35*fbm(coast,u*2.5,v*2.5,5));
@@ -377,17 +367,16 @@ build=seed=>{
 	erode(map,rnd);
 	for(let pass=BLURS;pass--;)map=boxBlur(map,1);
 
-	const Y=toPeak1(map).map(h=>h*H), // heights in meters
+	const Y=toPeak1(map).map(h=>h*H),
 		[sites,plot]=pickSites(Y,rnd),nrm=grid(3),nearest=(map,i,j)=>map[clamp(j,0,N-1)*N+clamp(i,0,N-1)];
 	eachCell((i,j,k)=>{
 		const x=(nearest(Y,i-1,j)-nearest(Y,i+1,j))/(2*CELL),z=(nearest(Y,i,j-1)-nearest(Y,i,j+1))/(2*CELL),l=len(x,1,z);
 		nrm.set([x/l,1/l,z/l],k*3)
 	});
 
-	// per-vertex triples of soft sun shadow, cavity occlusion and forest density
 	const lit=grid(3),hl=len(SUN[0],SUN[2]),sdx=SUN[0]/hl,sdz=SUN[2]/hl,rise=CELL*SUN[1]/hl,
 		avg=boxBlur(Y,AO.radius),wild=k=>ease(BIOME.beach,BIOME.beach*2,Y[k])*(1-ease(TREELINE*.8,TREELINE,Y[k]))*ease(...BIOME.flatness,nrm[k*3+1])*(1-plot[k]);
-	// tallest ground a sun ray from each cell can meet, built from the corner nearest the sun
+	// starts from the corner nearest the sun, since each cell reads the ones sunward of it
 	const px=sdx>0?1:-1,pz=sdz>0?1:-1,level=abs(sdx)>abs(sdz),dx=level?px:0,dz=level?0:pz,tallest=Y.slice();
 	eachCell((a,b)=>{
 		const i=px>0?N-1-a:a,j=pz>0?N-1-b:b;
@@ -408,28 +397,26 @@ build=seed=>{
 		lit.set([ease(0,1,res),clamp(1-(avg[k]-Y[k])*AO.gain,AO.min,1),woods&&ease(.02,.2,fbm(forest,i/HALF*6,j/HALF*6,4))*woods],k*3)
 	});
 
-	// trees follow the ground shader's forest mask
-	const pines=[]; // [gx, gz, k, size, tint] per tree, in grid units
+	const pines=[];
 	for(let n=0;n<N*N*TREE.perCell&&pines.length<TREE.max;n++){
 		const gx=rnd()*(N-1),gz=rnd()*(N-1),k=round(gz)*N+round(gx);
 		if(rnd()<=lit[k*3+2]*.9+TREE.stray*wild(k))pines.push([gx,gz,k,TREE.minSize+rnd()*(TREE.maxSize-TREE.minSize),rnd()])
 	}
 
-	// tree shadows, finer than the terrain grid
 	const SR=N*TREE.shadowRes,tc=(N-1)/SR,shade=new Uint8Array(SR*SR).fill(255), // tc is cells per texel
-		crown=size=>PINE_R*size/CELL; // canopy radius in cells
+		crown=size=>PINE_R*size/CELL;
 	for(const[gx,gz,,size]of pines){
-		const l=size/rise,ex=-sdx*l,ez=-sdz*l,r=crown(size); // tip offset in cells, away from the sun
+		const l=size/rise,ex=-sdx*l,ez=-sdz*l,r=crown(size);
 		around((gx+ex/2)/tc,(gz+ez/2)/tc,(l/2+r)/tc,SR,(i,j,k)=>{
-			if(shade[k]<=255*TREE.shadow)return; // under a tree already
+			if(shade[k]<=255*TREE.shadow)return; // already in full shadow
 			const px=(i+.5)*tc-gx,pz=(j+.5)*tc-gz,
-				f=clamp((px*ex+pz*ez)/(l*l),0,1),w=r*(1-f), // nearest shadow point, cone width there
+				f=clamp((px*ex+pz*ez)/(l*l),0,1),w=r*(1-f),
 				d=len(px-ex*f,pz-ez*f);
 			if(d<w+tc)shade[k]=min(shade[k],255*mix(TREE.shadow,1,ease(w-tc,w+tc,d)))
 		})
 	}
 	const built=bakeSites(sites,lit,shade,SR);
-	// light is read last, just sunward of each tree's own shadow
+	// read after all shadows are down, and just sunward of the tree so its own shadow does not darken it
 	const ahead=look(WALK.yaw,WALK.pitch),trees=pines.map(([gx,gz,k,size,tint])=>{
 		const o=crown(size)+tc,light=lit[k*3]*shade[((gz+sdz*o)/tc|0)*SR+((gx+sdx*o)/tc|0)]/255;
 		return[meters(gx),sample(Y,gx,gz)-size*TREE.sink,meters(gz),size,light,tint]
@@ -449,11 +436,11 @@ const P={},eye=[0,0,0],fwd=[0,0,0],clip=new Float32Array(16),uni={
 	uVP:clip,uSun:SUN,uEye:eye,uBg:BG,uDepth:BASE,uEdge:EDGE,
 	uFwd:fwd,uTrees:TREELINE,uSnow:BIOME.snowline*H,uBeach:BIOME.beach,uPane:PANE,
 	uFog:0,uHidden:0,uCut:0,uSize:0,uTime:0,uBlur:[0,0,0,0],uTurn:0,
-	uFocus:[0,0,0,0], // the player's feet, then 1 while walking or 0 in orbit
-	uShadow:0, // uShadow is 1 while figures draw as shadows
+	uFocus:[0,0,0,0], // the player's feet, then 1 while walking
+	uShadow:0,
 },
 decl=(kind,name,size)=>`${kind} ${size>4?'mat4':size>1?'vec'+size:'float'} ${name};`,
-HEAD=`precision highp float;varying vec3 vW,vN; // world position and normal
+HEAD=`precision highp float;varying vec3 vW,vN;
 uniform sampler2D uMap;${entries(uni).map(([name,v])=>decl('uniform',name,v.length)).join('')}
 `,
 VERT=`${entries(ATTRS).map(([name,size])=>decl('attribute',name,size)).join('')}
@@ -466,7 +453,7 @@ void finish(vec3 c){
 }
 vec3 sunlight(vec3 n){return SUNC*max(dot(n,uSun),0.);}
 vec2 tileUV(vec3 p){return p.xz/(2.*uEdge)+.5;}
-vec3 builtLight(vec3 n,float sun,float sky){return sunlight(n)*sun+AMB*(.8+.2*n.y)*(.7+.6*sky)+vec3(.24,.2,.15)*(1.-sky);} // buildings and figures, sun and sky run from 0 to 1
+vec3 builtLight(vec3 n,float sun,float sky){return sunlight(n)*sun+AMB*(.8+.2*n.y)*(.7+.6*sky)+vec3(.24,.2,.15)*(1.-sky);}
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float vnoise(vec2 p){
 	vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -474,7 +461,6 @@ float vnoise(vec2 p){
 }
 `,
 
-// [varyings and helpers, vertex main, fragment main]
 SHADERS={
 	terrain:['varying vec3 vL;','place(aPos,aNrm);vL=aLit;',
 	`
@@ -501,7 +487,7 @@ SHADERS={
 	`
 	vec3 n=normalize(vN);
 	vec3 c=mix(vec3(.25,.17,.1),mix(vec3(.09,.2,.08),vec3(.19,.31,.11),vTint),vPart)*(.75+.5*vnoise(vW.xz*2.+vW.y)); // same mottling as terrain rock
-	finish(c*(sunlight(n)*vSh+AMB*(.6+.4*n.y)*(.45+.55*vY))); // darker toward the base, like terrain AO`],
+	finish(c*(sunlight(n)*vSh+AMB*(.6+.4*n.y)*(.45+.55*vY)));`],
 
 	buildings:['varying vec4 vPaint,vWall;', // aPaint ends in height above the floor, aWall is window cell, then lightmap position
 	'place(aPos,aNrm);vPaint=aPaint;vWall=aWall;',
@@ -543,7 +529,7 @@ SHADERS={
 	vec3 pivot=vec3(aLimb.zw,0);mat2 tilt=turn(aLimb.x*aSwing+aLimb.y*aAim.y),aim=turn(aLimb.y*aAim.x),face=turn(aInst.w);
 	vec3 p=aPos-pivot,n=aNrm;p.yz=tilt*p.yz;p.xz=aim*p.xz;p.xz=face*(p.xz+pivot.xz);n.yz=tilt*n.yz;n.xz=face*(aim*n.xz);
 	vec3 w=aInst.xyz+p+vec3(0,pivot.y,0);
-	if(uShadow>0.){w-=uSun*dot(w-vec3(aInst.x,aGround.w,aInst.z),aGround.xyz)/max(dot(uSun,aGround.xyz),.25);w.y+=.08;} // slides along the sun onto the ground
+	if(uShadow>0.){w-=uSun*dot(w-vec3(aInst.x,aGround.w,aInst.z),aGround.xyz)/max(dot(uSun,aGround.xyz),.25);w.y+=.08;}
 	place(w,n);vColor=aColor*aTint;vFeet=aInst.xyz;`,
 	`
 	float sun=texture2D(uMap,tileUV(vFeet)).r;
@@ -558,14 +544,14 @@ function program([shared,vertex,frag]){
 	});
 	gl.linkProgram(p);
 	if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error([gl.getProgramInfoLog(p),...shaders.map(s=>gl.getShaderInfoLog(s))]);
-	return assign(p,{sends:entries(uni).flatMap(([name,{length}])=>{ // only what this program reads
+	return assign(p,{sends:entries(uni).flatMap(([name,{length}])=>{
 		const loc=gl.getUniformLocation(p,name),send=length?`uniform${length}fv`:'uniform1f';
 		return!loc?[]:name==='uVP'?()=>gl.uniformMatrix4fv(loc,false,clip):()=>gl[send](loc,uni[name])
 	})})
 }
 
 for(const name in SHADERS)P[name]=program(SHADERS[name]);
-// GL objects of this world, released on regenerate
+// freed when the next world is built
 let owned=[];
 const own=(kind,api=gl)=>{const o=api['create'+kind]();owned.push(()=>api['delete'+kind](o));return o},
 buffer=(data,target=gl.ARRAY_BUFFER)=>{
@@ -573,7 +559,6 @@ buffer=(data,target=gl.ARRAY_BUFFER)=>{
 	gl.bindBuffer(target,buf);gl.bufferData(target,data,gl.STATIC_DRAW);
 	return buf
 },
-// buffers lists [data, attribute names, divisor], interleaved in that order
 drawItem=(prog,buffers,idx)=>{
 	const item={prog,vao:own('VertexArrayOES',vaos),indices:idx?.length,copies:1};
 	vaos.bindVertexArrayOES(item.vao);
@@ -591,7 +576,6 @@ drawItem=(prog,buffers,idx)=>{
 	vaos.bindVertexArrayOES(null);
 	return item
 },
-// replaces the per-instance data of things that move, reusing one array
 refill=(item,bodies)=>{
 	const{floats,buf}=item,size=bodies.length*floats;
 	if(size>packed.length)packed=new Float32Array(2*size);
@@ -614,7 +598,6 @@ resize=(width,height)=>{
 	assign(canvas,{width,height});
 	for(const t of[scene,halfBlurred])fillTex(t,width,height,null,gl.RGBA)
 },
-// unit-height pine, a trunk and two cones, neighboring sides share their rim corners
 treeMesh=(sides=7)=>{
 	const mesh=[],idx=[],turn=2*PI/sides;
 	PINE.forEach(([r,y0,y1,part],cone)=>{
@@ -626,7 +609,6 @@ treeMesh=(sides=7)=>{
 	});
 	return[mesh,idx]
 },
-// diorama walls, earth below terrain and water down to the seabed
 sidesMesh=Y=>{
 	const out=[],edges=[[k=>[k,0],[0,0,-1]],[k=>[k,N-1],[0,0,1]],[k=>[0,k],[-1,0,0]],[k=>[N-1,k],[1,0,0]]];
 	for(const[at,n]of edges)for(let k=0;k<N-1;k++){
@@ -665,7 +647,6 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 	});
 	idx.reverse(); // terrain draws with LEQUAL, where the last triangle wins a shared ridge
 
-	// square texture, one channel unless told otherwise
 	const tex=(size,data,format=gl.LUMINANCE,type)=>fillTex(own('Texture'),size,size,data,format,type);
 
 	const[pine,pineIdx]=treeMesh(),indices={terrain:idx,trees:pineIdx},quad=[[[-1,0,-1,1,0,-1,1,0,1,-1,0,-1,1,0,1,-1,0,1],'aPos']],
@@ -685,19 +666,18 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 	for(const name in meshes)G[name]=drawItem(P[name]??P.figure,meshes[name],indices[name])
 },
 
-newBody=(x,y,z,yaw)=>({x,y,z,yaw,vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,tint:[1,1,1]}), // gunYaw and gunPitch are measured from pointing straight ahead
+newBody=(x,y,z,yaw)=>({x,y,z,yaw,vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,tint:[1,1,1]}), // gunYaw and gunPitch are relative to straight ahead
 	keys={},axis=(plus,minus)=>(keys[plus]||0)-(keys[minus]||0);
 
 let walk=false,me=newBody(0,0,0,0),
-	isoYaw,goalYaw,moveYaw, // yaw eases to goalYaw, moveYaw is what W means until the player lets go
-	zombies,bullets,wait,waves,target,hold,queued,held,cooldown,boxes, // held names the player's weapon, cooldown is seconds to its next shot
-	champions=[],contenders=[],lastWave=[],past=[],generation=0, // zombies ranked for breeding, kept when the player dies so the horde keeps adapting
-	trigger=null; // pointer id holding the trigger down, wait is seconds to the next wave, target is null when the shot goes straight, queued fires once the player faces the target
+	isoYaw,goalYaw,moveYaw,
+	zombies,bullets,wait,waves,target,hold,queued,held,cooldown,boxes,
+	champions=[],contenders=[],lastWave=[],past=[],generation=0, // land leaves these alone so the horde keeps adapting after the player dies
+	trigger=null;
 
 const onMap=m=>clamp(m,-LIMIT,LIMIT),yAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cells(z)),
 	groundAt=(x,z)=>max(yAt(x,z),-MOVE.wade), // bodies float in deep water
 
-// walking starts at the map center
 land=()=>{
 	isoYaw=goalYaw=WALK.yaw;
 	me={...newBody(0,yAt(0,0),0,isoYaw+PI),health:HEALTH,safeFor:0};
@@ -748,23 +728,22 @@ onPress(fullBtn,async()=>{
 	}catch{} // a refused lock leaves things as they are
 });
 doc.onfullscreenchange=doc.onwebkitfullscreenchange=()=>isFull()||screen.orientation?.unlock?.();
-// orbit pointers by id, while walking the left side is the stick, the right side sprints while held and jumps on a double tap
 const drags=new Map(),
-	stick={}, // dx, dy in [-1, 1], screen down = +dy
+	stick={},
 
 span=()=>{const[a,b]=drags.values();return max(len(a.x-b.x,a.y-b.y),1)},
 	zoomTo=dist=>{cam.dist=clamp(dist,cam.minDist,cam.maxDist)},
 	letGo=()=>assign(stick,{id:null,dx:0,dy:0});
 letGo();
-let runFinger=null, // pointer id held on the right side
-	lastTap=-Infinity, // when the right side was last touched
-	mouse=null; // last position in CSS px, null in touch mode
+let runFinger=null,
+	lastTap=-Infinity,
+	mouse=null;
 window.onpointermove=({pointerType,clientX:x,clientY:y})=>{if(pointerType==='mouse'&&!touchMode)mouse={x,y}};
 
 canvas.onpointerdown=({pointerId:id,clientX:x,clientY:y,pointerType,button:btn,timeStamp})=>{
 	canvas.setPointerCapture(id);
 	if(!walk){drags.set(id,{x,y});return}
-	if(pointerType==='mouse'){if(btn===0)pull(id);return} // left click shoots, only touch uses the stick
+	if(pointerType==='mouse'){if(btn===0)pull(id);return}
 	if(x>canvas.clientWidth*TOUCH.rightFrom){
 		runFinger??=id;
 		if(timeStamp-lastTap<TOUCH.doubleTap)jump();
@@ -795,11 +774,10 @@ canvas.onwheel=e=>{
 	e.preventDefault();
 	zoomTo(cam.dist*exp(e.deltaY*cam.zoom))
 };
-// pushes a body out of walls, lowers its ceiling to what is overhead, returns the floor under it
 const enter=(site,body)=>{
 	const{design,x,y,z,into,outOf}=site,dx=body.x-x,dz=body.z-z,reach=design.radius+MOVE.radius;let floorY=-Infinity;
 	if(abs(dx)>reach||abs(dz)>reach||len(dx,dz)>reach)return floorY; // most buildings are far away
-	const p=into([dx,0,dz]),inside=(k,at,size)=>size[k]/2+MOVE.radius-abs(p[k]-at[k]); // how deep along one axis
+	const p=into([dx,0,dz]),inside=(k,at,size)=>size[k]/2+MOVE.radius-abs(p[k]-at[k]);
 	for(const[,at,size,,,room]of design.parts){
 		if(room&&abs(p[0]-room[0])<room[2]/2&&abs(p[2]-room[1])<room[3]/2)body.indoors=true;
 		const base=y+at[1],top=base+size[1],inX=inside(0,at,size),inZ=inside(2,at,size);
@@ -811,12 +789,10 @@ const enter=(site,body)=>{
 	const[outX,,outZ]=outOf(p);body.x=x+outX;body.z=z+outZ;
 	return floorY
 },
-// the share of speed a body keeps on this heading, less uphill in proportion to the angle and less again afloat
 footing=(body,yaw)=>{
 	const[nx,ny,nz,ground]=plane(body),incline=atan2(nz*cos(yaw)-nx*sin(yaw),ny),afloat=ground===-MOVE.wade;
 	return(afloat?MOVE.swim:1)*(1-MOVE.climb*max(0,incline)/(PI/2))
 },
-// moves a body along a heading, over ground and around walls
 moveBody=(body,yaw,dist,dt)=>{
 	dist*=footing(body,yaw);
 	const steps=ceil(dist/MOVE.stride)||1,stride=dist/steps;
@@ -834,7 +810,6 @@ moveBody=(body,yaw,dist,dt)=>{
 		y=clamp(body.y,body.ground,roofY);
 	if(y!==body.y)assign(body,{y,vy:0})
 },
-// normal and height of the surface under a body, its shadow falls there
 plane=({x,z,ground})=>{
 	const slope=[0,0],flat=ground>sample(world.Y,cells(x),cells(z),slope)+.01;
 	if(flat)return[0,1,0,ground];
@@ -846,7 +821,6 @@ jump=()=>{
 	if(walk&&me.vy<=0&&me.y-me.ground<MOVE.step)me.vy=MOVE.jump
 },
 
-// the player turns red as health runs out
 hurt=amount=>{
 	me.health-=amount;me.safeFor=ZOMBIE.grace;
 	const left=max(0,me.health/HEALTH);me.tint=[1,left,left]
@@ -856,14 +830,13 @@ updatePlayer=dt=>{
 	me.safeFor-=dt;
 	cooldown=max(cooldown-dt,-dt); // at most a frame of credit, so the fire rate holds at any frame rate
 	if(spraying)shoot();
-	// keys and stick share a move vector capped at length 1
 	const fw=axis('KeyW','KeyS')-stick.dy,st=axis('KeyD','KeyA')+stick.dx,push=len(fw,st);
 	if(!push)moveYaw=isoYaw; // held input keeps its direction while the camera turns
 	const way=moveYaw+atan2(st,fw),
 		dist=(keys.ShiftLeft||keys.ShiftRight||runFinger!==null?MOVE.run:MOVE.walk)*dt*min(push,1);
 	moveBody(me,way,dist,dt);
 	swapWeapons();
-	const aimAt=hold>0?target:mouse&&mouseAim(), // null when only the walking direction matters
+	const aimAt=hold>0?target:mouse&&mouseAim(),
 		goal=aimAt?yawToAim(aimAt):dist?way:me.yaw;
 	me.yaw=turnTo(me.yaw,goal,(aimAt?GUN.turn:MOVE.turn)*dt);
 	aimGun(aimAt,dt);
@@ -872,7 +845,6 @@ updatePlayer=dt=>{
 	if(mouse&&!queued&&!spraying)hold=0
 },
 
-// a box and the gun on its lid, posed so the held model lies along the box
 newBox=({design,x,y,z,outOf,facing},idx)=>{
 	const at=add([x,y,z],outOf(design.box),1);
 	return stockBox({at,yaw:facing+PI/2,near:false},CRATE.stock[idx%CRATE.stock.length])
@@ -884,7 +856,7 @@ stockBox=(box,weapon)=>{
 		[x,y,z]=add([box.at[0],lidY,box.at[2]],turnBy(box.yaw)([GUN.shoulder[0],low,(front+back)/2]),-1);
 	return assign(box,{weapon,gun:{...newBody(x,y,z,box.yaw),ground:lidY}})
 },
-// walking up to a box trades weapons with it, so no box is ever empty
+// trades rather than takes, so no box is ever empty
 swapWeapons=()=>{
 	for(const box of boxes){
 		const near=me.indoors&&len(...add(box.at,[me.x,me.y,me.z],-1))<CRATE.reach;
@@ -899,14 +871,12 @@ swapWeapons=()=>{
 yawTo=(from,to)=>atan2(to.x-from.x,from.z-to.z),
 	chest=body=>[body.x,body.y+MOVE.height/2,body.z],
 
-// a spot [right, up, back] from the player's feet
 beside=(yaw,offset)=>{
 	const[x,y,z]=turnBy(yaw)(offset);
 	return{x:me.x+x,y:me.y+y,z:me.z+z}
 },
-// where the gun pivots
 gunAt=()=>beside(me.yaw,[...GUN.shoulder,0]),
-// the spot under the mouse at gun height, shaped like a body whose center is there so the gun stays level
+// shaped like a body whose center is at gun height so the gun stays level
 mouseAim=()=>{
 	const{clientWidth:w,clientHeight:h}=canvas,{size,pitch}=WALK,gunUp=GUN.shoulder[1],
 		perPixel=size/min(w,h), // the player's feet are at the center of the screen
@@ -914,16 +884,14 @@ mouseAim=()=>{
 		ahead=(up-gunUp*cos(pitch))/sin(-pitch); // undoes the camera's tilt
 	return beside(isoYaw,[right,gunUp-MOVE.height/2,-ahead])
 },
-// angles the gun from straight ahead to the center of the target's body, or back when there is none
 aimGun=(target,dt)=>{
 	const from=gunAt(),t=hold>0||queued?1:GUN.turn*dt; // a shot needs the exact angle, otherwise the gun eases
 	me.gunYaw=turnTo(me.gunYaw,target?arc(me.yaw,yawTo(from,target)):0,t);
 	me.gunPitch=turnTo(me.gunPitch,target?atan2(chest(target)[1]-from.y,gap(from,target)):0,t)
 },
-// the heading that points the straight gun at a body, allowing for the gun being held to the right
+// allows for the gun being held to the right
 yawToAim=body=>yawTo(me,body)-asin(min(1,GUN.shoulder[0]/gap(me,body))),
 
-// the zombie closest in angle to the mouse, or to where the player faces without one, or null when none is within the spread
 findTarget=()=>{
 	const from=gunAt(),way=mouse?yawTo(from,mouseAim()):me.yaw;
 	let best=null,least=Infinity;
@@ -933,7 +901,7 @@ findTarget=()=>{
 	}
 	return best
 };
-// picks a target, updatePlayer then turns the player and fires
+// queued because the player has to face the target first, updatePlayer fires
 function shoot(){
 	if(cooldown>0)return;
 	target=findTarget();hold=target?GUN.hold:0;queued=true
@@ -943,7 +911,7 @@ const pull=id=>{trigger=id;shoot()},
 release=id=>{if(id===trigger)trigger=null},
 fire=()=>{
 	const{pellets,damage,spray,every,range}=WEAPONS[held],{x,y,z}=gunAt();
-	for(let k=pellets;k--;){ // each leaves along the gun, off by a random spot in a disc
+	for(let k=pellets;k--;){ // sqrt spreads pellets evenly over the disc
 		const angle=random()*2*PI,off=sqrt(random())*spray,yaw=me.yaw+me.gunYaw+cos(angle)*off,pitch=me.gunPitch+sin(angle)*off,dir=look(yaw,pitch);
 		bullets.push({...newBody(...add([x,y,z],dir,GUN.muzzle),yaw),dir,swing:pitch,range,damage}) // swing tilts a bullet up or down
 	}
@@ -955,7 +923,7 @@ inWall=p=>world.sites.some(({design,x,y,z,into})=>{
 	return len(q[0],q[2])<design.radius&&design.parts.some(([,at,size])=>[0,size[1]/2,0].every((lift,k)=>abs(q[k]-at[k]-lift)<size[k]/2))
 }),
 
-// moves a bullet in short steps so it never skips a target, returns whether it still flies
+// short steps so a bullet never skips a target
 flyBullet=(bullet,dt)=>{
 	for(let left=GUN.speed*dt;left>0;left-=GUN.step){
 		const at=[bullet.x,bullet.y,bullet.z],hit=zombies.findIndex(zombie=>len(...add(chest(zombie),at,-1))<GUN.hitDist);
@@ -968,13 +936,11 @@ flyBullet=(bullet,dt)=>{
 // the walk camera is orthographic, so clip space needs no divide
 onScreen=(x,y,z)=>[0,1].every(row=>abs(clip[row]*x+clip[4+row]*y+clip[8+row]*z+clip[12+row])<ZOMBIE.screenEdge),
 
-// a genome is a list of bases from 0 to 3, three to a codon
 randomGenes=()=>upTo(GENES.codons*3).map(()=>floor(random()*4)),
-pickParent=pool=>pool[min(floor(random()*pool.length),floor(random()*pool.length))], // the earlier of two random picks, since each share of the pool runs fittest first
+pickParent=pool=>pool[min(floor(random()*pool.length),floor(random()*pool.length))], // the earlier of two picks, since each share of the pool runs fittest first
 crossover=(a,b)=>a.map((base,k)=>random()<.5?base:b[k]),
 mutate=genes=>genes.map(base=>random()<GENES.mutation?(base+1+floor(random()*3))%4:base), // always to a different base
 hsl=(h,s,l)=>[0,8,4].map(n=>{const k=(n+h*12)%12;return l-s*min(l,1-l)*clamp(min(k-3,9-k),-1,1)}),
-// two codons per trait, strength and speed also show as color
 express=genes=>{
 	const codon=k=>genes[3*k]*16+genes[3*k+1]*4+genes[3*k+2],
 		[hue,strength,speed]=[0,2,4].map(k=>(codon(k)+codon(k+1))/126),
@@ -982,9 +948,9 @@ express=genes=>{
 	return{build:[strength,speed],tint:hsl(hue,mix(...GENES.vivid,strength),mix(...GENES.bright,speed)),speed:mix(...ZOMBIE.speed,speed)*(1-burden*strength),
 		health:round(mix(...health,strength)),damage:mix(...damage,strength)}
 },
-// damage per second, plus how close it got so the ones that never hit still rank
+// closeness counts so the ones that never hit still rank
 result=({age,damageDealt,closest,spawnGap})=>(damageDealt+GENES.approach*(1-closest/spawnGap))/(age+1),
-// the average result of past zombies with a similar build, so one lucky hit counts for less, recent waves weigh more
+// averages similar builds so one lucky hit counts for less
 fitness=({build:[strength,speed]})=>{
 	let total=0,weights=1e-4; // never zero, so a build unlike any other scores 0
 	for(const other of past){
@@ -997,7 +963,7 @@ fitness=({build:[strength,speed]})=>{
 fittest=(herd,slots)=>[...herd].map(zombie=>({zombie,score:fitness(zombie)})).sort((a,b)=>b.score-a.score).slice(0,slots).map(({zombie})=>zombie),
 // a small herd repeats to fill its slots so the shares always hold
 fillSlots=(herd,slots)=>herd.length?upTo(slots).map(k=>herd[k%herd.length].genes):[],
-// the living count at their fitness so far, a set keeps anyone from ranking twice
+// sets keep anyone from ranking twice
 breedingPool=()=>{
 	const[best,recent]=[GENES.allTime,GENES.recent].map(share=>round(share*GENES.pool));
 	past=[...new Set([...past,...contenders])].slice(-GENES.memory);
@@ -1013,7 +979,6 @@ spawnWave=()=>{
 	lastWave=zombies.slice(before);contenders=[...zombies]
 },
 
-// steps away from the player until off screen, tries another direction if the map ends first
 spawn=genes=>{
 	for(let tries=50;tries--;){
 		const angle=random()*2*PI;
@@ -1056,13 +1021,11 @@ moveHorde=dt=>{
 // yaw 0 faces -z, positive pitch looks up
 look=(yaw,pitch)=>[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)],
 
-// whether ground between the player and a walk camera at this yaw hides the player
 isHidden=yaw=>{
 	const{pitch,dist}=WALK,[dx,dy,dz]=look(yaw,pitch);
 	for(let d=1;d<dist;d++)if(yAt(me.x-dx*d,me.z-dz*d)>me.y+1-dy*d)return true;
 	return false
 },
-// turns to the nearest yaw that shows the player, or stays put when none does
 updateCam=dt=>{
 	const{turn,probe}=WALK;
 	for(let off=0;off<=PI;off+=probe){
@@ -1072,7 +1035,7 @@ updateCam=dt=>{
 	isoYaw=turnTo(isoYaw,goalYaw,turn*dt)
 };
 
-let last=0;
+let last=0,due=0; // due is when the next frame may draw
 // rows are scaled camera axes, so one matrix does view and projection
 const aimCamera=(target,yaw,half,aspect,{pitch,dist,near,far,size:flat})=>{
 	const sy=sin(yaw),cy=cos(yaw),sp=sin(pitch),depth=far-near;
@@ -1093,7 +1056,8 @@ draw=(name,tex=G.shade)=>{ // every texture is read from unit 0
 },
 frame=now=>{
 	requestAnimationFrame(frame);
-	if(!G)return;
+	if(!G||now<due-1)return; // 1 ms of slack so jitter on a 60 Hz screen skips nothing
+	due=max(due+1000/MAX_FPS,now); // adding to due, not now, keeps 144 Hz screens at 60 instead of 48
 	const dt=min((now-last)/1000,.05);last=now;
 	const dpr=min(devicePixelRatio,MAX_DPR[touchMode?'touch':'mouse']),width=round(canvas.clientWidth*dpr),height=round(canvas.clientHeight*dpr);
 	if(canvas.width!==width||canvas.height!==height)resize(width,height);
