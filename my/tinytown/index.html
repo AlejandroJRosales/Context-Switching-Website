@@ -62,7 +62,7 @@ N=512, // vertices per side of the heightmap
 		bake:{tile:160,rays:24,reach:35}}, // lightmap texels, sky rays, sun ray length
 	MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2, // jump is takeoff speed, wade is floating depth, swim is the share of speed kept while floating, climb is the share a vertical slope would cost
 		radius:.4,height:1.9,step:.7,stride:.25},
-	ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.1,probe:4,reach:1,hitEvery:1,grace:.5, // reach is how close a zombie hits the player, hitEvery is seconds between its hits, grace is seconds after any hit when no zombie can hit the player
+	ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,reach:1,hitEvery:1,grace:.5, // reach is how close a zombie hits the player, hitEvery is seconds between its hits, grace is seconds after any hit when no zombie can hit the player
 		speed:[5,20],burden:.5,health:[1,5],damage:[2,7]}, // expressed from the weakest gene to the strongest, speed is meters per second and its top stays below the player's run so running always escapes, burden is the share of speed that full strength costs, damage is health per hit
 	GENES={codons:6,mutation:.06,vivid:[.1,1],bright:[.3,.75], // mutation is the chance per base, vivid and bright are the saturation and lightness that strength and speed show as
 		pool:20,allTime:.45,recent:.45, // shares of the pool for the fittest ever and of the last wave, new random genes fill the rest
@@ -79,7 +79,7 @@ N=512, // vertices per side of the heightmap
 	CRATE={size:[1.8,.9,1],lid:.15,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10']}, // meters, gap is to the back wall, reach is how close the player swaps weapons, starter is what the player lands with, stock takes turns from house to house
 	cam={dist:3400,minDist:300,maxDist:9000,yaw:-.6,pitch:-.55,minPitch:-1.5,maxPitch:-.05,drag:.005,zoom:.001,
 		fov:40,near:2,far:20000,fog:.00002},
-	WALK={size:55,yaw:PI/4,turn:4,probe:PI/12,pitch:-.6155,dist:160,near:1,far:4000,fog:0,
+	WALK={size:44,yaw:PI/4,turn:4,probe:PI/12,pitch:-.6155,dist:160,near:1,far:4000,fog:0,
 		blur:[.3,1.3,.018],blurReads:16,blurTurn:.9}, // blur is start and peak from center to edge, then radius, blurTurn rotates the second pass so its reads fall between the first ones
 	BG=[.2,.2,.2],
 	TOUCH={radius:60,rightFrom:.5,doubleTap:300}, // radius in CSS px, rightFrom is the fraction of the screen where the stick side ends and the sprint and jump side starts, doubleTap is the most milliseconds between taps
