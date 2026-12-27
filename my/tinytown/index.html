@@ -62,11 +62,12 @@ N=512, // vertices per side of the heightmap
 		bake:{tile:160,rays:24,reach:35}}, // lightmap texels, sky rays, sun ray length
 	MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2, // jump is takeoff speed, wade is floating depth, swim is the share of speed kept while floating, climb is the share a vertical slope would cost
 		radius:.4,height:1.9,step:.7,stride:.25},
-	ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.1,probe:4,reach:1,hitEvery:1, // reach is how close a zombie hits the player, hitEvery is seconds between its hits
-		speed:[10,44],burden:.5,health:[1,5],damage:[2,7]}, // expressed from the weakest gene to the strongest, burden is the share of speed that full strength costs, damage is health per hit
-	GENES={codons:6,mutation:.03,vivid:[.1,1],bright:[.3,.75], // mutation is the chance per base, vivid and bright are the saturation and lightness that strength and speed show as
-		pool:20,allTime:.4,recent:.4, // shares of the pool for the fittest ever and of the last wave, new random genes fill the rest
-		elite:.35,fade:.9,approach:3}, // elite is the share of the last wave that breeds, fade is the fitness kept per wave so old champions give way, approach is the damage that closing all the way in counts as
+	ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.1,probe:4,reach:1,hitEvery:1,grace:.5, // reach is how close a zombie hits the player, hitEvery is seconds between its hits, grace is seconds after any hit when no zombie can hit the player
+		speed:[5,20],burden:.5,health:[1,5],damage:[2,7]}, // expressed from the weakest gene to the strongest, speed is meters per second and its top stays below the player's run so running always escapes, burden is the share of speed that full strength costs, damage is health per hit
+	GENES={codons:6,mutation:.06,vivid:[.1,1],bright:[.3,.75], // mutation is the chance per base, vivid and bright are the saturation and lightness that strength and speed show as
+		pool:20,allTime:.45,recent:.45, // shares of the pool for the fittest ever and of the last wave, new random genes fill the rest
+		elite:.35,fade:.9,approach:3, // elite is the share of the last wave that breeds, fade is the weight a result keeps per wave so old ones give way, approach is the damage that closing all the way in counts as
+		alike:.15,memory:200}, // alike is how far apart in strength and speed zombies still count as similar, memory is how many past zombies are compared
 	HEALTH=100, // the player's, back to full on respawn
 	// a zombie wave comes each `every` seconds after a quiet start just as long, each has `more` than the last, screenEdge 1 is the exact edge
 	GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5}, // shoulder is right, up, the gun pivots there and bullets start muzzle meters ahead of it, spread is how far to each side the gun looks for a target, hold is seconds spent facing the target, a mouse takes over right after the shot
@@ -690,7 +691,7 @@ newBody=(x,y,z,yaw)=>({x,y,z,yaw,vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,groun
 let walk=false,me=newBody(0,0,0,0),
 	isoYaw,goalYaw,moveYaw, // yaw eases to goalYaw, moveYaw is what W means until the player lets go
 	zombies,bullets,wait,waves,target,hold,queued,held,cooldown,boxes, // held names the player's weapon, cooldown is seconds to its next shot
-	champions=[],contenders=[],lastWave=[],generation=0, // zombies ranked for breeding, kept when the player dies so the horde keeps adapting
+	champions=[],contenders=[],lastWave=[],past=[],generation=0, // zombies ranked for breeding, kept when the player dies so the horde keeps adapting
 	trigger=null; // pointer id holding the trigger down, wait is seconds to the next wave, target is null when the shot goes straight, queued fires once the player faces the target
 
 const onMap=m=>clamp(m,-LIMIT,LIMIT),yAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cells(z)),
@@ -699,7 +700,7 @@ const onMap=m=>clamp(m,-LIMIT,LIMIT),yAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cell
 // walking starts at the map center
 land=()=>{
 	isoYaw=goalYaw=WALK.yaw;
-	me={...newBody(0,yAt(0,0),0,isoYaw+PI),health:HEALTH};
+	me={...newBody(0,yAt(0,0),0,isoYaw+PI),health:HEALTH,safeFor:0};
 	zombies=[];bullets=[];waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
 	held=CRATE.starter;cooldown=0;boxes=world.sites.map(newBox)
 },
@@ -847,11 +848,12 @@ jump=()=>{
 
 // the player turns red as health runs out
 hurt=amount=>{
-	me.health-=amount;
+	me.health-=amount;me.safeFor=ZOMBIE.grace;
 	const left=max(0,me.health/HEALTH);me.tint=[1,left,left]
 },
 updatePlayer=dt=>{
 	const spraying=trigger!==null&&WEAPONS[held].auto;
+	me.safeFor-=dt;
 	cooldown=max(cooldown-dt,-dt); // at most a frame of credit, so the fire rate holds at any frame rate
 	if(spraying)shoot();
 	// keys and stick share a move vector capped at length 1
@@ -968,7 +970,7 @@ onScreen=(x,y,z)=>[0,1].every(row=>abs(clip[row]*x+clip[4+row]*y+clip[8+row]*z+c
 
 // a genome is a list of bases from 0 to 3, three to a codon
 randomGenes=()=>upTo(GENES.codons*3).map(()=>floor(random()*4)),
-pick=list=>list[floor(random()*list.length)],
+pickParent=pool=>pool[min(floor(random()*pool.length),floor(random()*pool.length))], // the earlier of two random picks, since each share of the pool runs fittest first
 crossover=(a,b)=>a.map((base,k)=>random()<.5?base:b[k]),
 mutate=genes=>genes.map(base=>random()<GENES.mutation?(base+1+floor(random()*3))%4:base), // always to a different base
 hsl=(h,s,l)=>[0,8,4].map(n=>{const k=(n+h*12)%12;return l-s*min(l,1-l)*clamp(min(k-3,9-k),-1,1)}),
@@ -977,17 +979,28 @@ express=genes=>{
 	const codon=k=>genes[3*k]*16+genes[3*k+1]*4+genes[3*k+2],
 		[hue,strength,speed]=[0,2,4].map(k=>(codon(k)+codon(k+1))/126),
 		{health,damage,burden}=ZOMBIE;
-	return{tint:hsl(hue,mix(...GENES.vivid,strength),mix(...GENES.bright,speed)),speed:mix(...ZOMBIE.speed,speed)*(1-burden*strength),
+	return{build:[strength,speed],tint:hsl(hue,mix(...GENES.vivid,strength),mix(...GENES.bright,speed)),speed:mix(...ZOMBIE.speed,speed)*(1-burden*strength),
 		health:round(mix(...health,strength)),damage:mix(...damage,strength)}
 },
-// damage per second, plus how close it got so the ones that never hit still rank, faded by the waves since it spawned
-fitness=({age,damageDealt,closest,spawnGap,born})=>(damageDealt+GENES.approach*(1-closest/spawnGap))/(age+1)*GENES.fade**(generation-born),
-fittest=(herd,slots)=>[...herd].sort((a,b)=>fitness(b)-fitness(a)).slice(0,slots),
+// damage per second, plus how close it got so the ones that never hit still rank
+result=({age,damageDealt,closest,spawnGap})=>(damageDealt+GENES.approach*(1-closest/spawnGap))/(age+1),
+// the average result of past zombies with a similar build, so one lucky hit counts for less, recent waves weigh more
+fitness=({build:[strength,speed]})=>{
+	let total=0,weights=1e-4; // never zero, so a build unlike any other scores 0
+	for(const other of past){
+		const apart=(other.build[0]-strength)**2+(other.build[1]-speed)**2,
+			weight=exp(-apart/(2*GENES.alike**2))*GENES.fade**(generation-other.born);
+		total+=weight*result(other);weights+=weight
+	}
+	return total/weights
+},
+fittest=(herd,slots)=>[...herd].map(zombie=>({zombie,score:fitness(zombie)})).sort((a,b)=>b.score-a.score).slice(0,slots).map(({zombie})=>zombie),
 // a small herd repeats to fill its slots so the shares always hold
 fillSlots=(herd,slots)=>herd.length?upTo(slots).map(k=>herd[k%herd.length].genes):[],
 // the living count at their fitness so far, a set keeps anyone from ranking twice
 breedingPool=()=>{
 	const[best,recent]=[GENES.allTime,GENES.recent].map(share=>round(share*GENES.pool));
+	past=[...new Set([...past,...contenders])].slice(-GENES.memory);
 	champions=fittest(new Set([...champions,...contenders]),best);
 	const pool=[...fillSlots(champions,best),...fillSlots(fittest(lastWave,min(recent,ceil(GENES.elite*lastWave.length))),recent)];
 	while(pool.length<GENES.pool)pool.push(randomGenes());
@@ -996,7 +1009,7 @@ breedingPool=()=>{
 spawnWave=()=>{
 	const pool=breedingPool(),before=zombies.length;
 	generation++;
-	for(let k=min(ZOMBIE.first+ZOMBIE.more*waves++,ZOMBIE.max-before);k--;)spawn(mutate(crossover(pick(pool),pick(pool))));
+	for(let k=min(ZOMBIE.first+ZOMBIE.more*waves++,ZOMBIE.max-before);k--;)spawn(mutate(crossover(pickParent(pool),pickParent(pool))));
 	lastWave=zombies.slice(before);contenders=[...zombies]
 },
 
@@ -1034,7 +1047,7 @@ moveHorde=dt=>{
 		moveBody(zombie,yaw,clamp(far-2*MOVE.radius,0,zombie.speed*dt),dt);
 		pushApart(zombie,me);
 		const left=gap(zombie,me);zombie.closest=min(zombie.closest,left);
-		if(zombie.recovery<=0&&left<ZOMBIE.reach&&abs(zombie.y-me.y)<MOVE.height){
+		if(me.safeFor<=0&&zombie.recovery<=0&&left<ZOMBIE.reach&&abs(zombie.y-me.y)<MOVE.height){
 			hurt(zombie.damage);zombie.damageDealt+=zombie.damage;zombie.recovery=ZOMBIE.hitEvery
 		}
 		for(let k=0;k<idx;k++)pushApart(zombie,zombies[k])
