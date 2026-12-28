@@ -63,8 +63,9 @@ N=512,
 	MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2,
 		radius:.4,height:1.9,step:.7,stride:.25},
 	ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,reach:1,hitEvery:1,grace:.5,
-		speed:[5,20],burden:.5,health:[1,5],damage:[2,7]}, // top speed stays under MOVE.run so running escapes
-	GENES={codons:6,mutation:.06,vivid:[.1,1],bright:[.3,.75],
+		speed:[5,20],burden:.5,health:[1,5],damage:[2,7], // top speed stays under MOVE.run so running escapes
+		dodge:[0,3],hop:{lift:3,speed:12}}, // dodge is hops per second, hop speed stays under shotgun spray * GUN.speed so its pellets still cover a hop
+	GENES={codons:8,mutation:.06,vivid:[.1,1],bright:[.3,.75],
 		pool:20,allTime:.45,recent:.45,
 		elite:.35,fade:.9,approach:3,
 		alike:.15,memory:200},
@@ -90,6 +91,7 @@ HALF=(N-1)/2,EDGE=HALF*CELL,LIMIT=EDGE-CELL,
 	meters=cells=>(cells-HALF)*CELL,
 	cells=m=>m/CELL+HALF,
 	TREELINE=BIOME.treeline*H,
+	HOP_TIME=2*ZOMBIE.hop.lift/MOVE.gravity,HOP_LENGTH=ZOMBIE.hop.speed*HOP_TIME, // time in the air on flat ground
 	PINE=[[.07,0,.3,0],[.36,.15,.72,1],[.25,.45,1,1]],
 	PINE_R=max(...PINE.map(c=>c[0])),
 
@@ -793,10 +795,9 @@ footing=(body,yaw)=>{
 	const[nx,ny,nz,ground]=plane(body),incline=atan2(nz*cos(yaw)-nx*sin(yaw),ny),afloat=ground===-MOVE.wade;
 	return(afloat?MOVE.swim:1)*(1-MOVE.climb*max(0,incline)/(PI/2))
 },
-moveBody=(body,yaw,dist,dt)=>{
+slide=(body,yaw,dist)=>{
 	dist*=footing(body,yaw);
 	const steps=ceil(dist/MOVE.stride)||1,stride=dist/steps;
-	body.walked+=dist;body.swing=dist&&MOVE.swing*sin(body.walked*MOVE.pace);
 	for(let k=steps;k--;){ // short strides so running never skips a wall
 		body.x=onMap(body.x+sin(yaw)*stride);
 		body.z=onMap(body.z-cos(yaw)*stride);
@@ -805,6 +806,11 @@ moveBody=(body,yaw,dist,dt)=>{
 		for(const site of world.sites)floorY=max(floorY,enter(site,body));
 		body.ground=max(floorY,groundAt(body.x,body.z))
 	}
+	return dist
+},
+moveBody=(body,yaw,dist,dt)=>{
+	const walked=slide(body,yaw,dist);
+	body.walked+=walked;body.swing=walked&&MOVE.swing*sin(body.walked*MOVE.pace);
 	body.vy-=MOVE.gravity*dt;body.y+=body.vy*dt;
 	const roofY=body.ceiling-MOVE.height-.01, // the gap keeps a roof from counting as a wall
 		y=clamp(body.y,body.ground,roofY);
@@ -816,9 +822,10 @@ plane=({x,z,ground})=>{
 	const nx=-slope[0]/CELL,nz=-slope[1]/CELL,l=len(nx,1,nz);
 	return[nx/l,1/l,nz/l,ground]
 },
-// jumps from the ground, or just above it since running downhill leaves the ground for moments
+// just above the ground counts too, since running downhill leaves it for moments
+canJump=body=>body.vy<=0&&body.y-body.ground<MOVE.step,
 jump=()=>{
-	if(walk&&me.vy<=0&&me.y-me.ground<MOVE.step)me.vy=MOVE.jump
+	if(walk&&canJump(me))me.vy=MOVE.jump
 },
 
 hurt=amount=>{
@@ -943,18 +950,18 @@ mutate=genes=>genes.map(base=>random()<GENES.mutation?(base+1+floor(random()*3))
 hsl=(h,s,l)=>[0,8,4].map(n=>{const k=(n+h*12)%12;return l-s*min(l,1-l)*clamp(min(k-3,9-k),-1,1)}),
 express=genes=>{
 	const codon=k=>genes[3*k]*16+genes[3*k+1]*4+genes[3*k+2],
-		[hue,strength,speed]=[0,2,4].map(k=>(codon(k)+codon(k+1))/126),
+		[hue,strength,speed,dodge]=[0,2,4,6].map(k=>(codon(k)+codon(k+1))/126),
 		{health,damage,burden}=ZOMBIE;
-	return{build:[strength,speed],tint:hsl(hue,mix(...GENES.vivid,strength),mix(...GENES.bright,speed)),speed:mix(...ZOMBIE.speed,speed)*(1-burden*strength),
-		health:round(mix(...health,strength)),damage:mix(...damage,strength)}
+	return{build:[strength,speed,dodge],tint:hsl(hue,mix(...GENES.vivid,strength),mix(...GENES.bright,speed)),speed:mix(...ZOMBIE.speed,speed)*(1-burden*strength),
+		health:round(mix(...health,strength)),damage:mix(...damage,strength),dodge:mix(...ZOMBIE.dodge,dodge)}
 },
 // closeness counts so the ones that never hit still rank
 result=({age,damageDealt,closest,spawnGap})=>(damageDealt+GENES.approach*(1-closest/spawnGap))/(age+1),
 // averages similar builds so one lucky hit counts for less
-fitness=({build:[strength,speed]})=>{
+fitness=({build})=>{
 	let total=0,weights=1e-4; // never zero, so a build unlike any other scores 0
 	for(const other of past){
-		const apart=(other.build[0]-strength)**2+(other.build[1]-speed)**2,
+		const apart=build.reduce((sum,trait,k)=>sum+(trait-other.build[k])**2,0),
 			weight=exp(-apart/(2*GENES.alike**2))*GENES.fade**(generation-other.born);
 		total+=weight*result(other);weights+=weight
 	}
@@ -985,7 +992,7 @@ spawn=genes=>{
 		for(let reach=0;;reach+=ZOMBIE.probe){
 			const x=me.x+sin(angle)*reach,z=me.z-cos(angle)*reach,y=groundAt(x,z);
 			if(max(abs(x),abs(z))>LIMIT)break;
-			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI),walked:random()*2*PI,genes,age:0,damageDealt:0,closest:reach,spawnGap:reach,born:generation,recovery:0,...express(genes)}) // out of step with each other
+			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI),walked:random()*2*PI,genes,age:0,damageDealt:0,closest:reach,spawnGap:reach,born:generation,recovery:0,hopLeft:0,hopSide:1,...express(genes)}) // out of step with each other
 		}
 	}
 },
@@ -999,6 +1006,17 @@ pushApart=(zombie,other)=>{
 	zombie.x+=dx/apart*push;zombie.z+=dz/apart*push
 },
 
+// sideways only and on top of the walk, so it costs no forward speed
+hop=(zombie,yaw,far,dt)=>{
+	const{lift,speed}=ZOMBIE.hop;
+	// a chance per second keeps the timing unpredictable, and close zombies stay put so they can still hit
+	if(zombie.hopLeft<=0&&far>HOP_LENGTH&&canJump(zombie)&&random()<zombie.dodge*dt)
+		assign(zombie,{vy:lift,hopLeft:HOP_TIME,hopSide:random()<.5?-1:1});
+	if(zombie.hopLeft<=0)return;
+	slide(zombie,yaw+zombie.hopSide*PI/2,speed*min(dt,zombie.hopLeft));
+	zombie.hopLeft-=dt
+},
+
 moveHorde=dt=>{
 	wait-=dt;
 	if(wait<=0){
@@ -1009,6 +1027,7 @@ moveHorde=dt=>{
 		zombie.age+=dt;zombie.recovery-=dt;
 		const far=gap(zombie,me),yaw=yawTo(zombie,me);
 		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
+		hop(zombie,yaw,far,dt);
 		moveBody(zombie,yaw,clamp(far-2*MOVE.radius,0,zombie.speed*dt),dt);
 		pushApart(zombie,me);
 		const left=gap(zombie,me);zombie.closest=min(zombie.closest,left);
