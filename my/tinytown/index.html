@@ -63,7 +63,8 @@ SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab
 MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2,
 	radius:.4,height:1.9,step:.7,stride:.25},
 ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,reach:1,hitEvery:1,grace:.5,
-	speed:[5,20],burden:.5,health:[1,5],damage:[2,7]}, // top speed stays under MOVE.run so running escapes
+	speed:[5,20],burden:.5,health:[1,5],damage:[2,7], // top speed stays under MOVE.run so running escapes
+	flash:{time:.1,tint:[1,0,0]}},
 GENES={codons:6,mutation:.06,vivid:[.1,1],bright:[.3,.75],
 	pool:20,allTime:.45,recent:.45,
 	elite:.35,fade:.9,
@@ -583,7 +584,7 @@ drawItem=(prog,buffers,idx)=>{
 refill=(item,bodies)=>{
 	const{floats,buf}=item,size=bodies.length*floats;
 	if(size>packed.length)packed=new Float32Array(2*size);
-	bodies.forEach((body,row)=>packed.set([body.x,body.y,body.z,body.yaw,body.swing,body.gunYaw,body.gunPitch,...plane(body),...body.tint],row*floats));
+	bodies.forEach((body,row)=>packed.set([body.x,body.y,body.z,body.yaw,body.swing,body.gunYaw,body.gunPitch,...plane(body),...body.flash>0?ZOMBIE.flash.tint:body.tint],row*floats));
 	gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,packed.subarray(0,size),gl.DYNAMIC_DRAW);
 	item.copies=bodies.length
 },
@@ -670,7 +671,7 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 	for(const name in meshes)G[name]=drawItem(P[name]??P.figure,meshes[name],indices[name])
 },
 
-newBody=(x,y,z,yaw)=>({x,y,z,yaw,vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,tint:[1,1,1]}), // gunYaw and gunPitch are relative to straight ahead
+newBody=(x,y,z,yaw)=>({x,y,z,yaw,vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,tint:[1,1,1],flash:0}), // gunYaw and gunPitch are relative to straight ahead
 keys={},axis=(plus,minus)=>(keys[plus]||0)-(keys[minus]||0);
 
 let walk=false,me=newBody(0,0,0,0),
@@ -736,7 +737,7 @@ stick={},
 
 span=()=>{const[a,b]=drags.values();return max(len(a.x-b.x,a.y-b.y),1)},
 zoomTo=dist=>{cam.dist=clamp(dist,cam.minDist,cam.maxDist)},
-letGo=()=>assign(stick,{id:null,dx:0,dy:0});
+letGo=()=>assign(stick,{id:null,dx:0,dy:0,full:false});
 letGo();
 let runFinger=null,
 	lastTap=-Infinity,
@@ -755,8 +756,8 @@ canvas.onpointerdown=({pointerId:id,clientX:x,clientY:y,pointerType,button:btn,t
 };
 canvas.onpointermove=({pointerId:id,clientX:x,clientY:y})=>{
 	if(id===stick.id){
-		const dx=x-stick.x0,dy=y-stick.y0,reach=max(len(dx,dy),TOUCH.radius);
-		stick.dx=dx/reach;stick.dy=dy/reach
+		const dx=x-stick.x0,dy=y-stick.y0,drag=len(dx,dy),reach=max(drag,TOUCH.radius);
+		assign(stick,{dx:dx/reach,dy:dy/reach,full:drag>=TOUCH.radius})
 	}
 	const p=drags.get(id);if(!p)return;
 	const dx=x-p.x,dy=y-p.y,pinch=drags.size===2,old=pinch&&span();
@@ -838,6 +839,7 @@ updatePlayer=dt=>{
 	me.safeFor-=dt;
 	cooldown=max(cooldown-dt,-dt); // at most a frame of credit, so the fire rate holds at any frame rate
 	if(spraying)shoot();
+	if(stick.full)hold=0; // a full push drops auto aim, so shots go where the player faces
 	const fw=axis('KeyW','KeyS')-stick.dy,st=axis('KeyD','KeyA')+stick.dx,push=len(fw,st);
 	if(!push)moveYaw=isoYaw; // held input keeps its direction while the camera turns
 	const way=moveYaw+atan2(st,fw),
@@ -935,7 +937,11 @@ inWall=p=>world.sites.some(({design,x,y,z,into})=>{
 flyBullet=(bullet,dt)=>{
 	for(let left=GUN.speed*dt;left>0;left-=GUN.step){
 		const at=[bullet.x,bullet.y,bullet.z],hit=zombies.findIndex(zombie=>len(...add(chest(zombie),at,-1))<GUN.hitDist);
-		if(hit>=0&&(zombies[hit].health-=bullet.damage)<=0)zombies.splice(hit,1);
+		if(hit>=0){
+			const zombie=zombies[hit];
+			zombie.health-=bullet.damage;zombie.flash=ZOMBIE.flash.time;
+			if(zombie.health<=0)zombies.splice(hit,1)
+		}
 		if(hit>=0||bullet.range<=0||bullet.y<yAt(bullet.x,bullet.z)||inWall(bullet))return false;
 		[bullet.x,bullet.y,bullet.z]=add(at,bullet.dir,GUN.step);bullet.range-=GUN.step
 	}
@@ -1014,7 +1020,7 @@ moveHorde=dt=>{
 		wait+=ZOMBIE.every
 	}
 	zombies.forEach((zombie,idx)=>{
-		zombie.age+=dt;zombie.recovery-=dt;
+		zombie.age+=dt;zombie.recovery-=dt;zombie.flash-=dt;
 		const far=gap(zombie,me),yaw=yawTo(zombie,me);
 		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
 		moveBody(zombie,yaw,clamp(far-BODY_GAP,0,zombie.speed*dt),dt);
