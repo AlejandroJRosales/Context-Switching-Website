@@ -86,6 +86,12 @@ GENES={codons:6,mutation:.06,
 SAVE_KEY=`tiny-town-population-${GENES.codons}`, // genes of another length cannot be read
 HEALTH=100,
 DEATH={rest:3,maxWait:8}, // maxWait covers a body that never stops sliding
+STYLE={every:1, // seconds between looks at what the player is doing
+	distance:{close:8,medium:22,far:Infinity}, // meters, each name reaches up to its number
+	crowd:{single:1,few:4,crowd:Infinity}, // zombies no farther than medium
+	toward:PI/3,away:PI*2/3, // angle between the player's way and the nearest zombie, circling lies between
+	beside:10, // meters past the edge of a building
+	hill:{reach:20,rise:3}}, // rise is meters above the average ground at that reach
 GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5},
 PISTOL={pellets:1,damage:2,spray:0,every:.35,range:200},
 WEAPONS={
@@ -749,17 +755,18 @@ let playing=false,walk=false, // a paused game is playing without walk
 	zombies,corpses,bullets,wait,waves,target,hold,queued,held,cooldown,boxes,
 	champions=[],contenders=[],lastWave=[],past=[],generation=0, // land keeps these so the horde goes on adapting after a death
 	trigger=null,
-	startedAt=0,debugLog=[],lastLogged={};
+	startedAt=0,debugLog=[],lastLogged={},play=null; // play is the part of the log still being gathered
 
 const onMap=m=>clamp(m,-LIMIT,LIMIT),yAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cells(z)),
 groundAt=(x,z)=>max(yAt(x,z),-MOVE.wade), // bodies float in deep water
 
 land=(weapon=CRATE.starter)=>{
+	if(play)record(describePlay());
 	const y=yAt(0,0);
 	isoYaw=goalYaw=WALK.yaw;
 	me={...newBody(0,y,0,isoYaw+PI),ground:y,gait:'standing',health:HEALTH,safeFor:0,deadFor:0,armed:true};
 	zombies=[];corpses=[];bullets=[];waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
-	held=weapon;cooldown=0;boxes=world.sites.map(newBox)
+	held=weapon;cooldown=0;boxes=world.sites.map(newBox);play=newPlay()
 },
 
 setWalk=on=>{
@@ -919,7 +926,8 @@ isDead=()=>me.health<=0,
 hurt=({damage,yaw})=>{
 	me.health-=damage;me.safeFor=ZOMBIE.grace;
 	const left=max(0,me.health/HEALTH);me.tint=[1,left,left];
-	if(isDead())shove(me,look(yaw,0),damage)
+	noteEvent(`hit ${damage.toFixed(1)}`);
+	if(isDead()){noteEvent('died');shove(me,look(yaw,0),damage)}
 },
 updatePlayer=dt=>{
 	const spraying=trigger!==null&&WEAPONS[held].auto;
@@ -931,6 +939,7 @@ updatePlayer=dt=>{
 	if(!push)moveYaw=isoYaw; // held input keeps its direction while the camera turns
 	const way=moveYaw+atan2(st,fw),running=keys.ShiftLeft||keys.ShiftRight||runFinger!==null,
 		dist=(running?MOVE.run:MOVE.walk)*dt*min(push,1);
+	me.way=push?way:null;
 	me.gait=!push?'standing':running?'running':'walking';
 	moveBody(me,way,dist,dt);
 	swapWeapons();
@@ -940,7 +949,8 @@ updatePlayer=dt=>{
 	aimGun(aimAt,dt);
 	hold-=dt;
 	if(queued&&(!aimAt||abs(arc(me.yaw,goal))<GUN.tolerance))fire();
-	if(mouse&&!queued&&!spraying)hold=0
+	if(mouse&&!queued&&!spraying)hold=0;
+	watchPlay(dt)
 },
 
 newBox=({design,x,y,z,outOf,facing},idx)=>{
@@ -960,7 +970,8 @@ swapWeapons=()=>{
 		const near=me.indoors&&len(...add(box.at,[me.x,me.y,me.z],-1))<CRATE.reach;
 		if(near&&!box.near){
 			const found=box.weapon;
-			stockBox(box,held);held=found;cooldown=0;queued=false
+			stockBox(box,held);held=found;cooldown=0;queued=false;
+			box.visit='traded';noteEvent(`took ${held}`)
 		}
 		box.near=near // step away before trading again
 	}
@@ -1008,12 +1019,13 @@ function shoot(){
 const pull=id=>{trigger=id;shoot()},
 release=id=>{if(id===trigger)trigger=null},
 fire=()=>{
-	const{pellets,damage,spray,every,range}=WEAPONS[held],{x,y,z}=gunAt();
+	const{pellets,damage,spray,every,range}=WEAPONS[held],{x,y,z}=gunAt(),
+		shot={weapon:held,distance:target?distanceName(target):'blind',flying:pellets,landed:false};
 	for(let k=pellets;k--;){ // sqrt spreads pellets evenly over the disc
 		const angle=random()*2*PI,off=sqrt(random())*spray,yaw=me.yaw+me.gunYaw+cos(angle)*off,pitch=me.gunPitch+sin(angle)*off,dir=look(yaw,pitch);
-		bullets.push({...newBody(...add([x,y,z],dir,GUN.muzzle),yaw),dir,swing:pitch,range,damage}) // swing tilts a bullet up or down
+		bullets.push({...newBody(...add([x,y,z],dir,GUN.muzzle),yaw),dir,swing:pitch,range,damage,shot}) // swing tilts a bullet up or down
 	}
-	queued=false;cooldown+=every
+	queued=false;cooldown+=every;play.fired=true
 },
 
 inWall=p=>world.sites.some(({design,x,y,z,into})=>{
@@ -1159,9 +1171,13 @@ flyBullet=(bullet,dt)=>{
 			const zombie=zombies[hit];
 			zombie.health-=bullet.damage;zombie.flash=ZOMBIE.flash.time;
 			shove(zombie,bullet.dir,bullet.damage);
-			if(zombie.health<=0)corpses.push(...zombies.splice(hit,1))
+			bullet.shot.landed=true;
+			if(zombie.health<=0){corpses.push(...zombies.splice(hit,1));noteKill(zombie,bullet.shot)}
 		}
-		if(hit>=0||bullet.range<=0||bullet.y<yAt(bullet.x,bullet.z)||inWall(bullet))return false;
+		if(hit>=0||bullet.range<=0||bullet.y<yAt(bullet.x,bullet.z)||inWall(bullet)){
+			if(!--bullet.shot.flying)noteShot(bullet.shot);
+			return false
+		}
 		[bullet.x,bullet.y,bullet.z]=add(at,bullet.dir,GUN.step);bullet.range-=GUN.step
 	}
 	return true
@@ -1207,6 +1223,7 @@ breedingPool=()=>{
 },
 spawnWave=()=>{
 	const pool=breedingPool(),before=zombies.length;
+	record(describePlay());play=newPlay();
 	logPool(pool); // before the generation advances, so the scores are the ones the pool was chosen by
 	generation++;
 	for(let k=min(ZOMBIE.first+ZOMBIE.more*waves++,ZOMBIE.max-before);k--;)spawn(mutate(crossover(pickParent(pool),pickParent(pool))));
@@ -1380,14 +1397,72 @@ function loadGame(){
 	loadMap(save.seed??world.seed,()=>startGame(save.weapon)) // older saves can lack either, so they keep the map showing and the starter weapon
 }
 
-// each entry reads one part of the player's state, and a new entry here is logged with no other change
-const PLAYER_STATE={
-	game:()=>walk?'playing':'paused',
-	movement:()=>isDead()?'dead':!canJump(me)?'airborne':isAfloat(me)?'swimming':me.gait,
-	place:()=>me.indoors?'indoors':'outdoors',
-	weapon:()=>held,
-	gun:()=>!isDead()&&(queued||cooldown>0)?'firing':'idle', // cooldown joins automatic fire into one entry
-	health:()=>max(0,me.health).toFixed(1)
+// logged with its own time whenever it changes
+const LOGGED_CHANGES={
+	game:()=>walk?'playing':'paused'
+},
+nameFor=(value,limits)=>Object.keys(limits).find(name=>value<=limits[name]),
+distanceName=body=>nameFor(gap(body,me),STYLE.distance),
+isBeside=site=>gap(site,me)<site.design.radius+STYLE.beside,
+isOnHill=()=>{
+	const{reach,rise}=STYLE.hill,ring=upTo(8).map(k=>groundAt(me.x+cos(k*PI/4)*reach,me.z+sin(k*PI/4)*reach));
+	return me.y-ring.reduce((sum,y)=>sum+y/ring.length,0)>rise
+},
+// each entry adds one word to a moment, and a new entry here is logged with no other change
+MOMENT={
+	movement:()=>!canJump(me)?'airborne':isAfloat(me)?'swimming':me.gait,
+	direction:({nearest})=>{
+		if(!nearest||me.way===null)return'';
+		const off=abs(arc(me.way,yawTo(me,nearest)));
+		return off<STYLE.toward?'toward':off>STYLE.away?'away':'circling'
+	},
+	distance:({nearest})=>nearest?distanceName(nearest):'no zombies',
+	crowd:({around})=>around?nameFor(around,STYLE.crowd):'',
+	place:()=>me.indoors?'indoors':world.sites.some(isBeside)?'building':isOnHill()?'hill':'open',
+	trigger:({around})=>play.fired?'shooting':around?'holding fire':'' // holding fire means a zombie was in reach of any gun
+},
+newPlay=()=>({time:0,nextLook:STYLE.every,start:{x:me.x,z:me.z,walked:me.walked},fired:false,moments:[],shots:{},kills:{},cratesPassed:0}),
+noteEvent=what=>play.moments.push({what,seconds:0}),
+noteMoment=()=>{
+	const gaps=zombies.map(zombie=>gap(zombie,me)),
+		seen={nearest:zombies[gaps.indexOf(min(...gaps))],around:gaps.filter(far=>far<=STYLE.distance.medium).length},
+		what=Object.values(MOMENT).map(read=>read(seen)).filter(Boolean).join(' ');
+	if(play.moments.at(-1)?.what!==what)noteEvent(what);
+	play.moments.at(-1).seconds+=STYLE.every;
+	play.fired=false
+},
+// a crate counts as passed when the player leaves its building without trading
+noteCrates=()=>boxes.forEach((box,idx)=>{
+	if(isBeside(world.sites[idx]))box.visit??='passed';
+	else{
+		if(box.visit==='passed')play.cratesPassed++;
+		box.visit=null
+	}
+}),
+// waits for the last pellet, so a shot and its result always share a wave
+noteShot=({weapon,distance,landed})=>{
+	const tally=play.shots[`${weapon} ${distance}`]??={landed:0,fired:0};
+	tally.fired++;tally.landed+=landed
+},
+noteKill=(zombie,{weapon})=>{
+	const name=`${weapon} ${distanceName(zombie)}`;
+	play.kills[name]=(play.kills[name]??0)+1
+},
+watchPlay=dt=>{
+	play.time+=dt;
+	if(play.time<play.nextLook)return;
+	play.nextLook+=STYLE.every;
+	noteMoment();noteCrates()
+},
+describePlay=()=>{
+	const{time,start,moments,shots,kills,cratesPassed}=play,
+		list=(tallies,show)=>entries(tallies).map(([name,tally])=>`${name} ${show(tally)}`).join(', ')||'none';
+	return[
+		`played wave ${waves} for ${time.toFixed(1)}s, health ${max(0,me.health).toFixed(1)}, holding ${held}, moved ${round(me.walked-start.walked)}m, ended ${round(gap(me,start))}m from start, crates passed ${cratesPassed}`,
+		`shots landed ${list(shots,({landed,fired})=>`${landed}/${fired}`)}`,
+		`kills ${list(kills,count=>count)}`,
+		`moments ${moments.map(({what,seconds})=>seconds?`${what} ${seconds}s`:what).join(' > ')||'none'}`
+	].join('\n\t')
 },
 startLog=()=>{startedAt=performance.now();debugLog=[];lastLogged={}},
 sinceStart=()=>{ // minutes keep counting past 59, so no hours are needed
@@ -1397,7 +1472,7 @@ sinceStart=()=>{ // minutes keep counting past 59, so no hours are needed
 record=text=>debugLog.push(`${sinceStart()} ${text}`),
 logPool=pool=>record(`population pool wave ${waves+1}: [${pool.map(genes=>`${fitness(express(genes)).toFixed(3)}: ${genes.join('')}`).join(', ')}]`),
 logChanges=()=>{
-	for(const[name,read]of entries(PLAYER_STATE)){
+	for(const[name,read]of entries(LOGGED_CHANGES)){
 		const before=lastLogged[name],value=read();
 		if(value===before)continue;
 		record(`${name} ${before===undefined?'':before+' -> '}${value}`);
@@ -1406,7 +1481,7 @@ logChanges=()=>{
 };
 
 function saveDebug(){
-	const url=URL.createObjectURL(new Blob([debugLog.join('\n')],{type:'text/plain'}));
+	const url=URL.createObjectURL(new Blob([[...debugLog,`${sinceStart()} ${describePlay()}`].join('\n')],{type:'text/plain'}));
 	assign(doc.createElement('a'),{href:url,download:'tiny-town-debug.txt'}).click();
 	setTimeout(()=>URL.revokeObjectURL(url),1000) // some browsers read the file only after the click returns
 }
