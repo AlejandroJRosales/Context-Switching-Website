@@ -753,11 +753,11 @@ let playing=false,walk=false, // a paused game is playing without walk
 const onMap=m=>clamp(m,-LIMIT,LIMIT),yAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cells(z)),
 groundAt=(x,z)=>max(yAt(x,z),-MOVE.wade), // bodies float in deep water
 
-land=()=>{
+land=(weapon=CRATE.starter)=>{
 	isoYaw=goalYaw=WALK.yaw;
 	me={...newBody(0,yAt(0,0),0,isoYaw+PI),health:HEALTH,safeFor:0,deadFor:0,armed:true};
 	zombies=[];corpses=[];bullets=[];waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
-	held=CRATE.starter;cooldown=0;boxes=world.sites.map(newBox)
+	held=weapon;cooldown=0;boxes=world.sites.map(newBox)
 },
 
 setWalk=on=>{
@@ -771,7 +771,7 @@ setWalk=on=>{
 		loadBtn.disabled=!readSave()
 	}
 },
-startGame=()=>{playing=true;land();setWalk(true)},
+startGame=weapon=>{playing=true;land(weapon);setWalk(true)},
 showShoot=()=>{shootBtn.hidden=!(walk&&touchMode)}; // a mouse shoots with left click
 
 let touchMode=matchMedia('(pointer: coarse)').matches; // elsewhere the first touch turns it on
@@ -1352,15 +1352,15 @@ function readSave(){
 	try{return JSON.parse(localStorage.getItem(SAVE_KEY))}catch{return null} // some browsers block storage
 }
 
-// has to cover everything breedingPool reads
+// has to cover everything breedingPool reads, the weapon is all it keeps of the player
 function saveGame(){
 	const lists={champions,contenders,lastWave,past},
 		herd=[...new Set(Object.values(lists).flat())]; // one zombie can be in several lists, so lists hold places in the herd
 	try{
-		localStorage.setItem(SAVE_KEY,JSON.stringify({seed:world.seed,generation,
+		localStorage.setItem(SAVE_KEY,JSON.stringify({seed:world.seed,generation,weapon:held,
 			herd:herd.map(({genes,born,age,damageDealt})=>({genes,born,age,damageDealt})),
 			lists:Object.fromEntries(entries(lists).map(([name,list])=>[name,list.map(zombie=>herd.indexOf(zombie))]))}));
-		saveBtn.disabled=true;loadBtn.disabled=false // the population cannot change until play resumes
+		saveBtn.disabled=true;loadBtn.disabled=false // nothing saved can change until play resumes
 	}catch{alert('This browser would not store the save.')}
 }
 
@@ -1369,7 +1369,7 @@ function loadGame(){
 		listOf=name=>save.lists[name].map(place=>herd[place]);
 	generation=save.generation;
 	champions=listOf('champions');contenders=listOf('contenders');lastWave=listOf('lastWave');past=listOf('past');
-	loadMap(save.seed??world.seed,startGame) // saves from before 0.0.4 have no seed, so they keep the map showing
+	loadMap(save.seed??world.seed,()=>startGame(save.weapon)) // older saves can lack either, so they keep the map showing and the starter weapon
 }
 
 function loadMap(seed,ready=()=>{if(playing){land();setWalk(walk)}}){ // setWalk lets the new map be saved
