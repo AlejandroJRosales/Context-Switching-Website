@@ -59,7 +59,7 @@ SHADOW_BIAS=1,
 AO={radius:6,gain:.012,min:.45}, // radius in cells
 BIOME={treeline:.42,snowline:.55,beach:4,flatness:[.8,.9]}, // treeline and snowline are fractions of PEAK
 TREE={max:30000,perCell:1.2,minSize:9,maxSize:18,stray:.01,sink:.03,lightInShadow:.4,shadowRes:4},
-SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // maxHeight is a fraction of PEAK
+SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,sliceHealth:50,knee:.5,door:[1.6,2.2], // maxHeight is a fraction of PEAK
 	bake:{tile:160,rays:24,reach:35}}, // tile in texels
 MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2,
 	radius:.4,height:1.9,step:.7,stride:.25},
@@ -113,6 +113,7 @@ HALF=(GRID_SIZE-1)/2,EDGE=HALF*CELL,LIMIT=EDGE-CELL,
 BASE=-SEABED*PEAK*1.3,
 meters=cells=>(cells-HALF)*CELL,
 cells=m=>m/CELL+HALF,
+SLICE_WIDTH=2*MOVE.radius*ZOMBIE.size.range[1], // the widest zombie fits through one broken slice
 TREELINE=BIOME.treeline*PEAK,
 PINE=[[.07,0,.3,0],[.36,.15,.72,1],[.25,.45,1,1]],
 PINE_R=max(...PINE.map(c=>c[0])),
@@ -132,13 +133,14 @@ moss=[32,56,22],plain=[100,100,100],dim=[50,50,50],tracer=[150,140,95],
 toColor=paint=>paint.map(v=>v/100),
 undeadTint=[.58,.74,.52], // in fractions, paler than the grass so zombies stand out
 
-// [paint, base center, size, shape, has windows, room footprint, ignores the wall cut]
+// [paint, base center, size, shape, has windows, room footprint, ignores the wall cut, breakable]
 {bay,sill,door:[doorW,doorH],wall}=SITE,PANE=[.6,sill,doorH].map(m=>m/bay),
 block=(paint,at,size)=>[[paint,at,size,BOX,true]],
+wallPart=(paint,at,size,glazed=true,footprint=null)=>[paint,at,size,BOX,glazed,footprint,false,true],
 room=(paint,[x,y,z],[w,h,d])=>{
 	const front=z+(d-wall)/2,side=(w-doorW)/2;
-	return[[paint,[x,y,z-(d-wall)/2],[w,h,wall],BOX,true,[x,z,w,d]],[paint,[x,y+doorH,front],[doorW,h-doorH,wall]],
-		...[-1,1].flatMap(k=>[...block(paint,[x+k*(w-wall)/2,y,z],[wall,h,d-2*wall]),...block(paint,[x+k*(side+doorW)/2,y,front],[side,h,wall])])]
+	return[wallPart(paint,[x,y,z-(d-wall)/2],[w,h,wall],true,[x,z,w,d]),wallPart(paint,[x,y+doorH,front],[doorW,h-doorH,wall],false),
+		...[-1,1].flatMap(k=>[wallPart(paint,[x+k*(w-wall)/2,y,z],[wall,h,d-2*wall]),wallPart(paint,[x+k*(side+doorW)/2,y,front],[side,h,wall])])]
 },
 flatTop=(body,paint,[x,y,z],[w,h,d])=>[...body(paint,[x,y,z],[w,h,d]),[slate,[x,y+h,z],[w+.8,.6,d+.8]]],
 roofed=(body,sweep,paint,roof,[x,y,z],[w,h,d],rise,eave=1)=>{
@@ -173,9 +175,9 @@ DESIGNS=Object.values({
 		...roofed(block,alongZ,wood,slate,[5,6,-1.5],[7,3.5,7],3,.6)]],
 	cabin:[11,13,roofed(room,alongZ,wood,rust,[0,0,0],[7,3.6,9],3)],
 }).map(([w,d,parts,floor=0])=>{
-	const[roomX,roomZ,,roomD]=parts.find(part=>part[5])[5],
+	const rooms=parts.flatMap(part=>part[5]?[part[5]]:[]),[roomX,roomZ,,roomD]=rooms[0],
 		cratePlace=[roomX,floor,roomZ-roomD/2+wall+CRATE.gap+CRATE.size[2]/2];
-	return{radius:len(w,d)/2,floor,cratePlace,parts:[[white,[0,-4,0],[w,4,d]],...parts,...crate(cratePlace)]}
+	return{radius:len(w,d)/2,floor,cratePlace,rooms,parts:[[white,[0,-4,0],[w,4,d]],...parts,...crate(cratePlace)]}
 }),
 
 arm=(k,sleeve)=>[k,[sleeve,[k*.36,.8,0],[.15,.62,.2]]],
@@ -390,28 +392,45 @@ bakeDesign=design=>{
 			texels.push({p,n,i:x+i,j:y+j,sky:255*aims.filter(ray=>escapes(p,ray)).length/rays})
 		}
 	}
-	assign(design,{solids,faces,texels})
+	assign(design,{solids,texels})
 },
+// slices reuse the light and windows of the whole wall, so an unbroken wall looks seamless
+sliceFaces=(faces,axis,count)=>upTo(count).map(k=>faces.flatMap(f=>{
+	const edges=[f.u,f.v],along=edges.findIndex(edge=>edge[axis]);
+	if(along<0)return k===(f.n[axis]>0?count-1:0)?[f]:[]; // faces between slices would show in a cut wall
+	const first=edges[along][axis]>0?k:count-1-k;
+	return[{...f,st:f.st.map(corner=>corner.map((x,i)=>i===along?(first+x)/count:x))}]
+})),
 bakeSites=(sites,lit,shade)=>{
 	const{tile,reach}=SITE.bake,cols=ceil(sqrt(SITE.count)),size=cols*tile,light=new Uint8Array(size*size*2),mesh=[];
-	sites.forEach(({design,x,y,z,into,outOf},idx)=>{
+	sites.forEach((site,idx)=>{
+		const{design,x,y,z,into,outOf}=site;
 		if(!design.texels)bakeDesign(design);
-		const{solids,texels,faces,floor:floorY,radius}=design,left=idx%cols*tile,top=floor(idx/cols)*tile,sun=into(SUN),ray=aim(solids,sun),open=255*lit[(round(cells(z))*GRID_SIZE+round(cells(x)))*3];
+		const{solids,texels,floor:floorY,radius}=design,left=idx%cols*tile,top=floor(idx/cols)*tile,sun=into(SUN),ray=aim(solids,sun),open=255*lit[(round(cells(z))*GRID_SIZE+round(cells(x)))*3];
 		for(const{p,n,i,j,sky}of texels)
 			light.set([dot(n,sun)>0&&escapes(p,ray)?open:0,sky],((top+j)*size+left+i)*2);
-		for(const f of faces){
-			const[cx,cy,w,h]=f.chart,n=outOf(f.n);
-			mesh.push(...fan(f,([s,t])=>{
-				const at=onFace(f,s,t),p=outOf(at);
-				return[...add([x,y,z],p,1),...n,...f.paint,f.whole?0:at[1]-floorY,...paneAt(f,s,at[1]),(left+cx+.5+s*(w-1))/size,(top+cy+.5+t*(h-1))/size]
-			}))
-		}
+		const addFaces=faces=>{
+			const start=mesh.length;
+			for(const f of faces){
+				const[cx,cy,w,h]=f.chart,n=outOf(f.n);
+				mesh.push(...fan(f,([s,t])=>{
+					const at=onFace(f,s,t),p=outOf(at);
+					return[...add([x,y,z],p,1),...n,...f.paint,f.whole?0:at[1]-floorY,...paneAt(f,s,at[1]),(left+cx+.5+s*(w-1))/size,(top+cy+.5+t*(h-1))/size]
+				}))
+			}
+			return{start,end:mesh.length}
+		};
+		site.solidParts=design.parts.map(([,at,size,,,,,breakable],k)=>{
+			if(!breakable){addFaces(solids[k]);return{at,size}}
+			const axis=size[0]>size[2]?0:2,count=max(1,floor(size[axis]/SLICE_WIDTH));
+			return{at,size,axis,slices:sliceFaces(solids[k],axis,count).map(faces=>({mesh:addFaces(faces),health:SITE.sliceHealth}))}
+		});
 		const px=SHADE_TEXEL*CELL,gx=(x+EDGE)/px,gz=(z+EDGE)/px,half=reach/2/px;
 		around(gx-SUN[0]*half,gz-SUN[2]*half,radius/px+half,SHADE_SIZE,(i,j,k)=>{
 			shade[k]=min(shade[k],255/4*[[0,.25],[.75,0],[.25,1],[1,.75]].filter(([a,b])=>escapes(into([(i+a-gx)*px,0,(j+b-gz)*px]),ray)).length)
 		})
 	});
-	return{mesh,light,size}
+	return{mesh:new Float32Array(mesh),light,size}
 },
 
 // rnd is the map's only randomness, so the seed alone rebuilds it
@@ -485,7 +504,7 @@ build=seed=>{
 	}).sort((a,b)=>dot(a,ahead)-dot(b,ahead)).flat(); // near first from the starting view, so the depth test skips covered trees
 
 	upload(Y,nrm,lit,shade,trees,built);
-	return{seed,Y,sites}
+	return{seed,Y,sites,mesh:built.mesh}
 },
 
 [canvas,pauseBtn,fullBtn,menu,newBtn,loadBtn,saveBtn,debugBtn,shootBtn,versionLabel,load]=doc.querySelectorAll('canvas,button,#menu,#version,#load'),gl=canvas.getContext('webgl',{stencil:true}),
@@ -634,7 +653,7 @@ drawItem=(prog,buffers,idx)=>{
 	for(const[data,attrs,per=0]of buffers){
 		const names=attrs.split(' '),floats=names.reduce((sum,name)=>sum+ATTRS[name],0);let off=0;
 		const buf=buffer(new Float32Array(data));item[per?'copies':'count']=data.length/floats;
-		if(per)assign(item,{buf,floats});
+		assign(item,{buf,floats}); // the last buffer is the one that changes
 		for(const name of names){
 			const loc=gl.getAttribLocation(prog,name),size=ATTRS[name];
 			gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,floats*4,off);inst.vertexAttribDivisorANGLE(loc,per);
@@ -770,6 +789,7 @@ land=(weapon=CRATE.starter)=>{
 	isoYaw=goalYaw=WALK.yaw;
 	me={...newBody(0,y,0,isoYaw+PI),ground:y,gait:'standing',health:HEALTH,safeFor:0,deadFor:0,armed:true};
 	zombies=[];corpses=[];bullets=[];waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
+	repairWalls();
 	held=weapon;cooldown=0;crates=world.sites.map(newCrate);play=newPlay()
 },
 
@@ -870,23 +890,56 @@ canvas.onwheel=e=>{
 	e.preventDefault();
 	zoomTo(cam.dist*exp(e.deltaY*cam.zoom))
 };
-const enter=(site,body,{radius,height,step})=>{
+// neighboring slices act as one box, or bodies would catch on the seams
+const solidsOf=({solidParts})=>solidParts.flatMap(part=>{
+	const{at,size,axis,slices}=part,runs=[];
+	if(!slices)return[part];
+	slices.forEach(({health},k)=>{
+		if(health<=0)return;
+		if(runs.at(-1)?.end===k)runs.at(-1).end++;
+		else runs.push({start:k,end:k+1})
+	});
+	return runs.map(({start,end})=>({
+		at:at.map((v,k)=>k===axis?v+size[k]*(start+end-slices.length)/(2*slices.length):v),
+		size:size.map((v,k)=>k===axis?v*(end-start)/slices.length:v),
+		sliceNear:p=>slices[clamp(floor(((p[axis]-at[axis])/size[axis]+.5)*slices.length),start,end-1)]
+	}))
+}),
+repairWalls=()=>{
+	for(const site of world.sites){
+		for(const{slices=[]}of site.solidParts)for(const slice of slices)slice.health=SITE.sliceHealth;
+		site.solids=solidsOf(site)
+	}
+	gl.bindBuffer(gl.ARRAY_BUFFER,gpu.buildings.buf);gl.bufferData(gl.ARRAY_BUFFER,world.mesh,gl.DYNAMIC_DRAW)
+},
+hitWall=({site,slice},damage)=>{
+	slice.health-=damage;
+	if(slice.health>0)return;
+	const{start,end}=slice.mesh;
+	site.solids=solidsOf(site);
+	gl.bindBuffer(gl.ARRAY_BUFFER,gpu.buildings.buf);
+	gl.bufferSubData(gl.ARRAY_BUFFER,start*Float32Array.BYTES_PER_ELEMENT,new Float32Array(end-start)) // zeros shrink its triangles to nothing
+},
+enter=(site,body,{radius,height,step})=>{
 	const{design,x,y,z,into,outOf}=site,dx=body.x-x,dz=body.z-z,reach=design.radius+radius;let floorY=-Infinity;
 	if(abs(dx)>reach||abs(dz)>reach||len(dx,dz)>reach)return floorY; // most buildings are far away
 	const p=into([dx,0,dz]),inside=(k,at,size)=>size[k]/2+radius-abs(p[k]-at[k]);
-	for(const[,at,size,,,room]of design.parts){
-		if(room&&abs(p[0]-room[0])<room[2]/2&&abs(p[2]-room[1])<room[3]/2)body.indoors=true;
+	for(const[roomX,roomZ,w,d]of design.rooms)if(abs(p[0]-roomX)<w/2&&abs(p[2]-roomZ)<d/2)body.indoors=true;
+	for(const{at,size,sliceNear}of site.solids){
 		const base=y+at[1],top=base+size[1],inX=inside(0,at,size),inZ=inside(2,at,size);
 		if(min(inX,inZ)<=0)continue;
 		if(base>body.y+height)body.ceiling=min(body.ceiling,base);
 		else if(top<=body.y+step)floorY=max(floorY,top);
-		else{const k=inX<inZ?0:2;p[k]+=min(inX,inZ)*(p[k]<at[k]?-1:1)}
+		else{
+			const k=inX<inZ?0:2;p[k]+=min(inX,inZ)*(p[k]<at[k]?-1:1);
+			if(sliceNear)body.blockedBy={site,slice:sliceNear(p)}
+		}
 	}
 	const[outX,,outZ]=outOf(p);body.x=x+outX;body.z=z+outZ;
 	return floorY
 },
 collide=(body,sites=world.sites,shape=body.shape)=>{
-	body.indoors=false;body.ceiling=Infinity; // enter sets both
+	body.indoors=false;body.ceiling=Infinity;body.blockedBy=null; // enter sets all three
 	let floorY=-Infinity;
 	for(const site of sites)floorY=max(floorY,enter(site,body,shape));
 	body.ground=max(floorY,groundAt(body.x,body.z))
@@ -1039,11 +1092,11 @@ fire=()=>{
 },
 
 // checks the whole path, since walls are thinner than a bullet step
-wallBetween=(from,to)=>world.sites.some(({design,x,y,z,into})=>{
+wallBetween=(from,to)=>world.sites.some(({design,x,y,z,into,solids})=>{
 	const offset=add(from,[x,y,z],-1),path=add(to,from,-1);
 	if(len(offset[0],offset[2])>design.radius+len(...path))return false;
 	const start=into(offset),way=into(path);
-	return design.parts.some(([,at,size])=>{
+	return solids.some(({at,size})=>{
 		let entry=0,exit=1;
 		[0,size[1]/2,0].forEach((lift,k)=>{
 			const middle=at[k]+lift-start[k],sides=[-1,1].map(side=>(middle+side*size[k]/2)/way[k]);
@@ -1288,10 +1341,13 @@ moveHorde=dt=>{
 		const far=gap(zombie,me),yaw=yawTo(zombie,me),contact=touching(zombie,me);
 		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
 		moveBody(zombie,yaw,clamp(far-contact,0,zombie.speed*dt),dt);
+		const{blockedBy}=zombie; // pushing apart below overwrites it
 		pushApart(zombie,me);
 		const lower=zombie.y<me.y?zombie:me; // the higher one is out of reach above the head of the lower one
-		if(!isDead()&&me.safeFor<=0&&zombie.recovery<=0&&gap(zombie,me)<contact+ZOMBIE.lunge&&abs(zombie.y-me.y)<lower.shape.height){
-			hurt(zombie);zombie.damageDealt+=zombie.damage;zombie.recovery=ZOMBIE.hitEvery
+		if(!isDead()&&zombie.recovery<=0){
+			const reachesMe=gap(zombie,me)<contact+ZOMBIE.lunge&&abs(zombie.y-me.y)<lower.shape.height;
+			if(reachesMe&&me.safeFor<=0){hurt(zombie);zombie.damageDealt+=zombie.damage;zombie.recovery=ZOMBIE.hitEvery}
+			else if(blockedBy&&!reachesMe){hitWall(blockedBy,zombie.damage);zombie.recovery=ZOMBIE.hitEvery}
 		}
 		for(let k=0;k<idx;k++)pushApart(zombie,zombies[k])
 	})
