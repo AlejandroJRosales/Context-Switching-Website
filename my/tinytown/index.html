@@ -36,12 +36,13 @@ sigmoid=x=>1/(1+exp(-x)),
 mix=(a,b,t)=>a*(1-t)+b*t,
 ease=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)},
 dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
-arc=(from,to)=>atan2(sin(to-from),cos(to-from)), // wraps the angle so a turn never takes the long way
+arc=(from,to)=>atan2(sin(to-from),cos(to-from)), // wraps so a turn never takes the long way
 turnTo=(from,to,t)=>from+arc(from,to)*min(1,t),
 cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
 add=(p,dir,t)=>p.map((x,k)=>x+dir[k]*t),
 unit=v=>{const l=len(...v);return v.map(x=>x/l)},
 gap=(a,b)=>len(a.x-b.x,a.z-b.z),
+compass=(x,z,r)=>upTo(8).map(k=>[x+cos(k*PI/4)*r,z+sin(k*PI/4)*r]),
 turnBy=yaw=>{const c=cos(yaw),s=sin(yaw);return([x,y,z])=>[x*c-z*s,y,x*s+z*c]},
 // meters, seconds and radians unless noted
 DEFAULT_SEED=3132024, // 03132024, JavaScript rejects the leading zero
@@ -57,24 +58,24 @@ SHADOW_SHARPNESS=8,
 SHADOW_BIAS=1,
 AO={radius:6,gain:.012,min:.45}, // radius in cells
 BIOME={treeline:.42,snowline:.55,beach:4,flatness:[.8,.9]}, // treeline and snowline are fractions of PEAK
-TREE={max:30000,perCell:1.2,minSize:9,maxSize:18,stray:.01,sink:.03,shadow:.4,shadowRes:4}, // shadow is the light left
+TREE={max:30000,perCell:1.2,minSize:9,maxSize:18,stray:.01,sink:.03,lightInShadow:.4,shadowRes:4},
 SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // maxHeight is a fraction of PEAK
 	bake:{tile:160,rays:24,reach:35}}, // tile in texels
 MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2,
 	radius:.4,height:1.9,step:.7,stride:.25},
-ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,lunge:.2,hitEvery:1,grace:.5, // lunge is how far past touching a hit still lands
+ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,lunge:.2,hitEvery:1,grace:.5, // lunge is the reach past touching
 	speed:[5,20],burden:.5,health:[1,5],damage:[2,7], // top speed stays under MOVE.run so running escapes
-	size:{range:[.75,1.25],steepness:12}, // steeper pushes more genes toward the ends of the range
+	size:{range:[.75,1.25],steepness:12}, // steeper pushes sizes toward the extremes
 	flash:{time:.1,tint:[1,0,0]}},
 RAGDOLL={push:4, // meters per second the torso gains per point of damage
-	fling:.6, // share of the push that swings the arms and legs
+	fling:.6, // share of push that swings the limbs
 	recover:.6,hold:200, // hold is how stiffly a living zombie returns to its walk
 	keepWithin:90, // just past the corners of a portrait phone screen
-	still:{speed:.3,time:.5}, // a dead body slower than this for this long stops simulating
-	tension:20,damp:3,soft:.35, // soft is the share of a range, next to its limit, where a joint slows
+	still:{speed:.3,time:.5}, // a dead body this slow for this long stops simulating to save work
+	tension:20,damp:3,soft:.35, // soft is the share of a range where a joint slows near its limit
 	step:.01,solves:4,friction:.1,emerge:1,nearby:3,
 	body:{radius:.13,height:.15,step:.03},
-	// least, relaxed and most angle, relaxed is loosely the posture of zero gravity
+	// least, relaxed and most angle, relaxed is roughly the posture of zero gravity
 	joints:{ // pitch is forward, side is away from the body
 		neck:{pitch:[-.9,.4,1.1],side:[-.7,0,.7]},
 		shoulder:{pitch:[-1,.6,2.8],side:[-.3,.4,1.4]},elbow:{pitch:[0,.9,2.5],side:[-.1,0,.1]},
@@ -86,12 +87,12 @@ GENES={codons:6,mutation:.06,
 SAVE_KEY=`tiny-town-population-${GENES.codons}`, // genes of another length cannot be read
 HEALTH=100,
 DEATH={rest:3,maxWait:8}, // maxWait covers a body that never stops sliding
-STYLE={every:1, // seconds between looks at what the player is doing
-	distance:{close:8,medium:22,far:Infinity}, // meters, each name reaches up to its number
-	crowd:{single:1,few:4,crowd:Infinity}, // zombies no farther than medium
-	toward:PI/3,away:PI*2/3, // angle between the player's way and the nearest zombie, circling lies between
-	beside:10, // meters past the edge of a building
-	hill:{reach:20,rise:3}}, // rise is meters above the average ground at that reach
+STYLE={every:1,
+	distance:{close:8,medium:22,far:Infinity}, // upper bounds
+	crowd:{single:1,few:4,crowd:Infinity}, // counts zombies within medium
+	toward:PI/3,away:PI*2/3, // circling lies between
+	beside:10, // past the edge of a building
+	hill:{reach:20,rise:3}}, // rise is above the average ground at that reach
 GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5},
 PISTOL={pellets:1,damage:2,spray:0,every:.35,range:200},
 WEAPONS={
@@ -100,12 +101,12 @@ WEAPONS={
 	mac10:{pellets:1,damage:PISTOL.damage/4,spray:.05,every:.06,range:90,auto:true}},
 CRATE={size:[1.8,.9,1],lid:.15,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10']}, // too tall to step onto
 cam={dist:1860,minDist:300,maxDist:9000,yaw:-.67,pitch:-.4,spin:-.08,minPitch:-1.5,maxPitch:-.05,drag:.005,zoom:.001,
-	fov:40,near:2,far:20000,fog:.00002}, // fov in degrees, a positive spin carries the near shore to the right
+	fov:40,near:2,far:20000,fog:.00002}, // fov in degrees
 WALK={size:44,yaw:PI/4,turn:4,probe:PI/12,pitch:-.6155,dist:160,near:1,far:4000,fog:0,
 	blur:[.3,1.3,.018],blurReads:16,blurTurn:.9},
 BACKGROUND=[.2,.2,.2],
 TOUCH={radius:60,rightFrom:.5,doubleTap:300}, // CSS px, screen fraction, milliseconds
-MAX_DPR={mouse:2,touch:1.5}, // lower for phone frame rates
+MAX_DPR={mouse:2,touch:1.5}, // lower on phones for frame rate
 MAX_FPS=60,
 
 HALF=(GRID_SIZE-1)/2,EDGE=HALF*CELL,LIMIT=EDGE-CELL,
@@ -124,11 +125,12 @@ GABLE=[[0,1],[-.5,0],[.5,0]],SLOPES=[[[0,1],[-.5,.2],[-.5,0],[0,.8]],[[0,1],[0,.
 BOX={shape:[[.5,1],[-.5,1],[-.5,0],[.5,0]]},
 BARN_ROOF={shape:[[0,1],[-.3,.78],[-.5,0],[.5,0],[.3,.78]]},
 ROUND={shape:upTo(10).map(k=>[cos(k*PI/5)/2,sin(k*PI/5)/2+.5]),sweep:alongY},
-// in percent
+// paints in percent
 orange=[74,25,12],rust=[50,17,11],brick=[45,17,12],wood=[27,19,16],teal=[15,34,37],skin=[80,58,43],
 grey=[52,45,37],slate=[27,29,31],metal=[58,63,65],stack=[45,64,68],white=[70,72,74],
 moss=[32,56,22],plain=[100,100,100],dim=[50,50,50],tracer=[150,140,95],
-undeadTint=[.58,.74,.52], // fractions, paler than the grass so zombies stand out
+toColor=paint=>paint.map(v=>v/100),
+undeadTint=[.58,.74,.52], // in fractions, paler than the grass so zombies stand out
 
 // [paint, base center, size, shape, has windows, room footprint, ignores the wall cut]
 {bay,sill,door:[doorW,doorH],wall}=SITE,PANE=[.6,sill,doorH].map(m=>m/bay),
@@ -163,7 +165,7 @@ DESIGNS=Object.values({
 		...roofed(room,alongZ,teal,rust,[-3,0,-2],[6.5,12.5,7],3),
 		...roofed(room,alongX,teal,orange,[5.9,0,1],[8.9,5.5,8],2.4,1.2),
 		...flatTop(room,teal,[-8.9,0,2],[5,3.6,8]),
-		...steeple([-3,16,-2],3.2)]], // sunk slightly into the ridge
+		...steeple([-3,16,-2],3.2)]], // starts inside the ridge so no gap shows
 	mill:[29,17,[
 		...flatTop(room,grey,[0,0,0],[25,5.5,12]),
 		...flatTop(block,teal,[-8.5,6,-2],[6,8.5,6.5]),
@@ -172,8 +174,8 @@ DESIGNS=Object.values({
 	cabin:[11,13,roofed(room,alongZ,wood,rust,[0,0,0],[7,3.6,9],3)],
 }).map(([w,d,parts,floor=0])=>{
 	const[roomX,roomZ,,roomD]=parts.find(part=>part[5])[5],
-		box=[roomX,floor,roomZ-roomD/2+wall+CRATE.gap+CRATE.size[2]/2];
-	return{radius:len(w,d)/2,floor,box,parts:[[white,[0,-4,0],[w,4,d]],...parts,...crate(box)]}
+		cratePlace=[roomX,floor,roomZ-roomD/2+wall+CRATE.gap+CRATE.size[2]/2];
+	return{radius:len(w,d)/2,floor,cratePlace,parts:[[white,[0,-4,0],[w,4,d]],...parts,...crate(cratePlace)]}
 }),
 
 arm=(k,sleeve)=>[k,[sleeve,[k*.36,.8,0],[.15,.62,.2]]],
@@ -201,15 +203,15 @@ skeletonOf=([legL,legR,armL,armR,torso,skull,hair,...worn])=>{
 		addBone=(from,to,joint,parent,mirror,way)=>bones[bones.length]={id:bones.length,from,to,ends:[from,to],joint:[joint.pitch,joint.side],parent,mirror,way,length:len(...add(points[to].at,points[from].at,-1))},
 		centerOf=ids=>upTo(3).map(k=>ids.reduce((sum,id)=>sum+points[id].at[k],0)/ids.length),
 		addBox=([,[paint,[x,y,z],[w,h,d]]],bone,pivots,from=0,to=1)=>boxes.push({bone,pivots,
-			paint:paint.map(v=>v/100),size:[w,h*(to-from),d],offset:add([x,y+h*(from+to)/2,z],centerOf(pivots),-1)}),
-		addLimb=(part,upper,lower,fling)=>{ // split in two so it can bend in the middle
+			paint:toColor(paint),size:[w,h*(to-from),d],offset:add([x,y+h*(from+to)/2,z],centerOf(pivots),-1)}),
+		addLimb=(part,upper,lower,fling)=>{ // two bones so it can bend
 			const[swing,[,[x,y,z],[,h]]]=part,top=y+h,isLeg=fling<0,mirror=x<0?-1:1,
 				[root,middle,tip]=[1,.5,0].map(t=>addPoint([x,y+h*t,z],swing,top,isLeg&&!t)),
 				high=addBone(root,middle,upper,null,mirror,-1),low=addBone(middle,tip,lower,high,mirror,-1);
 			addBox(part,high,high.ends,.5,1);addBox(part,low,low.ends,0,.5);
 			limbs.push({root,middle,tip,fling})
 		};
-	// legs swing against the hit, since feet on the ground resist it
+	// legs swing against the hit, since planted feet resist it
 	for(const leg of[legL,legR])addLimb(leg,hip,knee,-1);
 	for(const arm of[armL,armR])addLimb(arm,shoulder,elbow,1);
 	const[,[,[x,y,z],[,h]]]=skull,base=addPoint([x,y,z],0,0),head=addBone(base,addPoint([x,y+h,z],0,0),neck,null,1,1),
@@ -219,9 +221,9 @@ skeletonOf=([legL,legR,armL,armR,torso,skull,hair,...worn])=>{
 	const center=centerOf(core);
 	return{points,bones,limbs,boxes,core,coreShape:core.map(id=>add(points[id].at,center,-1))}
 },
-// read off the zombie model, so changing the model changes the ragdoll
+// read off the zombie model so the two cannot drift apart
 SKELETON=skeletonOf(MODELS.zombies),
-// a loose right arm replaces the aiming one
+// a dead player's right arm hangs loose instead of aiming
 PLAYER_BOXES=skeletonOf([...figure(skin,orange,orange,[arm(1,orange)]),BACKPACK]).boxes,
 
 grid=(channels=1)=>new Float32Array(GRID_SIZE*GRID_SIZE*channels),
@@ -256,7 +258,7 @@ ridged=(n,x,y,oct)=>{
 	}
 	return s
 },
-// snow and tree lines are fractions of PEAK, so the highest land has to reach it
+// snow and tree lines assume the highest land reaches PEAK
 toPeak1=map=>{
 	const peak=map.reduce((a,b)=>max(a,b));
 	return map.map(h=>h>0?h/peak:h)
@@ -268,7 +270,7 @@ sample=(A,x,z,out)=>{
 	if(out){out[0]=mix(b-a,d-c,fz);out[1]=mix(c-a,d-b,fx)}
 	return mix(mix(a,b,fx),mix(c,d,fx),fz)
 },
-// droplet erosion (after Sebastian Lague / Hans Beyer)
+// after Sebastian Lague and Hans Beyer
 erode=(map,rnd)=>{
 	const E=RAIN,R=E.radius,brush=[],grad=new Float32Array(2);let total=0;
 	around(R,R,R,2*R+1,(i,j)=>{const w=R-len(i-R,j-R);if(w>0){brush.push({ox:i-R,oy:j-R,w});total+=w}});
@@ -293,7 +295,7 @@ erode=(map,rnd)=>{
 				for(const{ox,oy,w}of brush){
 					const bi=i+ox,bj=j+oy,take=amt*w;
 					if(bi<0||bj<0||bi>=GRID_SIZE||bj>=GRID_SIZE)continue;
-					map[bj*GRID_SIZE+bi]-=take;sed+=take // not clamped to zero, the ocean floor is negative
+					map[bj*GRID_SIZE+bi]-=take;sed+=take // not clamped to zero, since the ocean floor is negative
 				}
 			}
 			speed=sqrt(max(0,speed*speed-dh*E.gravity));
@@ -317,11 +319,11 @@ boxBlur=(src,r)=>{
 ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aSize:1,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:4,aSwing:1,aAim:2,aGround:4,aTint:3,aCenter:3,aRight:3,aUp:3,aBack:3},
 pickSites=(Y,rnd)=>{
 	const sites=[],plot=grid(),spot=()=>(rnd()*2-1)*LIMIT,pickDesign=()=>DESIGNS[floor(rnd()*DESIGNS.length)];
-	let design=pickDesign(); // kept until it finds a spot, or large designs would turn up less often
+	let design=pickDesign(); // kept until it fits, or large designs would turn up less often
 	for(let n=SITE.tries;n--&&sites.length<SITE.count;){
 		const x=spot(),z=spot(),y=yAt(x,z,Y);
 		if(y<BIOME.beach*2||y>SITE.maxHeight*PEAK||[{x:0,z:0},...sites].some(s=>gap(s,{x,z})<SITE.spacing)
-			||upTo(8).some(k=>abs(yAt(x+cos(k*PI/4)*design.radius,z+sin(k*PI/4)*design.radius,Y)-y)>SITE.maxDrop))continue;
+			||compass(x,z,design.radius).some(([px,pz])=>abs(yAt(px,pz,Y)-y)>SITE.maxDrop))continue;
 		const yaw=rnd()*2*PI,flat=design.radius+CELL,reach=flat*1.8;
 		around(cells(x),cells(z),reach/CELL,GRID_SIZE,(i,j,k)=>{
 			const w=1-ease(flat,reach,len(meters(i)-x,meters(j)-z));
@@ -342,7 +344,7 @@ partFaces=([paint,at,size,{shape,sweep=alongZ}=BOX,glazed,,whole])=>{
 		face=(st,o,...ends)=>{
 			const[u,v]=ends.map(end=>add(end,o,-1)),spans=[len(...u),len(...v)],
 				n=unit(cross(u,v));
-			return{st,o,u,v,n,d:dot(n,o),paint:paint.map(v=>v/100),spans,whole,base:at[1],cols:glazed&&abs(n[1])<.5?round(spans[0]/bay):0}
+			return{st,o,u,v,n,d:dot(n,o),paint:toColor(paint),spans,whole,base:at[1],cols:glazed&&abs(n[1])<.5?round(spans[0]/bay):0}
 	};
 	return[...[.5,-.5].map(c=>face(shape.map(([a,b])=>[.5+2*a*c,b]),place(-c,0,c),place(c,0,c),place(-c,1,c))),
 		...shape.map(([a,b],i)=>face([[0,0],[1,0],[1,1],[0,1]],place(a,b,.5),place(a,b,-.5),place(...shape[(i+1)%shape.length],.5)))]
@@ -361,13 +363,13 @@ escapes=(p,{dir,solids})=>solids.every(([faces,slopes],s)=>{
 	}
 	if(via?.cols&&far-near<=1){
 		const hit=add(add(p,dir,near),via.o,-1),[col,row]=paneAt(via,dot(hit,via.u)/via.spans[0]**2,hit[1]+via.o[1]);
-		if(abs(col%1-.5)<=PANE[0]&&row%1>=PANE[1]&&row%1<=PANE[2])return true // light passes through panes
+		if(abs(col%1-.5)<=PANE[0]&&row%1>=PANE[1]&&row%1<=PANE[2])return true
 	}
 	[solids[0],solids[s]]=[solids[s],solids[0]]; // it likely blocks the next ray too
 	return false
 }),
 
-// sky light is baked once per design, yaw never changes it
+// baked once per design, since yaw never changes sky light
 bakeDesign=design=>{
 	const{tile,rays}=SITE.bake,solids=design.parts.map(partFaces),faces=solids.flat(),texels=[];
 	for(let px=.2,low=Infinity;low>tile;px*=1.05){
@@ -380,7 +382,8 @@ bakeDesign=design=>{
 	}
 	const ball=upTo(rays).map(k=>{const y=1-(2*k+1)/rays,r=sqrt(1-y*y);return[r*cos(k*GOLDEN_ANGLE),y,r*sin(k*GOLDEN_ANGLE)]});
 	for(const f of faces){
-		const{n,chart:[x,y,w,h]}=f,ahead=solids.filter(part=>part.some(g=>g.st.some(([s,t])=>dot(n,onFace(g,s,t))>f.d))), // parts behind this face cannot block it
+		// parts behind this face cannot block it
+		const{n,chart:[x,y,w,h]}=f,ahead=solids.filter(part=>part.some(g=>g.st.some(([s,t])=>dot(n,onFace(g,s,t))>f.d))),
 			aims=ball.map(q=>aim(ahead,unit(add(q,n,1))));
 		for(let j=0;j<h;j++)for(let i=0;i<w;i++){
 			const p=add(onFace(f,clamp(i/(w-1),.02,.98),clamp(j/(h-1),.02,.98)),n,.02);
@@ -411,7 +414,7 @@ bakeSites=(sites,lit,shade)=>{
 	return{mesh,light,size}
 },
 
-// the only source of randomness for the map, so the seed alone rebuilds it
+// rnd is the map's only randomness, so the seed alone rebuilds it
 build=seed=>{
 	const rnd=mulberry32(seed),[warp,coast,range,forest]=upTo(4).map(()=>noise(rnd));
 	let map=grid();
@@ -435,7 +438,7 @@ build=seed=>{
 
 	const lit=grid(3),hl=len(SUN[0],SUN[2]),sdx=SUN[0]/hl,sdz=SUN[2]/hl,rise=CELL*SUN[1]/hl,
 		avg=boxBlur(Y,AO.radius),wild=k=>ease(BIOME.beach,BIOME.beach*2,Y[k])*(1-ease(TREELINE*.8,TREELINE,Y[k]))*ease(...BIOME.flatness,nrm[k*3+1])*(1-plot[k]);
-	// starts at the corner nearest the sun, since each cell reads those sunward of it
+	// starts nearest the sun, since each cell reads those sunward of it
 	const px=sdx>0?1:-1,pz=sdz>0?1:-1,level=abs(sdx)>abs(sdz),dx=level?px:0,dz=level?0:pz,tallest=Y.slice();
 	eachCell((a,b)=>{
 		const i=px>0?GRID_SIZE-1-a:a,j=pz>0?GRID_SIZE-1-b:b;
@@ -443,7 +446,7 @@ build=seed=>{
 		tallest[j*GRID_SIZE+i]=max(Y[j*GRID_SIZE+i],nearest(Y,i+px-dx,j+pz-dz),nearest(tallest,i+dx,j+dz),nearest(tallest,i+px,j+pz))
 	});
 	eachCell((i,j,k)=>{
-		// past this many steps a ray is too high for that ground to shadow the cell
+		// past this many steps the ray is too high to be shadowed
 		const last=(tallest[k]-Y[k]+SHADOW_BIAS)/max(0,rise-CELL/SHADOW_SHARPNESS);
 		const woods=wild(k); // zero skips the noise below
 		let res=1,x=i,z=j;
@@ -467,15 +470,15 @@ build=seed=>{
 	for(const[gx,gz,,size]of pines){
 		const l=size/rise,ex=-sdx*l,ez=-sdz*l,r=crown(size);
 		around((gx+ex/2)/SHADE_TEXEL,(gz+ez/2)/SHADE_TEXEL,(l/2+r)/SHADE_TEXEL,SHADE_SIZE,(i,j,k)=>{
-			if(shade[k]<=255*TREE.shadow)return; // no tree can darken it further
+			if(shade[k]<=255*TREE.lightInShadow)return; // no tree can darken it further
 			const px=(i+.5)*SHADE_TEXEL-gx,pz=(j+.5)*SHADE_TEXEL-gz,
 				f=clamp((px*ex+pz*ez)/(l*l),0,1),w=r*(1-f),
 				d=len(px-ex*f,pz-ez*f);
-			if(d<w+SHADE_TEXEL)shade[k]=min(shade[k],255*mix(TREE.shadow,1,ease(w-SHADE_TEXEL,w+SHADE_TEXEL,d)))
+			if(d<w+SHADE_TEXEL)shade[k]=min(shade[k],255*mix(TREE.lightInShadow,1,ease(w-SHADE_TEXEL,w+SHADE_TEXEL,d)))
 		})
 	}
 	const built=bakeSites(sites,lit,shade);
-	// just sunward of each tree so its own shadow does not darken it
+	// read just sunward of each tree so its own shadow does not darken it
 	const ahead=look(WALK.yaw,WALK.pitch),trees=pines.map(([gx,gz,k,size,tint])=>{
 		const o=crown(size)+SHADE_TEXEL,light=lit[k*3]*shade[((gz+sdz*o)/SHADE_TEXEL|0)*SHADE_SIZE+((gx+sdx*o)/SHADE_TEXEL|0)]/255;
 		return[meters(gx),sample(Y,gx,gz)-size*TREE.sink,meters(gz),size,light,tint]
@@ -587,7 +590,7 @@ SHADERS={
 	blur:['','vW=aPos.xzy;gl_Position=vec4(vW,1);',
 	` // vW is in clip space here
 	vec2 at=vW.xy*.5+.5,reach=vec2(uBlur.z/uBlur.w,uBlur.z)*smoothstep(uBlur.x,uBlur.y,length(vW.xy));
-	if(reach.y==0.){gl_FragColor=vec4(texture2D(uMap,at).rgb,1);return;} // the middle stays sharp
+	if(reach.y==0.){gl_FragColor=vec4(texture2D(uMap,at).rgb,1);return;}
 	vec3 c=vec3(0);
 	const float reads=${WALK.blurReads}.;
 	for(float k=.5;k<reads;k++)c+=texture2D(uMap,at+reach*sqrt(k/reads)*vec2(cos(k*${GOLDEN_ANGLE}+uTurn),sin(k*${GOLDEN_ANGLE}+uTurn))).rgb;
@@ -669,7 +672,7 @@ fillTex=(t,width,height,data,format,type=gl.UNSIGNED_BYTE)=>{
 },
 // a plain texture keeps the first blur pass out of the antialiased screen buffer
 scene=gl.createTexture(),halfBlurred=gl.createTexture(),blurTarget=gl.createFramebuffer(),
-drawInto=target=>gl.bindFramebuffer(gl.FRAMEBUFFER,target), // null is the screen
+drawInto=target=>gl.bindFramebuffer(gl.FRAMEBUFFER,target),
 resize=(width,height)=>{
 	assign(canvas,{width,height});
 	for(const t of[scene,halfBlurred])fillTex(t,width,height,null,gl.RGBA)
@@ -746,13 +749,14 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 
 // step ignores size, or small zombies could not climb onto a building floor
 sizedShape=({radius,height,step},size)=>({radius:radius*size,height:height*size,step}),
-newBody=(x,y,z,yaw,size=1)=>({x,y,z,yaw,size,shape:sizedShape(MOVE,size),vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,tint:[1,1,1],flash:0}), // gunYaw and gunPitch are relative to straight ahead
+// gunYaw and gunPitch are relative to straight ahead
+newBody=(x,y,z,yaw,size=1)=>({x,y,z,yaw,size,shape:sizedShape(MOVE,size),vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,tint:[1,1,1],flash:0}),
 keys={},axis=(plus,minus)=>(keys[plus]||0)-(keys[minus]||0);
 
-let playing=false,walk=false, // a paused game is playing without walk
+let playing=false,walk=false, // paused is playing without walk
 	me=newBody(0,0,0,0),
 	isoYaw,goalYaw,moveYaw,
-	zombies,corpses,bullets,wait,waves,target,hold,queued,held,cooldown,boxes,
+	zombies,corpses,bullets,wait,waves,target,hold,queued,held,cooldown,crates,
 	champions=[],contenders=[],lastWave=[],past=[],generation=0, // land keeps these so the horde goes on adapting after a death
 	trigger=null,
 	startedAt=0,debugLog=[],lastLogged={},play=null; // play is the part of the log still being gathered
@@ -766,7 +770,7 @@ land=(weapon=CRATE.starter)=>{
 	isoYaw=goalYaw=WALK.yaw;
 	me={...newBody(0,y,0,isoYaw+PI),ground:y,gait:'standing',health:HEALTH,safeFor:0,deadFor:0,armed:true};
 	zombies=[];corpses=[];bullets=[];waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
-	held=weapon;cooldown=0;boxes=world.sites.map(newBox);play=newPlay()
+	held=weapon;cooldown=0;crates=world.sites.map(newCrate);play=newPlay()
 },
 
 setWalk=on=>{
@@ -799,11 +803,11 @@ window.onkeyup=e=>{keys[e.code]=0};
 
 const onPress=(btn,act)=>{btn.onclick=()=>{act();btn.blur()}}; // blur so Space does not press it again
 onPress(pauseBtn,()=>setWalk(!walk));
-onPress(newBtn,()=>playing?loadMap(randomSeed(),startGame):startGame()); // the first game is on the map already showing
+onPress(newBtn,()=>playing?loadMap(randomSeed(),startGame):startGame()); // the first game uses the map already showing
 onPress(loadBtn,loadGame);
 onPress(saveBtn,saveGame);
 onPress(debugBtn,saveDebug);
-shootBtn.onpointerdown=({pointerId})=>pull(pointerId); // click misses a second finger while the first is on the stick
+shootBtn.onpointerdown=({pointerId})=>pull(pointerId); // click misses a second finger
 shootBtn.onpointerup=shootBtn.onpointercancel=({pointerId})=>release(pointerId);
 shootBtn.oncontextmenu=()=>false; // a long press is holding the trigger
 
@@ -817,7 +821,7 @@ onPress(fullBtn,async()=>{
 		if(isFull())return await exitFull.call(doc);
 		await goFull.call(root);
 		if(touchMode)await screen.orientation?.lock?.('landscape') // browsers only allow the lock while fullscreen
-	}catch{} // a refused lock leaves things as they are
+	}catch{} // a refused lock is harmless
 });
 doc.onfullscreenchange=doc.onwebkitfullscreenchange=()=>isFull()||screen.orientation?.unlock?.();
 const drags=new Map(),
@@ -893,7 +897,7 @@ footing=(body,yaw)=>{
 	const[nx,ny,nz]=plane(body),incline=atan2(nz*cos(yaw)-nx*sin(yaw),ny);
 	return(isAfloat(body)?MOVE.swim:1)*(1-MOVE.climb*max(0,incline)/(PI/2))
 },
-// anything that moves a body sideways has to go through here, or it can end up past a wall
+// a living body moved sideways any other way can end up past a wall
 glide=(body,yaw,dist)=>{
 	const steps=ceil(dist/MOVE.stride)||1,stride=dist/steps;
 	for(let k=steps;k--;){ // short strides so running never skips a wall
@@ -920,7 +924,7 @@ plane=({x,z,ground})=>{
 	const nx=-slope[0]/CELL,nz=-slope[1]/CELL,l=len(nx,1,nz);
 	return[nx/l,1/l,nz/l,ground]
 },
-// just above the ground counts too, since running downhill leaves it for moments
+// just above the ground counts too, since running downhill leaves it briefly
 canJump=body=>body.vy<=0&&body.y-body.ground<MOVE.step,
 jump=()=>{
 	if(walk&&canJump(me))me.vy=MOVE.jump
@@ -936,7 +940,7 @@ hurt=({damage,yaw})=>{
 updatePlayer=dt=>{
 	const spraying=trigger!==null&&WEAPONS[held].auto;
 	me.safeFor-=dt;
-	cooldown=max(cooldown-dt,-dt); // at most a frame of credit, so the fire rate holds at any frame rate
+	cooldown=max(cooldown-dt,-dt); // a frame of credit keeps the fire rate the same at any frame rate
 	if(spraying)shoot();
 	if(stick.full)hold=0; // a full push drops auto aim, so shots go where the player faces
 	const fw=axis('KeyW','KeyS')-stick.dy,st=axis('KeyD','KeyA')+stick.dx,push=len(fw,st);
@@ -957,31 +961,32 @@ updatePlayer=dt=>{
 	watchPlay(dt)
 },
 
-newBox=({design,x,y,z,outOf,facing},idx)=>{
-	const at=add([x,y,z],outOf(design.box),1);
-	return stockBox({at,yaw:facing+PI/2,near:false},CRATE.stock[idx%CRATE.stock.length])
+newCrate=({design,x,y,z,outOf,facing},idx)=>{
+	const at=add([x,y,z],outOf(design.cratePlace),1);
+	return stockCrate({at,yaw:facing+PI/2,near:false},CRATE.stock[idx%CRATE.stock.length])
 },
-stockBox=(box,weapon)=>{
-	const parts=GUN_PARTS[weapon],lidY=box.at[1]+CRATE.size[1],
+stockCrate=(crate,weapon)=>{
+	const parts=GUN_PARTS[weapon],lidY=crate.at[1]+CRATE.size[1],
 		low=min(...parts.map(([,at])=>at[1])),
 		front=min(...parts.map(([,at,size])=>at[2]-size[2]/2)),back=max(...parts.map(([,at,size])=>at[2]+size[2]/2)),
-		[x,y,z]=add([box.at[0],lidY,box.at[2]],turnBy(box.yaw)([GUN.shoulder[0],low,(front+back)/2]),-1);
-	return assign(box,{weapon,gun:{...newBody(x,y,z,box.yaw),ground:lidY}})
+		[x,y,z]=add([crate.at[0],lidY,crate.at[2]],turnBy(crate.yaw)([GUN.shoulder[0],low,(front+back)/2]),-1);
+	return assign(crate,{weapon,gun:{...newBody(x,y,z,crate.yaw),ground:lidY}})
 },
-// trades rather than takes, so no box is ever empty
+// trades rather than takes, so no crate is ever empty
 swapWeapons=()=>{
-	for(const box of boxes){
-		const near=me.indoors&&len(...add(box.at,[me.x,me.y,me.z],-1))<CRATE.reach;
-		if(near&&!box.near){
-			const found=box.weapon;
-			stockBox(box,held);held=found;cooldown=0;queued=false;
-			box.visit='traded';noteEvent(`took ${held}`)
+	for(const crate of crates){
+		const near=me.indoors&&len(...add(crate.at,placeOf(me),-1))<CRATE.reach;
+		if(near&&!crate.near){
+			const found=crate.weapon;
+			stockCrate(crate,held);held=found;cooldown=0;queued=false;
+			crate.visit='traded';noteEvent(`took ${held}`)
 		}
-		box.near=near // step away before trading again
+		crate.near=near // step away before trading again
 	}
 },
 
 yawTo=(from,to)=>atan2(to.x-from.x,from.z-to.z),
+placeOf=body=>[body.x,body.y,body.z],
 chest=body=>[body.x,body.y+body.shape.height/2,body.z],
 
 beside=(yaw,offset)=>{
@@ -989,10 +994,10 @@ beside=(yaw,offset)=>{
 	return{x:me.x+x,y:me.y+y,z:me.z+z}
 },
 gunAt=()=>beside(me.yaw,[...GUN.shoulder,0]),
-// a stand-in body with its center at gun height, so the gun stays level
+// a stand-in body centered at gun height, so the gun stays level
 mouseAim=()=>{
 	const{clientWidth:w,clientHeight:h}=canvas,{size,pitch}=WALK,gunUp=GUN.shoulder[1],
-		perPixel=size/min(w,h), // the player's feet are at the center of the screen
+		perPixel=size/min(w,h),
 		right=(mouse.x-w/2)*perPixel,up=(h/2-mouse.y)*perPixel,
 		ahead=(up-gunUp*cos(pitch))/sin(-pitch); // undoes the camera's tilt
 	return{...beside(isoYaw,[right,gunUp-MOVE.height/2,-ahead]),shape:MOVE}
@@ -1010,7 +1015,7 @@ findTarget=()=>{
 	let best=null,least=Infinity;
 	for(const zombie of zombies){
 		const far=gap(from,zombie),angle=abs(arc(way,yawTo(from,zombie))),slack=asin(min(1,zombie.shape.radius/far));
-		if(far<WEAPONS[held].range&&angle<GUN.spread+slack&&angle<least){best=zombie;least=angle}
+		if(far<WEAPONS[held].range&&angle<GUN.spread+slack&&angle<least&&!wallBetween(placeOf(from),chest(zombie))){best=zombie;least=angle}
 	}
 	return best
 };
@@ -1027,14 +1032,25 @@ fire=()=>{
 		shot={weapon:held,distance:target?distanceName(target):'blind',flying:pellets,landed:false};
 	for(let k=pellets;k--;){ // sqrt spreads pellets evenly over the disc
 		const angle=random()*2*PI,off=sqrt(random())*spray,yaw=me.yaw+me.gunYaw+cos(angle)*off,pitch=me.gunPitch+sin(angle)*off,dir=look(yaw,pitch);
-		bullets.push({...newBody(...add([x,y,z],dir,GUN.muzzle),yaw),dir,swing:pitch,range,damage,shot}) // swing tilts a bullet up or down
+		// swing carries the pitch, since the figure shader tilts by it
+		bullets.push({...newBody(...add([x,y,z],dir,GUN.muzzle),yaw),dir,swing:pitch,range,damage,shot})
 	}
 	queued=false;cooldown+=every;play.fired=true
 },
 
-inWall=p=>world.sites.some(({design,x,y,z,into})=>{
-	const q=into([p.x-x,p.y-y,p.z-z]);
-	return len(q[0],q[2])<design.radius&&design.parts.some(([,at,size])=>[0,size[1]/2,0].every((lift,k)=>abs(q[k]-at[k]-lift)<size[k]/2))
+// checks the whole path, since walls are thinner than a bullet step
+wallBetween=(from,to)=>world.sites.some(({design,x,y,z,into})=>{
+	const offset=add(from,[x,y,z],-1),path=add(to,from,-1);
+	if(len(offset[0],offset[2])>design.radius+len(...path))return false;
+	const start=into(offset),way=into(path);
+	return design.parts.some(([,at,size])=>{
+		let entry=0,exit=1;
+		[0,size[1]/2,0].forEach((lift,k)=>{
+			const middle=at[k]+lift-start[k],sides=[-1,1].map(side=>(middle+side*size[k]/2)/way[k]);
+			entry=max(entry,min(...sides));exit=min(exit,max(...sides))
+		});
+		return entry<exit
+	})
 }),
 
 // a frame is three unit axes, right, up and back
@@ -1081,7 +1097,7 @@ bendJoints=(spots,before,dt)=>{
 			goal=fromFrame(parentFrame(frames,bone),[mirror*sin(side),way*cos(side)*cos(pitch),-cos(side)*sin(pitch)],[0,0,0]),
 			turn=cross(along,goal),holder=parent?parent.ends:SKELETON.core,
 			own=inertia(spots,ends),other=inertia(spots,holder);
-		// both sides turn by their inertia, so a joint never spins the whole body by itself
+		// both sides turn by their inertia, so a joint never spins the whole body
 		spin(spots,ends,turn.map(v=>v*other/(own+other)));
 		spin(spots,holder,turn.map(v=>-v*own/(own+other)))
 	}
@@ -1095,7 +1111,8 @@ keepLengths=(spots,size)=>{
 	core.forEach((id,k)=>{spots[id]=fromFrame(frame,coreShape[k].map(v=>v*size),center)})
 },
 hitWorld=(spots,before,sites,{shape,sunk},dt)=>spots.forEach((spot,id)=>{
-	const{friction,emerge}=RAGDOLL,point={x:spot[0],y:before[id][1],z:spot[2]}; // the height it came from tells a floor from a ceiling
+	// the height it came from tells a floor from a ceiling
+	const{friction,emerge}=RAGDOLL,point={x:spot[0],y:before[id][1],z:spot[2]};
 	collide(point,sites,shape);
 	const surface=point.ground+(SKELETON.points[id].planted?0:shape.radius);
 	// walking feet sink into slopes, and forcing them out at once would launch the body
@@ -1109,10 +1126,11 @@ walkPose=body=>{
 	const face=turnBy(body.yaw),[,,,gunArm]=SKELETON.limbs;
 	return SKELETON.points.map(({at:[x,y,z],swing,hangs},id)=>{
 		const aims=body.armed&&(id===gunArm.middle||id===gunArm.tip),tilt=aims?PI/2+body.gunPitch:swing*body.swing,down=y-hangs;
-		return add([body.x,body.y,body.z],face([x,hangs+down*cos(tilt),z+down*sin(tilt)]),body.size)
+		return add(placeOf(body),face([x,hangs+down*cos(tilt),z+down*sin(tilt)]),body.size)
 	})
 },
-newRagdoll=body=>({spots:walkPose(body),shape:sizedShape(RAGDOLL.body,body.size),speeds:SKELETON.points.map(()=>[0,0,0]),at:[body.x,body.y,body.z],limp:1,sunk:[],stillFor:0,rows:null}), // rows are cached once a dead body lies still
+// rows are cached once a dead body lies still
+newRagdoll=body=>({spots:walkPose(body),shape:sizedShape(RAGDOLL.body,body.size),speeds:SKELETON.points.map(()=>[0,0,0]),at:placeOf(body),limp:1,sunk:[],stillFor:0,rows:null}),
 shove=(body,dir,damage)=>{
 	const{speeds}=body.ragdoll??=newRagdoll(body),{core,limbs}=SKELETON,speed=damage*RAGDOLL.push,
 		push=(id,amount)=>{speeds[id]=add(speeds[id],dir,amount)};
@@ -1123,7 +1141,7 @@ shove=(body,dir,damage)=>{
 		push(middle,swing/2);push(tip,swing)
 	}
 },
-// a dead body has no pose to hold, so it falls
+// no pose means a dead body, so it falls
 tumble=(body,dt,pose)=>{
 	const{ragdoll}=body,{step,solves,hold,nearby}=RAGDOLL,steps=ceil(dt/step),h=dt/steps,
 		sites=world.sites.filter(site=>gap(site,body)<site.design.radius+nearby),
@@ -1133,7 +1151,7 @@ tumble=(body,dt,pose)=>{
 			spots=before.map((spot,id)=>add(spot,ragdoll.speeds[id],h));
 		if(!pose)for(const spot of spots)spot[1]-=MOVE.gravity*h*h;
 		bendJoints(spots,angles,h);
-		// after the joints, or their soft limits would keep the legs from straightening again
+		// after the joints, or their soft limits would keep the legs bent
 		if(pose)spots.forEach((spot,id)=>{spots[id]=add(spot,add(pose[id],spot,-1),SKELETON.points[id].planted?1:grip)});
 		for(let k=solves;k--;)keepLengths(spots,body.size);
 		if(!pose)hitWorld(spots,before,sites,ragdoll,h); // the walk already keeps a living body out of walls
@@ -1146,7 +1164,7 @@ settle=(body,dt)=>{
 	if(ragdoll.rows){ragdoll.stillFor+=dt;return}
 	body.flash-=dt;
 	tumble(body,dt);
-	const center=middleOf(ragdoll.spots,SKELETON.core),speed=len(...add(center,[body.x,body.y,body.z],-1))/dt;
+	const center=middleOf(ragdoll.spots,SKELETON.core),speed=len(...add(center,placeOf(body),-1))/dt;
 	[body.x,body.y,body.z]=center;
 	collide(body,world.sites,ragdoll.shape); // its shadow needs the ground below it
 	ragdoll.stillFor=speed<still.speed?ragdoll.stillFor+dt:0;
@@ -1158,7 +1176,7 @@ moveRagdolls=dt=>{
 		if(!ragdoll)continue;
 		ragdoll.limp-=dt/RAGDOLL.recover;
 		if(ragdoll.limp<=0){zombie.ragdoll=null;continue}
-		const at=[zombie.x,zombie.y,zombie.z],walked=add(at,ragdoll.at,-1);
+		const at=placeOf(zombie),walked=add(at,ragdoll.at,-1);
 		ragdoll.spots=ragdoll.spots.map(spot=>add(spot,walked,1));ragdoll.at=at;
 		tumble(zombie,dt,walkPose(zombie))
 	}
@@ -1170,7 +1188,8 @@ moveRagdolls=dt=>{
 // short steps so a bullet never skips a target
 flyBullet=(bullet,dt)=>{
 	for(let left=GUN.speed*dt;left>0;left-=GUN.step){
-		const at=[bullet.x,bullet.y,bullet.z],hit=zombies.findIndex(zombie=>len(...add(chest(zombie),at,-1))<GUN.hitDist*zombie.size);
+		const at=placeOf(bullet),next=add(at,bullet.dir,GUN.step),
+			hit=zombies.findIndex(zombie=>len(...add(chest(zombie),at,-1))<GUN.hitDist*zombie.size&&!wallBetween(at,chest(zombie)));
 		if(hit>=0){
 			const zombie=zombies[hit];
 			zombie.health-=bullet.damage;zombie.flash=ZOMBIE.flash.time;
@@ -1178,11 +1197,11 @@ flyBullet=(bullet,dt)=>{
 			bullet.shot.landed=true;
 			if(zombie.health<=0){corpses.push(...zombies.splice(hit,1));noteKill(zombie,bullet.shot)}
 		}
-		if(hit>=0||bullet.range<=0||bullet.y<yAt(bullet.x,bullet.z)||inWall(bullet)){
+		if(hit>=0||bullet.range<=0||bullet.y<yAt(bullet.x,bullet.z)||wallBetween(at,next)){
 			if(!--bullet.shot.flying)noteShot(bullet.shot);
 			return false
 		}
-		[bullet.x,bullet.y,bullet.z]=add(at,bullet.dir,GUN.step);bullet.range-=GUN.step
+		[bullet.x,bullet.y,bullet.z]=next;bullet.range-=GUN.step
 	}
 	return true
 },
@@ -1190,22 +1209,23 @@ flyBullet=(bullet,dt)=>{
 onScreen=(x,y,z)=>[0,1].every(row=>abs(clip[row]*x+clip[4+row]*y+clip[8+row]*z+clip[12+row])<ZOMBIE.screenEdge),
 
 randomGenes=()=>upTo(GENES.codons*3).map(()=>floor(random()*4)),
-pickParent=pool=>pool[min(floor(random()*pool.length),floor(random()*pool.length))], // the earlier of two picks favors the fit, since each share runs fittest first
+// the earlier of two picks favors the fit, since each share runs fittest first
+pickParent=pool=>pool[min(floor(random()*pool.length),floor(random()*pool.length))],
 crossover=(a,b)=>a.map((base,k)=>random()<.5?base:b[k]),
-mutate=genes=>genes.map(base=>random()<GENES.mutation?(base+1+floor(random()*3))%4:base), // always to a different base
+mutate=genes=>genes.map(base=>random()<GENES.mutation?(base+1+floor(random()*3))%4:base),
 express=genes=>{
 	const codon=k=>genes[3*k]*16+genes[3*k+1]*4+genes[3*k+2],
 		[scale,strength,speed]=[0,2,4].map(k=>(codon(k)+codon(k+1))/126),
 		{health,damage,burden,size}=ZOMBIE;
 	return{build:[strength,speed],speed:mix(...ZOMBIE.speed,speed)*(1-burden*strength),
 		health:round(mix(...health,strength)),damage:mix(...damage,strength),
-		size:mix(...size.range,sigmoid(size.steepness*(scale-.5)))} // a gene of .5 gives the middle of the range
+		size:mix(...size.range,sigmoid(size.steepness*(scale-.5)))}
 },
-// the extra second keeps a zombie at age zero from dividing by zero
+// the extra second avoids dividing by zero at age zero
 result=({age,damageDealt})=>damageDealt/(age+1),
 // averages similar builds so one lucky hit counts for less
 fitness=({build})=>{
-	let total=0,weights=1e-4; // above zero so a build unlike any other scores 0, not NaN
+	let total=0,weights=1e-4; // above zero so an unmatched build scores 0, not NaN
 	for(const other of past){
 		const apart=build.reduce((sum,trait,k)=>sum+(trait-other.build[k])**2,0),
 			weight=exp(-apart/(2*GENES.alike**2))*GENES.fade**(generation-other.born);
@@ -1214,7 +1234,7 @@ fitness=({build})=>{
 	return total/weights
 },
 fittest=(herd,slots)=>[...herd].map(zombie=>({zombie,score:fitness(zombie)})).sort((a,b)=>b.score-a.score).slice(0,slots).map(({zombie})=>zombie),
-// a small herd repeats to fill its slots so the shares always hold
+// a small herd repeats so the shares always hold
 fillSlots=(herd,slots)=>herd.length?upTo(slots).map(k=>herd[k%herd.length].genes):[],
 // sets keep anyone from ranking twice
 breedingPool=()=>{
@@ -1228,7 +1248,7 @@ breedingPool=()=>{
 spawnWave=()=>{
 	const pool=breedingPool(),before=zombies.length;
 	record(describePlay());play=newPlay();
-	logPool(pool); // before the generation advances, so the scores are the ones the pool was chosen by
+	logPool(pool); // before the generation advances, so it logs the scores that chose the pool
 	generation++;
 	for(let k=min(ZOMBIE.first+ZOMBIE.more*waves++,ZOMBIE.max-before);k--;)spawn(mutate(crossover(pickParent(pool),pickParent(pool))));
 	lastWave=zombies.slice(before);contenders=[...zombies]
@@ -1241,7 +1261,8 @@ spawn=genes=>{
 		for(let reach=0;;reach+=ZOMBIE.probe){
 			const x=me.x+sin(angle)*reach,z=me.z-cos(angle)*reach,y=groundAt(x,z);
 			if(max(abs(x),abs(z))>LIMIT)break;
-			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI,traits.size),tint:undeadTint,walked:random()*2*PI,genes,age:0,damageDealt:0,born:generation,recovery:0,...traits}) // random walked keeps their legs out of step
+			// random walked keeps their legs out of step
+			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI,traits.size),tint:undeadTint,walked:random()*2*PI,genes,age:0,damageDealt:0,born:generation,recovery:0,...traits})
 		}
 	}
 },
@@ -1256,7 +1277,7 @@ pushApart=(zombie,other)=>{
 },
 
 moveHorde=dt=>{
-	const lifeTime=isDead()?0:dt; // waves and ages stop with the player, so the wait never counts in fitness
+	const lifeTime=isDead()?0:dt; // stops with the player, so the wait to restart never counts in fitness
 	wait-=lifeTime;
 	if(wait<=0){
 		spawnWave();
@@ -1268,7 +1289,7 @@ moveHorde=dt=>{
 		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
 		moveBody(zombie,yaw,clamp(far-contact,0,zombie.speed*dt),dt);
 		pushApart(zombie,me);
-		const lower=zombie.y<me.y?zombie:me; // the higher one is out of reach once above the head of the lower one
+		const lower=zombie.y<me.y?zombie:me; // the higher one is out of reach above the head of the lower one
 		if(!isDead()&&me.safeFor<=0&&zombie.recovery<=0&&gap(zombie,me)<contact+ZOMBIE.lunge&&abs(zombie.y-me.y)<lower.shape.height){
 			hurt(zombie);zombie.damageDealt+=zombie.damage;zombie.recovery=ZOMBIE.hitEvery
 		}
@@ -1313,8 +1334,8 @@ draw=(name,tex=gpu.shade)=>{ // every texture is read from unit 0
 },
 frame=now=>{
 	requestAnimationFrame(frame);
-	if(!gpu||now<nextDrawAt-1)return; // 1 ms of slack so jitter on a 60 Hz screen skips nothing
-	nextDrawAt=max(nextDrawAt+1000/MAX_FPS,now); // adding to nextDrawAt instead of now keeps 144 Hz screens at 60, not 48
+	if(!gpu||now<nextDrawAt-1)return; // slack so jitter on a 60 Hz screen skips nothing
+	nextDrawAt=max(nextDrawAt+1000/MAX_FPS,now); // adding to now instead would drop 144 Hz screens to 48
 	const dt=min((now-last)/1000,.05);last=now;
 	const dpr=min(devicePixelRatio,MAX_DPR[touchMode?'touch':'mouse']),width=round(canvas.clientWidth*dpr),height=round(canvas.clientHeight*dpr);
 	if(canvas.width!==width||canvas.height!==height)resize(width,height);
@@ -1329,7 +1350,8 @@ frame=now=>{
 		updateCam(dt)
 	}
 	if(!walk&&!drags.size)cam.yaw+=cam.spin*dt; // a drag holds the view still
-	const center=walk?[me.x,isDead()?me.ground:me.y,me.z]:[0,0,0]; // a ragdoll is placed by its torso, so its ground keeps the view steady
+	// a ragdoll is placed by its torso, so its ground keeps the view steady
+	const center=walk?[me.x,isDead()?me.ground:me.y,me.z]:[0,0,0];
 	aimCamera(center,walk?isoYaw:cam.yaw,half,aspect,V);
 	if(walk){ // after aimCamera, spawning needs this frame's view
 		moveHorde(dt);
@@ -1339,7 +1361,7 @@ frame=now=>{
 		for(const[name,bodies]of entries({player:standing,zombies:zombies.filter(zombie=>!zombie.ragdoll),bullets}))
 			refill(gpu[name],bodies.map(bodyRow));
 		refill(gpu.ragdolls,[...zombies.filter(zombie=>zombie.ragdoll),...corpses,...fallen].flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
-		for(const name in WEAPONS)refill(gpu[name],[...name===held?standing:[],...boxes.filter(box=>box.weapon===name).map(box=>box.gun)].map(bodyRow))
+		for(const name in WEAPONS)refill(gpu[name],[...name===held?standing:[],...crates.filter(crate=>crate.weapon===name).map(crate=>crate.gun)].map(bodyRow))
 	}
 	if(playing)logChanges(); // runs while paused too, so the pause itself is logged
 	assign(uni,{uFocus:[...center,+walk],uHidden:+(walk&&isHidden(isoYaw)),
@@ -1352,7 +1374,7 @@ frame=now=>{
 	if(walk)for(const name of[...Object.keys(MODELS),'ragdolls'])draw(name);
 	draw('trees');
 	draw('buildings',gpu.light);
-	// the heaviest shader, so it follows what can cover it
+	// the heaviest shader, so it comes after what can cover it
 	gl.depthFunc(gl.LEQUAL);draw('terrain');gl.depthFunc(gl.LESS);
 	if(!walk)draw('sides');
 
@@ -1381,10 +1403,10 @@ function readSave(){
 	try{return JSON.parse(localStorage.getItem(SAVE_KEY))}catch{return null} // some browsers block storage
 }
 
-// has to cover everything breedingPool reads, the weapon is all it keeps of the player
+// has to cover everything breedingPool reads
 function saveGame(){
 	const lists={champions,contenders,lastWave,past},
-		herd=[...new Set(Object.values(lists).flat())]; // one zombie can be in several lists, so lists hold places in the herd
+		herd=[...new Set(Object.values(lists).flat())]; // no repeats, since one zombie can be in several lists
 	try{
 		localStorage.setItem(SAVE_KEY,JSON.stringify({seed:world.seed,generation,weapon:held,
 			herd:herd.map(({genes,born,age,damageDealt})=>({genes,born,age,damageDealt})),
@@ -1394,14 +1416,14 @@ function saveGame(){
 }
 
 function loadGame(){
-	const save=readSave(),herd=save.herd.map(zombie=>({...zombie,...express(zombie.genes)})), // traits come from the genes, so they are not saved
+	// traits come from the genes, so they are not saved
+	const save=readSave(),herd=save.herd.map(zombie=>({...zombie,...express(zombie.genes)})),
 		listOf=name=>save.lists[name].map(place=>herd[place]);
 	generation=save.generation;
 	champions=listOf('champions');contenders=listOf('contenders');lastWave=listOf('lastWave');past=listOf('past');
-	loadMap(save.seed??world.seed,()=>startGame(save.weapon)) // older saves can lack either, so they keep the map showing and the starter weapon
+	loadMap(save.seed??world.seed,()=>startGame(save.weapon)) // older saves can lack the seed or the weapon
 }
 
-// logged with its own time whenever it changes
 const LOGGED_CHANGES={
 	game:()=>walk?'playing':'paused'
 },
@@ -1409,10 +1431,10 @@ nameFor=(value,limits)=>Object.keys(limits).find(name=>value<=limits[name]),
 distanceName=body=>nameFor(gap(body,me),STYLE.distance),
 isBeside=site=>gap(site,me)<site.design.radius+STYLE.beside,
 isOnHill=()=>{
-	const{reach,rise}=STYLE.hill,ring=upTo(8).map(k=>groundAt(me.x+cos(k*PI/4)*reach,me.z+sin(k*PI/4)*reach));
+	const{reach,rise}=STYLE.hill,ring=compass(me.x,me.z,reach).map(([x,z])=>groundAt(x,z));
 	return me.y-ring.reduce((sum,y)=>sum+y/ring.length,0)>rise
 },
-// each entry adds one word to a moment, and a new entry here is logged with no other change
+// a new entry here is logged with no other change
 MOMENT={
 	movement:()=>!canJump(me)?'airborne':isAfloat(me)?'swimming':me.gait,
 	direction:({nearest})=>{
@@ -1423,7 +1445,7 @@ MOMENT={
 	distance:({nearest})=>nearest?distanceName(nearest):'no zombies',
 	crowd:({around})=>around?nameFor(around,STYLE.crowd):'',
 	place:()=>me.indoors?'indoors':world.sites.some(isBeside)?'building':isOnHill()?'hill':'open',
-	trigger:({around})=>play.fired?'shooting':around?'holding fire':'' // holding fire means a zombie was in reach of any gun
+	trigger:({around})=>play.fired?'shooting':around?'holding fire':'' // every gun reaches medium, though a wall can still block the shot
 },
 newPlay=()=>({time:0,nextLook:STYLE.every,start:{x:me.x,z:me.z,walked:me.walked},fired:false,moments:[],shots:{},kills:{},cratesPassed:0}),
 noteEvent=what=>play.moments.push({what,seconds:0}),
@@ -1436,14 +1458,14 @@ noteMoment=()=>{
 	play.fired=false
 },
 // a crate counts as passed when the player leaves its building without trading
-noteCrates=()=>boxes.forEach((box,idx)=>{
-	if(isBeside(world.sites[idx]))box.visit??='passed';
+noteCrates=()=>crates.forEach((crate,idx)=>{
+	if(isBeside(world.sites[idx]))crate.visit??='passed';
 	else{
-		if(box.visit==='passed')play.cratesPassed++;
-		box.visit=null
+		if(crate.visit==='passed')play.cratesPassed++;
+		crate.visit=null
 	}
 }),
-// waits for the last pellet, so a shot and its result always share a wave
+// waits for the last pellet, so a shot and its result share a wave
 noteShot=({weapon,distance,landed})=>{
 	const tally=play.shots[`${weapon} ${distance}`]??={landed:0,fired:0};
 	tally.fired++;tally.landed+=landed
