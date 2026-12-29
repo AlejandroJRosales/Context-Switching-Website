@@ -40,6 +40,7 @@ ease=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)},
 dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
 arc=(from,to)=>atan2(sin(to-from),cos(to-from)), // sin and cos wrap the angle so a turn never takes the long way
 turnTo=(from,to,t)=>from+arc(from,to)*min(1,t),
+cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
 add=(p,dir,t)=>p.map((x,k)=>x+dir[k]*t),
 unit=v=>{const l=len(...v);return v.map(x=>x/l)},
 gap=(a,b)=>len(a.x-b.x,a.z-b.z),
@@ -65,6 +66,19 @@ MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7
 ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,reach:1,hitEvery:1,grace:.5,
 	speed:[5,20],burden:.5,health:[1,5],damage:[2,7], // top speed stays under MOVE.run so running escapes
 	flash:{time:.1,tint:[1,0,0]}},
+RAGDOLL={push:4, // meters per second the torso gains per point of damage
+	fling:.6, // share of the push that swings the arms and legs
+	recover:.6,hold:200, // hold is how stiffly a living zombie returns to its walk
+	keepWithin:90, // meters from the player, a dead zombie farther than this is removed, just past the corners of a portrait phone screen
+	still:{speed:.3,time:.5}, // a dead zombie slower than this for this long stops simulating
+	tension:20,damp:3,soft:.35, // soft is the share of a joint's range, next to its limit, where it slows down
+	step:.01,solves:4,friction:.1,emerge:1,nearby:3,
+	body:{radius:.13,height:.15,step:.03}, // each point collides as a tiny body
+	// least, relaxed and most angle, relaxed is loosely the neutral posture bodies take in zero gravity
+	joints:{ // pitch is forward, side is away from the body
+		neck:{pitch:[-.9,.4,1.1],side:[-.7,0,.7]},
+		shoulder:{pitch:[-1,.6,2.8],side:[-.3,.4,1.4]},elbow:{pitch:[0,.9,2.5],side:[-.1,0,.1]},
+		hip:{pitch:[-.8,.9,2],side:[-.3,.2,.8]},knee:{pitch:[-2.4,-.8,0],side:[-.1,0,.1]}}},
 GENES={codons:6,mutation:.06,vivid:[.1,1],bright:[.3,.75],
 	pool:20,allTime:.45,recent:.45,
 	elite:.35,fade:.9,
@@ -123,7 +137,7 @@ roofed=(body,sweep,paint,roof,[x,y,z],[w,h,d],rise,eave=1)=>{
 		...SLOPES.map(shape=>[roof,[x,top-rise*(grow-1),z],[w+2*eave,rise*grow*1.25,d+2*eave],{shape,sweep}])]
 },
 // the bar is thicker than the post so their faces never flicker
-cross=([x,y,z],h)=>[[slate,[x,y,z],[.35,h,.35]],[slate,[x,y+h*.65,z],[h*.55,.4,.4]]],
+steeple=([x,y,z],h)=>[[slate,[x,y,z],[.35,h,.35]],[slate,[x,y+h*.65,z],[h*.55,.4,.4]]],
 crate=([x,y,z])=>{
 	const[w,h,d]=CRATE.size,{lid}=CRATE,whole=(paint,at,size)=>[paint,at,size,BOX,false,null,true];
 	return[whole(moss,[x,y,z],[w-.1,h-lid,d-.1]),whole(wood,[x,y+h-lid,z],[w,lid,d])]
@@ -141,7 +155,7 @@ DESIGNS=[
 		...roofed(room,alongZ,teal,rust,[-3,0,-2],[6.5,12.5,7],3),
 		...roofed(room,alongX,teal,orange,[5.9,0,1],[8.9,5.5,8],2.4,1.2),
 		...flatTop(room,teal,[-8.9,0,2],[5,3.6,8]),
-		...cross([-3,16,-2],3.2)]], // sunk slightly into the ridge
+		...steeple([-3,16,-2],3.2)]], // sunk slightly into the ridge
 	[29,17,[ // mill
 		...flatTop(room,grey,[0,0,0],[25,5.5,12]),
 		...flatTop(block,teal,[-8.5,6,-2],[6,8.5,6.5]),
@@ -171,6 +185,32 @@ MODELS={
 	...Object.fromEntries(entries(GUN_PARTS).map(([name,parts])=>[name,aimed(parts)])),
 	bullets:[[1,[tracer,[0,0,0],[.14,.14,2]]]],
 },
+
+// the skeleton is read off the zombie model, so changing the model changes the ragdoll
+SKELETON=(()=>{
+	const[legL,legR,armL,armR,torso,skull,hair]=MODELS.zombies,{neck,shoulder,elbow,hip,knee}=RAGDOLL.joints,
+		points=[],bones=[],limbs=[],boxes=[],
+		addPoint=(at,swing,hangs,planted=false)=>points.push({at,swing,hangs,planted})-1,
+		addBone=(from,to,joint,parent,mirror,way)=>bones[bones.length]={id:bones.length,from,to,ends:[from,to],joint:[joint.pitch,joint.side],parent,mirror,way,length:len(...add(points[to].at,points[from].at,-1))},
+		centerOf=ids=>upTo(3).map(k=>ids.reduce((sum,id)=>sum+points[id].at[k],0)/ids.length),
+		addBox=([,[paint,[x,y,z],[w,h,d]]],bone,pivots,from=0,to=1)=>boxes.push({bone,pivots,
+			paint:paint.map(v=>v/100),size:[w,h*(to-from),d],offset:add([x,y+h*(from+to)/2,z],centerOf(pivots),-1)}),
+		addLimb=(part,upper,lower,fling)=>{ // one box becomes two, so it can bend in the middle
+			const[swing,[,[x,y,z],[,h]]]=part,top=y+h,isLeg=fling<0,mirror=x<0?-1:1,
+				[root,middle,tip]=[1,.5,0].map(t=>addPoint([x,y+h*t,z],swing,top,isLeg&&!t)),
+				high=addBone(root,middle,upper,null,mirror,-1),low=addBone(middle,tip,lower,high,mirror,-1);
+			addBox(part,high,high.ends,.5,1);addBox(part,low,low.ends,0,.5);
+			limbs.push({root,middle,tip,fling})
+		};
+	// arms swing with the hit and legs against it, since feet on the ground resist it
+	for(const leg of[legL,legR])addLimb(leg,hip,knee,-1);
+	for(const arm of[armL,armR])addLimb(arm,shoulder,elbow,1);
+	const[,[,[x,y,z],[,h]]]=skull,base=addPoint([x,y,z],0,0),head=addBone(base,addPoint([x,y+h,z],0,0),neck,null,1,1),
+		core=[...limbs.map(({root})=>root),base];
+	addBox(torso,null,core);addBox(skull,head,head.ends);addBox(hair,head,head.ends);
+	const center=centerOf(core);
+	return{points,bones,limbs,boxes,core,coreShape:core.map(id=>add(points[id].at,center,-1))}
+})(),
 
 grid=(channels=1)=>new Float32Array(N*N*channels),
 
@@ -262,7 +302,7 @@ boxBlur=(src,r)=>{
 	};
 	return pass(pass(src,1),N)
 },
-ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:4,aSwing:1,aAim:2,aGround:4,aTint:3},
+ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:4,aSwing:1,aAim:2,aGround:4,aTint:3,aCenter:3,aRight:3,aUp:3,aBack:3},
 pickSites=(Y,rnd)=>{
 	const sites=[],plot=grid(),spot=()=>(rnd()*2-1)*LIMIT;
 	for(let n=SITE.tries;n--&&sites.length<SITE.count;){
@@ -287,7 +327,7 @@ partFaces=([paint,at,size,{shape,sweep=alongZ}=BOX,glazed,,whole])=>{
 	const place=(...p)=>sweep(...p).map((v,k)=>at[k]+v*size[k]),
 		face=(st,o,...ends)=>{
 		const[u,v]=ends.map(end=>add(end,o,-1)),spans=[len(...u),len(...v)],
-			n=unit([u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]);
+			n=unit(cross(u,v));
 		return{st,o,u,v,n,d:dot(n,o),paint:paint.map(v=>v/100),spans,whole,base:at[1],cols:glazed&&abs(n[1])<.5?round(spans[0]/bay):0}
 	};
 	return[...[.5,-.5].map(c=>face(shape.map(([a,b])=>[.5+2*a*c,b]),place(-c,0,c),place(c,0,c),place(-c,1,c))),
@@ -466,6 +506,14 @@ float vnoise(vec2 p){
 }
 `,
 
+FIGURE_END=`
+	if(uShadow>0.){w-=uSun*dot(w-vec3(aInst.x,aGround.w,aInst.z),aGround.xyz)/max(dot(uSun,aGround.xyz),.25);w.y+=.08;}
+	place(w,n);vFeet=aInst.xyz;`,
+FIGURE_FRAG=`
+	float sun=texture2D(uMap,tileUV(vFeet)).r;
+	if(uShadow>0.){gl_FragColor=vec4(0,0,0,.6*sun);return;}
+	finish(vColor*builtLight(normalize(vN),sun,1.));`,
+
 SHADERS={
 	terrain:['varying vec3 vL;','place(aPos,aNrm);vL=aLit;',
 	`
@@ -533,13 +581,11 @@ SHADERS={
 	figure:['varying vec3 vColor,vFeet;',` // aInst is feet, heading. aLimb is swing direction, 1 if it aims, pivot. aAim is gun yaw, pitch
 	vec3 pivot=vec3(aLimb.zw,0);mat2 tilt=turn(aLimb.x*aSwing+aLimb.y*aAim.y),aim=turn(aLimb.y*aAim.x),face=turn(aInst.w);
 	vec3 p=aPos-pivot,n=aNrm;p.yz=tilt*p.yz;p.xz=aim*p.xz;p.xz=face*(p.xz+pivot.xz);n.yz=tilt*n.yz;n.xz=face*(aim*n.xz);
-	vec3 w=aInst.xyz+p+vec3(0,pivot.y,0);
-	if(uShadow>0.){w-=uSun*dot(w-vec3(aInst.x,aGround.w,aInst.z),aGround.xyz)/max(dot(uSun,aGround.xyz),.25);w.y+=.08;}
-	place(w,n);vColor=aColor*aTint;vFeet=aInst.xyz;`,
-	`
-	float sun=texture2D(uMap,tileUV(vFeet)).r;
-	if(uShadow>0.){gl_FragColor=vec4(0,0,0,.6*sun);return;}
-	finish(vColor*builtLight(normalize(vN),sun,1.));`],
+	vec3 w=aInst.xyz+p+vec3(0,pivot.y,0);vColor=aColor*aTint;${FIGURE_END}`,FIGURE_FRAG],
+
+	ragdolls:['varying vec3 vColor,vFeet;',` // one instance per box, its axes are as long as its sides
+	mat3 axes=mat3(aRight,aUp,aBack);
+	vec3 w=aCenter+axes*aPos,n=normalize(axes*aNrm);vColor=aTint;${FIGURE_END}`,FIGURE_FRAG],
 };
 
 function program([shared,vertex,frag]){
@@ -581,12 +627,22 @@ drawItem=(prog,buffers,idx)=>{
 	vaos.bindVertexArrayOES(null);
 	return item
 },
-refill=(item,bodies)=>{
-	const{floats,buf}=item,size=bodies.length*floats;
+tintOf=body=>body.flash>0?ZOMBIE.flash.tint:body.tint,
+bodyRow=body=>[body.x,body.y,body.z,body.yaw,body.swing,body.gunYaw,body.gunPitch,...plane(body),...tintOf(body)],
+ragdollRows=body=>{
+	const{spots}=body.ragdoll,frames=framesOf(spots),ground=plane(body),tint=tintOf(body);
+	return SKELETON.boxes.map(({bone,pivots,paint,size,offset})=>{
+		const axes=bone?frames.bones[bone.id]:frames.core;
+		return[body.x,body.y,body.z,body.yaw,...ground,...paint.map((v,k)=>v*tint[k]),
+			...fromFrame(axes,offset,middleOf(spots,pivots)),...axes.flatMap((axis,k)=>axis.map(v=>v*size[k]))]
+	})
+},
+refill=(item,rows)=>{
+	const{floats,buf}=item,size=rows.length*floats;
 	if(size>packed.length)packed=new Float32Array(2*size);
-	bodies.forEach((body,row)=>packed.set([body.x,body.y,body.z,body.yaw,body.swing,body.gunYaw,body.gunPitch,...plane(body),...body.flash>0?ZOMBIE.flash.tint:body.tint],row*floats));
+	rows.forEach((row,idx)=>packed.set(row,idx*floats));
 	gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,packed.subarray(0,size),gl.DYNAMIC_DRAW);
-	item.copies=bodies.length
+	item.copies=rows.length
 },
 fillTex=(t,width,height,data,format,type=gl.UNSIGNED_BYTE)=>{
 	const target=gl.TEXTURE_2D;
@@ -661,6 +717,8 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 		buildings:[[built.mesh,'aPos aNrm aPaint aWall']],
 		sides:[[sidesMesh(Y),'aPos aNrm aKind']],
 		water:quad,blur:quad,
+		ragdolls:[[partFaces([plain,[0,-.5,0],[1,1,1]]).flatMap(f=>fan(f,([s,t])=>[...onFace(f,s,t),...f.n])),'aPos aNrm'],
+			[[],'aInst aGround aTint aCenter aRight aUp aBack',1]],
 	};
 	for(const name in MODELS)meshes[name]=[[modelMesh(MODELS[name]),'aPos aNrm aColor aLimb'],[[],'aInst aSwing aAim aGround aTint',1]];
 	G={
@@ -676,7 +734,7 @@ keys={},axis=(plus,minus)=>(keys[plus]||0)-(keys[minus]||0);
 
 let walk=false,me=newBody(0,0,0,0),
 	isoYaw,goalYaw,moveYaw,
-	zombies,bullets,wait,waves,target,hold,queued,held,cooldown,boxes,
+	zombies,corpses,bullets,wait,waves,target,hold,queued,held,cooldown,boxes,
 	champions=[],contenders=[],lastWave=[],past=[],generation=0, // land keeps these so the horde goes on adapting after the player dies
 	trigger=null;
 
@@ -686,7 +744,7 @@ groundAt=(x,z)=>max(yAt(x,z),-MOVE.wade), // bodies float in deep water
 land=()=>{
 	isoYaw=goalYaw=WALK.yaw;
 	me={...newBody(0,yAt(0,0),0,isoYaw+PI),health:HEALTH,safeFor:0};
-	zombies=[];bullets=[];waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
+	zombies=[];corpses=[];bullets=[];waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
 	held=CRATE.starter;cooldown=0;boxes=world.sites.map(newBox)
 },
 
@@ -778,21 +836,28 @@ canvas.onwheel=e=>{
 	e.preventDefault();
 	zoomTo(cam.dist*exp(e.deltaY*cam.zoom))
 };
-const enter=(site,body)=>{
-	const{design,x,y,z,into,outOf}=site,dx=body.x-x,dz=body.z-z,reach=design.radius+MOVE.radius;let floorY=-Infinity;
+const enter=(site,body,{radius,height,step})=>{
+	const{design,x,y,z,into,outOf}=site,dx=body.x-x,dz=body.z-z,reach=design.radius+radius;let floorY=-Infinity;
 	if(abs(dx)>reach||abs(dz)>reach||len(dx,dz)>reach)return floorY; // most buildings are far away
-	const p=into([dx,0,dz]),inside=(k,at,size)=>size[k]/2+MOVE.radius-abs(p[k]-at[k]);
+	const p=into([dx,0,dz]),inside=(k,at,size)=>size[k]/2+radius-abs(p[k]-at[k]);
 	for(const[,at,size,,,room]of design.parts){
 		if(room&&abs(p[0]-room[0])<room[2]/2&&abs(p[2]-room[1])<room[3]/2)body.indoors=true;
 		const base=y+at[1],top=base+size[1],inX=inside(0,at,size),inZ=inside(2,at,size);
 		if(min(inX,inZ)<=0)continue;
-		if(base>body.y+MOVE.height)body.ceiling=min(body.ceiling,base);
-		else if(top<=body.y+MOVE.step)floorY=max(floorY,top);
+		if(base>body.y+height)body.ceiling=min(body.ceiling,base);
+		else if(top<=body.y+step)floorY=max(floorY,top);
 		else{const k=inX<inZ?0:2;p[k]+=min(inX,inZ)*(p[k]<at[k]?-1:1)}
 	}
 	const[outX,,outZ]=outOf(p);body.x=x+outX;body.z=z+outZ;
 	return floorY
 },
+collide=(body,sites=world.sites,size=MOVE)=>{
+	body.indoors=false;body.ceiling=Infinity; // enter sets them
+	let floorY=-Infinity;
+	for(const site of sites)floorY=max(floorY,enter(site,body,size));
+	body.ground=max(floorY,groundAt(body.x,body.z))
+},
+roofOver=(body,{height}=MOVE)=>body.ceiling-height-.01, // the gap keeps a roof from counting as a wall
 footing=(body,yaw)=>{
 	const[nx,ny,nz,ground]=plane(body),incline=atan2(nz*cos(yaw)-nx*sin(yaw),ny),afloat=ground===-MOVE.wade;
 	return(afloat?MOVE.swim:1)*(1-MOVE.climb*max(0,incline)/(PI/2))
@@ -803,10 +868,7 @@ slide=(body,yaw,dist)=>{
 	for(let k=steps;k--;){ // short strides so running never skips a wall
 		body.x=onMap(body.x+sin(yaw)*stride);
 		body.z=onMap(body.z-cos(yaw)*stride);
-		body.indoors=false;body.ceiling=Infinity; // enter sets them
-		let floorY=-Infinity;
-		for(const site of world.sites)floorY=max(floorY,enter(site,body));
-		body.ground=max(floorY,groundAt(body.x,body.z))
+		collide(body)
 	}
 	return dist
 },
@@ -814,8 +876,7 @@ moveBody=(body,yaw,dist,dt)=>{
 	const walked=slide(body,yaw,dist);
 	body.walked+=walked;body.swing=walked&&MOVE.swing*sin(body.walked*MOVE.pace);
 	body.vy-=MOVE.gravity*dt;body.y+=body.vy*dt;
-	const roofY=body.ceiling-MOVE.height-.01, // the gap keeps a roof from counting as a wall
-		y=clamp(body.y,body.ground,roofY);
+	const y=clamp(body.y,body.ground,roofOver(body));
 	if(y!==body.y)assign(body,{y,vy:0})
 },
 plane=({x,z,ground})=>{
@@ -933,6 +994,136 @@ inWall=p=>world.sites.some(({design,x,y,z,into})=>{
 	return len(q[0],q[2])<design.radius&&design.parts.some(([,at,size])=>[0,size[1]/2,0].every((lift,k)=>abs(q[k]-at[k]-lift)<size[k]/2))
 }),
 
+// a frame is three unit axes, right, up and back
+fromFrame=([right,up,back],[x,y,z],at)=>add(add(add(at,right,x),up,y),back,z),
+middleOf=(spots,ids)=>{
+	const sum=[0,0,0];
+	for(const id of ids)for(let k=0;k<3;k++)sum[k]+=spots[id][k];
+	return sum.map(v=>v/ids.length)
+},
+framesOf=spots=>{
+	const[hipL,hipR,shoulderL,shoulderR]=SKELETON.limbs.map(({root})=>spots[root]),
+		side=unit(add(add(add(hipR,hipL,-1),shoulderR,1),shoulderL,-1)),
+		spine=add(add(add(shoulderL,shoulderR,1),hipL,-1),hipR,-1),
+		facing=(right,up)=>{const back=unit(cross(right,up));return[cross(up,back),up,back]},
+		back=unit(cross(side,spine)),core=[side,cross(back,side),back];
+	return{core,bones:SKELETON.bones.map(({from,to,way})=>facing(side,unit(add(spots[to],spots[from],-1)).map(v=>v*way)))}
+},
+parentFrame=(frames,{parent})=>parent?frames.bones[parent.id]:frames.core,
+// pitch and side of each bone as seen from the bone it hangs on
+anglesOf=frames=>SKELETON.bones.map(bone=>{
+	const{id,way,mirror,joint:[[,relaxed]]}=bone,[right,up,back]=parentFrame(frames,bone),along=frames.bones[id][1].map(v=>v*way);
+	return[relaxed+arc(relaxed,atan2(-dot(along,back),way*dot(along,up))),mirror*asin(clamp(dot(along,right),-1,1))]
+}),
+// slows a joint near its limits like stretching muscle, and pulls it gently toward its relaxed angle
+softLimit=(angle,before,[least,relaxed,most],dt)=>{
+	const{soft,damp,tension}=RAGDOLL,limit=angle>relaxed?most:least,moved=arc(before,angle),
+		tight=moved*(limit-relaxed)>0?ease(1-soft,1,(angle-relaxed)/(limit-relaxed)):0,
+		slowed=before+moved*(1-max(tight,damp*dt));
+	return clamp(slowed+(relaxed-slowed)*tension*dt*dt,least,most)
+},
+spin=(spots,ids,turn)=>{
+	const center=middleOf(spots,ids);
+	for(const id of ids)spots[id]=add(spots[id],cross(turn,add(spots[id],center,-1)),1)
+},
+inertia=(spots,ids)=>{
+	const center=middleOf(spots,ids);
+	return ids.reduce((sum,id)=>sum+len(...add(spots[id],center,-1))**2,0)
+},
+bendJoints=(spots,before,dt)=>{
+	const frames=framesOf(spots),angles=anglesOf(frames);
+	for(const bone of SKELETON.bones){
+		const{id,ends,joint,parent,mirror,way}=bone,
+			[pitch,side]=joint.map((range,k)=>softLimit(angles[id][k],before[id][k],range,dt)),
+			along=frames.bones[id][1].map(v=>v*way),
+			goal=fromFrame(parentFrame(frames,bone),[mirror*sin(side),way*cos(side)*cos(pitch),-cos(side)*sin(pitch)],[0,0,0]),
+			turn=cross(along,goal),holder=parent?parent.ends:SKELETON.core,
+			own=inertia(spots,ends),other=inertia(spots,holder);
+		// both sides turn by their inertia, so a joint never spins the whole body by itself
+		spin(spots,ends,turn.map(v=>v*other/(own+other)));
+		spin(spots,holder,turn.map(v=>-v*own/(own+other)))
+	}
+},
+keepLengths=spots=>{
+	for(const{from,to,length}of SKELETON.bones){
+		const apart=add(spots[to],spots[from],-1),fix=(1-length/len(...apart))/2;
+		spots[from]=add(spots[from],apart,fix);spots[to]=add(spots[to],apart,-fix)
+	}
+	const{core,coreShape}=SKELETON,center=middleOf(spots,core),frame=framesOf(spots).core;
+	core.forEach((id,k)=>{spots[id]=fromFrame(frame,coreShape[k],center)})
+},
+hitWorld=(spots,before,sites,sunk,dt)=>spots.forEach((spot,id)=>{
+	const{body,friction,emerge}=RAGDOLL,point={x:spot[0],y:before[id][1],z:spot[2]}; // the height it came from tells a floor from a ceiling
+	collide(point,sites,body);
+	const surface=point.ground+(SKELETON.points[id].planted?0:body.radius);
+	// walking feet sink into slopes, and forcing them out at once would launch the body
+	sunk[id]=max(0,(sunk[id]??surface-before[id][1])-emerge*dt);
+	const lowest=surface-sunk[id],y=max(lowest,min(spot[1],roofOver(point,body))),
+		drag=y===lowest?friction:0;
+	spots[id]=[mix(point.x,before[id][0],drag),y,mix(point.z,before[id][2],drag)]
+}),
+// where the walk animation puts each point, matches the figure shader
+walkPose=body=>{
+	const face=turnBy(body.yaw);
+	return SKELETON.points.map(({at:[x,y,z],swing,hangs})=>{
+		const tilt=swing*body.swing,down=y-hangs;
+		return add([body.x,body.y,body.z],face([x,hangs+down*cos(tilt),z+down*sin(tilt)]),1)
+	})
+},
+newRagdoll=body=>({spots:walkPose(body),speeds:SKELETON.points.map(()=>[0,0,0]),at:[body.x,body.y,body.z],limp:1,sunk:[],stillFor:0,rows:null}), // rows are kept once a dead zombie lies still,
+// pushes the center of the body, harder the more damage the hit does
+shove=(body,dir,damage)=>{
+	const{speeds}=body.ragdoll??=newRagdoll(body),{core,limbs}=SKELETON,speed=damage*RAGDOLL.push,
+		push=(id,amount)=>{speeds[id]=add(speeds[id],dir,amount)};
+	body.ragdoll.limp=1;
+	for(const id of core)push(id,speed);
+	for(const{middle,tip,fling}of limbs){
+		const swing=speed*RAGDOLL.fling*fling*mix(.5,1.5,random()); // random so the limbs never move alike
+		push(middle,swing/2);push(tip,swing)
+	}
+},
+// pose is what a living zombie's muscles aim for, a dead one has none and falls
+tumble=(body,dt,pose)=>{
+	const{ragdoll}=body,{step,solves,hold,nearby}=RAGDOLL,steps=ceil(dt/step),h=dt/steps,
+		sites=world.sites.filter(site=>gap(site,body)<site.design.radius+nearby),
+		grip=pose&&mix(hold*h*h,1,(1-ragdoll.limp)**3);
+	for(let n=steps;n--;){
+		const before=ragdoll.spots,angles=anglesOf(framesOf(before)),
+			spots=before.map((spot,id)=>add(spot,ragdoll.speeds[id],h));
+		if(!pose)for(const spot of spots)spot[1]-=MOVE.gravity*h*h;
+		bendJoints(spots,angles,h);
+		// after the joints, or their soft limits would keep the legs from straightening again
+		if(pose)spots.forEach((spot,id)=>{spots[id]=add(spot,add(pose[id],spot,-1),SKELETON.points[id].planted?1:grip)});
+		for(let k=solves;k--;)keepLengths(spots);
+		if(!pose)hitWorld(spots,before,sites,ragdoll.sunk,h); // the walk already keeps a living body out of walls
+		ragdoll.speeds=spots.map((spot,id)=>add(spot,before[id],-1).map(v=>v/h));
+		ragdoll.spots=spots
+	}
+},
+moveRagdolls=dt=>{
+	for(const zombie of zombies){
+		const{ragdoll}=zombie;
+		if(!ragdoll)continue;
+		ragdoll.limp-=dt/RAGDOLL.recover;
+		if(ragdoll.limp<=0){zombie.ragdoll=null;continue}
+		const at=[zombie.x,zombie.y,zombie.z],walked=add(at,ragdoll.at,-1);
+		ragdoll.spots=ragdoll.spots.map(spot=>add(spot,walked,1));ragdoll.at=at; // the walk carries the body along
+		tumble(zombie,dt,walkPose(zombie))
+	}
+	corpses=corpses.filter(corpse=>gap(corpse,me)<=RAGDOLL.keepWithin);
+	for(const corpse of corpses){
+		const{ragdoll}=corpse,{still}=RAGDOLL;
+		if(ragdoll.rows)continue;
+		corpse.flash-=dt;
+		tumble(corpse,dt);
+		const center=middleOf(ragdoll.spots,SKELETON.core),speed=len(...add(center,[corpse.x,corpse.y,corpse.z],-1))/dt;
+		[corpse.x,corpse.y,corpse.z]=center;
+		collide(corpse,world.sites,RAGDOLL.body); // its shadow needs the ground below it
+		ragdoll.stillFor=speed<still.speed?ragdoll.stillFor+dt:0;
+		if(ragdoll.stillFor>still.time)ragdoll.rows=ragdollRows(corpse)
+	}
+},
+
 // short steps so a bullet never skips a target
 flyBullet=(bullet,dt)=>{
 	for(let left=GUN.speed*dt;left>0;left-=GUN.step){
@@ -940,7 +1131,8 @@ flyBullet=(bullet,dt)=>{
 		if(hit>=0){
 			const zombie=zombies[hit];
 			zombie.health-=bullet.damage;zombie.flash=ZOMBIE.flash.time;
-			if(zombie.health<=0)zombies.splice(hit,1)
+			shove(zombie,bullet.dir,bullet.damage);
+			if(zombie.health<=0)corpses.push(...zombies.splice(hit,1))
 		}
 		if(hit>=0||bullet.range<=0||bullet.y<yAt(bullet.x,bullet.z)||inWall(bullet))return false;
 		[bullet.x,bullet.y,bullet.z]=add(at,bullet.dir,GUN.step);bullet.range-=GUN.step
@@ -1081,10 +1273,12 @@ frame=now=>{
 	aimCamera(center,walk?isoYaw:cam.yaw,half,aspect,V);
 	if(walk){ // after aimCamera, spawning needs this frame's view
 		moveHorde(dt);
+		moveRagdolls(dt);
 		bullets=bullets.filter(bullet=>flyBullet(bullet,dt));
-		for(const[name,bodies]of entries({player:[me],zombies,bullets}))
-			refill(G[name],bodies);
-		for(const name in WEAPONS)refill(G[name],[...name===held?[me]:[],...boxes.filter(box=>box.weapon===name).map(box=>box.gun)])
+		for(const[name,bodies]of entries({player:[me],zombies:zombies.filter(zombie=>!zombie.ragdoll),bullets}))
+			refill(G[name],bodies.map(bodyRow));
+		refill(G.ragdolls,[...zombies.filter(zombie=>zombie.ragdoll),...corpses].flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
+		for(const name in WEAPONS)refill(G[name],[...name===held?[me]:[],...boxes.filter(box=>box.weapon===name).map(box=>box.gun)].map(bodyRow))
 	}
 	assign(uni,{uFocus:[...center,+walk],uHidden:+(walk&&isHidden(isoYaw)),
 		uCut:walk&&me.indoors?SITE.knee:1e3,uFog:V.fog,uSize:walk?V.far:EDGE,uTime:now/1000});
@@ -1093,7 +1287,7 @@ frame=now=>{
 	gl.clearColor(...BG,1);
 	gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);
 	gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
-	if(walk)for(const name in MODELS)draw(name);
+	if(walk)for(const name of[...Object.keys(MODELS),'ragdolls'])draw(name);
 	draw('trees');
 	draw('buildings',G.light);
 	// terrain has the heaviest shader, so it follows what can cover it, and it wins equal depths
@@ -1105,7 +1299,7 @@ frame=now=>{
 	if(walk){ // the stencil darkens each pixel once however many parts overlap
 		uni.uShadow=1;
 		gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,1);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);gl.depthMask(false);
-		draw('player');draw(held);draw('zombies');
+		for(const name of['player',held,'zombies','ragdolls'])draw(name);
 		gl.depthMask(true);gl.disable(gl.STENCIL_TEST);
 		uni.uShadow=0
 	}
