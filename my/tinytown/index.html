@@ -36,7 +36,7 @@ sigmoid=x=>1/(1+exp(-x)),
 mix=(a,b,t)=>a*(1-t)+b*t,
 ease=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)},
 dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
-arc=(from,to)=>atan2(sin(to-from),cos(to-from)), // sin and cos wrap the angle so a turn never takes the long way
+arc=(from,to)=>atan2(sin(to-from),cos(to-from)), // wraps the angle so a turn never takes the long way
 turnTo=(from,to,t)=>from+arc(from,to)*min(1,t),
 cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
 add=(p,dir,t)=>p.map((x,k)=>x+dir[k]*t),
@@ -44,21 +44,21 @@ unit=v=>{const l=len(...v);return v.map(x=>x/l)},
 gap=(a,b)=>len(a.x-b.x,a.z-b.z),
 turnBy=yaw=>{const c=cos(yaw),s=sin(yaw);return([x,y,z])=>[x*c-z*s,y,x*s+z*c]},
 // meters, seconds and radians unless noted
-DEFAULT_SEED=3132024, // the map shown when the page opens, 03132024 without its leading zero since JavaScript rejects one
-N=512,
+DEFAULT_SEED=3132024, // 03132024, JavaScript rejects the leading zero
+GRID_SIZE=512,
 CELL=5,
-H=520,
-SEABED=-.25, // fraction of H
+PEAK=520,
+SEABED=-.25, // fraction of PEAK
 RAIN={drops:.8,radius:2,inertia:.05,capacity:4,minCap:.01,
 	erode:.3,deposit:.3,dry:.01,gravity:4,steps:30}, // radius in cells
 BLURS=1,
 SUN=unit([.55,.42,.3]),
-SOFT=8, // higher is sharper
-BIAS=1,
+SHADOW_SHARPNESS=8,
+SHADOW_BIAS=1,
 AO={radius:6,gain:.012,min:.45}, // radius in cells
-BIOME={treeline:.42,snowline:.55,beach:4,flatness:[.8,.9]}, // treeline and snowline are fractions of H
+BIOME={treeline:.42,snowline:.55,beach:4,flatness:[.8,.9]}, // treeline and snowline are fractions of PEAK
 TREE={max:30000,perCell:1.2,minSize:9,maxSize:18,stray:.01,sink:.03,shadow:.4,shadowRes:4}, // shadow is the light left
-SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // maxHeight is a fraction of H
+SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab:.5,wall:.3,knee:.5,door:[1.6,2.2], // maxHeight is a fraction of PEAK
 	bake:{tile:160,rays:24,reach:35}}, // tile in texels
 MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2,
 	radius:.4,height:1.9,step:.7,stride:.25},
@@ -69,12 +69,12 @@ ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,lunge:.2,hitEve
 RAGDOLL={push:4, // meters per second the torso gains per point of damage
 	fling:.6, // share of the push that swings the arms and legs
 	recover:.6,hold:200, // hold is how stiffly a living zombie returns to its walk
-	keepWithin:90, // meters from the player, a dead zombie farther than this is removed, just past the corners of a portrait phone screen
-	still:{speed:.3,time:.5}, // a dead zombie slower than this for this long stops simulating
-	tension:20,damp:3,soft:.35, // soft is the share of a joint's range, next to its limit, where it slows down
+	keepWithin:90, // just past the corners of a portrait phone screen
+	still:{speed:.3,time:.5}, // a dead body slower than this for this long stops simulating
+	tension:20,damp:3,soft:.35, // soft is the share of a range, next to its limit, where a joint slows
 	step:.01,solves:4,friction:.1,emerge:1,nearby:3,
-	body:{radius:.13,height:.15,step:.03}, // each point collides as a tiny body
-	// least, relaxed and most angle, relaxed is loosely the neutral posture bodies take in zero gravity
+	body:{radius:.13,height:.15,step:.03},
+	// least, relaxed and most angle, relaxed is loosely the posture of zero gravity
 	joints:{ // pitch is forward, side is away from the body
 		neck:{pitch:[-.9,.4,1.1],side:[-.7,0,.7]},
 		shoulder:{pitch:[-1,.6,2.8],side:[-.3,.4,1.4]},elbow:{pitch:[0,.9,2.5],side:[-.1,0,.1]},
@@ -83,9 +83,9 @@ GENES={codons:6,mutation:.06,
 	pool:20,allTime:.45,recent:.45,
 	elite:.35,fade:.9,
 	alike:.15,memory:200},
-SAVE_KEY=`tiny-town-population-${GENES.codons}`, // genes of another length cannot be read, so they get their own save
+SAVE_KEY=`tiny-town-population-${GENES.codons}`, // genes of another length cannot be read
 HEALTH=100,
-DEATH={rest:3,maxWait:8}, // a new life starts once the body has lain still for rest, or maxWait after dying if it is still sliding
+DEATH={rest:3,maxWait:8}, // maxWait covers a body that never stops sliding
 GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5},
 PISTOL={pellets:1,damage:2,spray:0,every:.35,range:200},
 WEAPONS={
@@ -97,19 +97,19 @@ cam={dist:1860,minDist:300,maxDist:9000,yaw:-.67,pitch:-.4,spin:-.08,minPitch:-1
 	fov:40,near:2,far:20000,fog:.00002}, // fov in degrees, a positive spin carries the near shore to the right
 WALK={size:44,yaw:PI/4,turn:4,probe:PI/12,pitch:-.6155,dist:160,near:1,far:4000,fog:0,
 	blur:[.3,1.3,.018],blurReads:16,blurTurn:.9},
-BG=[.2,.2,.2],
+BACKGROUND=[.2,.2,.2],
 TOUCH={radius:60,rightFrom:.5,doubleTap:300}, // CSS px, screen fraction, milliseconds
 MAX_DPR={mouse:2,touch:1.5}, // lower for phone frame rates
 MAX_FPS=60,
 
-HALF=(N-1)/2,EDGE=HALF*CELL,LIMIT=EDGE-CELL,
-BASE=-SEABED*H*1.3,
+HALF=(GRID_SIZE-1)/2,EDGE=HALF*CELL,LIMIT=EDGE-CELL,
+BASE=-SEABED*PEAK*1.3,
 meters=cells=>(cells-HALF)*CELL,
 cells=m=>m/CELL+HALF,
-TREELINE=BIOME.treeline*H,
+TREELINE=BIOME.treeline*PEAK,
 PINE=[[.07,0,.3,0],[.36,.15,.72,1],[.25,.45,1,1]],
 PINE_R=max(...PINE.map(c=>c[0])),
-SHADE_SIZE=N*TREE.shadowRes,SHADE_TEXEL=(N-1)/SHADE_SIZE, // the map side in texels, one texel in cells
+SHADE_SIZE=GRID_SIZE*TREE.shadowRes,SHADE_TEXEL=(GRID_SIZE-1)/SHADE_SIZE, // texels per map side, cells per texel
 GOLDEN_ANGLE=2.4, // spreads points evenly without lining them up
 
 // outlines must be convex, fan and escapes rely on it
@@ -122,9 +122,9 @@ ROUND={shape:upTo(10).map(k=>[cos(k*PI/5)/2,sin(k*PI/5)/2+.5]),sweep:alongY},
 orange=[74,25,12],rust=[50,17,11],brick=[45,17,12],wood=[27,19,16],teal=[15,34,37],skin=[80,58,43],
 grey=[52,45,37],slate=[27,29,31],metal=[58,63,65],stack=[45,64,68],white=[70,72,74],
 moss=[32,56,22],plain=[100,100,100],dim=[50,50,50],tracer=[150,140,95],
-undeadTint=[.58,.74,.52], // a soft green as fractions, paler than the grass so zombies stand out from it
+undeadTint=[.58,.74,.52], // fractions, paler than the grass so zombies stand out
 
-// [paint, base center, size, shape, has windows, footprint of the room it starts, ignores the wall cut]
+// [paint, base center, size, shape, has windows, room footprint, ignores the wall cut]
 {bay,sill,door:[doorW,doorH],wall}=SITE,PANE=[.6,sill,doorH].map(m=>m/bay),
 block=(paint,at,size)=>[[paint,at,size,BOX,true]],
 room=(paint,[x,y,z],[w,h,d])=>{
@@ -144,27 +144,27 @@ crate=([x,y,z])=>{
 	const[w,h,d]=CRATE.size,{lid}=CRATE,whole=(paint,at,size)=>[paint,at,size,BOX,false,null,true];
 	return[whole(moss,[x,y,z],[w-.1,h-lid,d-.1]),whole(wood,[x,y+h-lid,z],[w,lid,d])]
 },
-DESIGNS=[
-	[31,21,[ // lodge
+DESIGNS=Object.values({
+	lodge:[31,21,[
 		...roofed(room,alongX,brick,orange,[0,0,0],[26,6,15],1.6,1.3),
 		...roofed(block,alongX,wood,orange,[-5,7,0],[11,5.5,8],1.3),
 		...roofed(block,alongZ,rust,rust,[4,6.7,-3],[6,5.5,6],3,.4),
 		[stack,[9,0,1],[2.8,17,2.8],ROUND],[white,[9,17,1],[3.6,1,3.6],ROUND]]],
-	[19,20,[ // barn
+	barn:[19,20,[
 		[white,[0,0,0],[15,.6,16]],...room(brick,[0,.6,0],[10,6,12]),
 		[metal,[0,6.6,0],[11.4,6,13.2],BARN_ROOF],[teal,[0,8,6.6],[2,2.2,.3]]],.6],
-	[23,17,[ // lookout tower
+	tower:[23,17,[
 		...roofed(room,alongZ,teal,rust,[-3,0,-2],[6.5,12.5,7],3),
 		...roofed(room,alongX,teal,orange,[5.9,0,1],[8.9,5.5,8],2.4,1.2),
 		...flatTop(room,teal,[-8.9,0,2],[5,3.6,8]),
 		...steeple([-3,16,-2],3.2)]], // sunk slightly into the ridge
-	[29,17,[ // mill
+	mill:[29,17,[
 		...flatTop(room,grey,[0,0,0],[25,5.5,12]),
 		...flatTop(block,teal,[-8.5,6,-2],[6,8.5,6.5]),
 		...flatTop(block,grey,[-2.5,6,-2.5],[6,6,5]),
 		...roofed(block,alongZ,wood,slate,[5,6,-1.5],[7,3.5,7],3,.6)]],
-	[11,13,roofed(room,alongZ,wood,rust,[0,0,0],[7,3.6,9],3)], // cabin
-].map(([w,d,parts,floor=0])=>{
+	cabin:[11,13,roofed(room,alongZ,wood,rust,[0,0,0],[7,3.6,9],3)],
+}).map(([w,d,parts,floor=0])=>{
 	const[roomX,roomZ,,roomD]=parts.find(part=>part[5])[5],
 		box=[roomX,floor,roomZ-roomD/2+wall+CRATE.gap+CRATE.size[2]/2];
 	return{radius:len(w,d)/2,floor,box,parts:[[white,[0,-4,0],[w,4,d]],...parts,...crate(box)]}
@@ -183,7 +183,7 @@ figure=(skin,shirt,sleeve,extras)=>[...[-1,1].map(k=>[-k,[slate,[k*.14,0,0],[.22
 	[0,[skin,[0,1.45,0],[.32,.36,.32]]],[0,[wood,[0,1.72,.04],[.36,.18,.36]]]],
 MODELS={
 	player:figure(skin,orange,orange,[...GUN_ARM,BACKPACK]),
-	zombies:figure(plain,dim,plain,[arm(1,plain)]), // no color of their own so undeadTint and the hit flash show
+	zombies:figure(plain,dim,plain,[arm(1,plain)]), // colorless so undeadTint and the hit flash show
 	...Object.fromEntries(entries(GUN_PARTS).map(([name,parts])=>[name,aimed(parts)])),
 	bullets:[[1,[tracer,[0,0,0],[.14,.14,2]]]],
 },
@@ -196,14 +196,14 @@ skeletonOf=([legL,legR,armL,armR,torso,skull,hair,...worn])=>{
 		centerOf=ids=>upTo(3).map(k=>ids.reduce((sum,id)=>sum+points[id].at[k],0)/ids.length),
 		addBox=([,[paint,[x,y,z],[w,h,d]]],bone,pivots,from=0,to=1)=>boxes.push({bone,pivots,
 			paint:paint.map(v=>v/100),size:[w,h*(to-from),d],offset:add([x,y+h*(from+to)/2,z],centerOf(pivots),-1)}),
-		addLimb=(part,upper,lower,fling)=>{ // one box becomes two, so it can bend in the middle
+		addLimb=(part,upper,lower,fling)=>{ // split in two so it can bend in the middle
 			const[swing,[,[x,y,z],[,h]]]=part,top=y+h,isLeg=fling<0,mirror=x<0?-1:1,
 				[root,middle,tip]=[1,.5,0].map(t=>addPoint([x,y+h*t,z],swing,top,isLeg&&!t)),
 				high=addBone(root,middle,upper,null,mirror,-1),low=addBone(middle,tip,lower,high,mirror,-1);
 			addBox(part,high,high.ends,.5,1);addBox(part,low,low.ends,0,.5);
 			limbs.push({root,middle,tip,fling})
 		};
-	// arms swing with the hit and legs against it, since feet on the ground resist it
+	// legs swing against the hit, since feet on the ground resist it
 	for(const leg of[legL,legR])addLimb(leg,hip,knee,-1);
 	for(const arm of[armL,armR])addLimb(arm,shoulder,elbow,1);
 	const[,[,[x,y,z],[,h]]]=skull,base=addPoint([x,y,z],0,0),head=addBone(base,addPoint([x,y+h,z],0,0),neck,null,1,1),
@@ -213,12 +213,12 @@ skeletonOf=([legL,legR,armL,armR,torso,skull,hair,...worn])=>{
 	const center=centerOf(core);
 	return{points,bones,limbs,boxes,core,coreShape:core.map(id=>add(points[id].at,center,-1))}
 },
-// the skeleton is read off the zombie model, so changing the model changes the ragdoll
+// read off the zombie model, so changing the model changes the ragdoll
 SKELETON=skeletonOf(MODELS.zombies),
-// the player shares that skeleton, with a loose right arm in place of the aiming one
+// a loose right arm replaces the aiming one
 PLAYER_BOXES=skeletonOf([...figure(skin,orange,orange,[arm(1,orange)]),BACKPACK]).boxes,
 
-grid=(channels=1)=>new Float32Array(N*N*channels),
+grid=(channels=1)=>new Float32Array(GRID_SIZE*GRID_SIZE*channels),
 
 mulberry32=a=>()=>{
 	a=a+0x6D2B79F5|0;let t=imul(a^a>>>15,1|a);
@@ -250,15 +250,15 @@ ridged=(n,x,y,oct)=>{
 	}
 	return s
 },
-// snow and tree lines are fractions of H, so the highest land has to reach it
+// snow and tree lines are fractions of PEAK, so the highest land has to reach it
 toPeak1=map=>{
 	const peak=map.reduce((a,b)=>max(a,b));
 	return map.map(h=>h>0?h/peak:h)
 },
 
 sample=(A,x,z,out)=>{
-	x=clamp(x,0,N-1.001);z=clamp(z,0,N-1.001);
-	const i=x|0,j=z|0,fx=x-i,fz=z-j,k=j*N+i,a=A[k],b=A[k+1],c=A[k+N],d=A[k+N+1];
+	x=clamp(x,0,GRID_SIZE-1.001);z=clamp(z,0,GRID_SIZE-1.001);
+	const i=x|0,j=z|0,fx=x-i,fz=z-j,k=j*GRID_SIZE+i,a=A[k],b=A[k+1],c=A[k+GRID_SIZE],d=A[k+GRID_SIZE+1];
 	if(out){out[0]=mix(b-a,d-c,fz);out[1]=mix(c-a,d-b,fx)}
 	return mix(mix(a,b,fx),mix(c,d,fx),fz)
 },
@@ -268,26 +268,26 @@ erode=(map,rnd)=>{
 	around(R,R,R,2*R+1,(i,j)=>{const w=R-len(i-R,j-R);if(w>0){brush.push({ox:i-R,oy:j-R,w});total+=w}});
 	for(const cell of brush)cell.w=fround(cell.w/total);
 
-	for(let drops=floor(N*N*E.drops);drops--;){
-		let x=rnd()*(N-1),y=rnd()*(N-1),dx=0,dy=0,speed=1,water=1,sed=0;
+	for(let drops=floor(GRID_SIZE*GRID_SIZE*E.drops);drops--;){
+		let x=rnd()*(GRID_SIZE-1),y=rnd()*(GRID_SIZE-1),dx=0,dy=0,speed=1,water=1,sed=0;
 		for(let life=E.steps;life--;){
-			const i=x|0,j=y|0,fx=x-i,fy=y-j,k=j*N+i,h=sample(map,x,y,grad);
+			const i=x|0,j=y|0,fx=x-i,fy=y-j,k=j*GRID_SIZE+i,h=sample(map,x,y,grad);
 			dx=dx*E.inertia-grad[0]*(1-E.inertia);
 			dy=dy*E.inertia-grad[1]*(1-E.inertia);
 			const l=len(dx,dy);
 			dx/=l;dy/=l;x+=dx;y+=dy;
-			if(!l||x<0||y<0||x>=N-1||y>=N-1)break;
+			if(!l||x<0||y<0||x>=GRID_SIZE-1||y>=GRID_SIZE-1)break;
 			const dh=sample(map,x,y)-h,cap=max(-dh*speed*water*E.capacity,E.minCap);
 			if(sed>cap||dh>0){
 				const amt=dh>0?min(dh,sed):(sed-cap)*E.deposit;
 				sed-=amt;
-				map[k]+=amt*(1-fx)*(1-fy);map[k+1]+=amt*fx*(1-fy);map[k+N]+=amt*(1-fx)*fy;map[k+N+1]+=amt*fx*fy
+				map[k]+=amt*(1-fx)*(1-fy);map[k+1]+=amt*fx*(1-fy);map[k+GRID_SIZE]+=amt*(1-fx)*fy;map[k+GRID_SIZE+1]+=amt*fx*fy
 			}else{
 				const amt=min((cap-sed)*E.erode,-dh);
 				for(const{ox,oy,w}of brush){
 					const bi=i+ox,bj=j+oy,take=amt*w;
-					if(bi<0||bj<0||bi>=N||bj>=N)continue;
-					map[bj*N+bi]-=take;sed+=take // no clamp to zero, the ocean floor is negative
+					if(bi<0||bj<0||bi>=GRID_SIZE||bj>=GRID_SIZE)continue;
+					map[bj*GRID_SIZE+bi]-=take;sed+=take // not clamped to zero, the ocean floor is negative
 				}
 			}
 			speed=sqrt(max(0,speed*speed-dh*E.gravity));
@@ -299,14 +299,14 @@ erode=(map,rnd)=>{
 boxBlur=(src,r)=>{
 	const pass=(from,step)=>{
 		const out=grid();
-		for(let k=0;k<N*N;k++){
-			const p=floor(k/step)%N,first=max(-r,-p),last=min(r,N-1-p);let s=0;
+		for(let k=0;k<GRID_SIZE*GRID_SIZE;k++){
+			const p=floor(k/step)%GRID_SIZE,first=max(-r,-p),last=min(r,GRID_SIZE-1-p);let s=0;
 			for(let o=first;o<=last;o++)s+=from[k+o*step];
 			out[k]=s/(last-first+1)
 		}
 		return out
 	};
-	return pass(pass(src,1),N)
+	return pass(pass(src,1),GRID_SIZE)
 },
 ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aSize:1,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:4,aSwing:1,aAim:2,aGround:4,aTint:3,aCenter:3,aRight:3,aUp:3,aBack:3},
 pickSites=(Y,rnd)=>{
@@ -314,10 +314,10 @@ pickSites=(Y,rnd)=>{
 	let design=pickDesign(); // kept until it finds a spot, or large designs would turn up less often
 	for(let n=SITE.tries;n--&&sites.length<SITE.count;){
 		const x=spot(),z=spot(),y=yAt(x,z,Y);
-		if(y<BIOME.beach*2||y>SITE.maxHeight*H||[{x:0,z:0},...sites].some(s=>gap(s,{x,z})<SITE.spacing)
+		if(y<BIOME.beach*2||y>SITE.maxHeight*PEAK||[{x:0,z:0},...sites].some(s=>gap(s,{x,z})<SITE.spacing)
 			||upTo(8).some(k=>abs(yAt(x+cos(k*PI/4)*design.radius,z+sin(k*PI/4)*design.radius,Y)-y)>SITE.maxDrop))continue;
 		const yaw=rnd()*2*PI,flat=design.radius+CELL,reach=flat*1.8;
-		around(cells(x),cells(z),reach/CELL,N,(i,j,k)=>{
+		around(cells(x),cells(z),reach/CELL,GRID_SIZE,(i,j,k)=>{
 			const w=1-ease(flat,reach,len(meters(i)-x,meters(j)-z));
 			Y[k]+=(y-Y[k])*w;plot[k]=max(plot[k],w)
 		});
@@ -329,14 +329,14 @@ pickSites=(Y,rnd)=>{
 around=(x,z,r,size,visit)=>{
 	for(let j=max(0,floor(z-r));j<=min(size-1,z+r);j++)for(let i=max(0,floor(x-r));i<=min(size-1,x+r);i++)visit(i,j,j*size+i)
 },
-eachCell=visit=>around(0,0,N,N,visit),
+eachCell=visit=>around(0,0,GRID_SIZE,GRID_SIZE,visit),
 
 partFaces=([paint,at,size,{shape,sweep=alongZ}=BOX,glazed,,whole])=>{
 	const place=(...p)=>sweep(...p).map((v,k)=>at[k]+v*size[k]),
 		face=(st,o,...ends)=>{
-		const[u,v]=ends.map(end=>add(end,o,-1)),spans=[len(...u),len(...v)],
-			n=unit(cross(u,v));
-		return{st,o,u,v,n,d:dot(n,o),paint:paint.map(v=>v/100),spans,whole,base:at[1],cols:glazed&&abs(n[1])<.5?round(spans[0]/bay):0}
+			const[u,v]=ends.map(end=>add(end,o,-1)),spans=[len(...u),len(...v)],
+				n=unit(cross(u,v));
+			return{st,o,u,v,n,d:dot(n,o),paint:paint.map(v=>v/100),spans,whole,base:at[1],cols:glazed&&abs(n[1])<.5?round(spans[0]/bay):0}
 	};
 	return[...[.5,-.5].map(c=>face(shape.map(([a,b])=>[.5+2*a*c,b]),place(-c,0,c),place(c,0,c),place(-c,1,c))),
 		...shape.map(([a,b],i)=>face([[0,0],[1,0],[1,1],[0,1]],place(a,b,.5),place(a,b,-.5),place(...shape[(i+1)%shape.length],.5)))]
@@ -387,7 +387,7 @@ bakeSites=(sites,lit,shade)=>{
 	const{tile,reach}=SITE.bake,cols=ceil(sqrt(SITE.count)),size=cols*tile,light=new Uint8Array(size*size*2),mesh=[];
 	sites.forEach(({design,x,y,z,into,outOf},idx)=>{
 		if(!design.texels)bakeDesign(design);
-		const{solids,texels,faces,floor:floorY,radius}=design,left=idx%cols*tile,top=floor(idx/cols)*tile,sun=into(SUN),ray=aim(solids,sun),open=255*lit[(round(cells(z))*N+round(cells(x)))*3];
+		const{solids,texels,faces,floor:floorY,radius}=design,left=idx%cols*tile,top=floor(idx/cols)*tile,sun=into(SUN),ray=aim(solids,sun),open=255*lit[(round(cells(z))*GRID_SIZE+round(cells(x)))*3];
 		for(const{p,n,i,j,sky}of texels)
 			light.set([dot(n,sun)>0&&escapes(p,ray)?open:0,sky],((top+j)*size+left+i)*2);
 		for(const f of faces){
@@ -405,7 +405,7 @@ bakeSites=(sites,lit,shade)=>{
 	return{mesh,light,size}
 },
 
-// every random choice about the map comes from this one generator, so the seed alone rebuilds it
+// the only source of randomness for the map, so the seed alone rebuilds it
 build=seed=>{
 	const rnd=mulberry32(seed),[warp,coast,range,forest]=upTo(4).map(()=>noise(rnd));
 	let map=grid();
@@ -420,8 +420,8 @@ build=seed=>{
 	erode(map,rnd);
 	for(let pass=BLURS;pass--;)map=boxBlur(map,1);
 
-	const Y=toPeak1(map).map(h=>h*H),
-		[sites,plot]=pickSites(Y,rnd),nrm=grid(3),nearest=(map,i,j)=>map[clamp(j,0,N-1)*N+clamp(i,0,N-1)];
+	const Y=toPeak1(map).map(h=>h*PEAK),
+		[sites,plot]=pickSites(Y,rnd),nrm=grid(3),nearest=(map,i,j)=>map[clamp(j,0,GRID_SIZE-1)*GRID_SIZE+clamp(i,0,GRID_SIZE-1)];
 	eachCell((i,j,k)=>{
 		const x=(nearest(Y,i-1,j)-nearest(Y,i+1,j))/(2*CELL),z=(nearest(Y,i,j-1)-nearest(Y,i,j+1))/(2*CELL),l=len(x,1,z);
 		nrm.set([x/l,1/l,z/l],k*3)
@@ -429,30 +429,30 @@ build=seed=>{
 
 	const lit=grid(3),hl=len(SUN[0],SUN[2]),sdx=SUN[0]/hl,sdz=SUN[2]/hl,rise=CELL*SUN[1]/hl,
 		avg=boxBlur(Y,AO.radius),wild=k=>ease(BIOME.beach,BIOME.beach*2,Y[k])*(1-ease(TREELINE*.8,TREELINE,Y[k]))*ease(...BIOME.flatness,nrm[k*3+1])*(1-plot[k]);
-	// starts at the corner nearest the sun, since each cell reads the ones sunward of it
+	// starts at the corner nearest the sun, since each cell reads those sunward of it
 	const px=sdx>0?1:-1,pz=sdz>0?1:-1,level=abs(sdx)>abs(sdz),dx=level?px:0,dz=level?0:pz,tallest=Y.slice();
 	eachCell((a,b)=>{
-		const i=px>0?N-1-a:a,j=pz>0?N-1-b:b;
+		const i=px>0?GRID_SIZE-1-a:a,j=pz>0?GRID_SIZE-1-b:b;
 		// a ray drifts between straight and diagonal, and sample reads one cell to its side
-		tallest[j*N+i]=max(Y[j*N+i],nearest(Y,i+px-dx,j+pz-dz),nearest(tallest,i+dx,j+dz),nearest(tallest,i+px,j+pz))
+		tallest[j*GRID_SIZE+i]=max(Y[j*GRID_SIZE+i],nearest(Y,i+px-dx,j+pz-dz),nearest(tallest,i+dx,j+dz),nearest(tallest,i+px,j+pz))
 	});
 	eachCell((i,j,k)=>{
-		// past this many steps a ray is too high above that ground to change the shadow
-		const last=(tallest[k]-Y[k]+BIAS)/max(0,rise-CELL/SOFT);
-		const woods=wild(k); // zero skips the noise below where no tree can grow
+		// past this many steps a ray is too high for that ground to shadow the cell
+		const last=(tallest[k]-Y[k]+SHADOW_BIAS)/max(0,rise-CELL/SHADOW_SHARPNESS);
+		const woods=wild(k); // zero skips the noise below
 		let res=1,x=i,z=j;
 		for(let t=1;res>0&&t<=last;t++){
 			x+=sdx;z+=sdz;
-			const ry=Y[k]+BIAS+rise*t;
-			if(x<0||z<0||x>N-1||z>N-1||ry>H)break;
-			res=max(0,min(res,SOFT*(ry-sample(Y,x,z))/(t*CELL)))
+			const ry=Y[k]+SHADOW_BIAS+rise*t;
+			if(x<0||z<0||x>GRID_SIZE-1||z>GRID_SIZE-1||ry>PEAK)break;
+			res=max(0,min(res,SHADOW_SHARPNESS*(ry-sample(Y,x,z))/(t*CELL)))
 		}
 		lit.set([ease(0,1,res),clamp(1-(avg[k]-Y[k])*AO.gain,AO.min,1),woods&&ease(.02,.2,fbm(forest,i/HALF*6,j/HALF*6,4))*woods],k*3)
 	});
 
 	const pines=[];
-	for(let n=0;n<N*N*TREE.perCell&&pines.length<TREE.max;n++){
-		const gx=rnd()*(N-1),gz=rnd()*(N-1),k=round(gz)*N+round(gx);
+	for(let n=0;n<GRID_SIZE*GRID_SIZE*TREE.perCell&&pines.length<TREE.max;n++){
+		const gx=rnd()*(GRID_SIZE-1),gz=rnd()*(GRID_SIZE-1),k=round(gz)*GRID_SIZE+round(gx);
 		if(rnd()<=lit[k*3+2]*.9+TREE.stray*wild(k))pines.push([gx,gz,k,TREE.minSize+rnd()*(TREE.maxSize-TREE.minSize),rnd()])
 	}
 
@@ -469,11 +469,11 @@ build=seed=>{
 		})
 	}
 	const built=bakeSites(sites,lit,shade);
-	// reads the finished shadows, just sunward of each tree so its own does not darken it
+	// just sunward of each tree so its own shadow does not darken it
 	const ahead=look(WALK.yaw,WALK.pitch),trees=pines.map(([gx,gz,k,size,tint])=>{
 		const o=crown(size)+SHADE_TEXEL,light=lit[k*3]*shade[((gz+sdz*o)/SHADE_TEXEL|0)*SHADE_SIZE+((gx+sdx*o)/SHADE_TEXEL|0)]/255;
 		return[meters(gx),sample(Y,gx,gz)-size*TREE.sink,meters(gz),size,light,tint]
-	}).sort((a,b)=>dot(a,ahead)-dot(b,ahead)).flat(); // near first from the starting walk view, so the depth test skips covered trees
+	}).sort((a,b)=>dot(a,ahead)-dot(b,ahead)).flat(); // near first from the starting view, so the depth test skips covered trees
 
 	upload(Y,nrm,lit,shade,trees,built);
 	return{seed,Y,sites}
@@ -485,11 +485,11 @@ exts=['ANGLE_instanced_arrays','OES_vertex_array_object','OES_texture_half_float
 [inst,vaos,halfFloat]=exts;
 if(!exts.every(Boolean))throw load.textContent='WebGL or a required extension is not available in this browser.';
 
-const P={},eye=[0,0,0],fwd=[0,0,0],clip=new Float32Array(16),uni={
-	uVP:clip,uSun:SUN,uEye:eye,uBg:BG,uDepth:BASE,uEdge:EDGE,
-	uFwd:fwd,uTrees:TREELINE,uSnow:BIOME.snowline*H,uBeach:BIOME.beach,uPane:PANE,
+const programs={},eye=[0,0,0],fwd=[0,0,0],clip=new Float32Array(16),uni={
+	uVP:clip,uSun:SUN,uEye:eye,uBg:BACKGROUND,uDepth:BASE,uEdge:EDGE,
+	uFwd:fwd,uTrees:TREELINE,uSnow:BIOME.snowline*PEAK,uBeach:BIOME.beach,uPane:PANE,
 	uFog:0,uHidden:0,uCut:0,uSize:0,uTime:0,uBlur:[0,0,0,0],uTurn:0,
-	uFocus:[0,0,0,0], // the player's feet, then 1 while walking
+	uFocus:[0,0,0,0], // player feet, then 1 while walking
 	uShadow:0,
 },
 decl=(kind,name,size)=>`${kind} ${size>4?'mat4':size>1?'vec'+size:'float'} ${name};`,
@@ -568,7 +568,7 @@ SHADERS={
 
 	water:['vec2 wave(vec2 dir,float freq,float speed,float amp){return dir*cos(dot(vW.xz,dir)*freq+uTime*speed)*amp;}',
 	'place(aPos*uSize,vec3(0));',`
-	float ground=max(abs(vW.x),abs(vW.z))<uEdge?texture2D(uMap,mix(vec2(.5),tileUV(vW),${1-1/N})).r:-uDepth,depth=max(0.,-ground); // at texel centers
+	float ground=max(abs(vW.x),abs(vW.z))<uEdge?texture2D(uMap,mix(vec2(.5),tileUV(vW),${1-1/GRID_SIZE})).r:-uDepth,depth=max(0.,-ground); // at texel centers
 	if(ground>0.){gl_FragColor=vec4(EARTH,1);return;}
 	vec2 g=wave(vec2(.8,.6),.12,1.1,.5)+wave(vec2(-.5,.85),.21,1.5,.35)+wave(vec2(.3,-.95),.43,2.1,.2)+wave(vec2(-.9,-.4),.9,2.8,.1);
 	vec3 n=normalize(vec3(-g.x*.25,1,-g.y*.25)),v=normalize(uEye-vW);
@@ -587,12 +587,12 @@ SHADERS={
 	for(float k=.5;k<reads;k++)c+=texture2D(uMap,at+reach*sqrt(k/reads)*vec2(cos(k*${GOLDEN_ANGLE}+uTurn),sin(k*${GOLDEN_ANGLE}+uTurn))).rgb;
 	gl_FragColor=vec4(c/reads,1);`],
 
-	figure:['varying vec3 vColor,vFeet;',` // aInst is feet, heading. aLimb is swing direction, 1 if it aims, pivot. aAim is gun yaw, pitch
+	figure:['varying vec3 vColor,vFeet;',` // aInst is feet, heading. aLimb is swing, 1 if it aims, pivot. aAim is gun yaw, pitch
 	vec3 pivot=vec3(aLimb.zw,0);mat2 tilt=turn(aLimb.x*aSwing+aLimb.y*aAim.y),aim=turn(aLimb.y*aAim.x),face=turn(aInst.w);
 	vec3 p=aPos-pivot,n=aNrm;p.yz=tilt*p.yz;p.xz=aim*p.xz;p.xz=face*(p.xz+pivot.xz);n.yz=tilt*n.yz;n.xz=face*(aim*n.xz);
 	vec3 w=aInst.xyz+aSize*(p+vec3(0,pivot.y,0));vColor=aColor*aTint;${FIGURE_END}`,FIGURE_FRAG],
 
-	ragdolls:['varying vec3 vColor,vFeet;',` // one instance per box, its axes are as long as its sides
+	ragdolls:['varying vec3 vColor,vFeet;',` // the axes are as long as the sides of the box
 	mat3 axes=mat3(aRight,aUp,aBack);
 	vec3 w=aCenter+axes*aPos,n=normalize(axes*aNrm);vColor=aTint;${FIGURE_END}`,FIGURE_FRAG],
 };
@@ -610,7 +610,7 @@ function program([shared,vertex,frag]){
 	})})
 }
 
-for(const name in SHADERS)P[name]=program(SHADERS[name]);
+for(const name in SHADERS)programs[name]=program(SHADERS[name]);
 // freed when the next world is built
 let owned=[];
 const own=(kind,api=gl)=>{const o=api['create'+kind]();owned.push(()=>api['delete'+kind](o));return o},
@@ -680,9 +680,9 @@ treeMesh=(sides=7)=>{
 	return[mesh,idx]
 },
 sidesMesh=Y=>{
-	const out=[],edges=[[k=>[k,0],[0,0,-1]],[k=>[k,N-1],[0,0,1]],[k=>[0,k],[-1,0,0]],[k=>[N-1,k],[1,0,0]]];
-	for(const[at,n]of edges)for(let k=0;k<N-1;k++){
-		const a=at(k),b=at(k+1),[ya,yb]=[a,b].map(([i,j])=>Y[j*N+i]),
+	const out=[],edges=[[k=>[k,0],[0,0,-1]],[k=>[k,GRID_SIZE-1],[0,0,1]],[k=>[0,k],[-1,0,0]],[k=>[GRID_SIZE-1,k],[1,0,0]]];
+	for(const[at,n]of edges)for(let k=0;k<GRID_SIZE-1;k++){
+		const a=at(k),b=at(k+1),[ya,yb]=[a,b].map(([i,j])=>Y[j*GRID_SIZE+i]),
 			quad=(topA,topB,botA,botB,kind)=>{
 				for(const[[i,j],y]of[[a,botA],[b,botB],[b,topB],[a,botA],[b,topB],[a,topA]])out.push(meters(i),y,meters(j),...n,kind)
 			};
@@ -698,7 +698,7 @@ toHalf=floats=>Uint16Array.from(new Int32Array(floats.buffer),bits=>{
 	return rest<0x38800000?sign:sign|(rest-0x38000000+0x1000)>>13
 });
 
-let world,G,packed=new Float32Array(0);
+let world,gpu,packed=new Float32Array(0);
 
 resize(1,1);
 drawInto(blurTarget);
@@ -713,7 +713,7 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 	const pos=grid(3),idx=[];
 	eachCell((i,j,k)=>{
 		pos.set([meters(i),Y[k],meters(j)],k*3);
-		if(max(i,j)<N-1)idx.push(k+1,k+N,k,k+N+1,k+N,k+1)
+		if(max(i,j)<GRID_SIZE-1)idx.push(k+1,k+GRID_SIZE,k,k+GRID_SIZE+1,k+GRID_SIZE,k+1)
 	});
 	idx.reverse(); // turns front faces up, and LEQUAL lets the last triangle win a shared ridge
 
@@ -721,33 +721,33 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 
 	const[pine,pineIdx]=treeMesh(),indices={terrain:idx,trees:pineIdx},quad=[[[-1,0,-1,1,0,-1,1,0,1,-1,0,-1,1,0,1,-1,0,1],'aPos']],
 		meshes={
-		terrain:[[pos,'aPos'],[nrm,'aNrm'],[lit,'aLit']],
-		trees:[[pine,'aPos aNrm aPart'],[trees,'aInst aInst2',1]],
-		buildings:[[built.mesh,'aPos aNrm aPaint aWall']],
-		sides:[[sidesMesh(Y),'aPos aNrm aKind']],
-		water:quad,blur:quad,
-		ragdolls:[[partFaces([plain,[0,-.5,0],[1,1,1]]).flatMap(f=>fan(f,([s,t])=>[...onFace(f,s,t),...f.n])),'aPos aNrm'],
-			[[],'aInst aGround aTint aCenter aRight aUp aBack',1]],
-	};
+			terrain:[[pos,'aPos'],[nrm,'aNrm'],[lit,'aLit']],
+			trees:[[pine,'aPos aNrm aPart'],[trees,'aInst aInst2',1]],
+			buildings:[[built.mesh,'aPos aNrm aPaint aWall']],
+			sides:[[sidesMesh(Y),'aPos aNrm aKind']],
+			water:quad,blur:quad,
+			ragdolls:[[partFaces([plain,[0,-.5,0],[1,1,1]]).flatMap(f=>fan(f,([s,t])=>[...onFace(f,s,t),...f.n])),'aPos aNrm'],
+				[[],'aInst aGround aTint aCenter aRight aUp aBack',1]],
+		};
 	for(const name in MODELS)meshes[name]=[[modelMesh(MODELS[name]),'aPos aNrm aColor aLimb'],[[],'aInst aSize aSwing aAim aGround aTint',1]];
-	G={
-		height:tex(N,toHalf(Y),gl.LUMINANCE,halfFloat.HALF_FLOAT_OES),
+	gpu={
+		height:tex(GRID_SIZE,toHalf(Y),gl.LUMINANCE,halfFloat.HALF_FLOAT_OES),
 		shade:tex(SHADE_SIZE,shade),
 		light:tex(built.size,built.light,gl.LUMINANCE_ALPHA),
 	};
-	for(const name in meshes)G[name]=drawItem(P[name]??P.figure,meshes[name],indices[name])
+	for(const name in meshes)gpu[name]=drawItem(programs[name]??programs.figure,meshes[name],indices[name])
 },
 
-// step stays the same at any size, or small zombies could not climb onto a building's floor
+// step ignores size, or small zombies could not climb onto a building floor
 sizedShape=({radius,height,step},size)=>({radius:radius*size,height:height*size,step}),
 newBody=(x,y,z,yaw,size=1)=>({x,y,z,yaw,size,shape:sizedShape(MOVE,size),vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,tint:[1,1,1],flash:0}), // gunYaw and gunPitch are relative to straight ahead
 keys={},axis=(plus,minus)=>(keys[plus]||0)-(keys[minus]||0);
 
-let playing=false,walk=false, // playing is having a game to go back to, walk is being in it, so a paused game is playing without walk
+let playing=false,walk=false, // a paused game is playing without walk
 	me=newBody(0,0,0,0),
 	isoYaw,goalYaw,moveYaw,
 	zombies,corpses,bullets,wait,waves,target,hold,queued,held,cooldown,boxes,
-	champions=[],contenders=[],lastWave=[],past=[],generation=0, // land keeps these so the horde goes on adapting after the player dies
+	champions=[],contenders=[],lastWave=[],past=[],generation=0, // land keeps these so the horde goes on adapting after a death
 	trigger=null;
 
 const onMap=m=>clamp(m,-LIMIT,LIMIT),yAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cells(z)),
@@ -871,7 +871,7 @@ const enter=(site,body,{radius,height,step})=>{
 	return floorY
 },
 collide=(body,sites=world.sites,shape=body.shape)=>{
-	body.indoors=false;body.ceiling=Infinity; // enter sets them
+	body.indoors=false;body.ceiling=Infinity; // enter sets both
 	let floorY=-Infinity;
 	for(const site of sites)floorY=max(floorY,enter(site,body,shape));
 	body.ground=max(floorY,groundAt(body.x,body.z))
@@ -968,7 +968,7 @@ beside=(yaw,offset)=>{
 	return{x:me.x+x,y:me.y+y,z:me.z+z}
 },
 gunAt=()=>beside(me.yaw,[...GUN.shoulder,0]),
-// shaped like a body whose center is at gun height so the gun stays level
+// a stand-in body with its center at gun height, so the gun stays level
 mouseAim=()=>{
 	const{clientWidth:w,clientHeight:h}=canvas,{size,pitch}=WALK,gunUp=GUN.shoulder[1],
 		perPixel=size/min(w,h), // the player's feet are at the center of the screen
@@ -1031,12 +1031,11 @@ framesOf=spots=>{
 	return{core,bones:SKELETON.bones.map(({from,to,way})=>facing(side,unit(add(spots[to],spots[from],-1)).map(v=>v*way)))}
 },
 parentFrame=(frames,{parent})=>parent?frames.bones[parent.id]:frames.core,
-// pitch and side of each bone as seen from the bone it hangs on
 anglesOf=frames=>SKELETON.bones.map(bone=>{
 	const{id,way,mirror,joint:[[,relaxed]]}=bone,[right,up,back]=parentFrame(frames,bone),along=frames.bones[id][1].map(v=>v*way);
 	return[relaxed+arc(relaxed,atan2(-dot(along,back),way*dot(along,up))),mirror*asin(clamp(dot(along,right),-1,1))]
 }),
-// slows a joint near its limits like stretching muscle, and pulls it gently toward its relaxed angle
+// mimics muscle, which resists near its limit and drifts back when relaxed
 softLimit=(angle,before,[least,relaxed,most],dt)=>{
 	const{soft,damp,tension}=RAGDOLL,limit=angle>relaxed?most:least,moved=arc(before,angle),
 		tight=moved*(limit-relaxed)>0?ease(1-soft,1,(angle-relaxed)/(limit-relaxed)):0,
@@ -1083,7 +1082,7 @@ hitWorld=(spots,before,sites,{shape,sunk},dt)=>spots.forEach((spot,id)=>{
 		drag=y===lowest?friction:0;
 	spots[id]=[mix(point.x,before[id][0],drag),y,mix(point.z,before[id][2],drag)]
 }),
-// where the walk animation puts each point, matches the figure shader
+// has to match the walk in the figure shader
 walkPose=body=>{
 	const face=turnBy(body.yaw),[,,,gunArm]=SKELETON.limbs;
 	return SKELETON.points.map(({at:[x,y,z],swing,hangs},id)=>{
@@ -1091,8 +1090,7 @@ walkPose=body=>{
 		return add([body.x,body.y,body.z],face([x,hangs+down*cos(tilt),z+down*sin(tilt)]),body.size)
 	})
 },
-newRagdoll=body=>({spots:walkPose(body),shape:sizedShape(RAGDOLL.body,body.size),speeds:SKELETON.points.map(()=>[0,0,0]),at:[body.x,body.y,body.z],limp:1,sunk:[],stillFor:0,rows:null}), // rows are kept once a dead zombie lies still,
-// pushes the center of the body, harder the more damage the hit does
+newRagdoll=body=>({spots:walkPose(body),shape:sizedShape(RAGDOLL.body,body.size),speeds:SKELETON.points.map(()=>[0,0,0]),at:[body.x,body.y,body.z],limp:1,sunk:[],stillFor:0,rows:null}), // rows are cached once a dead body lies still
 shove=(body,dir,damage)=>{
 	const{speeds}=body.ragdoll??=newRagdoll(body),{core,limbs}=SKELETON,speed=damage*RAGDOLL.push,
 		push=(id,amount)=>{speeds[id]=add(speeds[id],dir,amount)};
@@ -1103,7 +1101,7 @@ shove=(body,dir,damage)=>{
 		push(middle,swing/2);push(tip,swing)
 	}
 },
-// pose is what a living zombie's muscles aim for, a dead one has none and falls
+// a dead body has no pose to hold, so it falls
 tumble=(body,dt,pose)=>{
 	const{ragdoll}=body,{step,solves,hold,nearby}=RAGDOLL,steps=ceil(dt/step),h=dt/steps,
 		sites=world.sites.filter(site=>gap(site,body)<site.design.radius+nearby),
@@ -1139,7 +1137,7 @@ moveRagdolls=dt=>{
 		ragdoll.limp-=dt/RAGDOLL.recover;
 		if(ragdoll.limp<=0){zombie.ragdoll=null;continue}
 		const at=[zombie.x,zombie.y,zombie.z],walked=add(at,ragdoll.at,-1);
-		ragdoll.spots=ragdoll.spots.map(spot=>add(spot,walked,1));ragdoll.at=at; // the walk carries the body along
+		ragdoll.spots=ragdoll.spots.map(spot=>add(spot,walked,1));ragdoll.at=at;
 		tumble(zombie,dt,walkPose(zombie))
 	}
 	corpses=corpses.filter(corpse=>gap(corpse,me)<=RAGDOLL.keepWithin);
@@ -1220,8 +1218,7 @@ spawn=genes=>{
 	}
 },
 
-touching=(a,b)=>a.shape.radius+b.shape.radius, // center to center
-// keeps the crowd from merging into one body
+touching=(a,b)=>a.shape.radius+b.shape.radius,
 pushApart=(zombie,other)=>{
 	const dx=zombie.x-other.x,dz=zombie.z-other.z,reach=touching(zombie,other);
 	if(abs(dx)>=reach||abs(dz)>=reach)return; // true for nearly every pair
@@ -1231,7 +1228,7 @@ pushApart=(zombie,other)=>{
 },
 
 moveHorde=dt=>{
-	const lifeTime=isDead()?0:dt; // waves and zombie ages stop with the player, so the wait never counts in their fitness
+	const lifeTime=isDead()?0:dt; // waves and ages stop with the player, so the wait never counts in fitness
 	wait-=lifeTime;
 	if(wait<=0){
 		spawnWave();
@@ -1243,7 +1240,7 @@ moveHorde=dt=>{
 		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
 		moveBody(zombie,yaw,clamp(far-contact,0,zombie.speed*dt),dt);
 		pushApart(zombie,me);
-		const lower=zombie.y<me.y?zombie:me; // the higher one is out of reach once above the lower one's head
+		const lower=zombie.y<me.y?zombie:me; // the higher one is out of reach once above the head of the lower one
 		if(!isDead()&&me.safeFor<=0&&zombie.recovery<=0&&gap(zombie,me)<contact+ZOMBIE.lunge&&abs(zombie.y-me.y)<lower.shape.height){
 			hurt(zombie);zombie.damageDealt+=zombie.damage;zombie.recovery=ZOMBIE.hitEvery
 		}
@@ -1267,7 +1264,7 @@ updateCam=dt=>{
 	isoYaw=turnTo(isoYaw,goalYaw,turn*dt)
 };
 
-let last=0,due=0; // due is when the next frame may draw
+let last=0,nextDrawAt=0;
 // rows are scaled camera axes, so one matrix does view and projection
 const aimCamera=(target,yaw,half,aspect,{pitch,dist,near,far,size:flat})=>{
 	const sy=sin(yaw),cy=cos(yaw),sp=sin(pitch),depth=far-near;
@@ -1279,8 +1276,8 @@ clipRow=(row,axis,scale,off)=>{
 	for(let k=0;k<3;k++){const v=clip[k*4+row]=axis[k]*scale;off-=v*eye[k]}
 	clip[12+row]=off
 },
-draw=(name,tex=G.shade)=>{ // every texture is read from unit 0
-	const item=G[name];gl.useProgram(item.prog);
+draw=(name,tex=gpu.shade)=>{ // every texture is read from unit 0
+	const item=gpu[name];gl.useProgram(item.prog);
 	for(const send of item.prog.sends)send();
 	gl.bindTexture(gl.TEXTURE_2D,tex);vaos.bindVertexArrayOES(item.vao);
 	if(item.indices)inst.drawElementsInstancedANGLE(gl.TRIANGLES,item.indices,gl.UNSIGNED_INT,0,item.copies);
@@ -1288,8 +1285,8 @@ draw=(name,tex=G.shade)=>{ // every texture is read from unit 0
 },
 frame=now=>{
 	requestAnimationFrame(frame);
-	if(!G||now<due-1)return; // 1 ms of slack so jitter on a 60 Hz screen skips nothing
-	due=max(due+1000/MAX_FPS,now); // adding to due instead of now keeps 144 Hz screens at 60, not 48
+	if(!gpu||now<nextDrawAt-1)return; // 1 ms of slack so jitter on a 60 Hz screen skips nothing
+	nextDrawAt=max(nextDrawAt+1000/MAX_FPS,now); // adding to nextDrawAt instead of now keeps 144 Hz screens at 60, not 48
 	const dt=min((now-last)/1000,.05);last=now;
 	const dpr=min(devicePixelRatio,MAX_DPR[touchMode?'touch':'mouse']),width=round(canvas.clientWidth*dpr),height=round(canvas.clientHeight*dpr);
 	if(canvas.width!==width||canvas.height!==height)resize(width,height);
@@ -1304,28 +1301,29 @@ frame=now=>{
 		updateCam(dt)
 	}
 	if(!walk&&!drags.size)cam.yaw+=cam.spin*dt; // a drag holds the view still
-	const center=walk?[me.x,isDead()?me.ground:me.y,me.z]:[0,0,0]; // a ragdoll is placed by its torso, so its ground keeps the view from jumping
+	const center=walk?[me.x,isDead()?me.ground:me.y,me.z]:[0,0,0]; // a ragdoll is placed by its torso, so its ground keeps the view steady
 	aimCamera(center,walk?isoYaw:cam.yaw,half,aspect,V);
 	if(walk){ // after aimCamera, spawning needs this frame's view
 		moveHorde(dt);
 		moveRagdolls(dt);
 		bullets=bullets.filter(bullet=>flyBullet(bullet,dt));
-		for(const[name,bodies]of entries({player:isDead()?[]:[me],zombies:zombies.filter(zombie=>!zombie.ragdoll),bullets}))
-			refill(G[name],bodies.map(bodyRow));
-		refill(G.ragdolls,[...zombies.filter(zombie=>zombie.ragdoll),...corpses,...isDead()?[me]:[]].flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
-		for(const name in WEAPONS)refill(G[name],[...name===held&&!isDead()?[me]:[],...boxes.filter(box=>box.weapon===name).map(box=>box.gun)].map(bodyRow))
+		const[standing,fallen]=isDead()?[[],[me]]:[[me],[]]; // after moveHorde, which can kill the player
+		for(const[name,bodies]of entries({player:standing,zombies:zombies.filter(zombie=>!zombie.ragdoll),bullets}))
+			refill(gpu[name],bodies.map(bodyRow));
+		refill(gpu.ragdolls,[...zombies.filter(zombie=>zombie.ragdoll),...corpses,...fallen].flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
+		for(const name in WEAPONS)refill(gpu[name],[...name===held?standing:[],...boxes.filter(box=>box.weapon===name).map(box=>box.gun)].map(bodyRow))
 	}
 	assign(uni,{uFocus:[...center,+walk],uHidden:+(walk&&isHidden(isoYaw)),
 		uCut:walk&&me.indoors?SITE.knee:1e3,uFog:V.fog,uSize:walk?V.far:EDGE,uTime:now/1000});
 
 	gl.viewport(0,0,width,height);
-	gl.clearColor(...BG,1);
+	gl.clearColor(...BACKGROUND,1);
 	gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);
 	gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
 	if(walk)for(const name of[...Object.keys(MODELS),'ragdolls'])draw(name);
 	draw('trees');
-	draw('buildings',G.light);
-	// terrain has the heaviest shader, so it follows what can cover it, and it wins equal depths
+	draw('buildings',gpu.light);
+	// the heaviest shader, so it follows what can cover it
 	gl.depthFunc(gl.LEQUAL);draw('terrain');gl.depthFunc(gl.LESS);
 	if(!walk)draw('sides');
 
@@ -1338,7 +1336,7 @@ frame=now=>{
 		gl.depthMask(true);gl.disable(gl.STENCIL_TEST);
 		uni.uShadow=0
 	}
-	draw('water',G.height);
+	draw('water',gpu.height);
 	if(!V.blur)return;
 	uni.uBlur=[...V.blur,aspect];
 	gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
@@ -1354,7 +1352,7 @@ function readSave(){
 	try{return JSON.parse(localStorage.getItem(SAVE_KEY))}catch{return null} // some browsers block storage
 }
 
-// the map's seed and everything breedingPool reads, but nothing about the player
+// has to cover everything breedingPool reads
 function saveGame(){
 	const lists={champions,contenders,lastWave,past},
 		herd=[...new Set(Object.values(lists).flat())]; // one zombie can be in several lists, so lists hold places in the herd
@@ -1374,12 +1372,11 @@ function loadGame(){
 	loadMap(save.seed??world.seed,startGame) // saves from before 0.0.4 have no seed, so they keep the map showing
 }
 
-// a map is only its seed, and ready runs once the new map can be walked on
 function loadMap(seed,ready=()=>{if(playing){land();setWalk(walk)}}){ // setWalk lets the new map be saved
 	if(seed===world?.seed)return ready();
 	load.style.display='grid';
 	setTimeout(()=>{ // lets the overlay paint first
-		world=build(seed); // the rest is on the GPU
+		world=build(seed);
 		ready();
 		load.style.display='none'
 	},30)
