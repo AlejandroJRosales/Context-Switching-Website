@@ -20,7 +20,7 @@ import {
 } from './6b-layers.js';
 
 const CABIN_PAINT = {
-  log: 0xa0693a, cut: 0xc79a66, chink: 0xb3a88f, trim: 0x6b4226, shingle: 0x4a3828, stone: 0x9a9080,
+  log: 0x826a50, cut: 0xb39f82, chink: 0xb3a88f, trim: 0x5a4636, shingle: 0x463c32, stone: 0x9a9080,
   indoor: 0.4,   // share of daylight on faces inside the room, since Low has no shadows to block the sun
   // brightness between neighbours
   vary: { log: 0.16, shingle: 0.24, stone: 0.22 }

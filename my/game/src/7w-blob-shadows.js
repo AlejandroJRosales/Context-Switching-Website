@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import {
-  NPC_UNIT, NPC_TYPES, NPC_BODY_R, BLOB_DIST, BLOB_MAX, BLOB_OPACITY, BLOB_FULL_SUN, BLOB_LIFT, BLOB_SPREAD, DETAIL
+  NPC_UNIT, NPC_TYPES, NPC_BODY_R, BLOB_DIST, BLOB_MAX, BLOB_OPACITY, BLOB_FULL_SUN, BLOB_LIFT, BLOB_SPREAD, DETAIL,
+  SUN_POWER_MAX
 } from './1-config.js';
 import {
-  scene, viewPos, sun, perf, radialAlphaCanvas, lightUnits
+  scene, viewPos, sun, perf, radialAlphaCanvas, LIGHT_UNIT
 } from './3-gfx.js';
 import {
   providers
@@ -61,7 +62,7 @@ class BlobShadows {
 
   applyLight() {
     // On High and Ultra only, a floor share stays with no sun (overcast, night)
-    const sunShare = Math.min(1, sun.intensity / (BLOB_FULL_SUN * lightUnits.sunPower));
+    const sunShare = Math.min(1, sun.intensity / (BLOB_FULL_SUN * SUN_POWER_MAX * LIGHT_UNIT));
     const light = providers.active ? (graphics.highOrUltra ? Math.max(sunShare, DETAIL.blobFloor) : sunShare) : 0;
     this.material.opacity = BLOB_OPACITY * light;
     return light;

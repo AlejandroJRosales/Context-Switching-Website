@@ -1,5 +1,3 @@
-
-
 // Shared tunables and the constants derived from them. The brain's own are in 7a-ml.js
 
 export const MAP_SIZE_SCALES = Array.from({ length: 10 }, (_, i) => 20 + 10 * i);
@@ -155,6 +153,10 @@ export const WALL_MATERIAL_COLOR = {
   wood: 0xd0a878, timber_framing: 0xdcc39c, plaster: 0xeae4d8, stucco: 0xe6dccb,
   plastic: 0xdedad0, tiles: 0xd9c3ae, vinyl_siding: 0xe4e0d5, asbestos: 0xdad7cf
 };
+// For buildings the map gives no colour, repeated to weight the pick. Tans and stucco after GTA V's streets
+export const CITY_WALL_COLORS = [
+  0xc2ae88, 0xb8a98c, 0xb8a98c, 0xa9a49a, 0xa9a49a, 0xcac2b2, 0xcac2b2, 0xa5705a, 0x8a5a48
+];
 export const ROOF_MATERIAL_COLOR = {
   roof_tiles: 0xb0654a, tiles: 0xb0654a, clay: 0xb96b4e, terracotta: 0xb96b4e,
   slate: 0x7b828d, shingle: 0x8a7f70, asphalt: 0x6a6a6c, tar_paper: 0x5f5f63,
@@ -248,13 +250,39 @@ export const PERF_PROBE_PARAM = 'perf';
 export const PERF_PROBE_WINDOW = 300;
 export const DEBUG_COPY_FEEDBACK_MS = 1500;
 
-// Display values from Tinyworld, which lightUnits turns into three's linear units
-export const TINYWORLD_LIGHT = {
-  sun: [1.25, 1.15, 0.98], sunDir: [0.55, 0.42, 0.3], ambient: [0.35, 0.42, 0.55], horizon: [0.72, 0.80, 0.88]
+// One row per sun altitude in degrees, blended between rows. Hexes are display colours and powers are linear,
+// where a white wall square to a power of 1 shows white. Day and night follow GTA V, sunset follows Red Dead 2
+// `high` is overhead, `haze` is the horizon and the fog, `glow` is the sky around the sun
+// `fill` lights shade from above and `bounce` from below
+export const SKY_SCHEMES = [
+  { deg: -12, high: '#1f4a69', haze: '#38506a', glow: '#38506a', sun: '#2a3a5c', sunPower: 0,
+    fill: '#a9c4ee', bounce: '#5a6070', fillPower: 0.25 },
+  { deg: -5, high: '#4a6a94', haze: '#7a6178', glow: '#b26c5b', sun: '#c27a52', sunPower: 0,
+    fill: '#b4acd0', bounce: '#7a6470', fillPower: 0.33 },
+  { deg: 0, high: '#728eb6', haze: '#b98a78', glow: '#f0a868', sun: '#ff8c46', sunPower: 0.7,
+    fill: '#d2aea4', bounce: '#94705c', fillPower: 0.45 },
+  { deg: 3, high: '#a9b4bd', haze: '#d9b48a', glow: '#ffefcc', sun: '#ffac58', sunPower: 1.9,
+    fill: '#d2b8a0', bounce: '#a8825c', fillPower: 0.5 },
+  // Winter mornings sit near here, so the sunset has to be gone by now
+  { deg: 8, high: '#92adcc', haze: '#d0d2d6', glow: '#f3e8da', sun: '#fff0dc', sunPower: 1.8,
+    fill: '#b8c6dc', bounce: '#918c84', fillPower: 0.42 },
+  { deg: 32, high: '#8da9ca', haze: '#ced4dc', glow: '#ebeae6', sun: '#fff8ee', sunPower: 1.6,
+    fill: '#b8c8de', bounce: '#94908a', fillPower: 0.42 }
+];
+export const DAY_SCHEME = SKY_SCHEMES[SKY_SCHEMES.length - 1];
+export const SUN_POWER_MAX = Math.max(...SKY_SCHEMES.map(s => s.sunPower));
+// What the sky blends toward under full cloud or fog. Low sun fog is Red Dead 2's dusk
+export const WEATHER_SCHEMES = {
+  overcast: [{ deg: 0, high: '#4c5058', haze: '#6b6a6a' }, { deg: 12, high: '#8f979f', haze: '#b0b0ae' }],
+  fog: [{ deg: 0, high: '#383632', haze: '#625c57' }, { deg: 12, high: '#989391', haze: '#a9a5a4' }]
 };
-// Shade is Tinyworld's sky light times `sky`, and `bounce` is the display colour of light coming up off sunlit ground
-export const DAY_FILL = { sky: 2, bounce: [0.42, 0.42, 0.34] };
-export const HEMI_NIGHT = { sky: 0xbdd3e6, ground: 0x4a4640, intensity: 0.8 };
+export const WEATHER_BLEND = { overcast: 0.85, fog: 0.9 };
+// `horizon` shapes the climb from haze to high, and `glow` is how tightly the glow hugs the sun
+export const SKY_GRADIENT = { horizon: 0.55, glow: 14 };
+// The sun's disc is whiter than its light, or it shows as a dark orange dot against its own glow
+export const SUN_DISC_WHITE = 0.75;
+// Applied to every lit surface, in linear units. Light above `knee` rolls off toward white instead of clipping
+export const COLOR_GRADE = { saturation: 0.88, knee: 0.45 };
 export const MOON_MAX = 0.9;
 export const SHADOW_BOX_HALF = 120;   // ~190 m ahead, ~6 cm per texel at 4096
 export const SHADOW_AHEAD = 70;
@@ -656,7 +684,7 @@ export const PLANT_GRID = 3;
 // Arena units, with Tinyverse's shader colours read as sRGB
 export const PLANT_LOOK = {
   halfWidth: 4, height: 11,
-  base: [0.18, 0.32, 0.10], top: [0.40, 0.65, 0.22],
+  base: [0.20, 0.25, 0.12], top: [0.44, 0.48, 0.24],
   sway: 1.6, swayRate: 1.5,
   scale: 0.5                    // relative to Tinyverse
 };
@@ -813,12 +841,12 @@ export const WILD_LOOK = {
   treeShade: { mottle: [0.75, 0.5], foot: 0.45 },
   sunMatchDeg: [10, 8],         // degrees from the sun over which a light's share of the hill shadow fades
   colors: {
-    grass: [0.36, 0.50, 0.20], dry: [0.56, 0.55, 0.31], forest: [0.15, 0.28, 0.11], sand: [0.78, 0.71, 0.52],
-    seabed: [0.45, 0.42, 0.32], rock: [0.42, 0.39, 0.36], snow: [0.95, 0.96, 1.0],
-    trunk: [0.25, 0.17, 0.10], needlesDark: [0.09, 0.20, 0.08], needlesLight: [0.19, 0.31, 0.11]
+    grass: [0.35, 0.40, 0.21], dry: [0.49, 0.46, 0.31], forest: [0.17, 0.22, 0.12], sand: [0.64, 0.54, 0.39],
+    seabed: [0.34, 0.30, 0.23], rock: [0.38, 0.36, 0.34], snow: [0.86, 0.86, 0.87],
+    trunk: [0.21, 0.15, 0.10], needlesDark: [0.09, 0.15, 0.08], needlesLight: [0.18, 0.24, 0.12]
   },
   water: {
-    shallow: [0.22, 0.72, 0.70], deep: [0.03, 0.17, 0.34], foam: [0.92, 0.92, 0.92],
+    shallow: [0.24, 0.38, 0.35], deep: [0.05, 0.12, 0.16], foam: [0.78, 0.77, 0.73],
     tintPerMetre: 0.05,
     alpha: [0.35, 0.94], alphaPerMetre: 0.15,
     foamDepth: 1.2,
@@ -889,7 +917,7 @@ export const DETAIL = {
     tile: [4, 23],
     fade: [35, 110],
     natural: 0.55, road: 0.4, path: 0.35,
-    greenK: 6
+    greenK: 20   // high enough that the muted grass still reads as grass
   },
   blobFloor: 0.55,
   people: { rings: 1, atlas: 2 }
@@ -1221,17 +1249,6 @@ export const SWIM_DRAG = 4;
 
 export const NPC_DRINK_SECONDS = 10;
 export const NPC_TICK_SLACK = 0.004;
-
-// Null colours are Tinyworld's, so the day matches it
-export const SKY = [
-  [-12, 0x05070f, 0x2a3a5c, 0.00],
-  [-6, 0x101a2e, 0x46587c, 0.00],
-  [-2, 0x34405e, 0xc27a52, 0.04],
-  [0, 0x6e6b74, 0xff8c46, 0.22],
-  [4, 0x98979f, 0xffb271, 0.40],
-  [12, null, null, 0.64],
-  [30, null, null, 1.00]
-];
 
 export const SKY_DIST = 1500;
 export const SKY_FAR_FRACTION = 0.9;

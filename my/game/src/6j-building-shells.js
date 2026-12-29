@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {
   WALL_MATERIAL_COLOR, ROOF_MATERIAL_COLOR, WALL_T, WALL_T_MIN, GRID_CELL, DOOR_W, DOOR_MIN_W, PIER, PIER_MIN,
-  ROAD_NEAR, ROAD_FAR, ENTRANCE_REACH, ROAD_CELL, FRAME_W, METERS_PER_LVL, FACADE_FLOOR_JITTER_M, FACADE_SILL_M,
+  CITY_WALL_COLORS, ROAD_NEAR, ROAD_FAR, ENTRANCE_REACH, ROAD_CELL, FRAME_W, METERS_PER_LVL, FACADE_FLOOR_JITTER_M, FACADE_SILL_M,
   FACADE_WIN_H_M, FACADE_CURTAIN_SILL_M, FACADE_CURTAIN_TOP_GAP_M, FACADE_TALL_M, DETAIL, SMALL_BUILDING_M2,
   BUILDING_CHUNK_M, ROOF_SHAPE, CEIL_GAP, HEAD_CLEAR, EYE_HEIGHT, DOOR_H, SIGN_MAX, FLOOR_Y
 } from './1-config.js';
@@ -781,8 +781,9 @@ function shellColor(tags) {
     const c = rgb(named), k = 0.9 + Math.random() * 0.12;
     return [c[0] * k, c[1] * k, c[2] * k];
   }
-  const t = 0.72 + Math.random() * 0.24;
-  return [0.80 * t, 0.78 * t, 0.74 * t];
+  // One draw picks the colour and its shade, since another would shift every random choice after it
+  const draw = Math.random() * CITY_WALL_COLORS.length, pick = Math.floor(draw), shade = 0.85 + 0.2 * (draw - pick);
+  return rgb(CITY_WALL_COLORS[pick]).map(c => c * shade);
 }
 
 export function placeDoors(s, roads, entrances) {

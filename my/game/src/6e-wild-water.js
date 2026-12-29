@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  NPC_UNIT, OCEAN_REACH, WILD_LOOK
+  NPC_UNIT, OCEAN_REACH, WILD_LOOK, DAY_SCHEME
 } from './1-config.js';
 import {
   invalidate, smooth01
@@ -87,7 +87,7 @@ class WildWater {
     c.width = 16;
     c.height = 64;
     const ctx = c.getContext('2d');
-    const sky = new THREE.Color(0x87CEEB);
+    const sky = new THREE.Color(DAY_SCHEME.high);
     const grad = ctx.createLinearGradient(0, 0, 0, c.height);
     grad.addColorStop(0, '#' + sky.clone().offsetHSL(0, 0, 0.10).getHexString());
     grad.addColorStop(0.55, '#' + sky.getHexString());

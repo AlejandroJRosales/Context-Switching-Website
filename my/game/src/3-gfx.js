@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import {
   BEND_STEP, LOW_PIXEL_RATIO, POWER_PREFERENCE, FOG_DENSITY, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, CAMERA_FOV,
-  CAMERA_NEAR, LOW_NPC_LOD_DIST, LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, TINYWORLD_LIGHT,
-  DAY_FILL, SHADOW_EDGE_FADE, SHADOW_DEPTH, SHADOW_BIAS_M, GROUND_CELL_M, HIGH_NPC_LOD_DIST, HIGH_FAR_STAT_DIST, DETAIL,
+  CAMERA_NEAR, LOW_NPC_LOD_DIST, LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, DAY_SCHEME,
+  COLOR_GRADE, SHADOW_EDGE_FADE, SHADOW_DEPTH, SHADOW_BIAS_M, GROUND_CELL_M, HIGH_NPC_LOD_DIST, HIGH_FAR_STAT_DIST, DETAIL,
   WILD_LOOK, STATIC_SHADOW_LAYER, GRAPHICS_LEVELS
 } from './1-config.js';
 import {
@@ -26,22 +26,8 @@ renderer.shadowMap.enabled = false;          // graphics.apply turns it on
 renderer.shadowMap.type = THREE.PCFShadowMap;
 export const MSAA_SAMPLES = Math.min(MSAA_SAMPLES_WANTED, renderer.capabilities.maxSamples || 4);
 
-// Tinyworld lights in display values and three in linear ones, so its sun is fitted to match flat ground
-// More fill takes the same amount from the sun, so sunlit flat ground never changes brightness
-export const lightUnits = (() => {
-  const T = TINYWORLD_LIGHT, toLinear = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  const up = T.sunDir[1] / Math.hypot(...T.sunDir);
-  const sunlitGround = T.sun.map((c, i) => toLinear(c * up + T.ambient[i]));
-  const sun = sunlitGround.map((c, i) => (c - toLinear(T.ambient[i]) * DAY_FILL.sky) / up);
-  const bounce = sunlitGround.map((c, i) => c * toLinear(DAY_FILL.bounce[i]) / DAY_FILL.sky);   // ambientPower multiplies it back
-  const peak = Math.max(...sun);
-  return {
-    sunColor: new THREE.Color(sun[0] / peak, sun[1] / peak, sun[2] / peak), sunPower: peak * Math.PI,
-    ambientColor: new THREE.Color().setRGB(...T.ambient, THREE.SRGBColorSpace), ambientPower: DAY_FILL.sky * Math.PI,
-    bounceColor: new THREE.Color(...bounce),
-    horizon: new THREE.Color().setRGB(...T.horizon, THREE.SRGBColorSpace)
-  };
-})();
+// Three divides a surface's light by pi, so a power of 1 here shows a white wall as white
+export const LIGHT_UNIT = Math.PI;
 
 // Off is 1 rather than on is 1, so a material that missed the uniform keeps the haze
 export const hazeOff = { value: 0 };
@@ -55,10 +41,25 @@ export const hazeOff = { value: 0 };
   } else console.warn('Tinyworld fog not applied: three\'s fog chunk changed');
 }
 
+// Graded in each lit material rather than after the frame, so Low, which has no final pass, matches High.
+// The sky, haze and labels are authored in their final colours and skip it
+{
+  const chunk = THREE.ShaderChunk.opaque_fragment, at = 'gl_FragColor = vec4( outgoingLight, diffuseColor.a );';
+  const saturation = COLOR_GRADE.saturation.toFixed(4), knee = COLOR_GRADE.knee.toFixed(4);
+  if (chunk.split(at).length === 2) {
+    THREE.ShaderChunk.opaque_fragment = chunk.replace(at, `#if defined( LAMBERT ) || defined( STANDARD )
+  outgoingLight = max( mix( vec3( dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) ) ), outgoingLight, ${saturation} ), 0.0 );
+  vec3 overKnee = max( outgoingLight - ${knee}, 0.0 );
+  outgoingLight = min( outgoingLight, ${knee} ) + ( 1.0 - ${knee} ) * ( 1.0 - exp( - overKnee / ( 1.0 - ${knee} ) ) );
+#endif
+${at}`);
+  } else console.warn('Colour grade not applied: three\'s output chunk changed');
+}
+
 export const scene = new THREE.Scene();
-scene.background = lightUnits.horizon.clone();
+scene.background = new THREE.Color(DAY_SCHEME.haze);
 const startFar = startLowPower ? LOW_CAMERA_FAR : HIGH_CAMERA_FAR;
-scene.fog = new THREE.Fog(lightUnits.horizon.clone(), startFar * FOG_EDGE[0], startFar * FOG_EDGE[1]);
+scene.fog = new THREE.Fog(DAY_SCHEME.haze, startFar * FOG_EDGE[0], startFar * FOG_EDGE[1]);
 
 export const camera = new THREE.PerspectiveCamera(CAMERA_FOV, innerWidth / innerHeight, CAMERA_NEAR, startFar);
 // Only VR moves this, so elsewhere camera.position is the world position
@@ -68,9 +69,9 @@ scene.add(rig);
 // In VR this is the headset's pose inside the rig
 export const viewPos = new THREE.Vector3();
 export const viewQuat = new THREE.Quaternion();
-export const hemi = new THREE.HemisphereLight(lightUnits.ambientColor, lightUnits.bounceColor, lightUnits.ambientPower);
+export const hemi = new THREE.HemisphereLight(DAY_SCHEME.fill, DAY_SCHEME.bounce, DAY_SCHEME.fillPower * LIGHT_UNIT);
 scene.add(hemi);
-export const sun = new THREE.DirectionalLight(lightUnits.sunColor, lightUnits.sunPower);
+export const sun = new THREE.DirectionalLight(DAY_SCHEME.sun, DAY_SCHEME.sunPower * LIGHT_UNIT);
 sun.position.set(-0.5, 1, 0.4).multiplyScalar(100);
 scene.add(sun);
 scene.add(sun.target);
