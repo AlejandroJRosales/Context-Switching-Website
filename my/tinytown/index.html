@@ -66,7 +66,7 @@ MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7
 	radius:.4,height:1.9,step:.7,stride:.25},
 ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,lunge:.2,hitEvery:1,grace:.5, // lunge is how far past touching a hit still lands
 	speed:[5,20],burden:.5,health:[1,5],damage:[2,7], // top speed stays under MOVE.run so running escapes
-	size:{range:[.5,1.5],steepness:12}, // steeper pushes more genes toward the ends of the range
+	size:{range:[.75,1.25],steepness:12}, // steeper pushes more genes toward the ends of the range
 	flash:{time:.1,tint:[1,0,0]}},
 RAGDOLL={push:4, // meters per second the torso gains per point of damage
 	fling:.6, // share of the push that swings the arms and legs
@@ -86,6 +86,7 @@ GENES={codons:6,mutation:.06,
 	elite:.35,fade:.9,
 	alike:.15,memory:200},
 HEALTH=100,
+DEATH={rest:3,maxWait:8}, // a new life starts once the body has lain still for rest, or maxWait after dying if it is still sliding
 GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5},
 PISTOL={pellets:1,damage:2,spray:0,every:.35,range:200},
 WEAPONS={
@@ -122,7 +123,7 @@ ROUND={shape:upTo(10).map(k=>[cos(k*PI/5)/2,sin(k*PI/5)/2+.5]),sweep:alongY},
 orange=[74,25,12],rust=[50,17,11],brick=[45,17,12],wood=[27,19,16],teal=[15,34,37],skin=[80,58,43],
 grey=[52,45,37],slate=[27,29,31],metal=[58,63,65],stack=[45,64,68],white=[70,72,74],
 moss=[32,56,22],plain=[100,100,100],dim=[50,50,50],tracer=[150,140,95],
-undeadTint=stack.map(v=>v/100), // the chimney's grey teal, cold against the grass and the orange player
+undeadTint=[.58,.74,.52], // a soft green as fractions, paler than the grass so zombies stand out from it
 
 // [paint, base center, size, shape, has windows, footprint of the room it starts, ignores the wall cut]
 {bay,sill,door:[doorW,doorH],wall}=SITE,PANE=[.6,sill,doorH].map(m=>m/bay),
@@ -188,9 +189,8 @@ MODELS={
 	bullets:[[1,[tracer,[0,0,0],[.14,.14,2]]]],
 },
 
-// the skeleton is read off the zombie model, so changing the model changes the ragdoll
-SKELETON=(()=>{
-	const[legL,legR,armL,armR,torso,skull,hair]=MODELS.zombies,{neck,shoulder,elbow,hip,knee}=RAGDOLL.joints,
+skeletonOf=([legL,legR,armL,armR,torso,skull,hair,...worn])=>{
+	const{neck,shoulder,elbow,hip,knee}=RAGDOLL.joints,
 		points=[],bones=[],limbs=[],boxes=[],
 		addPoint=(at,swing,hangs,planted=false)=>points.push({at,swing,hangs,planted})-1,
 		addBone=(from,to,joint,parent,mirror,way)=>bones[bones.length]={id:bones.length,from,to,ends:[from,to],joint:[joint.pitch,joint.side],parent,mirror,way,length:len(...add(points[to].at,points[from].at,-1))},
@@ -209,10 +209,15 @@ SKELETON=(()=>{
 	for(const arm of[armL,armR])addLimb(arm,shoulder,elbow,1);
 	const[,[,[x,y,z],[,h]]]=skull,base=addPoint([x,y,z],0,0),head=addBone(base,addPoint([x,y+h,z],0,0),neck,null,1,1),
 		core=[...limbs.map(({root})=>root),base];
-	addBox(torso,null,core);addBox(skull,head,head.ends);addBox(hair,head,head.ends);
+	for(const part of[torso,...worn])addBox(part,null,core);
+	addBox(skull,head,head.ends);addBox(hair,head,head.ends);
 	const center=centerOf(core);
 	return{points,bones,limbs,boxes,core,coreShape:core.map(id=>add(points[id].at,center,-1))}
-})(),
+},
+// the skeleton is read off the zombie model, so changing the model changes the ragdoll
+SKELETON=skeletonOf(MODELS.zombies),
+// the player shares that skeleton, with a loose right arm in place of the aiming one
+PLAYER_BOXES=skeletonOf([...figure(skin,orange,orange,[arm(1,orange)]),BACKPACK]).boxes,
 
 grid=(channels=1)=>new Float32Array(N*N*channels),
 
@@ -633,7 +638,7 @@ tintOf=body=>body.flash>0?ZOMBIE.flash.tint:body.tint,
 bodyRow=body=>[body.x,body.y,body.z,body.yaw,body.size,body.swing,body.gunYaw,body.gunPitch,...plane(body),...tintOf(body)],
 ragdollRows=body=>{
 	const{spots}=body.ragdoll,frames=framesOf(spots),ground=plane(body),tint=tintOf(body);
-	return SKELETON.boxes.map(({bone,pivots,paint,size,offset})=>{
+	return(body.armed?PLAYER_BOXES:SKELETON.boxes).map(({bone,pivots,paint,size,offset})=>{
 		const axes=bone?frames.bones[bone.id]:frames.core;
 		return[body.x,body.y,body.z,body.yaw,...ground,...paint.map((v,k)=>v*tint[k]),
 			...fromFrame(axes,offset.map(v=>v*body.size),middleOf(spots,pivots)),...axes.flatMap((axis,k)=>axis.map(v=>v*size[k]*body.size))]
@@ -747,7 +752,7 @@ groundAt=(x,z)=>max(yAt(x,z),-MOVE.wade), // bodies float in deep water
 
 land=()=>{
 	isoYaw=goalYaw=WALK.yaw;
-	me={...newBody(0,yAt(0,0),0,isoYaw+PI),health:HEALTH,safeFor:0};
+	me={...newBody(0,yAt(0,0),0,isoYaw+PI),health:HEALTH,safeFor:0,deadFor:0,armed:true};
 	zombies=[];corpses=[];bullets=[];waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
 	held=CRATE.starter;cooldown=0;boxes=world.sites.map(newBox)
 },
@@ -895,9 +900,11 @@ jump=()=>{
 	if(walk&&canJump(me))me.vy=MOVE.jump
 },
 
-hurt=amount=>{
-	me.health-=amount;me.safeFor=ZOMBIE.grace;
-	const left=max(0,me.health/HEALTH);me.tint=[1,left,left]
+isDead=()=>me.health<=0,
+hurt=({damage,yaw})=>{
+	me.health-=damage;me.safeFor=ZOMBIE.grace;
+	const left=max(0,me.health/HEALTH);me.tint=[1,left,left];
+	if(isDead())shove(me,look(yaw,0),damage)
 },
 updatePlayer=dt=>{
 	const spraying=trigger!==null&&WEAPONS[held].auto;
@@ -1068,9 +1075,9 @@ hitWorld=(spots,before,sites,{shape,sunk},dt)=>spots.forEach((spot,id)=>{
 }),
 // where the walk animation puts each point, matches the figure shader
 walkPose=body=>{
-	const face=turnBy(body.yaw);
-	return SKELETON.points.map(({at:[x,y,z],swing,hangs})=>{
-		const tilt=swing*body.swing,down=y-hangs;
+	const face=turnBy(body.yaw),[,,,gunArm]=SKELETON.limbs;
+	return SKELETON.points.map(({at:[x,y,z],swing,hangs},id)=>{
+		const aims=body.armed&&(id===gunArm.middle||id===gunArm.tip),tilt=aims?PI/2+body.gunPitch:swing*body.swing,down=y-hangs;
 		return add([body.x,body.y,body.z],face([x,hangs+down*cos(tilt),z+down*sin(tilt)]),body.size)
 	})
 },
@@ -1104,6 +1111,17 @@ tumble=(body,dt,pose)=>{
 		ragdoll.spots=spots
 	}
 },
+settle=(body,dt)=>{
+	const{ragdoll}=body,{still}=RAGDOLL;
+	if(ragdoll.rows){ragdoll.stillFor+=dt;return}
+	body.flash-=dt;
+	tumble(body,dt);
+	const center=middleOf(ragdoll.spots,SKELETON.core),speed=len(...add(center,[body.x,body.y,body.z],-1))/dt;
+	[body.x,body.y,body.z]=center;
+	collide(body,world.sites,ragdoll.shape); // its shadow needs the ground below it
+	ragdoll.stillFor=speed<still.speed?ragdoll.stillFor+dt:0;
+	if(ragdoll.stillFor>still.time)ragdoll.rows=ragdollRows(body)
+},
 moveRagdolls=dt=>{
 	for(const zombie of zombies){
 		const{ragdoll}=zombie;
@@ -1115,17 +1133,8 @@ moveRagdolls=dt=>{
 		tumble(zombie,dt,walkPose(zombie))
 	}
 	corpses=corpses.filter(corpse=>gap(corpse,me)<=RAGDOLL.keepWithin);
-	for(const corpse of corpses){
-		const{ragdoll}=corpse,{still}=RAGDOLL;
-		if(ragdoll.rows)continue;
-		corpse.flash-=dt;
-		tumble(corpse,dt);
-		const center=middleOf(ragdoll.spots,SKELETON.core),speed=len(...add(center,[corpse.x,corpse.y,corpse.z],-1))/dt;
-		[corpse.x,corpse.y,corpse.z]=center;
-		collide(corpse,world.sites,ragdoll.shape); // its shadow needs the ground below it
-		ragdoll.stillFor=speed<still.speed?ragdoll.stillFor+dt:0;
-		if(ragdoll.stillFor>still.time)ragdoll.rows=ragdollRows(corpse)
-	}
+	for(const corpse of corpses)settle(corpse,dt);
+	if(isDead())settle(me,dt)
 },
 
 // short steps so a bullet never skips a target
@@ -1212,20 +1221,21 @@ pushApart=(zombie,other)=>{
 },
 
 moveHorde=dt=>{
-	wait-=dt;
+	const lifeTime=isDead()?0:dt; // waves and zombie ages stop with the player, so the wait never counts in their fitness
+	wait-=lifeTime;
 	if(wait<=0){
 		spawnWave();
 		wait+=ZOMBIE.every
 	}
 	zombies.forEach((zombie,idx)=>{
-		zombie.age+=dt;zombie.recovery-=dt;zombie.flash-=dt;
+		zombie.age+=lifeTime;zombie.recovery-=dt;zombie.flash-=dt;
 		const far=gap(zombie,me),yaw=yawTo(zombie,me),contact=touching(zombie,me);
 		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
 		moveBody(zombie,yaw,clamp(far-contact,0,zombie.speed*dt),dt);
 		pushApart(zombie,me);
 		const lower=zombie.y<me.y?zombie:me; // the higher one is out of reach once above the lower one's head
-		if(me.safeFor<=0&&zombie.recovery<=0&&gap(zombie,me)<contact+ZOMBIE.lunge&&abs(zombie.y-me.y)<lower.shape.height){
-			hurt(zombie.damage);zombie.damageDealt+=zombie.damage;zombie.recovery=ZOMBIE.hitEvery
+		if(!isDead()&&me.safeFor<=0&&zombie.recovery<=0&&gap(zombie,me)<contact+ZOMBIE.lunge&&abs(zombie.y-me.y)<lower.shape.height){
+			hurt(zombie);zombie.damageDealt+=zombie.damage;zombie.recovery=ZOMBIE.hitEvery
 		}
 		for(let k=0;k<idx;k++)pushApart(zombie,zombies[k])
 	})
@@ -1275,17 +1285,24 @@ frame=now=>{
 	if(canvas.width!==width||canvas.height!==height)resize(width,height);
 	const V=walk?WALK:cam,aspect=width/height,
 		half=(walk?V.size/2:tan(V.fov*PI/360))/min(aspect,1); // portrait still fits the same width
-	if(walk){if(me.health<=0)land();updatePlayer(dt);updateCam(dt)}
-	const center=walk?[me.x,me.y,me.z]:[0,0,0];
+	if(walk){
+		if(isDead()){
+			me.deadFor+=dt;
+			if(me.ragdoll.stillFor>=DEATH.rest||me.deadFor>=DEATH.maxWait)land()
+		}
+		if(!isDead())updatePlayer(dt);
+		updateCam(dt)
+	}
+	const center=walk?[me.x,isDead()?me.ground:me.y,me.z]:[0,0,0]; // a ragdoll is placed by its torso, so its ground keeps the view from jumping
 	aimCamera(center,walk?isoYaw:cam.yaw,half,aspect,V);
 	if(walk){ // after aimCamera, spawning needs this frame's view
 		moveHorde(dt);
 		moveRagdolls(dt);
 		bullets=bullets.filter(bullet=>flyBullet(bullet,dt));
-		for(const[name,bodies]of entries({player:[me],zombies:zombies.filter(zombie=>!zombie.ragdoll),bullets}))
+		for(const[name,bodies]of entries({player:isDead()?[]:[me],zombies:zombies.filter(zombie=>!zombie.ragdoll),bullets}))
 			refill(G[name],bodies.map(bodyRow));
-		refill(G.ragdolls,[...zombies.filter(zombie=>zombie.ragdoll),...corpses].flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
-		for(const name in WEAPONS)refill(G[name],[...name===held?[me]:[],...boxes.filter(box=>box.weapon===name).map(box=>box.gun)].map(bodyRow))
+		refill(G.ragdolls,[...zombies.filter(zombie=>zombie.ragdoll),...corpses,...isDead()?[me]:[]].flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
+		for(const name in WEAPONS)refill(G[name],[...name===held&&!isDead()?[me]:[],...boxes.filter(box=>box.weapon===name).map(box=>box.gun)].map(bodyRow))
 	}
 	assign(uni,{uFocus:[...center,+walk],uHidden:+(walk&&isHidden(isoYaw)),
 		uCut:walk&&me.indoors?SITE.knee:1e3,uFog:V.fog,uSize:walk?V.far:EDGE,uTime:now/1000});
