@@ -29,7 +29,7 @@ svg{display:block;fill:none;stroke:currentColor;width:var(--knob);height:var(--k
 <div id="load">Generating world...</div>
 <script type="module">
 
-const { PI, abs, atan2, cos, exp, floor, max, min, random, round, sin, sqrt, tan } = Math,
+const { PI, abs, atan2, ceil, cos, exp, floor, max, min, random, round, sin, sqrt, tan } = Math,
 	byId = id => document.getElementById(id),
 	hypot = (x,y,z=0) => sqrt(x*x+y*y+z*z); // far cheaper than Math.hypot
 // every tunable number lives here
@@ -47,7 +47,11 @@ const CFG = {
 	ao: { radius: 6, strength: .012, min: .45 },
 	biome: { treeline: .42, snowline: .55, beach: 4, forestFlatness: [.8,.9] }, // fractions of heightScale, beach in meters
 	trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: .01, sink: .03, shadow: .4, shadowRes: 4 }, // shadow is sun left under a tree, shadowRes is texels per cell
-	player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, look: .0022, maxPitch: 1.5, landPitch: .05 },
+	buildings: { count: 30, tries: 20000, spacing: 120, maxDrop: 5, maxHeight: .3, // maxDrop is the most uneven ground a site may have, maxHeight a fraction of heightScale
+		slab: .5, wall: .3, door: [1.6,2.2], bay: 3, pane: { width: .6, sill: .9 }, // a bay is the wall one window takes, panes end at door height
+		bake: { tile: 160, rays: 24, shadowReach: 35 } }, // tile is lightmap texels per side of a building
+	player: { eye: 1.7, walk: 12, run: 24, jump: 8, gravity: 20, look: .0022, maxPitch: 1.5, landPitch: .05,
+		radius: .4, height: 2, step: .7, stride: .25 }, // radius and height keep the near plane out of walls and ceilings
 	orbit: { dist: 3400, minDist: 300, maxDist: 9000, yaw: .6, elev: .55, minElev: .05, maxElev: 1.5, drag: .005, zoom: .001 },
 	view: {
 		orbit: { fov: 40, near: 2, far: 20000, fog: .00002, sky: false, diorama: true },
@@ -55,7 +59,7 @@ const CFG = {
 	},
 	underwaterMurk: .028, // fade into water color per meter
 	background: [.2,.2,.2],
-	touch: { stickRadius: 60, look: .005, runAt: .85, // radius in CSS px, push beyond runAt to run
+	touch: { stickRadius: 60, look: .005, // radius in CSS px
 		doubleTapMs: 300, doubleTapPx: 60 }, // a second tap this soon and close jumps
 	maxPixelRatio: { mouse: 2, touch: 1.5 }, // lower on phones for frame rate
 };
@@ -63,6 +67,8 @@ const CFG = {
 const N = CFG.grid, HALF = (N-1)/2, CELL = CFG.cell, H = CFG.heightScale, MAP_HALF = HALF*CELL, WALK_LIMIT = MAP_HALF - CELL,
 	OCEAN_DEPTH = -CFG.oceanFloor*H*1.3, // diorama base below sea level
 	meters = cells => (cells-HALF)*CELL, // grid units to world position
+	cells = m => m/CELL + HALF,
+	SHADE_SIZE = N*CFG.trees.shadowRes, SHADE_TEXEL = (N-1)/SHADE_SIZE, // shadow map side in texels, and one texel in cells
 	BIOME = CFG.biome, TREELINE = BIOME.treeline*H,
 	PINE_CONES = [[.07,0,.3,0],[.36,.15,.72,1],[.25,.45,1,1]], // [radius, bottom, top, part] at unit height, trunk then foliage
 	PINE_RADIUS = max(...PINE_CONES.map(c => c[0]));
@@ -71,8 +77,17 @@ const clamp = (x,a,b) => x < a ? a : x > b ? b : x,
 	smooth = (a,b,x) => { const t = clamp((x-a)/(b-a),0,1); return t*t*(3-2*t); },
 	lerp = (a,b,t) => a + t*(b-a),
 	norm3 = v => { const l = hypot(...v); return v.map(c => c/l); },
+	dot = (a,b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2],
+	offset = (p,dir,t) => p.map((x,k) => x+dir[k]*t),
+	upTo = n => [...Array(n).keys()],
+	turnBy = yaw => { const c = cos(yaw), s = sin(yaw); return ([x,y,z]) => [x*c-z*s,y,x*s+z*c]; },
 	floats = data => new Float32Array(data),
 	eachVertex = visit => { for (let j=0; j<N; j++) for (let i=0; i<N; i++) visit(i,j,j*N+i); },
+	// visits the cells of a size x size grid within r of x,z
+	eachNear = (x,z,r,size,visit) => {
+		for (let j=max(0,floor(z-r)); j<=min(size-1,z+r); j++)
+			for (let i=max(0,floor(x-r)); i<=min(size-1,x+r); i++) visit(i,j,j*size+i);
+	},
 	SUN = norm3(CFG.sun);
 
 function makeNoise(rnd) {
@@ -189,6 +204,170 @@ function boxBlur(src,r) {
 	return pass(pass(src));
 }
 
+// building parts are [paint, base center, size, shape, has windows], doors face +z
+// outlines must be convex, fan and escapes rely on it
+const alongZ = (a,b,c) => [a,b,c], alongX = (a,b,c) => [c,b,-a], alongY = (a,b,c) => [a,c+.5,.5-b],
+	GABLE = [[0,1],[-.5,0],[.5,0]],
+	SLOPES = [[[0,1],[-.5,.2],[-.5,0],[0,.8]],[[0,1],[0,.8],[.5,0],[.5,.2]]],
+	BOX = { outline: [[.5,1],[-.5,1],[-.5,0],[.5,0]] },
+	BARN_ROOF = { outline: [[0,1],[-.3,.78],[-.5,0],[.5,0],[.3,.78]] },
+	ROUND = { outline: upTo(10).map(k => [cos(k*PI/5)/2,sin(k*PI/5)/2+.5]), sweep: alongY };
+// in percent
+const orange = [74,25,12], rust = [50,17,11], brick = [45,17,12], wood = [27,19,16], teal = [15,34,37],
+	grey = [52,45,37], slate = [27,29,31], metal = [58,63,65], stack = [45,64,68], white = [70,72,74];
+
+const SITE = CFG.buildings, [DOOR_W,DOOR_H] = SITE.door,
+	PANE = [SITE.pane.width,SITE.pane.sill,DOOR_H].map(m => m/SITE.bay), // width, bottom and top as fractions of a bay
+	block = (paint,at,size) => [[paint,at,size,BOX,true]],
+	room = (paint,[x,y,z],[w,h,d]) => {
+		const T = SITE.wall, front = z + (d-T)/2, side = (w-DOOR_W)/2; // side is the wall left on each side of the door
+		return [...block(paint,[x,y,z-(d-T)/2],[w,h,T]),
+			[paint,[x,y+DOOR_H,front],[DOOR_W,h-DOOR_H,T]],
+			...[-1,1].flatMap(k => [
+				...block(paint,[x+k*(w-T)/2,y,z],[T,h,d-2*T]),
+				...block(paint,[x+k*(side+DOOR_W)/2,y,front],[side,h,T])])];
+	},
+	flatTop = (body,paint,[x,y,z],[w,h,d]) => [...body(paint,[x,y,z],[w,h,d]),[slate,[x,y+h,z],[w+.8,.6,d+.8]]],
+	roofed = (body,sweep,paint,roof,[x,y,z],[w,h,d],rise,eave=1) => {
+		const top = y + h, grow = 1 + 2*eave/(sweep === alongX ? d : w);
+		return [...body(paint,[x,y,z],[w,h,d]),[paint,[x,top,z],[w,rise,d],{ outline: GABLE, sweep }],
+			...SLOPES.map(outline => [roof,[x,top-rise*(grow-1),z],[w+2*eave,rise*grow*1.25,d+2*eave],{ outline, sweep }])];
+	},
+	// the bar is thicker than the post so their faces never flicker
+	cross = ([x,y,z],h) => [[slate,[x,y,z],[.35,h,.35]],[slate,[x,y+h*.65,z],[h*.55,.4,.4]]];
+
+// [width, depth, parts]
+const DESIGNS = [
+	[31,21,[ // lodge
+		...roofed(room,alongX,brick,orange,[0,0,0],[26,6,15],1.6,1.3),
+		...roofed(block,alongX,wood,orange,[-5,7,0],[11,5.5,8],1.3),
+		...roofed(block,alongZ,rust,rust,[4,6.7,-3],[6,5.5,6],3,.4),
+		[stack,[9,0,1],[2.8,17,2.8],ROUND],[white,[9,17,1],[3.6,1,3.6],ROUND]]],
+	[19,20,[ // barn
+		[white,[0,0,0],[15,.6,16]],...room(brick,[0,.6,0],[10,6,12]),
+		[metal,[0,6.6,0],[11.4,6,13.2],BARN_ROOF],[teal,[0,8,6.6],[2,2.2,.3]]]],
+	[23,17,[ // lookout tower
+		...roofed(room,alongZ,teal,rust,[-3,0,-2],[6.5,12.5,7],3),
+		...roofed(room,alongX,teal,orange,[5.9,0,1],[8.9,5.5,8],2.4,1.2),
+		...flatTop(room,teal,[-8.9,0,2],[5,3.6,8]),
+		...cross([-3,16,-2],3.2)]], // sunk slightly into the ridge
+	[29,17,[ // mill
+		...flatTop(room,grey,[0,0,0],[25,5.5,12]),
+		...flatTop(block,teal,[-8.5,6,-2],[6,8.5,6.5]),
+		...flatTop(block,grey,[-2.5,6,-2.5],[6,6,5]),
+		...roofed(block,alongZ,wood,slate,[5,6,-1.5],[7,3.5,7],3,.6)]],
+	[11,13,roofed(room,alongZ,wood,rust,[0,0,0],[7,3.6,9],3)], // cabin
+].map(([w,d,parts]) => ({ radius: hypot(w,d)/2, parts: [[white,[0,-4,0],[w,4,d]],...parts] })); // each stands on a slab
+
+// flattens Y under each site, plot is 1 where the ground belongs to a building and fades to 0 around it
+function pickSites(Y,rnd) {
+	const sites = [], plot = floats(N*N), spot = () => (rnd()*2-1)*WALK_LIMIT,
+		yAt = (x,z) => sample(Y,cells(x),cells(z));
+	for (let n=0; n<SITE.tries && sites.length<SITE.count; n++) {
+		const design = DESIGNS[sites.length%DESIGNS.length], x = spot(), z = spot(), y = yAt(x,z);
+		if (y<BIOME.beach*2 || y>SITE.maxHeight*H) continue;
+		if ([{ x: 0, z: 0 },...sites].some(s => hypot(s.x-x,s.z-z)<SITE.spacing)) continue; // walking starts at 0,0
+		if (upTo(8).some(k => abs(yAt(x+cos(k*PI/4)*design.radius,z+sin(k*PI/4)*design.radius)-y)>SITE.maxDrop)) continue;
+		const yaw = rnd()*2*PI, flat = design.radius + CELL, reach = flat*1.8;
+		eachNear(cells(x),cells(z),reach/CELL,N,(i,j,k) => {
+			const w = 1 - smooth(flat,reach,hypot(meters(i)-x,meters(j)-z));
+			Y[k] += (y-Y[k])*w; plot[k] = max(plot[k],w);
+		});
+		sites.push({ design, x, y: y+SITE.slab, z, toLocal: turnBy(yaw), toWorld: turnBy(-yaw) });
+	}
+	return { sites, plot };
+}
+
+// flat faces of one part. corners run 0 to 1 along u and v from the point o
+function partFaces([paint,at,size,{ outline, sweep=alongZ }=BOX,glazed]) {
+	const place = (...p) => sweep(...p).map((v,k) => at[k]+v*size[k]),
+		face = (corners,o,...ends) => {
+			const [u,v] = ends.map(end => offset(end,o,-1)), spans = [hypot(...u),hypot(...v)],
+				n = norm3([u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]);
+			return { corners, o, u, v, n, d: dot(n,o), spans, base: at[1], paint: paint.map(c => c/100),
+				bays: glazed && abs(n[1])<.5 ? round(spans[0]/SITE.bay) : 0 };
+		};
+	return [...[.5,-.5].map(c => face(outline.map(([a,b]) => [.5+2*a*c,b]),place(-c,0,c),place(c,0,c),place(-c,1,c))),
+		...outline.map(([a,b],i) => face([[0,0],[1,0],[1,1],[0,1]],place(a,b,.5),place(a,b,-.5),place(...outline[(i+1)%outline.length],.5)))];
+}
+const fan = (f,corner) => f.corners.slice(2).flatMap((_,k) => [0,k+1,k+2].flatMap(v => corner(f.corners[v]))),
+	onFace = ({ o, u, v },s,t) => offset(offset(o,u,s),v,t),
+	paneAt = (f,s,y) => [s*f.bays,(y-f.base)/SITE.bay]; // whole numbers are window cells, fractions the place inside one
+
+const aim = (solids,dir) => ({ dir, solids: solids.map(faces => [faces,faces.map(f => dot(f.n,dir))]) });
+// whether light from p gets out along an aimed direction
+const escapes = (p,{ dir, solids }) => solids.every(([faces,slopes],s) => {
+	let near = 0, far = Infinity, entry;
+	for (let k=0; k<faces.length; k++) {
+		const f = faces[k], above = dot(f.n,p) - f.d, slope = slopes[k], t = -above/slope;
+		if (slope<0) { if (t>near) { near = t; entry = f; } }
+		else if (slope>0) far = min(far,t);
+		else if (above>0) far = -1;
+		if (near>=far) return true;
+	}
+	if (entry?.bays && far-near<=1) { // light passes through the panes of a thin wall
+		const hit = offset(offset(p,dir,near),entry.o,-1),
+			[col,row] = paneAt(entry,dot(hit,entry.u)/entry.spans[0]**2,hit[1]+entry.o[1]);
+		if (abs(col%1-.5)<=PANE[0] && row%1>=PANE[1] && row%1<=PANE[2]) return true;
+	}
+	[solids[0],solids[s]] = [solids[s],solids[0]]; // it likely blocks the next ray too
+	return false;
+});
+
+// sky light is baked once per design, yaw never changes it
+function bakeDesign(design) {
+	const { tile, rays } = SITE.bake, solids = design.parts.map(partFaces), faces = solids.flat(), texels = [];
+	// grows the texel until every face fits the tile
+	for (let px=.2, bottom=Infinity; bottom>tile; px*=1.05) {
+		let x = 0, y = 0; bottom = 0;
+		for (const f of faces) {
+			const [w,h] = f.spans.map(l => min(tile,ceil(l/px)+1));
+			if (x+w>tile) { x = 0; y = bottom; }
+			f.chart = [x,y,w,h]; x += w; bottom = max(bottom,y+h);
+		}
+	}
+	const GOLDEN_ANGLE = 2.4, // spreads points evenly without lining them up
+		ball = upTo(rays).map(k => { const y = 1 - (2*k+1)/rays, r = sqrt(1-y*y); return [r*cos(k*GOLDEN_ANGLE),y,r*sin(k*GOLDEN_ANGLE)]; });
+	for (const f of faces) {
+		const { n, chart: [x,y,w,h] } = f,
+			ahead = solids.filter(part => part.some(g => g.corners.some(([s,t]) => dot(n,onFace(g,s,t))>f.d))), // parts behind this face cannot block it
+			aims = ball.map(q => aim(ahead,norm3(offset(q,n,1))));
+		for (let j=0; j<h; j++) for (let i=0; i<w; i++) {
+			const p = offset(onFace(f,clamp(i/(w-1),.02,.98),clamp(j/(h-1),.02,.98)),n,.02);
+			texels.push({ p, n, i: x+i, j: y+j, sky: 255*aims.filter(ray => escapes(p,ray)).length/rays });
+		}
+	}
+	Object.assign(design,{ solids, faces, texels });
+}
+
+// one mesh and lightmap for all sites, and their shadows added to the ground's shade map
+function bakeSites(sites,lit,shade) {
+	const { tile, shadowReach } = SITE.bake, cols = ceil(sqrt(SITE.count)), size = cols*tile,
+		light = new Uint8Array(size*size*2), mesh = []; // light holds sun and sky per texel
+	sites.forEach(({ design, x, y, z, toLocal, toWorld },idx) => {
+		if (!design.texels) bakeDesign(design);
+		const { solids, texels, faces, radius } = design, left = idx%cols*tile, top = floor(idx/cols)*tile,
+			sun = toLocal(SUN), ray = aim(solids,sun),
+			open = 255*lit[(round(cells(z))*N+round(cells(x)))*3]; // sun left by the hills around the site
+		for (const { p, n, i, j, sky } of texels)
+			light.set([dot(n,sun)>0 && escapes(p,ray) ? open : 0,sky],((top+j)*size+left+i)*2);
+		for (const f of faces) {
+			const [cx,cy,w,h] = f.chart, n = toWorld(f.n);
+			for (const v of fan(f,([s,t]) => {
+				const at = onFace(f,s,t);
+				return [...offset([x,y,z],toWorld(at),1),...n,...f.paint,...paneAt(f,s,at[1]),
+					(left+cx+.5+s*(w-1))/size,(top+cy+.5+t*(h-1))/size];
+			})) mesh.push(v);
+		}
+		const px = SHADE_TEXEL*CELL, tx = (x+MAP_HALF)/px, tz = (z+MAP_HALF)/px, half = shadowReach/2/px;
+		eachNear(tx-SUN[0]*half,tz-SUN[2]*half,radius/px+half,SHADE_SIZE,(i,j,k) => {
+			const clear = [[0,.25],[.75,0],[.25,1],[1,.75]].filter(([a,b]) => escapes(toLocal([(i+a-tx)*px,0,(j+b-tz)*px]),ray)).length;
+			shade[k] = min(shade[k],255*clear/4);
+		});
+	});
+	return { mesh: floats(mesh), light, size };
+}
+
 function generate(rnd) {
 	const nz = { warp: makeNoise(rnd), coast: makeNoise(rnd), range: makeNoise(rnd), forest: makeNoise(rnd) },
 		map = floats(N*N);
@@ -199,6 +378,8 @@ function generate(rnd) {
 	normalizePeak(map);
 
 	const Y = map.map(h => h*H), // heights in meters
+		{ sites, plot } = pickSites(Y,rnd),
+		habitat = k => treeHabitat(Y[k],nrm[k*3+1])*(1-plot[k]), // no trees on building plots
 		nrm = floats(N*N*3), c2 = 2*CELL,
 		at = (i,j) => Y[clamp(j,0,N-1)*N+clamp(i,0,N-1)];
 	eachVertex((i,j,k) => nrm.set(norm3([(at(i-1,j)-at(i+1,j))/c2,1,(at(i,j-1)-at(i,j+1))/c2]),k*3));
@@ -218,19 +399,19 @@ function generate(rnd) {
 			if (res<=0) { res = 0; break; }
 		}
 		lit.set([res*res*(3-2*res),clamp(1-(avg[k]-Y[k])*CFG.ao.strength,CFG.ao.min,1),
-			smooth(.02,.2,fbm(nz.forest,i/HALF*6,j/HALF*6,4))*treeHabitat(Y[k],nrm[k*3+1])],k*3);
+			smooth(.02,.2,fbm(nz.forest,i/HALF*6,j/HALF*6,4))*habitat(k)],k*3);
 	});
 
 	// trees follow the ground shader's forest mask
 	const T = CFG.trees, placed = []; // [gx, gz, k, size, tint] per tree, in grid units
 	for (let n=0; n<N*N*T.candidatesPerCell && placed.length<T.max; n++) {
 		const gx = rnd()*(N-1), gz = rnd()*(N-1), k = round(gz)*N + round(gx);
-		if (rnd()>lit[k*3+2]*.9+T.scattered*treeHabitat(Y[k],nrm[k*3+1])) continue;
+		if (rnd()>lit[k*3+2]*.9+T.scattered*habitat(k)) continue;
 		placed.push([gx,gz,k,T.minSize+rnd()*(T.maxSize-T.minSize),rnd()]);
 	}
 
 	// tree shadows, finer than the terrain grid
-	const SR = N*T.shadowRes, tc = (N-1)/SR, shade = new Uint8Array(SR*SR).fill(255), // tc is cells per texel
+	const SR = SHADE_SIZE, tc = SHADE_TEXEL, shade = new Uint8Array(SR*SR).fill(255),
 		shadeAt = (x,z) => shade[(z/tc|0)*SR+(x/tc|0)],
 		crown = size => PINE_RADIUS*size/CELL; // canopy radius in cells
 	for (const [gx,gz,,size] of placed) {
@@ -245,13 +426,14 @@ function generate(rnd) {
 				if (d<w+tc) shade[m] = min(shade[m],255*lerp(T.shadow,1,smooth(w-tc,w+tc,d)));
 			}
 	}
+	const built = bakeSites(sites,lit,shade);
 	// light is read last, just sunward of each tree's own shadow
 	const trees = floats(placed.flatMap(([gx,gz,k,size,tint]) => {
 		const o = crown(size) + tc, light = lit[k*3]*shadeAt(gx+sdx*o,gz+sdz*o)/255;
 		return [meters(gx),sample(Y,gx,gz)-size*T.sink,meters(gz),size,light,tint];
 	}));
 
-	return { Y, nrm, lit, shade, peak: map.indexOf(1), trees }; // peak is a vertex index
+	return { Y, nrm, lit, shade, peak: map.indexOf(1), trees, sites, built }; // peak is a vertex index
 }
 
 const canvas = byId('c'),
@@ -264,11 +446,11 @@ const [instancing,vertexArrays,halfFloat] = extensions, canRender = extensions.e
 if (!canRender) load.textContent = 'WebGL or a required extension is not available in this browser.';
 
 const GLSL_HEAD = `precision highp float; varying vec3 vW, vN; // world position and normal
-varying vec3 vL; varying float vPart, vSh, vTint, vY, vKind;
+varying vec3 vL; varying float vPart, vSh, vTint, vY, vKind; varying vec3 vPaint; varying vec4 vWall;
 `;
 const VERT = `void place(vec3 w) { vW = w; gl_Position = uVP*vec4(w,1); }
 `;
-const FRAG = `uniform sampler2D uShade, uHeight;
+const FRAG = `uniform sampler2D uShade, uHeight, uLight;
 const vec3 SUNC = vec3(1.25,1.15,.98), AMB = vec3(.35,.42,.55);
 const vec3 WATER_SHALLOW = vec3(.22,.72,.7), WATER_DEEP = vec3(.03,.17,.34);
 const vec3 HORIZON = vec3(.72,.8,.88);
@@ -326,6 +508,16 @@ const SHADERS = {
 	vec3 n = normalize(vN),
 		c = mix(vec3(.25,.17,.1),mix(vec3(.09,.2,.08),vec3(.19,.31,.11),vTint),vPart)*(.75+.5*vnoise(vW.xz*2.+vW.y)); // same mottling as terrain rock
 	emitLit(c,n,vSh,(.6+.4*n.y)*(.45+.55*vY)); // darker toward the base, like terrain AO
+}`],
+
+	buildings: [`void main() { place(aPos); vN = aNrm; vPaint = aPaint; vWall = aWall; }`, // aWall is window cell, then lightmap position
+	`void main() {
+	vec3 n = normalize(vN);
+	float x = abs(fract(vWall.x)-.5), y = fract(vWall.y);
+	float pane = step(x,uPane.x)*step(.025,x)*step(uPane.y,y)*step(y,uPane.z); // .025 leaves a bar down the middle
+	vec2 baked = texture2D(uLight,vWall.zw).ra; // sun, sky
+	vec3 light = SUNC*facing(n,uSun)*baked.x + AMB*(.8+.2*n.y)*(.7+.6*baked.y) + vec3(.24,.2,.15)*(1.-baked.y); // warm lamps where no sky reaches
+	emit(mix(vPaint*light,vec3(.86,.87,.74),pane),1.);
 }`],
 
 	sides: [`void main() { place(aPos); vN = aNrm; vKind = aKind; }`,
@@ -447,11 +639,10 @@ function upload(w) {
 	const idx = new Uint32Array(6*(N-1)*(N-1)); let p = 0;
 	eachVertex((i,j,k) => { if (max(i,j)<N-1) for (const v of [0,N,1,1,N,N+1]) idx[p++] = k + v; });
 
-	// single-channel texture covering the tile
-	const texture = (size,type,data) => {
+	const texture = (size,type,data,format=gl.LUMINANCE) => {
 		const t = own('Texture');
 		gl.bindTexture(gl.TEXTURE_2D,t);
-		gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE,size,size,0,gl.LUMINANCE,type,data);
+		gl.texImage2D(gl.TEXTURE_2D,0,format,size,size,0,format,type,data);
 		for (const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])
 			gl.texParameteri(gl.TEXTURE_2D,k,v);
 		return t;
@@ -459,11 +650,13 @@ function upload(w) {
 
 	G = {
 		height: texture(N,halfFloat.HALF_FLOAT_OES,toHalfFloats(w.Y)),
-		shade: texture(N*CFG.trees.shadowRes,gl.UNSIGNED_BYTE,w.shade),
+		shade: texture(SHADE_SIZE,gl.UNSIGNED_BYTE,w.shade),
+		light: texture(w.built.size,gl.UNSIGNED_BYTE,w.built.light,gl.LUMINANCE_ALPHA),
 	};
 	const square = [[floats([-1,0,-1,1,0,-1,1,0,1,-1,0,-1,1,0,1,-1,0,1]),['aPos']]];
 	drawItem('terrain',[[pos,['aPos']],[w.nrm,['aNrm']],[w.lit,['aLit']]],idx);
 	drawItem('trees',[[treeMesh(),['aPos','aNrm','aPart']],[w.trees,['aInst','aInst2'],1]]);
+	drawItem('buildings',[[w.built.mesh,['aPos','aNrm','aPaint','aWall']]]);
 	drawItem('sides',[[sidesMesh(w.Y),['aPos','aNrm','aKind']]]);
 	drawItem('water',square);
 	drawItem('sky',square);
@@ -473,7 +666,7 @@ const cam = { ...CFG.orbit, mode: 'orbit' },
 	player = {}, // x, y, z, vy, yaw and pitch are set by land, jumpQueued is set by a double tap
 	keys = {}, held = code => keys[code] ? 1 : 0;
 
-const heightAt = (x,z) => sample(world.Y,x/CELL+HALF,z/CELL+HALF);
+const heightAt = (x,z) => sample(world.Y,cells(x),cells(z));
 
 // walking starts at the map center, the point the orbit camera looks at
 function land() {
@@ -531,16 +724,17 @@ const look = (dx,dy,k) => {
 const releaseStick = () => Object.assign(stick,{ id: null, dx: 0, dy: 0 });
 
 on(canvas,'pointerdown',({ pointerId: id, pointerType, clientX: x, clientY: y, timeStamp: t }) => {
-	let role = 'orbit';
+	let role = 'orbit', sprints = false;
 	if (cam.mode==='walk') {
 		if (pointerType==='mouse') return canvas.requestPointerLock();
 		const isDoubleTap = t - lastTap.t < CFG.touch.doubleTapMs && hypot(x-lastTap.x,y-lastTap.y) < CFG.touch.doubleTapPx;
 		if (isDoubleTap) { player.jumpQueued = true; lastTap.t = -Infinity; } // a third tap starts a new pair
 		else lastTap = { t, x, y };
-		role = x < innerWidth/2 && stick.id === null ? 'stick' : 'look';
+		sprints = x >= innerWidth/2; // holding the right side sprints, dragging looks
+		role = !sprints && stick.id === null ? 'stick' : 'look';
 	}
 	canvas.setPointerCapture(id);
-	pointers.set(id,{ x, y, role });
+	pointers.set(id,{ x, y, role, sprints });
 	if (role==='stick') Object.assign(stick,{ id, x0: x, y0: y, dx: 0, dy: 0 });
 });
 on(canvas,'pointermove',({ pointerId, clientX: x, clientY: y, movementX, movementY }) => {
@@ -567,16 +761,40 @@ on(canvas,'wheel',e => {
 	zoomTo(cam.dist*exp(e.deltaY*cam.zoom));
 },{ passive: false });
 
+// pushes the player out of a building's walls, returns the height of its floor and ceiling there
+function enterSite({ design, x, y, z, toLocal, toWorld }) {
+	const C = CFG.player, dx = player.x - x, dz = player.z - z, space = { floor: -Infinity, ceiling: Infinity };
+	if (hypot(dx,dz)>design.radius+C.radius) return space;
+	const p = toLocal([dx,0,dz]), overlap = (k,at,size) => size[k]/2 + C.radius - abs(p[k]-at[k]);
+	for (const [,at,size] of design.parts) { // roofs count as the box around them
+		const base = y + at[1], top = base + size[1], inX = overlap(0,at,size), inZ = overlap(2,at,size);
+		if (min(inX,inZ)<=0) continue;
+		if (base>player.y+C.height) space.ceiling = min(space.ceiling,base);
+		else if (top<=player.y+C.step) space.floor = max(space.floor,top);
+		else { const k = inX < inZ ? 0 : 2; p[k] += min(inX,inZ)*(p[k] < at[k] ? -1 : 1); }
+	}
+	const [outX,,outZ] = toWorld(p); player.x = x + outX; player.z = z + outZ;
+	return space;
+}
+
 function updatePlayer(dt) {
 	const C = CFG.player, [fwdX,,fwdZ] = direction(player.yaw,0);
 	// keys and stick share a move vector capped at length 1
 	const fw = held('KeyW') - held('KeyS') - stick.dy, st = held('KeyD') - held('KeyA') + stick.dx,
-		running = keys.ShiftLeft || keys.ShiftRight || hypot(stick.dx,stick.dy) > CFG.touch.runAt,
-		speed = (running ? C.run : C.walk)*dt/max(hypot(fw,st),1);
-	player.x = clamp(player.x+(fwdX*fw-fwdZ*st)*speed,-WALK_LIMIT,WALK_LIMIT);
-	player.z = clamp(player.z+(fwdZ*fw+fwdX*st)*speed,-WALK_LIMIT,WALK_LIMIT);
-	const ground = heightAt(player.x,player.z);
+		running = keys.ShiftLeft || keys.ShiftRight || [...pointers.values()].some(p => p.sprints),
+		push = hypot(fw,st), dist = (running ? C.run : C.walk)*dt/max(push,1), // meters this frame per unit of push
+		steps = ceil(dist*push/C.stride) || 1, stride = dist/steps; // short strides so running never skips a wall
+	let ground, ceiling;
+	for (let n=0; n<steps; n++) {
+		player.x = clamp(player.x+(fwdX*fw-fwdZ*st)*stride,-WALK_LIMIT,WALK_LIMIT);
+		player.z = clamp(player.z+(fwdZ*fw+fwdX*st)*stride,-WALK_LIMIT,WALK_LIMIT);
+		const spaces = world.sites.map(enterSite);
+		ground = max(heightAt(player.x,player.z),...spaces.map(s => s.floor));
+		ceiling = min(...spaces.map(s => s.ceiling));
+	}
 	player.vy -= C.gravity*dt; player.y += player.vy*dt;
+	const highest = ceiling - C.height - .01; // the gap keeps a ceiling from counting as a wall
+	if (player.y>highest) { player.y = highest; player.vy = min(player.vy,0); }
 	if (player.y<=ground) { player.y = ground; player.vy = keys.Space || player.jumpQueued ? C.jump : 0; }
 	player.jumpQueued = false;
 }
@@ -604,9 +822,9 @@ const uniforms = { // lengths give the GLSL types
 	uVP: viewProj, uSun: SUN, uEye: SUN, uBg: CFG.background, uFog: 0, uSky: 0, uDepth: OCEAN_DEPTH, uMapHalf: MAP_HALF,
 	uMurk: 0, // uMurk is 0 while the eye is above water
 	uRight: SUN, uUp: SUN, uFwd: SUN, uTan: [0,0], uExtent: 0, uTime: 0,
-	uTreeline: TREELINE, uSnowline: BIOME.snowline*H, uBeach: BIOME.beach,
+	uPane: PANE, uTreeline: TREELINE, uSnowline: BIOME.snowline*H, uBeach: BIOME.beach,
 };
-const SIZES = { aPos: 3, aNrm: 3, aLit: 3, aPart: 1, aInst: 4, aInst2: 2, aKind: 1 }; // floats per attribute
+const SIZES = { aPos: 3, aNrm: 3, aLit: 3, aPart: 1, aInst: 4, aInst2: 2, aPaint: 3, aWall: 4, aKind: 1 }; // floats per attribute
 const TYPES = { 2: 'vec2', 3: 'vec3', 4: 'vec4', 16: 'mat4' },
 	declare = (kind,vars,sizeOf) => Object.entries(vars).map(([name,v]) => `${kind} ${TYPES[sizeOf(v)] || 'float'} ${name};`).join(''),
 	P = {};
@@ -650,6 +868,8 @@ function frame(now) {
 	draw('terrain');
 	draw('trees');
 	if (V.diorama) draw('sides');
+	gl.bindTexture(gl.TEXTURE_2D,G.light);
+	draw('buildings');
 
 	gl.enable(gl.BLEND);
 	// underwater stays opaque or the page shows through
@@ -664,7 +884,7 @@ function newWorld() {
 	setTimeout(() => { // lets the overlay paint first
 		world = generate(random);
 		upload(world);
-		world = { Y: world.Y, peak: world.peak }; // the rest is on the GPU
+		world = { Y: world.Y, peak: world.peak, sites: world.sites }; // the rest is on the GPU
 		if (cam.mode==='walk') land();
 		load.style.display = 'none';
 	},30);
