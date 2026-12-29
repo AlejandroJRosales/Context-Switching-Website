@@ -67,7 +67,7 @@ N=512,
 		dodge:[0,3],hop:{lift:3,speed:12}}, // dodge is hops per second, hop speed stays under shotgun spray * GUN.speed so its pellets still cover a hop
 	GENES={codons:8,mutation:.06,vivid:[.1,1],bright:[.3,.75],
 		pool:20,allTime:.45,recent:.45,
-		elite:.35,fade:.9,approach:3,
+		elite:.35,fade:.9,
 		alike:.15,memory:200},
 	HEALTH=100,
 	GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5},
@@ -955,8 +955,8 @@ express=genes=>{
 	return{build:[strength,speed,dodge],tint:hsl(hue,mix(...GENES.vivid,strength),mix(...GENES.bright,speed)),speed:mix(...ZOMBIE.speed,speed)*(1-burden*strength),
 		health:round(mix(...health,strength)),damage:mix(...damage,strength),dodge:mix(...ZOMBIE.dodge,dodge)}
 },
-// closeness counts so the ones that never hit still rank
-result=({age,damageDealt,closest,spawnGap})=>(damageDealt+GENES.approach*(1-closest/spawnGap))/(age+1),
+// damage per second alive, plus one so a zombie at age zero never divides by zero
+result=({age,damageDealt})=>damageDealt/(age+1),
 // averages similar builds so one lucky hit counts for less
 fitness=({build})=>{
 	let total=0,weights=1e-4; // never zero, so a build unlike any other scores 0
@@ -992,7 +992,7 @@ spawn=genes=>{
 		for(let reach=0;;reach+=ZOMBIE.probe){
 			const x=me.x+sin(angle)*reach,z=me.z-cos(angle)*reach,y=groundAt(x,z);
 			if(max(abs(x),abs(z))>LIMIT)break;
-			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI),walked:random()*2*PI,genes,age:0,damageDealt:0,closest:reach,spawnGap:reach,born:generation,recovery:0,hopLeft:0,hopSide:1,...express(genes)}) // out of step with each other
+			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI),walked:random()*2*PI,genes,age:0,damageDealt:0,born:generation,recovery:0,hopLeft:0,hopSide:1,...express(genes)}) // out of step with each other
 		}
 	}
 },
@@ -1030,8 +1030,7 @@ moveHorde=dt=>{
 		hop(zombie,yaw,far,dt);
 		moveBody(zombie,yaw,clamp(far-2*MOVE.radius,0,zombie.speed*dt),dt);
 		pushApart(zombie,me);
-		const left=gap(zombie,me);zombie.closest=min(zombie.closest,left);
-		if(me.safeFor<=0&&zombie.recovery<=0&&left<ZOMBIE.reach&&abs(zombie.y-me.y)<MOVE.height){
+		if(me.safeFor<=0&&zombie.recovery<=0&&gap(zombie,me)<ZOMBIE.reach&&abs(zombie.y-me.y)<MOVE.height){
 			hurt(zombie.damage);zombie.damageDealt+=zombie.damage;zombie.recovery=ZOMBIE.hitEvery
 		}
 		for(let k=0;k<idx;k++)pushApart(zombie,zombies[k])
