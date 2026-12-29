@@ -24,7 +24,7 @@ svg{display:block;width:23px}
 <div id=bar><button id=pause hidden class=icon aria-label="Pause" aria-pressed=false><svg viewBox="0 0 24 24" fill=currentColor><path class=bars d="M5 3h5v18H5zM14 3h5v18h-5z"/><path class=play d="M6 3v18l15-9z"/></svg></button><button id=fullscreen class=icon aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3m7 0h3a2 2 0 0 1 2 2v3m0 7v3a2 2 0 0 1-2 2h-3m-7 0h-3a2 2 0 0 1-2-2v-3"/></svg></button></div>
 <div id=menu><button class=choice>New Game</button><button class=choice>Load Game</button><button class=choice>Save Game</button></div>
 <button id=shoot class=icon hidden>Shoot</button>
-<div id=version>0.0.3</div>
+<div id=version>0.0.4</div>
 <div id=load>Generating world...</div>
 <script type="module">
 
@@ -44,6 +44,7 @@ unit=v=>{const l=len(...v);return v.map(x=>x/l)},
 gap=(a,b)=>len(a.x-b.x,a.z-b.z),
 turnBy=yaw=>{const c=cos(yaw),s=sin(yaw);return([x,y,z])=>[x*c-z*s,y,x*s+z*c]},
 // meters, seconds and radians unless noted
+DEFAULT_SEED=3132024, // the map shown when the page opens, 03132024 without its leading zero since JavaScript rejects one
 N=512,
 CELL=5,
 H=520,
@@ -309,9 +310,10 @@ boxBlur=(src,r)=>{
 },
 ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aSize:1,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:4,aSwing:1,aAim:2,aGround:4,aTint:3,aCenter:3,aRight:3,aUp:3,aBack:3},
 pickSites=(Y,rnd)=>{
-	const sites=[],plot=grid(),spot=()=>(rnd()*2-1)*LIMIT;
+	const sites=[],plot=grid(),spot=()=>(rnd()*2-1)*LIMIT,pickDesign=()=>DESIGNS[floor(rnd()*DESIGNS.length)];
+	let design=pickDesign(); // kept until it finds a spot, or large designs would turn up less often
 	for(let n=SITE.tries;n--&&sites.length<SITE.count;){
-		const design=DESIGNS[sites.length%DESIGNS.length],x=spot(),z=spot(),y=yAt(x,z,Y);
+		const x=spot(),z=spot(),y=yAt(x,z,Y);
 		if(y<BIOME.beach*2||y>SITE.maxHeight*H||[{x:0,z:0},...sites].some(s=>gap(s,{x,z})<SITE.spacing)
 			||upTo(8).some(k=>abs(yAt(x+cos(k*PI/4)*design.radius,z+sin(k*PI/4)*design.radius,Y)-y)>SITE.maxDrop))continue;
 		const yaw=rnd()*2*PI,flat=design.radius+CELL,reach=flat*1.8;
@@ -319,7 +321,8 @@ pickSites=(Y,rnd)=>{
 			const w=1-ease(flat,reach,len(meters(i)-x,meters(j)-z));
 			Y[k]+=(y-Y[k])*w;plot[k]=max(plot[k],w)
 		});
-		sites.push({design,x,y:y+SITE.slab,z,into:turnBy(yaw),outOf:turnBy(-yaw),facing:-yaw})
+		sites.push({design,x,y:y+SITE.slab,z,into:turnBy(yaw),outOf:turnBy(-yaw),facing:-yaw});
+		design=pickDesign()
 	}
 	return[sites,plot]
 },
@@ -402,6 +405,7 @@ bakeSites=(sites,lit,shade)=>{
 	return{mesh,light,size}
 },
 
+// every random choice about the map comes from this one generator, so the seed alone rebuilds it
 build=seed=>{
 	const rnd=mulberry32(seed),[warp,coast,range,forest]=upTo(4).map(()=>noise(rnd));
 	let map=grid();
@@ -472,7 +476,7 @@ build=seed=>{
 	}).sort((a,b)=>dot(a,ahead)-dot(b,ahead)).flat(); // near first from the starting walk view, so the depth test skips covered trees
 
 	upload(Y,nrm,lit,shade,trees,built);
-	return{Y,sites}
+	return{seed,Y,sites}
 },
 
 [canvas,pauseBtn,fullBtn,menu,newBtn,loadBtn,saveBtn,shootBtn,versionLabel,load]=doc.querySelectorAll('canvas,button,#menu,#version,#load'),gl=canvas.getContext('webgl',{stencil:true}),
@@ -779,13 +783,13 @@ window.onpointerdown=({pointerType})=>{
 
 window.onkeydown=e=>{
 	keys[e.code]=1;
-	({KeyV:()=>playing?setWalk(!walk):startGame(),KeyR:newWorld,Space:()=>e.repeat||jump()})[e.code]?.()
+	({KeyV:()=>playing?setWalk(!walk):startGame(),KeyR:()=>loadMap(randomSeed()),Space:()=>e.repeat||jump()})[e.code]?.()
 };
 window.onkeyup=e=>{keys[e.code]=0};
 
 const onPress=(btn,act)=>{btn.onclick=()=>{act();btn.blur()}}; // blur so Space does not press it again
 onPress(pauseBtn,()=>setWalk(!walk));
-onPress(newBtn,()=>playing?newWorld(startGame):startGame()); // the first game is on the map already showing
+onPress(newBtn,()=>playing?loadMap(randomSeed(),startGame):startGame()); // the first game is on the map already showing
 onPress(loadBtn,loadGame);
 onPress(saveBtn,saveGame);
 shootBtn.onpointerdown=({pointerId})=>pull(pointerId); // click misses a second finger while the first is on the stick
@@ -1344,16 +1348,18 @@ frame=now=>{
 	uni.uTurn=WALK.blurTurn;drawInto(null);draw('blur',halfBlurred) // twice hides the sample pattern
 };
 
+function randomSeed(){return floor(random()*1e9)}
+
 function readSave(){
 	try{return JSON.parse(localStorage.getItem(SAVE_KEY))}catch{return null} // some browsers block storage
 }
 
-// everything breedingPool reads, and nothing about the map or the player
+// the map's seed and everything breedingPool reads, but nothing about the player
 function saveGame(){
 	const lists={champions,contenders,lastWave,past},
 		herd=[...new Set(Object.values(lists).flat())]; // one zombie can be in several lists, so lists hold places in the herd
 	try{
-		localStorage.setItem(SAVE_KEY,JSON.stringify({generation,
+		localStorage.setItem(SAVE_KEY,JSON.stringify({seed:world.seed,generation,
 			herd:herd.map(({genes,born,age,damageDealt})=>({genes,born,age,damageDealt})),
 			lists:Object.fromEntries(entries(lists).map(([name,list])=>[name,list.map(zombie=>herd.indexOf(zombie))]))}));
 		saveBtn.disabled=true;loadBtn.disabled=false // the population cannot change until play resumes
@@ -1365,19 +1371,20 @@ function loadGame(){
 		listOf=name=>save.lists[name].map(place=>herd[place]);
 	generation=save.generation;
 	champions=listOf('champions');contenders=listOf('contenders');lastWave=listOf('lastWave');past=listOf('past');
-	startGame()
+	loadMap(save.seed??world.seed,startGame) // saves from before 0.0.4 have no seed, so they keep the map showing
 }
 
-// ready runs once the new map can be walked on
-function newWorld(ready=()=>{if(playing)land()}){
+// a map is only its seed, and ready runs once the new map can be walked on
+function loadMap(seed,ready=()=>{if(playing){land();setWalk(walk)}}){ // setWalk lets the new map be saved
+	if(seed===world?.seed)return ready();
 	load.style.display='grid';
 	setTimeout(()=>{ // lets the overlay paint first
-		world=build(random()*1e9|0); // the rest is on the GPU
+		world=build(seed); // the rest is on the GPU
 		ready();
 		load.style.display='none'
 	},30)
 }
 
-setWalk(false);newWorld();frame();
+setWalk(false);loadMap(DEFAULT_SEED);frame();
 </script>
 </body>
