@@ -893,14 +893,18 @@ footing=(body,yaw)=>{
 	const[nx,ny,nz]=plane(body),incline=atan2(nz*cos(yaw)-nx*sin(yaw),ny);
 	return(isAfloat(body)?MOVE.swim:1)*(1-MOVE.climb*max(0,incline)/(PI/2))
 },
-slide=(body,yaw,dist)=>{
-	dist*=footing(body,yaw);
+// anything that moves a body sideways has to go through here, or it can end up past a wall
+glide=(body,yaw,dist)=>{
 	const steps=ceil(dist/MOVE.stride)||1,stride=dist/steps;
 	for(let k=steps;k--;){ // short strides so running never skips a wall
 		body.x=onMap(body.x+sin(yaw)*stride);
 		body.z=onMap(body.z-cos(yaw)*stride);
 		collide(body)
 	}
+},
+slide=(body,yaw,dist)=>{
+	dist*=footing(body,yaw);
+	glide(body,yaw,dist);
 	return dist
 },
 moveBody=(body,yaw,dist,dt)=>{
@@ -1248,7 +1252,7 @@ pushApart=(zombie,other)=>{
 	if(abs(dx)>=reach||abs(dz)>=reach)return; // true for nearly every pair
 	const apart=len(dx,dz),push=reach-apart;
 	if(push<=0||!apart)return;
-	zombie.x+=dx/apart*push;zombie.z+=dz/apart*push
+	glide(zombie,yawTo(other,zombie),push)
 },
 
 moveHorde=dt=>{
@@ -1464,6 +1468,7 @@ describePlay=()=>{
 		`moments ${moments.map(({what,seconds})=>seconds?`${what} ${seconds}s`:what).join(' > ')||'none'}`
 	].join('\n\t')
 },
+LOG_PROMPT="Describe this player's style from the log, then suggest how the game should adjust to mold to it.",
 startLog=()=>{startedAt=performance.now();debugLog=[];lastLogged={}},
 sinceStart=()=>{ // minutes keep counting past 59, so no hours are needed
 	const ms=performance.now()-startedAt;
@@ -1481,7 +1486,7 @@ logChanges=()=>{
 };
 
 function saveDebug(){
-	const url=URL.createObjectURL(new Blob([[...debugLog,`${sinceStart()} ${describePlay()}`].join('\n')],{type:'text/plain'}));
+	const url=URL.createObjectURL(new Blob([[LOG_PROMPT,...debugLog,`${sinceStart()} ${describePlay()}`].join('\n')],{type:'text/plain'}));
 	assign(doc.createElement('a'),{href:url,download:'tiny-town-debug.txt'}).click();
 	setTimeout(()=>URL.revokeObjectURL(url),1000) // some browsers read the file only after the click returns
 }
