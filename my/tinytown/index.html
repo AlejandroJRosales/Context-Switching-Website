@@ -63,9 +63,8 @@ GRID_SIZE=512,
 	MOVE={walk:12,run:24,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2,
 		radius:.4,height:1.9,step:.7,stride:.25},
 	ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,reach:1,hitEvery:1,grace:.5,
-		speed:[5,20],burden:.5,health:[1,5],damage:[2,7], // top speed stays under MOVE.run so running escapes
-		dodge:[0,3],hop:{lift:3,speed:12}}, // dodge is hops per second, hop speed stays under shotgun spray * GUN.speed so pellets still cover it
-	GENES={codons:8,mutation:.06,vivid:[.1,1],bright:[.3,.75],
+		speed:[5,20],burden:.5,health:[1,5],damage:[2,7]}, // top speed stays under MOVE.run so running escapes
+	GENES={codons:6,mutation:.06,vivid:[.1,1],bright:[.3,.75],
 		pool:20,allTime:.45,recent:.45,
 		elite:.35,fade:.9,
 		alike:.15,memory:200},
@@ -91,7 +90,6 @@ HALF=(GRID_SIZE-1)/2,EDGE=HALF*CELL,LIMIT=EDGE-CELL,
 	meters=cells=>(cells-HALF)*CELL,
 	cells=m=>m/CELL+HALF,
 	TREELINE=BIOME.treeline*PEAK,
-	HOP_TIME=2*ZOMBIE.hop.lift/MOVE.gravity,HOP_LENGTH=ZOMBIE.hop.speed*HOP_TIME,
 	BODY_GAP=2*MOVE.radius,CHEST=MOVE.height/2,[SHOULDER_X]=GUN.shoulder,
 	GOLDEN_ANGLE=2.4, // spreads samples evenly without rows
 	PINE=[[.07,0,.3,0],[.36,.15,.72,1],[.25,.45,1,1]],
@@ -818,9 +816,6 @@ plane=({x,z,ground})=>{
 	if(flat)return[0,1,0,ground];
 	return[...unit([-slope[0]/CELL,1,-slope[1]/CELL]),ground]
 },
-// just above the ground counts too, since running downhill leaves it for moments
-canHop=body=>body.vy<=0&&body.y-body.ground<MOVE.step,
-
 hurt=amount=>{
 	me.health-=amount;me.safeFor=ZOMBIE.grace;
 	const left=max(0,me.health/HEALTH);me.tint=[1,left,left]
@@ -943,10 +938,10 @@ mutate=genes=>genes.map(base=>random()<GENES.mutation?(base+1+floor(random()*3))
 hsl=(h,s,l)=>[0,8,4].map(n=>{const k=(n+h*12)%12;return l-s*min(l,1-l)*clamp(min(k-3,9-k),-1,1)}),
 express=genes=>{
 	const codon=k=>genes[3*k]*16+genes[3*k+1]*4+genes[3*k+2],
-		[hue,strength,speed,dodge]=[0,2,4,6].map(k=>(codon(k)+codon(k+1))/126),
+		[hue,strength,speed]=[0,2,4].map(k=>(codon(k)+codon(k+1))/126),
 		{health,damage,burden}=ZOMBIE;
-	return{build:[strength,speed,dodge],tint:hsl(hue,mix(...GENES.vivid,strength),mix(...GENES.bright,speed)),speed:mix(...ZOMBIE.speed,speed)*(1-burden*strength),
-		health:round(mix(...health,strength)),damage:mix(...damage,strength),dodge:mix(...ZOMBIE.dodge,dodge)}
+	return{build:[strength,speed],tint:hsl(hue,mix(...GENES.vivid,strength),mix(...GENES.bright,speed)),speed:mix(...ZOMBIE.speed,speed)*(1-burden*strength),
+		health:round(mix(...health,strength)),damage:mix(...damage,strength)}
 },
 // plus one so a zombie at age zero never divides by zero
 damageRate=({age,damageDealt})=>damageDealt/(age+1),
@@ -985,7 +980,7 @@ spawn=genes=>{
 		for(let reach=0;;reach+=ZOMBIE.probe){
 			const x=me.x+sin(angle)*reach,z=me.z-cos(angle)*reach,y=groundAt(x,z);
 			if(max(abs(x),abs(z))>LIMIT)break;
-			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI),walked:random()*2*PI,genes,age:0,damageDealt:0,born:generation,recovery:0,hopLeft:0,hopSide:1,...express(genes)}) // random walked keeps them out of step
+			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI),walked:random()*2*PI,genes,age:0,damageDealt:0,born:generation,recovery:0,...express(genes)}) // random walked keeps them out of step
 		}
 	}
 },
@@ -998,17 +993,6 @@ pushApart=(zombie,other)=>{
 	zombie.x+=dx/apart*push;zombie.z+=dz/apart*push
 },
 
-// sideways only and on top of the walk, so it costs no forward speed
-hop=(zombie,yaw,far,dt)=>{
-	const{lift,speed}=ZOMBIE.hop;
-	// random so the timing is unpredictable, and close zombies stay put so they can still hit
-	if(zombie.hopLeft<=0&&far>HOP_LENGTH&&canHop(zombie)&&random()<zombie.dodge*dt)
-		assign(zombie,{vy:lift,hopLeft:HOP_TIME,hopSide:random()<.5?-1:1});
-	if(zombie.hopLeft<=0)return;
-	slide(zombie,yaw+zombie.hopSide*PI/2,speed*min(dt,zombie.hopLeft));
-	zombie.hopLeft-=dt
-},
-
 moveHorde=dt=>{
 	wait-=dt;
 	if(wait<=0){
@@ -1019,7 +1003,6 @@ moveHorde=dt=>{
 		zombie.age+=dt;zombie.recovery-=dt;
 		const far=gap(zombie,me),yaw=yawTo(zombie,me);
 		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
-		hop(zombie,yaw,far,dt);
 		moveBody(zombie,yaw,clamp(far-BODY_GAP,0,zombie.speed*dt),dt);
 		pushApart(zombie,me);
 		if(me.safeFor<=0&&zombie.recovery<=0&&gap(zombie,me)<ZOMBIE.reach&&abs(zombie.y-me.y)<MOVE.height){
