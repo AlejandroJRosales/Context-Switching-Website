@@ -7,11 +7,11 @@
 html,body{margin:0;background:#333;overflow:hidden;overscroll-behavior:none;font:20px/1.5 system-ui,sans-serif;color:#eee;-webkit-user-select:none;user-select:none}
 body>*{position:fixed}
 canvas{width:100%;height:100%;touch-action:none}
-#bar,#menu:not([hidden]){display:flex;gap:14px}
-#bar{top:calc(8px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right))}
-#menu{flex-direction:column;top:50%;right:calc(14px + env(safe-area-inset-right));transform:translateY(-50%)}
+#bar,#menu:not([hidden]){display:flex}
+#bar{gap:14px;top:calc(8px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right))}
+#menu{flex-direction:column;top:50%;right:calc(14px + env(safe-area-inset-right));transform:translateY(-50%);padding:8px;border-radius:12px;background:#0003;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
 .icon,.choice{cursor:pointer;color:inherit;background:none;border:0;touch-action:manipulation}
-.choice{padding:8px 18px;border-radius:8px;background:#0006;font:inherit;font-size:16px}
+.choice{padding:6px 14px;font:inherit;font-size:14px}
 .choice:disabled{opacity:.4;cursor:default}
 svg{display:block;width:23px}
 #bar .icon{padding:4px}
@@ -22,7 +22,7 @@ svg{display:block;width:23px}
 </style>
 <canvas id=c></canvas>
 <div id=bar><button id=pause hidden class=icon aria-label="Pause" aria-pressed=false><svg viewBox="0 0 24 24" fill=currentColor><path class=bars d="M5 3h5v18H5zM14 3h5v18h-5z"/><path class=play d="M6 3v18l15-9z"/></svg></button><button id=fullscreen class=icon aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3m7 0h3a2 2 0 0 1 2 2v3m0 7v3a2 2 0 0 1-2 2h-3m-7 0h-3a2 2 0 0 1-2-2v-3"/></svg></button></div>
-<div id=menu><button class=choice>New Game</button><button class=choice>Load Game</button><button class=choice>Save Game</button></div>
+<div id=menu><button class=choice>New Game</button><button class=choice>Load Game</button><button class=choice>Save Game</button><button class=choice>Debug</button></div>
 <button id=shoot class=icon hidden>Shoot</button>
 <div id=version>0.0.5</div>
 <div id=load>Generating world...</div>
@@ -479,7 +479,7 @@ build=seed=>{
 	return{seed,Y,sites}
 },
 
-[canvas,pauseBtn,fullBtn,menu,newBtn,loadBtn,saveBtn,shootBtn,versionLabel,load]=doc.querySelectorAll('canvas,button,#menu,#version,#load'),gl=canvas.getContext('webgl',{stencil:true}),
+[canvas,pauseBtn,fullBtn,menu,newBtn,loadBtn,saveBtn,debugBtn,shootBtn,versionLabel,load]=doc.querySelectorAll('canvas,button,#menu,#version,#load'),gl=canvas.getContext('webgl',{stencil:true}),
 // asking for an extension enables it
 exts=['ANGLE_instanced_arrays','OES_vertex_array_object','OES_texture_half_float','OES_texture_half_float_linear','OES_element_index_uint'].map(name=>gl?.getExtension(name)),
 [inst,vaos,halfFloat]=exts;
@@ -748,14 +748,16 @@ let playing=false,walk=false, // a paused game is playing without walk
 	isoYaw,goalYaw,moveYaw,
 	zombies,corpses,bullets,wait,waves,target,hold,queued,held,cooldown,boxes,
 	champions=[],contenders=[],lastWave=[],past=[],generation=0, // land keeps these so the horde goes on adapting after a death
-	trigger=null;
+	trigger=null,
+	startedAt=0,debugLog=[],lastLogged={};
 
 const onMap=m=>clamp(m,-LIMIT,LIMIT),yAt=(x,z,Y=world.Y)=>sample(Y,cells(x),cells(z)),
 groundAt=(x,z)=>max(yAt(x,z),-MOVE.wade), // bodies float in deep water
 
 land=(weapon=CRATE.starter)=>{
+	const y=yAt(0,0);
 	isoYaw=goalYaw=WALK.yaw;
-	me={...newBody(0,yAt(0,0),0,isoYaw+PI),health:HEALTH,safeFor:0,deadFor:0,armed:true};
+	me={...newBody(0,y,0,isoYaw+PI),ground:y,gait:'standing',health:HEALTH,safeFor:0,deadFor:0,armed:true};
 	zombies=[];corpses=[];bullets=[];waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
 	held=weapon;cooldown=0;boxes=world.sites.map(newBox)
 },
@@ -767,11 +769,12 @@ setWalk=on=>{
 	menu.hidden=versionLabel.hidden=walk;
 	showShoot();
 	if(!walk){
+		debugBtn.disabled=!playing;
 		saveBtn.disabled=!generation; // an empty population would overwrite a good save
 		loadBtn.disabled=!readSave()
 	}
 },
-startGame=weapon=>{playing=true;land(weapon);setWalk(true)},
+startGame=weapon=>{playing=true;land(weapon);startLog();setWalk(true)},
 showShoot=()=>{shootBtn.hidden=!(walk&&touchMode)}; // a mouse shoots with left click
 
 let touchMode=matchMedia('(pointer: coarse)').matches; // elsewhere the first touch turns it on
@@ -792,6 +795,7 @@ onPress(pauseBtn,()=>setWalk(!walk));
 onPress(newBtn,()=>playing?loadMap(randomSeed(),startGame):startGame()); // the first game is on the map already showing
 onPress(loadBtn,loadGame);
 onPress(saveBtn,saveGame);
+onPress(debugBtn,saveDebug);
 shootBtn.onpointerdown=({pointerId})=>pull(pointerId); // click misses a second finger while the first is on the stick
 shootBtn.onpointerup=shootBtn.onpointercancel=({pointerId})=>release(pointerId);
 shootBtn.oncontextmenu=()=>false; // a long press is holding the trigger
@@ -877,9 +881,10 @@ collide=(body,sites=world.sites,shape=body.shape)=>{
 	body.ground=max(floorY,groundAt(body.x,body.z))
 },
 roofOver=(body,{height}=body.shape)=>body.ceiling-height-.01, // the gap keeps a roof from counting as a wall
+isAfloat=body=>body.ground===-MOVE.wade,
 footing=(body,yaw)=>{
-	const[nx,ny,nz,ground]=plane(body),incline=atan2(nz*cos(yaw)-nx*sin(yaw),ny),afloat=ground===-MOVE.wade;
-	return(afloat?MOVE.swim:1)*(1-MOVE.climb*max(0,incline)/(PI/2))
+	const[nx,ny,nz]=plane(body),incline=atan2(nz*cos(yaw)-nx*sin(yaw),ny);
+	return(isAfloat(body)?MOVE.swim:1)*(1-MOVE.climb*max(0,incline)/(PI/2))
 },
 slide=(body,yaw,dist)=>{
 	dist*=footing(body,yaw);
@@ -924,8 +929,9 @@ updatePlayer=dt=>{
 	if(stick.full)hold=0; // a full push drops auto aim, so shots go where the player faces
 	const fw=axis('KeyW','KeyS')-stick.dy,st=axis('KeyD','KeyA')+stick.dx,push=len(fw,st);
 	if(!push)moveYaw=isoYaw; // held input keeps its direction while the camera turns
-	const way=moveYaw+atan2(st,fw),
-		dist=(keys.ShiftLeft||keys.ShiftRight||runFinger!==null?MOVE.run:MOVE.walk)*dt*min(push,1);
+	const way=moveYaw+atan2(st,fw),running=keys.ShiftLeft||keys.ShiftRight||runFinger!==null,
+		dist=(running?MOVE.run:MOVE.walk)*dt*min(push,1);
+	me.gait=!push?'standing':running?'running':'walking';
 	moveBody(me,way,dist,dt);
 	swapWeapons();
 	const aimAt=hold>0?target:mouse&&mouseAim(),
@@ -1201,6 +1207,7 @@ breedingPool=()=>{
 },
 spawnWave=()=>{
 	const pool=breedingPool(),before=zombies.length;
+	logPool(pool); // before the generation advances, so the scores are the ones the pool was chosen by
 	generation++;
 	for(let k=min(ZOMBIE.first+ZOMBIE.more*waves++,ZOMBIE.max-before);k--;)spawn(mutate(crossover(pickParent(pool),pickParent(pool))));
 	lastWave=zombies.slice(before);contenders=[...zombies]
@@ -1313,6 +1320,7 @@ frame=now=>{
 		refill(gpu.ragdolls,[...zombies.filter(zombie=>zombie.ragdoll),...corpses,...fallen].flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
 		for(const name in WEAPONS)refill(gpu[name],[...name===held?standing:[],...boxes.filter(box=>box.weapon===name).map(box=>box.gun)].map(bodyRow))
 	}
+	if(playing)logChanges(); // runs while paused too, so the pause itself is logged
 	assign(uni,{uFocus:[...center,+walk],uHidden:+(walk&&isHidden(isoYaw)),
 		uCut:walk&&me.indoors?SITE.knee:1e3,uFog:V.fog,uSize:walk?V.far:EDGE,uTime:now/1000});
 
@@ -1370,6 +1378,37 @@ function loadGame(){
 	generation=save.generation;
 	champions=listOf('champions');contenders=listOf('contenders');lastWave=listOf('lastWave');past=listOf('past');
 	loadMap(save.seed??world.seed,()=>startGame(save.weapon)) // older saves can lack either, so they keep the map showing and the starter weapon
+}
+
+// each entry reads one part of the player's state, and a new entry here is logged with no other change
+const PLAYER_STATE={
+	game:()=>walk?'playing':'paused',
+	movement:()=>isDead()?'dead':!canJump(me)?'airborne':isAfloat(me)?'swimming':me.gait,
+	place:()=>me.indoors?'indoors':'outdoors',
+	weapon:()=>held,
+	gun:()=>!isDead()&&(queued||cooldown>0)?'firing':'idle', // cooldown joins automatic fire into one entry
+	health:()=>max(0,me.health).toFixed(1)
+},
+startLog=()=>{startedAt=performance.now();debugLog=[];lastLogged={}},
+sinceStart=()=>{ // minutes keep counting past 59, so no hours are needed
+	const ms=performance.now()-startedAt;
+	return`${String(floor(ms/60000)).padStart(2,'0')}:${new Date(ms).toISOString().slice(17,23)}`
+},
+record=text=>debugLog.push(`${sinceStart()} ${text}`),
+logPool=pool=>record(`population pool wave ${waves+1}: [${pool.map(genes=>`${fitness(express(genes)).toFixed(3)}: ${genes.join('')}`).join(', ')}]`),
+logChanges=()=>{
+	for(const[name,read]of entries(PLAYER_STATE)){
+		const before=lastLogged[name],value=read();
+		if(value===before)continue;
+		record(`${name} ${before===undefined?'':before+' -> '}${value}`);
+		lastLogged[name]=value
+	}
+};
+
+function saveDebug(){
+	const url=URL.createObjectURL(new Blob([debugLog.join('\n')],{type:'text/plain'}));
+	assign(doc.createElement('a'),{href:url,download:'tiny-town-debug.txt'}).click();
+	setTimeout(()=>URL.revokeObjectURL(url),1000) // some browsers read the file only after the click returns
 }
 
 function loadMap(seed,ready=()=>{if(playing){land();setWalk(walk)}}){ // setWalk lets the new map be saved
