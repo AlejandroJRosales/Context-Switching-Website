@@ -916,6 +916,7 @@ hitWall=({site,slice},damage)=>{
 	slice.health-=damage;
 	if(slice.health>0)return;
 	const{start,end}=slice.mesh;
+	noteEvent('wall broke');
 	site.solids=solidsOf(site);
 	gl.bindBuffer(gl.ARRAY_BUFFER,gpu.buildings.buf);
 	gl.bufferSubData(gl.ARRAY_BUFFER,start*Float32Array.BYTES_PER_ELEMENT,new Float32Array(end-start)) // zeros shrink its triangles to nothing
@@ -1558,7 +1559,7 @@ logChanges=()=>{
 	for(const[name,read]of entries(LOGGED_CHANGES)){
 		const before=lastLogged[name],value=read();
 		if(value===before)continue;
-		record(`${name} ${before===undefined?'':before+' -> '}${value}`);
+		record(`$add{name} ${before===undefined?'':before+' -> '}${value}`);
 		lastLogged[name]=value
 	}
 };
