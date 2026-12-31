@@ -10,26 +10,27 @@ canvas{width:100%;height:100%;touch-action:none}
 #bar,#menu:not([hidden]){display:flex}
 #bar{gap:14px;top:calc(8px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right))}
 #menu{flex-direction:column;top:50%;right:calc(14px + env(safe-area-inset-right));transform:translateY(-50%);padding:8px;border-radius:12px;background:#0003;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
-.icon,.choice{cursor:pointer;color:inherit;background:none;border:0;touch-action:manipulation}
-.choice{padding:6px 14px;font:inherit;font-size:14px}
-.choice:disabled{opacity:.4;cursor:default}
+button{cursor:pointer;font:inherit;color:inherit;background:none;border:0;touch-action:manipulation}
+#menu button{padding:6px 14px;font-size:14px}
+button:disabled{opacity:.4;cursor:default}
 svg{display:block;width:23px}
-#bar .icon{padding:4px}
+#bar button{padding:4px}
 #pause[aria-pressed=false] .play,#pause[aria-pressed=true] .bars{display:none}
-#shoot{right:calc(24px + env(safe-area-inset-right));bottom:calc(28px + env(safe-area-inset-bottom));width:76px;height:76px;border-radius:50%;background:#0006;font:inherit;font-size:15px;touch-action:none}
+#shoot{right:calc(24px + env(safe-area-inset-right));bottom:calc(28px + env(safe-area-inset-bottom));width:76px;height:76px;border-radius:50%;background:#0006;font-size:15px;touch-action:none}
 #version{left:calc(8px + env(safe-area-inset-left));bottom:calc(6px + env(safe-area-inset-bottom));font-size:10px;line-height:1;color:#888;pointer-events:none}
 #load{inset:0;display:grid;place-content:center;background:#282828bf}
 </style>
 <canvas id=c></canvas>
-<div id=bar><button id=pause hidden class=icon aria-label="Pause" aria-pressed=false><svg viewBox="0 0 24 24" fill=currentColor><path class=bars d="M5 3h5v18H5zM14 3h5v18h-5z"/><path class=play d="M6 3v18l15-9z"/></svg></button><button id=fullscreen class=icon aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3m7 0h3a2 2 0 0 1 2 2v3m0 7v3a2 2 0 0 1-2 2h-3m-7 0h-3a2 2 0 0 1-2-2v-3"/></svg></button></div>
-<div id=menu><button class=choice>New Game</button><button class=choice>Load Game</button><button class=choice>Save Game</button><button class=choice>Debug</button></div>
-<button id=shoot class=icon hidden>Shoot</button>
+<div id=bar><button id=pause hidden aria-label=Pause aria-pressed=false><svg viewBox="0 0 24 24" fill=currentColor><path class=bars d="M5 3h5v18H5zM14 3h5v18h-5z"/><path class=play d="M6 3v18l15-9z"/></svg></button><button id=fullscreen aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3m7 0h3a2 2 0 0 1 2 2v3m0 7v3a2 2 0 0 1-2 2h-3m-7 0h-3a2 2 0 0 1-2-2v-3"/></svg></button></div>
+<div id=menu><button>New Game</button><button>Load Game</button><button>Save Game</button><button>Debug</button></div>
+<button id=shoot hidden>Shoot</button>
 <div id=version>0.0.5</div>
 <div id=load>Generating world...</div>
 <script type="module">
 
 const{PI,abs,asin,atan2,ceil,cos,exp,floor,fround,imul,max,min,random,round,sin,sqrt,tan}=Math,
-{assign,entries}=Object,doc=document,upTo=n=>[...Array(n).keys()],
+{assign,entries,values}=Object,doc=document,upTo=n=>[...Array(n).keys()],
+mapValues=(from,change)=>Object.fromEntries(entries(from).map(([name,item])=>[name,change(item)])),
 len=(x,y,z=0)=>sqrt(x*x+y*y+z*z), // far cheaper than Math.hypot
 clamp=(x,a,b)=>x<a?a:x>b?b:x,
 sigmoid=x=>1/(1+exp(-x)),
@@ -39,9 +40,19 @@ dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
 arc=(from,to)=>atan2(sin(to-from),cos(to-from)), // wraps so a turn never takes the long way
 turnTo=(from,to,t)=>from+arc(from,to)*min(1,t),
 cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
-add=(p,dir,t)=>p.map((x,k)=>x+dir[k]*t),
-unit=v=>{const l=len(...v);return v.map(x=>x/l)},
+// written out, since a map costs many times more
+add=(p,dir,t)=>[p[0]+dir[0]*t,p[1]+dir[1]*t,p[2]+dir[2]*t],
+scale=(v,t)=>[v[0]*t,v[1]*t,v[2]*t],
+move=(p,dir,t)=>{p[0]+=dir[0]*t;p[1]+=dir[1]*t;p[2]+=dir[2]*t},
+divide=(v,by)=>[v[0]/by,v[1]/by,v[2]/by],
+unit=v=>divide(v,len(v[0],v[1],v[2])),
 gap=(a,b)=>len(a.x-b.x,a.z-b.z),
+distance=(p,q)=>len(p[0]-q[0],p[1]-q[1],p[2]-q[2]),
+middleOf=(spots,ids)=>{
+	let x=0,y=0,z=0;
+	for(const id of ids){const spot=spots[id];x+=spot[0];y+=spot[1];z+=spot[2]}
+	return divide([x,y,z],ids.length)
+},
 compass=(x,z,r)=>upTo(8).map(k=>[x+cos(k*PI/4)*r,z+sin(k*PI/4)*r]),
 turnBy=yaw=>{const c=cos(yaw),s=sin(yaw);return([x,y,z])=>[x*c-z*s,y,x*s+z*c]},
 // meters, seconds and radians unless noted
@@ -113,7 +124,7 @@ HALF=(GRID_SIZE-1)/2,EDGE=HALF*CELL,LIMIT=EDGE-CELL,
 BASE=-SEABED*PEAK*1.3,
 meters=cells=>(cells-HALF)*CELL,
 cells=m=>m/CELL+HALF,
-SLICE_WIDTH=2*MOVE.radius*ZOMBIE.size.range[1], // the widest zombie fits through one broken slice
+WIDEST=2*MOVE.radius*ZOMBIE.size.range[1], // the widest zombie, which fits through one broken slice
 TREELINE=BIOME.treeline*PEAK,
 PINE=[[.07,0,.3,0],[.36,.15,.72,1],[.25,.45,1,1]],
 PINE_R=max(...PINE.map(c=>c[0])),
@@ -154,7 +165,7 @@ crate=([x,y,z])=>{
 	const[w,h,d]=CRATE.size,{lid}=CRATE,whole=(paint,at,size)=>[paint,at,size,BOX,false,null,true];
 	return[whole(moss,[x,y,z],[w-.1,h-lid,d-.1]),whole(wood,[x,y+h-lid,z],[w,lid,d])]
 },
-DESIGNS=Object.values({
+DESIGNS=values({
 	lodge:[31,21,[
 		...roofed(room,alongX,brick,orange,[0,0,0],[26,6,15],1.6,1.3),
 		...roofed(block,alongX,wood,orange,[-5,7,0],[11,5.5,8],1.3),
@@ -194,7 +205,7 @@ figure=(skin,shirt,sleeve,extras)=>[...[-1,1].map(k=>[-k,[slate,[k*.14,0,0],[.22
 MODELS={
 	player:figure(skin,orange,orange,[...GUN_ARM,BACKPACK]),
 	zombies:figure(plain,dim,plain,[arm(1,plain)]), // colorless so undeadTint and the hit flash show
-	...Object.fromEntries(entries(GUN_PARTS).map(([name,parts])=>[name,aimed(parts)])),
+	...mapValues(GUN_PARTS,aimed),
 	bullets:[[1,[tracer,[0,0,0],[.14,.14,2]]]],
 },
 
@@ -203,7 +214,7 @@ skeletonOf=([legL,legR,armL,armR,torso,skull,hair,...worn])=>{
 		points=[],bones=[],limbs=[],boxes=[],
 		addPoint=(at,swing,hangs,planted=false)=>points.push({at,swing,hangs,planted})-1,
 		addBone=(from,to,joint,parent,mirror,way)=>bones[bones.length]={id:bones.length,from,to,ends:[from,to],joint:[joint.pitch,joint.side],parent,mirror,way,length:len(...add(points[to].at,points[from].at,-1))},
-		centerOf=ids=>upTo(3).map(k=>ids.reduce((sum,id)=>sum+points[id].at[k],0)/ids.length),
+		centerOf=ids=>middleOf(points.map(({at})=>at),ids),
 		addBox=([,[paint,[x,y,z],[w,h,d]]],bone,pivots,from=0,to=1)=>boxes.push({bone,pivots,
 			paint:toColor(paint),size:[w,h*(to-from),d],offset:add([x,y+h*(from+to)/2,z],centerOf(pivots),-1)}),
 		addLimb=(part,upper,lower,fling)=>{ // two bones so it can bend
@@ -320,21 +331,22 @@ boxBlur=(src,r)=>{
 },
 ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aSize:1,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:4,aSwing:1,aAim:2,aGround:4,aTint:3,aCenter:3,aRight:3,aUp:3,aBack:3},
 pickSites=(Y,rnd)=>{
-	const sites=[],plot=grid(),spot=()=>(rnd()*2-1)*LIMIT,pickDesign=()=>DESIGNS[floor(rnd()*DESIGNS.length)];
+	const sites=[],plot=grid(),siteAt=Array(plot.length),spot=()=>(rnd()*2-1)*LIMIT,pickDesign=()=>DESIGNS[floor(rnd()*DESIGNS.length)];
 	let design=pickDesign(); // kept until it fits, or large designs would turn up less often
 	for(let n=SITE.tries;n--&&sites.length<SITE.count;){
 		const x=spot(),z=spot(),y=yAt(x,z,Y);
 		if(y<BIOME.beach*2||y>SITE.maxHeight*PEAK||[{x:0,z:0},...sites].some(s=>gap(s,{x,z})<SITE.spacing)
 			||compass(x,z,design.radius).some(([px,pz])=>abs(yAt(px,pz,Y)-y)>SITE.maxDrop))continue;
-		const yaw=rnd()*2*PI,flat=design.radius+CELL,reach=flat*1.8;
+		const yaw=rnd()*2*PI,flat=design.radius+CELL,reach=flat*1.8,
+			site={design,x,y:y+SITE.slab,z,into:turnBy(yaw),outOf:turnBy(-yaw),facing:-yaw};
+		sites.push(site);
 		around(cells(x),cells(z),reach/CELL,GRID_SIZE,(i,j,k)=>{
 			const w=1-ease(flat,reach,len(meters(i)-x,meters(j)-z));
-			Y[k]+=(y-Y[k])*w;plot[k]=max(plot[k],w)
+			Y[k]+=(y-Y[k])*w;plot[k]=max(plot[k],w);siteAt[k]=site // spacing keeps two buildings from sharing a cell
 		});
-		sites.push({design,x,y:y+SITE.slab,z,into:turnBy(yaw),outOf:turnBy(-yaw),facing:-yaw});
 		design=pickDesign()
 	}
-	return[sites,plot]
+	return[sites,plot,siteAt]
 },
 around=(x,z,r,size,visit)=>{
 	for(let j=max(0,floor(z-r));j<=min(size-1,z+r);j++)for(let i=max(0,floor(x-r));i<=min(size-1,x+r);i++)visit(i,j,j*size+i)
@@ -422,7 +434,7 @@ bakeSites=(sites,lit,shade)=>{
 		};
 		site.solidParts=design.parts.map(([,at,size,,,,,breakable],k)=>{
 			if(!breakable){addFaces(solids[k]);return{at,size}}
-			const axis=size[0]>size[2]?0:2,count=max(1,floor(size[axis]/SLICE_WIDTH));
+			const axis=size[0]>size[2]?0:2,count=max(1,floor(size[axis]/WIDEST));
 			return{at,size,axis,slices:sliceFaces(solids[k],axis,count).map(faces=>({mesh:addFaces(faces),health:SITE.sliceHealth}))}
 		});
 		const px=SHADE_TEXEL*CELL,gx=(x+EDGE)/px,gz=(z+EDGE)/px,half=reach/2/px;
@@ -449,7 +461,7 @@ build=seed=>{
 	for(let pass=BLURS;pass--;)map=boxBlur(map,1);
 
 	const Y=toPeak1(map).map(h=>h*PEAK),
-		[sites,plot]=pickSites(Y,rnd),nrm=grid(3),nearest=(map,i,j)=>map[clamp(j,0,GRID_SIZE-1)*GRID_SIZE+clamp(i,0,GRID_SIZE-1)];
+		[sites,plot,siteAt]=pickSites(Y,rnd),nrm=grid(3),nearest=(map,i,j)=>map[clamp(j,0,GRID_SIZE-1)*GRID_SIZE+clamp(i,0,GRID_SIZE-1)];
 	eachCell((i,j,k)=>{
 		const x=(nearest(Y,i-1,j)-nearest(Y,i+1,j))/(2*CELL),z=(nearest(Y,i,j-1)-nearest(Y,i,j+1))/(2*CELL),l=len(x,1,z);
 		nrm.set([x/l,1/l,z/l],k*3)
@@ -504,7 +516,7 @@ build=seed=>{
 	}).sort((a,b)=>dot(a,ahead)-dot(b,ahead)).flat(); // near first from the starting view, so the depth test skips covered trees
 
 	upload(Y,nrm,lit,shade,trees,built);
-	return{seed,Y,sites,mesh:built.mesh}
+	return{seed,Y,sites,siteAt,mesh:built.mesh}
 },
 
 [canvas,pauseBtn,fullBtn,menu,newBtn,loadBtn,saveBtn,debugBtn,shootBtn,versionLabel,load]=doc.querySelectorAll('canvas,button,#menu,#version,#load'),gl=canvas.getContext('webgl',{stencil:true}),
@@ -642,11 +654,11 @@ for(const name in SHADERS)programs[name]=program(SHADERS[name]);
 // freed when the next world is built
 let owned=[];
 const own=(kind,api=gl)=>{const o=api['create'+kind]();owned.push(()=>api['delete'+kind](o));return o},
-buffer=(data,target=gl.ARRAY_BUFFER)=>{
-	const buf=own('Buffer');
-	gl.bindBuffer(target,buf);gl.bufferData(target,data,gl.STATIC_DRAW);
+fillBuffer=(buf,data,use=gl.DYNAMIC_DRAW,target=gl.ARRAY_BUFFER)=>{
+	gl.bindBuffer(target,buf);gl.bufferData(target,data,use);
 	return buf
 },
+buffer=(data,target)=>fillBuffer(own('Buffer'),data,gl.STATIC_DRAW,target),
 drawItem=(prog,buffers,idx)=>{
 	const item={prog,vao:own('VertexArrayOES',vaos),indices:idx?.length,copies:1};
 	vaos.bindVertexArrayOES(item.vao);
@@ -667,18 +679,18 @@ drawItem=(prog,buffers,idx)=>{
 tintOf=body=>body.flash>0?ZOMBIE.flash.tint:body.tint,
 bodyRow=body=>[body.x,body.y,body.z,body.yaw,body.size,body.swing,body.gunYaw,body.gunPitch,...plane(body),...tintOf(body)],
 ragdollRows=body=>{
-	const{spots}=body.ragdoll,frames=framesOf(spots),ground=plane(body),tint=tintOf(body);
+	const{spots}=body.ragdoll,core=coreFrame(spots),ground=plane(body),tint=tintOf(body);
 	return(body.armed?PLAYER_BOXES:SKELETON.boxes).map(({bone,pivots,paint,size,offset})=>{
-		const axes=bone?frames.bones[bone.id]:frames.core;
-		return[body.x,body.y,body.z,body.yaw,...ground,...paint.map((v,k)=>v*tint[k]),
-			...fromFrame(axes,offset.map(v=>v*body.size),middleOf(spots,pivots)),...axes.flatMap((axis,k)=>axis.map(v=>v*size[k]*body.size))]
+		const axes=frameOf(spots,core,bone),side=k=>scale(scale(axes[k],size[k]),body.size);
+		return[body.x,body.y,body.z,body.yaw,...ground,paint[0]*tint[0],paint[1]*tint[1],paint[2]*tint[2],
+			...fromFrame(axes,scale(offset,body.size),middleOf(spots,pivots)),...side(0),...side(1),...side(2)]
 	})
 },
 refill=(item,rows)=>{
 	const{floats,buf}=item,size=rows.length*floats;
 	if(size>packed.length)packed=new Float32Array(2*size);
 	rows.forEach((row,idx)=>packed.set(row,idx*floats));
-	gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,packed.subarray(0,size),gl.DYNAMIC_DRAW);
+	fillBuffer(buf,packed.subarray(0,size));
 	item.copies=rows.length
 },
 fillTex=(t,width,height,data,format,type=gl.UNSIGNED_BYTE)=>{
@@ -733,8 +745,8 @@ drawInto(blurTarget);
 gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,halfBlurred,0);
 drawInto(null);
 
-const modelMesh=model=>model.flatMap(([swing,part,pivot])=>partFaces(part).flatMap(f=>
-	fan(f,([s,t])=>[...onFace(f,s,t),...f.n,...f.paint,swing,+!!pivot,...pivot??[0,part[1][1]+part[2][1]]]))),
+const meshOf=(part,more=()=>[])=>partFaces(part).flatMap(f=>fan(f,([s,t])=>[...onFace(f,s,t),...f.n,...more(f)])),
+modelMesh=model=>model.flatMap(([swing,part,pivot])=>meshOf(part,f=>[...f.paint,swing,+!!pivot,...pivot??[0,part[1][1]+part[2][1]]])),
 
 upload=(Y,nrm,lit,shade,trees,built)=>{
 	for(const free of owned)free();owned=[];
@@ -754,7 +766,7 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 			buildings:[[built.mesh,'aPos aNrm aPaint aWall']],
 			sides:[[sidesMesh(Y),'aPos aNrm aKind']],
 			water:quad,blur:quad,
-			ragdolls:[[partFaces([plain,[0,-.5,0],[1,1,1]]).flatMap(f=>fan(f,([s,t])=>[...onFace(f,s,t),...f.n])),'aPos aNrm'],
+			ragdolls:[[meshOf([plain,[0,-.5,0],[1,1,1]]),'aPos aNrm'],
 				[[],'aInst aGround aTint aCenter aRight aUp aBack',1]],
 		};
 	for(const name in MODELS)meshes[name]=[[modelMesh(MODELS[name]),'aPos aNrm aColor aLimb'],[[],'aInst aSize aSwing aAim aGround aTint',1]];
@@ -910,7 +922,7 @@ repairWalls=()=>{
 		for(const{slices=[]}of site.solidParts)for(const slice of slices)slice.health=SITE.sliceHealth;
 		site.solids=solidsOf(site)
 	}
-	gl.bindBuffer(gl.ARRAY_BUFFER,gpu.buildings.buf);gl.bufferData(gl.ARRAY_BUFFER,world.mesh,gl.DYNAMIC_DRAW)
+	fillBuffer(gpu.buildings.buf,world.mesh)
 },
 hitWall=({site,slice},damage)=>{
 	slice.health-=damage;
@@ -923,7 +935,7 @@ hitWall=({site,slice},damage)=>{
 },
 enter=(site,body,{radius,height,step})=>{
 	const{design,x,y,z,into,outOf}=site,dx=body.x-x,dz=body.z-z,reach=design.radius+radius;let floorY=-Infinity;
-	if(abs(dx)>reach||abs(dz)>reach||len(dx,dz)>reach)return floorY; // most buildings are far away
+	if(len(dx,dz)>reach)return floorY;
 	const p=into([dx,0,dz]),inside=(k,at,size)=>size[k]/2+radius-abs(p[k]-at[k]);
 	for(const[roomX,roomZ,w,d]of design.rooms)if(abs(p[0]-roomX)<w/2&&abs(p[2]-roomZ)<d/2)body.indoors=true;
 	for(const{at,size,sliceNear}of site.solids){
@@ -939,10 +951,10 @@ enter=(site,body,{radius,height,step})=>{
 	const[outX,,outZ]=outOf(p);body.x=x+outX;body.z=z+outZ;
 	return floorY
 },
-collide=(body,sites=world.sites,shape=body.shape)=>{
+siteNear=({x,z})=>world.siteAt[round(cells(z))*GRID_SIZE+round(cells(x))],
+collide=(body,shape=body.shape,site=siteNear(body))=>{
 	body.indoors=false;body.ceiling=Infinity;body.blockedBy=null; // enter sets all three
-	let floorY=-Infinity;
-	for(const site of sites)floorY=max(floorY,enter(site,body,shape));
+	const floorY=site?enter(site,body,shape):-Infinity;
 	body.ground=max(floorY,groundAt(body.x,body.z))
 },
 roofOver=(body,{height}=body.shape)=>body.ceiling-height-.01, // the gap keeps a roof from counting as a wall
@@ -1021,15 +1033,14 @@ newCrate=({design,x,y,z,outOf,facing},idx)=>{
 },
 stockCrate=(crate,weapon)=>{
 	const parts=GUN_PARTS[weapon],lidY=crate.at[1]+CRATE.size[1],
-		low=min(...parts.map(([,at])=>at[1])),
-		front=min(...parts.map(([,at,size])=>at[2]-size[2]/2)),back=max(...parts.map(([,at,size])=>at[2]+size[2]/2)),
-		[x,y,z]=add([crate.at[0],lidY,crate.at[2]],turnBy(crate.yaw)([GUN.shoulder[0],low,(front+back)/2]),-1);
+		low=min(...parts.map(([,at])=>at[1])),ends=way=>parts.map(([,at,size])=>at[2]+way*size[2]/2),
+		[x,y,z]=add([crate.at[0],lidY,crate.at[2]],turnBy(crate.yaw)([GUN.shoulder[0],low,(min(...ends(-1))+max(...ends(1)))/2]),-1);
 	return assign(crate,{weapon,gun:{...newBody(x,y,z,crate.yaw),ground:lidY}})
 },
 // trades rather than takes, so no crate is ever empty
 swapWeapons=()=>{
 	for(const crate of crates){
-		const near=me.indoors&&len(...add(crate.at,placeOf(me),-1))<CRATE.reach;
+		const near=me.indoors&&distance(crate.at,placeOf(me))<CRATE.reach;
 		if(near&&!crate.near){
 			const found=crate.weapon;
 			stockCrate(crate,held);held=found;cooldown=0;queued=false;
@@ -1094,9 +1105,8 @@ fire=()=>{
 
 // checks the whole path, since walls are thinner than a bullet step
 wallBetween=(from,to)=>world.sites.some(({design,x,y,z,into,solids})=>{
-	const offset=add(from,[x,y,z],-1),path=add(to,from,-1);
-	if(len(offset[0],offset[2])>design.radius+len(...path))return false;
-	const start=into(offset),way=into(path);
+	if(len(from[0]-x,from[2]-z)>design.radius+distance(to,from))return false;
+	const start=into(add(from,[x,y,z],-1)),way=into(add(to,from,-1));
 	return solids.some(({at,size})=>{
 		let entry=0,exit=1;
 		[0,size[1]/2,0].forEach((lift,k)=>{
@@ -1109,24 +1119,27 @@ wallBetween=(from,to)=>world.sites.some(({design,x,y,z,into,solids})=>{
 
 // a frame is three unit axes, right, up and back
 fromFrame=([right,up,back],[x,y,z],at)=>add(add(add(at,right,x),up,y),back,z),
-middleOf=(spots,ids)=>{
-	const sum=[0,0,0];
-	for(const id of ids)for(let k=0;k<3;k++)sum[k]+=spots[id][k];
-	return sum.map(v=>v/ids.length)
-},
-framesOf=spots=>{
-	const[hipL,hipR,shoulderL,shoulderR]=SKELETON.limbs.map(({root})=>spots[root]),
+coreFrame=spots=>{
+	const[hipL,hipR,shoulderL,shoulderR]=SKELETON.core.map(id=>spots[id]),
 		side=unit(add(add(add(hipR,hipL,-1),shoulderR,1),shoulderL,-1)),
 		spine=add(add(add(shoulderL,shoulderR,1),hipL,-1),hipR,-1),
-		facing=(right,up)=>{const back=unit(cross(right,up));return[cross(up,back),up,back]},
-		back=unit(cross(side,spine)),core=[side,cross(back,side),back];
-	return{core,bones:SKELETON.bones.map(({from,to,way})=>facing(side,unit(add(spots[to],spots[from],-1)).map(v=>v*way)))}
+		back=unit(cross(side,spine));
+	return[side,cross(back,side),back]
 },
-parentFrame=(frames,{parent})=>parent?frames.bones[parent.id]:frames.core,
-anglesOf=frames=>SKELETON.bones.map(bone=>{
-	const{id,way,mirror,joint:[[,relaxed]]}=bone,[right,up,back]=parentFrame(frames,bone),along=frames.bones[id][1].map(v=>v*way);
-	return[relaxed+arc(relaxed,atan2(-dot(along,back),way*dot(along,up))),mirror*asin(clamp(dot(along,right),-1,1))]
-}),
+alongOf=(spots,{from,to})=>unit(add(spots[to],spots[from],-1)),
+frameOf=(spots,core,bone)=>{
+	if(!bone)return core;
+	const up=scale(alongOf(spots,bone),bone.way),back=unit(cross(core[0],up));
+	return[cross(up,back),up,back]
+},
+// socket is the frame a bone hangs from
+postureOf=spots=>{
+	const core=coreFrame(spots);
+	return SKELETON.bones.map(bone=>{
+		const{way,mirror,parent,joint:[[,relaxed]]}=bone,along=alongOf(spots,bone),socket=frameOf(spots,core,parent),[right,up,back]=socket;
+		return{along,socket,angles:[relaxed+arc(relaxed,atan2(-dot(along,back),way*dot(along,up))),mirror*asin(clamp(dot(along,right),-1,1))]}
+	})
+},
 // mimics muscle, which resists near its limit and drifts back when relaxed
 softLimit=(angle,before,[least,relaxed,most],dt)=>{
 	const{soft,damp,tension}=RAGDOLL,limit=angle>relaxed?most:least,moved=arc(before,angle),
@@ -1134,40 +1147,35 @@ softLimit=(angle,before,[least,relaxed,most],dt)=>{
 		slowed=before+moved*(1-max(tight,damp*dt));
 	return clamp(slowed+(relaxed-slowed)*tension*dt*dt,least,most)
 },
-spin=(spots,ids,turn)=>{
-	const center=middleOf(spots,ids);
-	for(const id of ids)spots[id]=add(spots[id],cross(turn,add(spots[id],center,-1)),1)
+spin=(spots,ids,turn,center=middleOf(spots,ids))=>{
+	for(const id of ids)move(spots[id],cross(turn,add(spots[id],center,-1)),1)
 },
-inertia=(spots,ids)=>{
-	const center=middleOf(spots,ids);
-	return ids.reduce((sum,id)=>sum+len(...add(spots[id],center,-1))**2,0)
-},
+inertia=(spots,ids,center=middleOf(spots,ids))=>ids.reduce((sum,id)=>sum+distance(spots[id],center)**2,0),
 bendJoints=(spots,before,dt)=>{
-	const frames=framesOf(spots),angles=anglesOf(frames);
-	for(const bone of SKELETON.bones){
-		const{id,ends,joint,parent,mirror,way}=bone,
-			[pitch,side]=joint.map((range,k)=>softLimit(angles[id][k],before[id][k],range,dt)),
-			along=frames.bones[id][1].map(v=>v*way),
-			goal=fromFrame(parentFrame(frames,bone),[mirror*sin(side),way*cos(side)*cos(pitch),-cos(side)*sin(pitch)],[0,0,0]),
+	const posture=postureOf(spots);
+	for(const{id,ends,joint,parent,mirror,way}of SKELETON.bones){
+		const{along,socket,angles}=posture[id],
+			bend=k=>softLimit(angles[k],before[id].angles[k],joint[k],dt),pitch=bend(0),side=bend(1),spread=cos(side),
+			goal=fromFrame(socket,[mirror*sin(side),way*spread*cos(pitch),-spread*sin(pitch)],[0,0,0]),
 			turn=cross(along,goal),holder=parent?parent.ends:SKELETON.core,
-			own=inertia(spots,ends),other=inertia(spots,holder);
+			middle=middleOf(spots,ends),own=inertia(spots,ends,middle),other=inertia(spots,holder),total=own+other;
 		// both sides turn by their inertia, so a joint never spins the whole body
-		spin(spots,ends,turn.map(v=>v*other/(own+other)));
-		spin(spots,holder,turn.map(v=>-v*own/(own+other)))
+		spin(spots,ends,divide(scale(turn,other),total),middle);
+		spin(spots,holder,divide(scale(turn,-own),total))
 	}
 },
 keepLengths=(spots,size)=>{
 	for(const{from,to,length}of SKELETON.bones){
 		const apart=add(spots[to],spots[from],-1),fix=(1-length*size/len(...apart))/2;
-		spots[from]=add(spots[from],apart,fix);spots[to]=add(spots[to],apart,-fix)
+		move(spots[from],apart,fix);move(spots[to],apart,-fix)
 	}
-	const{core,coreShape}=SKELETON,center=middleOf(spots,core),frame=framesOf(spots).core;
-	core.forEach((id,k)=>{spots[id]=fromFrame(frame,coreShape[k].map(v=>v*size),center)})
+	const{core,coreShape}=SKELETON,center=middleOf(spots,core),frame=coreFrame(spots);
+	for(let k=0;k<core.length;k++)spots[core[k]]=fromFrame(frame,scale(coreShape[k],size),center)
 },
-hitWorld=(spots,before,sites,{shape,sunk},dt)=>spots.forEach((spot,id)=>{
+hitWorld=(spots,before,site,{shape,sunk},dt)=>spots.forEach((spot,id)=>{
 	// the height it came from tells a floor from a ceiling
 	const{friction,emerge}=RAGDOLL,point={x:spot[0],y:before[id][1],z:spot[2]};
-	collide(point,sites,shape);
+	collide(point,shape,site);
 	const surface=point.ground+(SKELETON.points[id].planted?0:shape.radius);
 	// walking feet sink into slopes, and forcing them out at once would launch the body
 	sunk[id]=max(0,(sunk[id]??surface-before[id][1])-emerge*dt);
@@ -1184,10 +1192,10 @@ walkPose=body=>{
 	})
 },
 // rows are cached once a dead body lies still
-newRagdoll=body=>({spots:walkPose(body),shape:sizedShape(RAGDOLL.body,body.size),speeds:SKELETON.points.map(()=>[0,0,0]),at:placeOf(body),limp:1,sunk:[],stillFor:0,rows:null}),
+newRagdoll=body=>({spots:walkPose(body),shape:sizedShape(RAGDOLL.body,body.size),speeds:SKELETON.points.map(()=>[0,0,0]),at:placeOf(body),sunk:[],stillFor:0,rows:null}),
 shove=(body,dir,damage)=>{
 	const{speeds}=body.ragdoll??=newRagdoll(body),{core,limbs}=SKELETON,speed=damage*RAGDOLL.push,
-		push=(id,amount)=>{speeds[id]=add(speeds[id],dir,amount)};
+		push=(id,amount)=>move(speeds[id],dir,amount);
 	body.ragdoll.limp=1;
 	for(const id of core)push(id,speed);
 	for(const{middle,tip,fling}of limbs){
@@ -1198,18 +1206,18 @@ shove=(body,dir,damage)=>{
 // no pose means a dead body, so it falls
 tumble=(body,dt,pose)=>{
 	const{ragdoll}=body,{step,solves,hold,nearby}=RAGDOLL,steps=ceil(dt/step),h=dt/steps,
-		sites=world.sites.filter(site=>gap(site,body)<site.design.radius+nearby),
+		near=siteNear(body),site=near&&gap(near,body)<near.design.radius+nearby&&near,
 		grip=pose&&mix(hold*h*h,1,(1-ragdoll.limp)**3);
 	for(let n=steps;n--;){
-		const before=ragdoll.spots,angles=anglesOf(framesOf(before)),
+		const before=ragdoll.spots,posture=postureOf(before),
 			spots=before.map((spot,id)=>add(spot,ragdoll.speeds[id],h));
 		if(!pose)for(const spot of spots)spot[1]-=MOVE.gravity*h*h;
-		bendJoints(spots,angles,h);
+		bendJoints(spots,posture,h);
 		// after the joints, or their soft limits would keep the legs bent
-		if(pose)spots.forEach((spot,id)=>{spots[id]=add(spot,add(pose[id],spot,-1),SKELETON.points[id].planted?1:grip)});
+		if(pose)spots.forEach((spot,id)=>move(spot,add(pose[id],spot,-1),SKELETON.points[id].planted?1:grip));
 		for(let k=solves;k--;)keepLengths(spots,body.size);
-		if(!pose)hitWorld(spots,before,sites,ragdoll,h); // the walk already keeps a living body out of walls
-		ragdoll.speeds=spots.map((spot,id)=>add(spot,before[id],-1).map(v=>v/h));
+		if(!pose)hitWorld(spots,before,site,ragdoll,h); // the walk already keeps a living body out of walls
+		ragdoll.speeds=spots.map((spot,id)=>divide(add(spot,before[id],-1),h));
 		ragdoll.spots=spots
 	}
 },
@@ -1218,9 +1226,9 @@ settle=(body,dt)=>{
 	if(ragdoll.rows){ragdoll.stillFor+=dt;return}
 	body.flash-=dt;
 	tumble(body,dt);
-	const center=middleOf(ragdoll.spots,SKELETON.core),speed=len(...add(center,placeOf(body),-1))/dt;
+	const center=middleOf(ragdoll.spots,SKELETON.core),speed=distance(center,placeOf(body))/dt;
 	[body.x,body.y,body.z]=center;
-	collide(body,world.sites,ragdoll.shape); // its shadow needs the ground below it
+	collide(body,ragdoll.shape); // its shadow needs the ground below it
 	ragdoll.stillFor=speed<still.speed?ragdoll.stillFor+dt:0;
 	if(ragdoll.stillFor>still.time)ragdoll.rows=ragdollRows(body)
 },
@@ -1231,7 +1239,7 @@ moveRagdolls=dt=>{
 		ragdoll.limp-=dt/RAGDOLL.recover;
 		if(ragdoll.limp<=0){zombie.ragdoll=null;continue}
 		const at=placeOf(zombie),walked=add(at,ragdoll.at,-1);
-		ragdoll.spots=ragdoll.spots.map(spot=>add(spot,walked,1));ragdoll.at=at;
+		for(const spot of ragdoll.spots)move(spot,walked,1);ragdoll.at=at;
 		tumble(zombie,dt,walkPose(zombie))
 	}
 	corpses=corpses.filter(corpse=>gap(corpse,me)<=RAGDOLL.keepWithin);
@@ -1243,7 +1251,9 @@ moveRagdolls=dt=>{
 flyBullet=(bullet,dt)=>{
 	for(let left=GUN.speed*dt;left>0;left-=GUN.step){
 		const at=placeOf(bullet),next=add(at,bullet.dir,GUN.step),
-			hit=zombies.findIndex(zombie=>len(...add(chest(zombie),at,-1))<GUN.hitDist*zombie.size&&!wallBetween(at,chest(zombie)));
+			hit=zombies.findIndex(zombie=>{ // one axis alone rules most out
+				const reach=GUN.hitDist*zombie.size;return abs(zombie.x-at[0])<reach&&distance(chest(zombie),at)<reach&&!wallBetween(at,chest(zombie))
+			});
 		if(hit>=0){
 			const zombie=zombies[hit];
 			zombie.health-=bullet.damage;zombie.flash=ZOMBIE.flash.time;
@@ -1323,11 +1333,10 @@ spawn=genes=>{
 
 touching=(a,b)=>a.shape.radius+b.shape.radius,
 pushApart=(zombie,other)=>{
-	const dx=zombie.x-other.x,dz=zombie.z-other.z,reach=touching(zombie,other);
-	if(abs(dx)>=reach||abs(dz)>=reach)return; // true for nearly every pair
-	const apart=len(dx,dz),push=reach-apart;
-	if(push<=0||!apart)return;
-	glide(zombie,yawTo(other,zombie),push)
+	const dx=zombie.x-other.x,dz=zombie.z-other.z;
+	if(abs(dx)>=WIDEST||abs(dz)>=WIDEST)return; // true for nearly every pair
+	const apart=len(dx,dz),push=touching(zombie,other)-apart;
+	if(push>0&&apart)glide(zombie,yawTo(other,zombie),push)
 },
 
 moveHorde=dt=>{
@@ -1347,8 +1356,10 @@ moveHorde=dt=>{
 		const lower=zombie.y<me.y?zombie:me; // the higher one is out of reach above the head of the lower one
 		if(!isDead()&&zombie.recovery<=0){
 			const reachesMe=gap(zombie,me)<contact+ZOMBIE.lunge&&abs(zombie.y-me.y)<lower.shape.height;
-			if(reachesMe&&me.safeFor<=0){hurt(zombie);zombie.damageDealt+=zombie.damage;zombie.recovery=ZOMBIE.hitEvery}
-			else if(blockedBy&&!reachesMe){hitWall(blockedBy,zombie.damage);zombie.recovery=ZOMBIE.hitEvery}
+			if(reachesMe?me.safeFor<=0:blockedBy){
+				zombie.recovery=ZOMBIE.hitEvery;
+				if(reachesMe){hurt(zombie);zombie.damageDealt+=zombie.damage}else hitWall(blockedBy,zombie.damage)
+			}
 		}
 		for(let k=0;k<idx;k++)pushApart(zombie,zombies[k])
 	})
@@ -1414,11 +1425,11 @@ frame=now=>{
 		moveHorde(dt);
 		moveRagdolls(dt);
 		bullets=bullets.filter(bullet=>flyBullet(bullet,dt));
-		const[standing,fallen]=isDead()?[[],[me]]:[[me],[]]; // after moveHorde, which can kill the player
+		const standing=isDead()?[]:[me]; // after moveHorde, which can kill the player
 		for(const[name,bodies]of entries({player:standing,zombies:zombies.filter(zombie=>!zombie.ragdoll),bullets}))
 			refill(gpu[name],bodies.map(bodyRow));
-		refill(gpu.ragdolls,[...zombies.filter(zombie=>zombie.ragdoll),...corpses,...fallen].flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
-		for(const name in WEAPONS)refill(gpu[name],[...name===held?standing:[],...crates.filter(crate=>crate.weapon===name).map(crate=>crate.gun)].map(bodyRow))
+		refill(gpu.ragdolls,[...zombies,...corpses,me].filter(body=>body.ragdoll).flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
+		for(const name in WEAPONS)refill(gpu[name],[...name===held?standing:[],...crates.flatMap(crate=>crate.weapon===name?crate.gun:[])].map(bodyRow))
 	}
 	if(playing)logChanges(); // runs while paused too, so the pause itself is logged
 	assign(uni,{uFocus:[...center,+walk],uHidden:+(walk&&isHidden(isoYaw)),
@@ -1463,21 +1474,20 @@ function readSave(){
 // has to cover everything breedingPool reads
 function saveGame(){
 	const lists={champions,contenders,lastWave,past},
-		herd=[...new Set(Object.values(lists).flat())]; // no repeats, since one zombie can be in several lists
+		herd=[...new Set(values(lists).flat())]; // no repeats, since one zombie can be in several lists
 	try{
 		localStorage.setItem(SAVE_KEY,JSON.stringify({seed:world.seed,generation,weapon:held,
 			herd:herd.map(({genes,born,age,damageDealt})=>({genes,born,age,damageDealt})),
-			lists:Object.fromEntries(entries(lists).map(([name,list])=>[name,list.map(zombie=>herd.indexOf(zombie))]))}));
+			lists:mapValues(lists,list=>list.map(zombie=>herd.indexOf(zombie)))}));
 		saveBtn.disabled=true;loadBtn.disabled=false // nothing saved can change until play resumes
 	}catch{alert('This browser would not store the save.')}
 }
 
 function loadGame(){
 	// traits come from the genes, so they are not saved
-	const save=readSave(),herd=save.herd.map(zombie=>({...zombie,...express(zombie.genes)})),
-		listOf=name=>save.lists[name].map(place=>herd[place]);
+	const save=readSave(),herd=save.herd.map(zombie=>({...zombie,...express(zombie.genes)}));
 	generation=save.generation;
-	champions=listOf('champions');contenders=listOf('contenders');lastWave=listOf('lastWave');past=listOf('past');
+	({champions,contenders,lastWave,past}=mapValues(save.lists,list=>list.map(place=>herd[place])));
 	loadMap(save.seed??world.seed,()=>startGame(save.weapon)) // older saves can lack the seed or the weapon
 }
 
@@ -1509,7 +1519,7 @@ noteEvent=what=>play.moments.push({what,seconds:0}),
 noteMoment=()=>{
 	const gaps=zombies.map(zombie=>gap(zombie,me)),
 		seen={nearest:zombies[gaps.indexOf(min(...gaps))],around:gaps.filter(far=>far<=STYLE.distance.medium).length},
-		what=Object.values(MOMENT).map(read=>read(seen)).filter(Boolean).join(' ');
+		what=values(MOMENT).map(read=>read(seen)).filter(Boolean).join(' ');
 	if(play.moments.at(-1)?.what!==what)noteEvent(what);
 	play.moments.at(-1).seconds+=STYLE.every;
 	play.fired=false
@@ -1518,7 +1528,7 @@ noteMoment=()=>{
 noteCrates=()=>crates.forEach((crate,idx)=>{
 	if(isBeside(world.sites[idx]))crate.visit??='passed';
 	else{
-		if(crate.visit==='passed')play.cratesPassed++;
+		play.cratesPassed+=crate.visit==='passed';
 		crate.visit=null
 	}
 }),
