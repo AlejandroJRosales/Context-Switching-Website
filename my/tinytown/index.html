@@ -17,13 +17,17 @@ svg{display:block;width:23px}
 #bar button{padding:4px}
 #pause[aria-pressed=false] .play,#pause[aria-pressed=true] .bars{display:none}
 #shoot{right:calc(24px + env(safe-area-inset-right));bottom:calc(28px + env(safe-area-inset-bottom));width:76px;height:76px;border-radius:50%;background:#0006;font-size:15px;touch-action:none}
+#cards:not([hidden]){inset:0;display:flex;gap:12px;align-items:center;justify-content:center;background:#0006}
+#cards button{width:min(29vw,150px);height:190px;padding:10px;border-radius:12px;display:flex;flex-direction:column;justify-content:space-between;align-items:center;line-height:1.25}
+#cards small{font-size:12px}
 #version{left:calc(8px + env(safe-area-inset-left));bottom:calc(6px + env(safe-area-inset-bottom));font-size:10px;line-height:1;color:#888;pointer-events:none}
 #load{inset:0;display:grid;place-content:center;background:#282828bf}
 </style>
 <canvas id=c></canvas>
+<button id=shoot hidden>Shoot</button>
+<div id=cards hidden></div>
 <div id=bar><button id=pause hidden aria-label=Pause aria-pressed=false><svg viewBox="0 0 24 24" fill=currentColor><path class=bars d="M5 3h5v18H5zM14 3h5v18h-5z"/><path class=play d="M6 3v18l15-9z"/></svg></button><button id=fullscreen aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3m7 0h3a2 2 0 0 1 2 2v3m0 7v3a2 2 0 0 1-2 2h-3m-7 0h-3a2 2 0 0 1-2-2v-3"/></svg></button></div>
 <div id=menu><button>New Game</button><button>Load Game</button><button>Save Game</button><button>Debug</button></div>
-<button id=shoot hidden>Shoot</button>
 <div id=version>0.0.5-opt</div>
 <div id=load>Generating world...</div>
 <script type="module">
@@ -81,7 +85,6 @@ ZOMBIE={every:15,first:3,more:1,max:200,screenEdge:1.375,probe:4,lunge:.2,hitEve
 RAGDOLL={push:4, // meters per second the torso gains per point of damage
 	fling:.6, // share of push that swings the limbs
 	recover:.6,hold:200, // hold is how stiffly a living zombie returns to its walk
-	keepWithin:90, // just past the corners of a portrait phone screen
 	still:{speed:.3,time:.5}, // a dead body this slow for this long stops simulating to save work
 	tension:20,damp:3,soft:.35, // soft is the share of a range where a joint slows near its limit
 	step:.01,solves:4,friction:.1,emerge:1,nearby:3,
@@ -97,11 +100,13 @@ GENES={codons:6,mutation:.06,
 	alike:.15,memory:200},
 SAVE_KEY=`tiny-town-population-${GENES.codons}`, // genes of another length cannot be read
 HEALTH=100,
+KEEP_WITHIN=90, // dead bodies and trail crates past this vanish, just past the corners of a portrait phone screen
 DEATH={rest:3,maxWait:8}, // maxWait covers a body that never stops sliding
 STYLE={every:1,
 	distance:{close:8,medium:22,far:Infinity}, // upper bounds
 	crowd:{single:1,few:4,crowd:Infinity}, // counts zombies within medium
 	toward:PI/3,away:PI*2/3, // circling lies between
+	ready:.5, // share of a look the gun must be ready to fire, or not shooting was no choice
 	beside:10, // past the edge of a building
 	hill:{reach:20,rise:3}}, // rise is above the average ground at that reach
 GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5},
@@ -109,8 +114,16 @@ PISTOL={pellets:1,damage:2,spray:0,every:.35,range:200},
 WEAPONS={
 	pistol:PISTOL,
 	shotgun:{pellets:9,damage:PISTOL.damage,spray:.13,every:PISTOL.every*2,range:45},
-	mac10:{pellets:1,damage:PISTOL.damage/4,spray:.05,every:.06,range:90,auto:true}},
-CRATE={size:[1.8,.9,1],lid:.15,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10']}, // too tall to step onto
+	mac10:{pellets:1,damage:PISTOL.damage/4,spray:.05,every:.06,range:90,auto:true},
+	// those with uses run out, then the last gun comes back
+	grenade:{uses:3,every:.8,range:30,blast:6,damage:6,flight:.7,tint:[1.5,.6,.15]}, // damage tops the toughest zombie, flight is seconds in the air
+	shock:{uses:3,every:.8,range:22,freeze:5,tint:[.35,.75,1.5]}}, // range is also how far the freeze spreads
+CRATE={size:[1.8,.9,1],lid:.15,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10'], // too tall to step onto
+	trail:{sprint:3,retry:.5,most:1,farthest:150,side:6,drop:1,clear:5}}, // sprint and retry are seconds, drop is the most the ground may fall away under it
+CARDS={heals:[.25,.5,1],boost:2,lasts:ZOMBIE.every, // heals are shares of full health, lasts is one wave
+	abilities:{speed:'',jump:'',strength:'take half damage '}, // what each does beyond its name
+	settle:.4}, // seconds before a card can be picked, so a tap meant for the game picks nothing
+PULSE={time:.35,sparks:40}, // the ring that shows how far a blast or shock reached
 cam={dist:1860,minDist:300,maxDist:9000,yaw:-.67,pitch:-.4,spin:-.08,minPitch:-1.5,maxPitch:-.05,drag:.005,zoom:.001,
 	fov:40,near:2,far:20000,fog:.00002}, // fov in degrees
 WALK={size:44,yaw:PI/4,turn:4,probe:PI/12,pitch:-.6155,dist:160,near:1,far:4000,fog:0,
@@ -142,6 +155,7 @@ orange=[74,25,12],rust=[50,17,11],brick=[45,17,12],wood=[27,19,16],teal=[15,34,3
 grey=[52,45,37],slate=[27,29,31],metal=[58,63,65],stack=[45,64,68],white=[70,72,74],
 moss=[32,56,22],plain=[100,100,100],dim=[50,50,50],tracer=[150,140,95],
 toColor=paint=>paint.map(v=>v/100),
+CARD_PAINTS={health:[62,16,16],ability:[24,30,62],weapon:[60,38,10]},
 undeadTint=[.58,.74,.52], // in fractions, paler than the grass so zombies stand out
 
 // [paint, base center, size, shape, has windows, room footprint, ignores the wall cut, breakable]
@@ -197,7 +211,9 @@ GUN_ARM=aimed([[orange,[.36,1.24,-.26],[.15,.18,.62]]]),
 GUN_PARTS={
 	pistol:[[metal,[.36,1.27,-.85],[.1,.14,.7]],[slate,[.36,1.06,-.62],[.1,.24,.14]]],
 	shotgun:[[slate,[.36,1.3,-1.05],[.12,.12,1.1]],[wood,[.36,1.17,-1.1],[.18,.15,.42]],[metal,[.36,1.22,-.58],[.16,.22,.36]],[wood,[.36,1.05,-.5],[.12,.2,.16]]],
-	mac10:[[slate,[.36,1.22,-.74],[.18,.24,.5]],[metal,[.36,1.29,-1.08],[.1,.1,.2]],[metal,[.36,.8,-.7],[.11,.42,.13]]]},
+	mac10:[[slate,[.36,1.22,-.74],[.18,.24,.5]],[metal,[.36,1.29,-1.08],[.1,.1,.2]],[metal,[.36,.8,-.7],[.11,.42,.13]]],
+	grenade:[[moss,[.36,1.2,-.7],[.24,.28,.24]],[metal,[.36,1.48,-.7],[.1,.08,.1]]],
+	shock:[[slate,[.36,1.2,-.75],[.2,.22,.5]],[teal,[.36,1.16,-1.08],[.3,.3,.12]],[white,[.36,1.26,-1.2],[.08,.08,.14]]]},
 BACKPACK=[0,[teal,[0,.9,.26],[.42,.5,.22]]],
 figure=(skin,shirt,sleeve,extras)=>[...[-1,1].map(k=>[-k,[slate,[k*.14,0,0],[.22,.85,.26]]]),arm(-1,sleeve),...extras,
 	[0,[shirt,[0,.8,0],[.56,.65,.32]]],
@@ -206,6 +222,11 @@ MODELS={
 	player:figure(skin,orange,orange,[...GUN_ARM,BACKPACK]),
 	zombies:figure(plain,dim,plain,[arm(1,plain)]), // colorless so undeadTint and the hit flash show
 	...mapValues(GUN_PARTS,aimed),
+	// only those on the trail, buildings have theirs built in. The buried part fills the gap on the downhill side
+	crates:[...crate([0,0,0]),[moss,[0,-CRATE.trail.drop,0],[CRATE.size[0]-.1,CRATE.trail.drop,CRATE.size[2]-.1]]].map(part=>[0,part]),
+	cards:values(CARD_PAINTS).map((paint,k)=>[0,[paint,[(k-1)*.55,0,0],[.42,.6,.06]]]), // stand on the lid of an unopened crate
+	thrown:[[0,[moss,[0,-.15,0],[.3,.3,.3]]]],
+	pulses:upTo(PULSE.sparks).map(k=>[0,[plain,[cos(k*2*PI/PULSE.sparks),.02,sin(k*2*PI/PULSE.sparks)],[.05,.04,.05]]]), // radius 1, scaled by size
 	bullets:[[1,[tracer,[0,0,0],[.14,.14,2]]]],
 },
 
@@ -513,13 +534,13 @@ build=seed=>{
 	const ahead=look(WALK.yaw,WALK.pitch),trees=pines.map(([gx,gz,k,size,tint])=>{
 		const o=crown(size)+SHADE_TEXEL,light=lit[k*3]*shade[((gz+sdz*o)/SHADE_TEXEL|0)*SHADE_SIZE+((gx+sdx*o)/SHADE_TEXEL|0)]/255;
 		return[meters(gx),sample(Y,gx,gz)-size*TREE.sink,meters(gz),size,light,tint]
-	}).sort((a,b)=>dot(a,ahead)-dot(b,ahead)).flat(); // near first from the starting view, so the depth test skips covered trees
+	}).sort((a,b)=>dot(a,ahead)-dot(b,ahead)); // near first from the starting view, so the depth test skips covered trees
 
-	upload(Y,nrm,lit,shade,trees,built);
-	return{seed,Y,sites,siteAt,mesh:built.mesh}
+	upload(Y,nrm,lit,shade,trees.flat(),built);
+	return{seed,Y,sites,siteAt,trees,mesh:built.mesh}
 },
 
-[canvas,pauseBtn,fullBtn,menu,newBtn,loadBtn,saveBtn,debugBtn,shootBtn,versionLabel,load]=doc.querySelectorAll('canvas,button,#menu,#version,#load'),gl=canvas.getContext('webgl',{stencil:true}),
+[canvas,shootBtn,cardTable,pauseBtn,fullBtn,menu,newBtn,loadBtn,saveBtn,debugBtn,versionLabel,load]=doc.querySelectorAll('canvas,button,#cards,#menu,#version,#load'),gl=canvas.getContext('webgl',{stencil:true}),
 // asking for an extension enables it
 exts=['ANGLE_instanced_arrays','OES_vertex_array_object','OES_texture_half_float','OES_texture_half_float_linear','OES_element_index_uint'].map(name=>gl?.getExtension(name)),
 [inst,vaos,halfFloat]=exts;
@@ -556,7 +577,7 @@ float vnoise(vec2 p){
 `,
 
 FIGURE_END=`
-	if(uShadow>0.){w-=uSun*dot(w-vec3(aInst.x,aGround.w,aInst.z),aGround.xyz)/max(dot(uSun,aGround.xyz),.25);w.y+=.08;}
+	if(uShadow>0.){w-=uSun*max(dot(w-vec3(aInst.x,aGround.w,aInst.z),aGround.xyz),0.)/max(dot(uSun,aGround.xyz),.25);w.y+=.08;}
 	place(w,n);vFeet=aInst.xyz;`,
 FIGURE_FRAG=`
 	float sun=texture2D(uMap,tileUV(vFeet)).r;
@@ -676,7 +697,7 @@ drawItem=(prog,buffers,idx)=>{
 	vaos.bindVertexArrayOES(null);
 	return item
 },
-tintOf=body=>body.flash>0?ZOMBIE.flash.tint:body.tint,
+tintOf=body=>body.flash>0?ZOMBIE.flash.tint:body.frozen>0?WEAPONS.shock.tint:body.tint,
 bodyRow=body=>[body.x,body.y,body.z,body.yaw,body.size,body.swing,body.gunYaw,body.gunPitch,...plane(body),...tintOf(body)],
 ragdollRows=body=>{
 	const{spots}=body.ragdoll,core=coreFrame(spots),ground=plane(body),tint=tintOf(body);
@@ -787,7 +808,9 @@ keys={},axis=(plus,minus)=>(keys[plus]||0)-(keys[minus]||0);
 let playing=false,walk=false, // paused is playing without walk
 	me=newBody(0,0,0,0),
 	isoYaw,goalYaw,moveYaw,
-	zombies,corpses,bullets,wait,waves,target,hold,queued,held,cooldown,crates,
+	zombies,corpses,bullets,wait,waves,target,hold,queued,cooldown,crates,thrown,pulses,
+	held,gun,usesLeft, // gun is what held goes back to when a grenade or shock runs out
+	offer=null, // the cards being chosen from, which freezes play
 	champions=[],contenders=[],lastWave=[],past=[],generation=0, // land keeps these so the horde goes on adapting after a death
 	trigger=null,
 	startedAt=0,debugLog=[],lastLogged={},play=null; // play is the part of the log still being gathered
@@ -799,10 +822,10 @@ land=(weapon=CRATE.starter)=>{
 	if(play)record(describePlay());
 	const y=yAt(0,0);
 	isoYaw=goalYaw=WALK.yaw;
-	me={...newBody(0,y,0,isoYaw+PI),ground:y,gait:'standing',health:HEALTH,safeFor:0,deadFor:0,armed:true};
-	zombies=[];corpses=[];bullets=[];waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
+	me={...newBody(0,y,0,isoYaw+PI),ground:y,gait:'standing',health:HEALTH,safeFor:0,deadFor:0,sprintFor:0,powers:{},armed:true};
+	zombies=[];corpses=[];bullets=[];thrown=[];pulses=[];offer=null;waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
 	repairWalls();
-	held=weapon;cooldown=0;crates=world.sites.map(newCrate);play=newPlay()
+	equip(weapon);cooldown=0;crates=world.sites.map(newCrate);play=newPlay()
 },
 
 setWalk=on=>{
@@ -810,7 +833,7 @@ setWalk=on=>{
 	drags.clear();letGo();runFinger=trigger=null;
 	pauseBtn.hidden=!playing;pauseBtn.ariaPressed=!walk;
 	menu.hidden=versionLabel.hidden=walk;
-	showShoot();
+	showShoot();showCards();
 	if(!walk){
 		debugBtn.disabled=!playing;
 		saveBtn.disabled=!generation; // an empty population would overwrite a good save
@@ -818,6 +841,7 @@ setWalk=on=>{
 	}
 },
 startGame=weapon=>{playing=true;land(weapon);startLog();setWalk(true)},
+isActing=()=>walk&&!offer,
 showShoot=()=>{shootBtn.hidden=!(walk&&touchMode)}; // a mouse shoots with left click
 
 let touchMode=matchMedia('(pointer: coarse)').matches; // elsewhere the first touch turns it on
@@ -951,7 +975,9 @@ enter=(site,body,{radius,height,step})=>{
 	const[outX,,outZ]=outOf(p);body.x=x+outX;body.z=z+outZ;
 	return floorY
 },
-siteNear=({x,z})=>world.siteAt[round(cells(z))*GRID_SIZE+round(cells(x))],
+onTrail=crate=>!crate.indoors,
+siteNear=body=>crates.find(crate=>onTrail(crate)&&gap(crate.site,body)<CRATE.reach+crate.site.design.radius)?.site
+	||world.siteAt[round(cells(body.z))*GRID_SIZE+round(cells(body.x))],
 collide=(body,shape=body.shape,site=siteNear(body))=>{
 	body.indoors=false;body.ceiling=Infinity;body.blockedBy=null; // enter sets all three
 	const floorY=site?enter(site,body,shape):-Infinity;
@@ -993,30 +1019,37 @@ plane=({x,z,ground})=>{
 // just above the ground counts too, since running downhill leaves it briefly
 canJump=body=>body.vy<=0&&body.y-body.ground<MOVE.step,
 jump=()=>{
-	if(walk&&canJump(me))me.vy=MOVE.jump
+	if(isActing()&&canJump(me))me.vy=MOVE.jump*sqrt(boost('jump')) // height grows with the square of speed
 },
 
 isDead=()=>me.health<=0,
+boost=ability=>me.powers[ability]>0?CARDS.boost:1,
+changeHealth=by=>{
+	me.health=min(HEALTH,me.health+by);
+	const left=max(0,me.health/HEALTH);me.tint=[1,left,left]
+},
 hurt=({damage,yaw})=>{
-	me.health-=damage;me.safeFor=ZOMBIE.grace;
-	const left=max(0,me.health/HEALTH);me.tint=[1,left,left];
-	noteEvent(`hit ${damage.toFixed(1)}`);
+	const taken=damage/boost('strength');
+	changeHealth(-taken);me.safeFor=ZOMBIE.grace;
+	noteEvent(`hit ${taken.toFixed(1)}`);
 	if(isDead()){noteEvent('died');shove(me,look(yaw,0),damage)}
 },
 updatePlayer=dt=>{
 	const spraying=trigger!==null&&WEAPONS[held].auto;
 	me.safeFor-=dt;
+	for(const ability in me.powers)me.powers[ability]-=dt;
 	cooldown=max(cooldown-dt,-dt); // a frame of credit keeps the fire rate the same at any frame rate
 	if(spraying)shoot();
 	if(stick.full)hold=0; // a full push drops auto aim, so shots go where the player faces
 	const fw=axis('KeyW','KeyS')-stick.dy,st=axis('KeyD','KeyA')+stick.dx,push=len(fw,st);
 	if(!push)moveYaw=isoYaw; // held input keeps its direction while the camera turns
 	const way=moveYaw+atan2(st,fw),running=keys.ShiftLeft||keys.ShiftRight||runFinger!==null,
-		dist=(running?MOVE.run:MOVE.walk)*dt*min(push,1);
+		dist=(running?MOVE.run:MOVE.walk)*boost('speed')*dt*min(push,1);
 	me.way=push?way:null;
 	me.gait=!push?'standing':running?'running':'walking';
 	moveBody(me,way,dist,dt);
-	swapWeapons();
+	openCrates();
+	offerCrate(dt);
 	const aimAt=hold>0?target:mouse&&mouseAim(),
 		goal=aimAt?yawToAim(aimAt):dist?way:me.yaw;
 	me.yaw=turnTo(me.yaw,goal,(aimAt?GUN.turn:MOVE.turn)*dt);
@@ -1027,28 +1060,82 @@ updatePlayer=dt=>{
 	watchPlay(dt)
 },
 
-newCrate=({design,x,y,z,outOf,facing},idx)=>{
-	const at=add([x,y,z],outOf(design.cratePlace),1);
-	return stockCrate({at,yaw:facing+PI/2,near:false},CRATE.stock[idx%CRATE.stock.length])
+newCrate=site=>{
+	const{design,x,y,z,outOf,facing}=site,at=add([x,y,z],outOf(design.cratePlace),1),lidY=at[1]+CRATE.size[1];
+	return{site,at,indoors:design.rooms.length>0,opened:false,beside:false,cards:{...newBody(at[0],lidY,at[2],facing),ground:lidY}}
 },
-stockCrate=(crate,weapon)=>{
-	const parts=GUN_PARTS[weapon],lidY=crate.at[1]+CRATE.size[1],
-		low=min(...parts.map(([,at])=>at[1])),ends=way=>parts.map(([,at,size])=>at[2]+way*size[2]/2),
-		[x,y,z]=add([crate.at[0],lidY,crate.at[2]],turnBy(crate.yaw)([GUN.shoulder[0],low,(min(...ends(-1))+max(...ends(1)))/2]),-1);
-	return assign(crate,{weapon,gun:{...newBody(x,y,z,crate.yaw),ground:lidY}})
+// shaped like a building site, so collisions, opening and logging treat both kinds of crate alike
+trailSite=()=>{
+	const{side,drop,clear,farthest}=CRATE.trail,[w,h,d]=CRATE.size,radius=len(w,d)/2,facing=me.way,
+		spot=offScreenSpot(beside(facing,[random()<.5?-side:side,0,0]),facing);
+	if(!spot||gap(spot,me)>farthest)return null; // rising land can stay in view for hundreds of meters
+	const{x,z}=spot,ring=compass(x,z,radius).map(([px,pz])=>yAt(px,pz)),low=min(...ring),high=max(...ring);
+	if(low<=0||high-low>drop
+		||world.sites.some(site=>gap(site,spot)<site.design.radius+radius+clear)
+		||world.trees.some(([tx,,tz,size])=>len(tx-x,tz-z)<PINE_R*size+radius))return null;
+	return{x,y:high,z,facing,into:turnBy(-facing),outOf:turnBy(facing),
+		design:{radius,rooms:[],cratePlace:[0,0,0]},solids:[{at:[0,-drop,0],size:[w,h+drop,d]}],
+		body:{...newBody(x,high,z,facing),ground:yAt(x,z)}}
 },
-// trades rather than takes, so no crate is ever empty
-swapWeapons=()=>{
-	for(const crate of crates){
-		const near=me.indoors&&distance(crate.at,placeOf(me))<CRATE.reach;
-		if(near&&!crate.near){
-			const found=crate.weapon;
-			stockCrate(crate,held);held=found;cooldown=0;queued=false;
-			crate.visit='traded';noteEvent(`took ${held}`)
-		}
-		crate.near=near // step away before trading again
+// rewards a long sprint with a crate ahead, to one side so taking it is a choice
+offerCrate=dt=>{
+	const{sprint,retry,most}=CRATE.trail;
+	crates=crates.filter(crate=>{
+		if(!onTrail(crate))return true;
+		const far=gap(crate.site,me);
+		crate.leash=max(KEEP_WITHIN,min(crate.leash,far)); // tightens on approach, since a crate can start past KEEP_WITHIN
+		return far<=crate.leash
+	});
+	me.sprintFor=me.gait==='running'?me.sprintFor+dt:0;
+	if(me.sprintFor<sprint||crates.filter(onTrail).length>=most)return;
+	const site=trailSite();
+	if(!site){me.sprintFor-=retry;return}
+	crates.push({...newCrate(site),leash:Infinity});
+	me.sprintFor=0;noteEvent('crate ahead')
+},
+equip=weapon=>{
+	const{uses=Infinity}=WEAPONS[weapon];
+	held=weapon;usesLeft=uses;cooldown=0;queued=false;
+	if(uses===Infinity)gun=weapon
+},
+pick=list=>list[floor(random()*list.length)],
+// one card of each class per crate
+DEAL={
+	health:()=>{
+		const share=pick(CARDS.heals);
+		return{name:`Heal ${share*100}%`,detail:'',take:()=>changeHealth(share*HEALTH)}
+	},
+	ability:()=>{
+		const ability=pick(Object.keys(CARDS.abilities));
+		return{name:`x${CARDS.boost} ${ability}`,detail:CARDS.abilities[ability]+'for 1 wave',take:()=>{me.powers[ability]=CARDS.lasts}}
+	},
+	weapon:()=>{
+		const weapon=pick(['grenade','shock',pick(CRATE.stock)]),{uses,freeze}=WEAPONS[weapon];
+		return{name:weapon,detail:(freeze?'freezes zombies, ':'')+(uses?`${uses} uses`:''),take:()=>equip(weapon)}
 	}
 },
+openCrates=()=>{
+	const crate=crates.find(({opened,indoors,at})=>!opened&&me.indoors===indoors&&distance(at,placeOf(me))<CRATE.reach);
+	if(!crate)return;
+	crate.opened=true;
+	offer=entries(DEAL).map(([kind,deal])=>({kind,...deal()}));
+	const shownAt=performance.now();
+	cardTable.replaceChildren(...offer.map(card=>{
+		const btn=doc.createElement('button');
+		btn.style.background=`rgb(${CARD_PAINTS[card.kind].map(v=>v+'%')})`;
+		btn.innerHTML=`<small>${card.kind}</small><b>${card.name}</b><small>${card.detail}</small>`;
+		btn.onclick=()=>{if(performance.now()-shownAt>CARDS.settle*1000)choose(card)};
+		return btn
+	}));
+	showCards()
+},
+choose=card=>{
+	noteEvent(`chose ${card.name} over ${offer.filter(other=>other!==card).map(({name})=>name).join(' and ')}`);
+	offer=null;
+	card.take();
+	showCards()
+},
+showCards=()=>{cardTable.hidden=!(walk&&offer)}, // hidden while paused
 
 yawTo=(from,to)=>atan2(to.x-from.x,from.z-to.z),
 placeOf=body=>[body.x,body.y,body.z],
@@ -1075,12 +1162,13 @@ aimGun=(target,dt)=>{
 // allows for the gun being held to the right
 yawToAim=body=>yawTo(me,body)-asin(min(1,GUN.shoulder[0]/gap(me,body))),
 
+clearShot=zombie=>!wallBetween(placeOf(gunAt()),chest(zombie)),
 findTarget=()=>{
 	const from=gunAt(),way=mouse?yawTo(from,mouseAim()):me.yaw;
 	let best=null,least=Infinity;
 	for(const zombie of zombies){
 		const far=gap(from,zombie),angle=abs(arc(way,yawTo(from,zombie))),slack=asin(min(1,zombie.shape.radius/far));
-		if(far<WEAPONS[held].range&&angle<GUN.spread+slack&&angle<least&&!wallBetween(placeOf(from),chest(zombie))){best=zombie;least=angle}
+		if(far<WEAPONS[held].range&&angle<GUN.spread+slack&&angle<least&&clearShot(zombie)){best=zombie;least=angle}
 	}
 	return best
 };
@@ -1093,14 +1181,57 @@ function shoot(){
 const pull=id=>{trigger=id;shoot()},
 release=id=>{if(id===trigger)trigger=null},
 fire=()=>{
-	const{pellets,damage,spray,every,range}=WEAPONS[held],{x,y,z}=gunAt(),
-		shot={weapon:held,distance:target?distanceName(target):'blind',flying:pellets,landed:false};
+	const weapon=WEAPONS[held],shot={weapon:held,distance:target?distanceName(target):'blind',landed:false};
+	(weapon.blast?throwGrenade:weapon.freeze?releaseShock:shootBullets)(weapon,shot);
+	queued=false;cooldown+=weapon.every;play.fired=true;
+	if(!--usesLeft){held=gun;usesLeft=Infinity}
+},
+shootBullets=({pellets,damage,spray,range},shot)=>{
+	const{x,y,z}=gunAt();
+	shot.flying=pellets;
 	for(let k=pellets;k--;){ // sqrt spreads pellets evenly over the disc
 		const angle=random()*2*PI,off=sqrt(random())*spray,yaw=me.yaw+me.gunYaw+cos(angle)*off,pitch=me.gunPitch+sin(angle)*off,dir=look(yaw,pitch);
 		// swing carries the pitch, since the figure shader tilts by it
 		bullets.push({...newBody(...add([x,y,z],dir,GUN.muzzle),yaw),dir,swing:pitch,range,damage,shot})
 	}
-	queued=false;cooldown+=every;play.fired=true
+},
+// lobbed so it comes down where the target will be, on the mouse or a spot ahead
+throwGrenade=(weapon,shot)=>{
+	const{range,flight}=weapon,from=placeOf(gunAt()),
+		far=target?max(0,gap(me,target)-(target.frozen>0?0:target.speed*flight)):mouse?min(range,gap(me,mouseAim())):range/2,
+		x=me.x+sin(me.yaw)*far,z=me.z-cos(me.yaw)*far,
+		goal=[x,target?target.y:groundAt(x,z),z],
+		velocity=divide(add(goal,from,-1),flight);
+	velocity[1]+=MOVE.gravity*flight/2;
+	thrown.push({...newBody(...from,me.yaw),velocity,timeLeft:flight,weapon,shot})
+},
+flyGrenade=(grenade,dt)=>{
+	const{velocity,weapon,shot}=grenade,at=placeOf(grenade),next=add(at,velocity,dt),blocked=wallBetween(at,next);
+	velocity[1]-=MOVE.gravity*dt;grenade.timeLeft-=dt;
+	if(!blocked)[grenade.x,grenade.y,grenade.z]=next;
+	if(!blocked&&grenade.timeLeft>0&&grenade.y>groundAt(grenade.x,grenade.z))return true;
+	const center=add(placeOf(grenade),[0,1,0],.5); // lifted so a floor does not shield anyone
+	for(const zombie of inReach(center,weapon.blast))wound(zombie,unit(add(chest(zombie),center,-1)),weapon.damage,shot);
+	addPulse(grenade,weapon.blast,weapon.tint);noteShot(shot);
+	return false
+},
+releaseShock=({range,freeze,tint},shot)=>{
+	for(const zombie of inReach(chest(me),range)){zombie.frozen=freeze;shot.landed=true}
+	addPulse(me,range,tint);noteShot(shot)
+},
+inReach=(center,reach)=>zombies.filter(zombie=>distance(chest(zombie),center)<reach&&!wallBetween(center,chest(zombie))),
+addPulse=({x,y,z},reach,tint)=>pulses.push({...newBody(x,y,z,0,0),ground:y,tint,reach,age:0}),
+growPulse=(pulse,dt)=>{
+	pulse.age+=dt;pulse.size=pulse.reach*pulse.age/PULSE.time;
+	return pulse.age<PULSE.time
+},
+wound=(zombie,dir,damage,shot)=>{
+	zombie.health-=damage;zombie.flash=ZOMBIE.flash.time;
+	shove(zombie,dir,damage);
+	shot.landed=true;
+	if(zombie.health>0)return;
+	zombie.frozen=0; // or the body would stay blue
+	zombies.splice(zombies.indexOf(zombie),1);corpses.push(zombie);noteKill(zombie,shot)
 },
 
 // checks the whole path, since walls are thinner than a bullet step
@@ -1242,7 +1373,7 @@ moveRagdolls=dt=>{
 		for(const spot of ragdoll.spots)move(spot,walked,1);ragdoll.at=at;
 		tumble(zombie,dt,walkPose(zombie))
 	}
-	corpses=corpses.filter(corpse=>gap(corpse,me)<=RAGDOLL.keepWithin);
+	corpses=corpses.filter(corpse=>gap(corpse,me)<=KEEP_WITHIN);
 	for(const corpse of corpses)settle(corpse,dt);
 	if(isDead())settle(me,dt)
 },
@@ -1251,17 +1382,11 @@ moveRagdolls=dt=>{
 flyBullet=(bullet,dt)=>{
 	for(let left=GUN.speed*dt;left>0;left-=GUN.step){
 		const at=placeOf(bullet),next=add(at,bullet.dir,GUN.step),
-			hit=zombies.findIndex(zombie=>{ // one axis alone rules most out
+			hit=zombies.find(zombie=>{ // one axis alone rules most out
 				const reach=GUN.hitDist*zombie.size;return abs(zombie.x-at[0])<reach&&distance(chest(zombie),at)<reach&&!wallBetween(at,chest(zombie))
 			});
-		if(hit>=0){
-			const zombie=zombies[hit];
-			zombie.health-=bullet.damage;zombie.flash=ZOMBIE.flash.time;
-			shove(zombie,bullet.dir,bullet.damage);
-			bullet.shot.landed=true;
-			if(zombie.health<=0){corpses.push(...zombies.splice(hit,1));noteKill(zombie,bullet.shot)}
-		}
-		if(hit>=0||bullet.range<=0||bullet.y<yAt(bullet.x,bullet.z)||wallBetween(at,next)){
+		if(hit)wound(hit,bullet.dir,bullet.damage,bullet.shot);
+		if(hit||bullet.range<=0||bullet.y<yAt(bullet.x,bullet.z)||wallBetween(at,next)){
 			if(!--bullet.shot.flying)noteShot(bullet.shot);
 			return false
 		}
@@ -1318,16 +1443,20 @@ spawnWave=()=>{
 	lastWave=zombies.slice(before);contenders=[...zombies]
 },
 
+// the nearest place along a heading that is out of view, or null past the edge of the map
+offScreenSpot=(from,yaw)=>{
+	for(let reach=0;;reach+=ZOMBIE.probe){
+		const x=from.x+sin(yaw)*reach,z=from.z-cos(yaw)*reach,y=groundAt(x,z);
+		if(max(abs(x),abs(z))>LIMIT)return null;
+		if(!onScreen(x,y,z))return{x,y,z}
+	}
+},
 spawn=genes=>{
 	const traits=express(genes);
 	for(let tries=50;tries--;){
-		const angle=random()*2*PI;
-		for(let reach=0;;reach+=ZOMBIE.probe){
-			const x=me.x+sin(angle)*reach,z=me.z-cos(angle)*reach,y=groundAt(x,z);
-			if(max(abs(x),abs(z))>LIMIT)break;
-			// random walked keeps their legs out of step
-			if(!onScreen(x,y,z))return zombies.push({...newBody(x,y,z,angle+PI,traits.size),tint:undeadTint,walked:random()*2*PI,genes,age:0,damageDealt:0,born:generation,recovery:0,...traits})
-		}
+		const angle=random()*2*PI,spot=offScreenSpot(me,angle);
+		// random walked keeps their legs out of step
+		if(spot)return zombies.push({...newBody(spot.x,spot.y,spot.z,angle+PI,traits.size),tint:undeadTint,walked:random()*2*PI,genes,age:0,damageDealt:0,born:generation,recovery:0,frozen:0,...traits})
 	}
 },
 
@@ -1347,7 +1476,9 @@ moveHorde=dt=>{
 		wait+=ZOMBIE.every
 	}
 	zombies.forEach((zombie,idx)=>{
-		zombie.age+=lifeTime;zombie.recovery-=dt;zombie.flash-=dt;
+		zombie.recovery-=dt;zombie.flash-=dt;zombie.frozen-=dt;
+		if(zombie.frozen>0)return moveBody(zombie,zombie.yaw,0,dt); // not aging, so a shock never counts in fitness
+		zombie.age+=lifeTime;
 		const far=gap(zombie,me),yaw=yawTo(zombie,me),contact=touching(zombie,me);
 		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
 		moveBody(zombie,yaw,clamp(far-contact,0,zombie.speed*dt),dt);
@@ -1409,7 +1540,7 @@ frame=now=>{
 	if(canvas.width!==width||canvas.height!==height)resize(width,height);
 	const V=walk?WALK:cam,aspect=width/height,
 		half=(walk?V.size/2:tan(V.fov*PI/360))/min(aspect,1); // portrait still fits the same width
-	if(walk){
+	if(isActing()){
 		if(isDead()){
 			me.deadFor+=dt;
 			if(me.ragdoll.stillFor>=DEATH.rest||me.deadFor>=DEATH.maxWait)land()
@@ -1421,15 +1552,18 @@ frame=now=>{
 	// a ragdoll is placed by its torso, so its ground keeps the view steady
 	const center=walk?[me.x,isDead()?me.ground:me.y,me.z]:[0,0,0];
 	aimCamera(center,walk?isoYaw:cam.yaw,half,aspect,V);
-	if(walk){ // after aimCamera, spawning needs this frame's view
+	if(isActing()){ // after aimCamera, spawning needs this frame's view. Asked again, since updatePlayer can open a crate
 		moveHorde(dt);
 		moveRagdolls(dt);
 		bullets=bullets.filter(bullet=>flyBullet(bullet,dt));
+		thrown=thrown.filter(grenade=>flyGrenade(grenade,dt));
+		pulses=pulses.filter(pulse=>growPulse(pulse,dt));
 		const standing=isDead()?[]:[me]; // after moveHorde, which can kill the player
-		for(const[name,bodies]of entries({player:standing,zombies:zombies.filter(zombie=>!zombie.ragdoll),bullets}))
+		for(const[name,bodies]of entries({player:standing,zombies:zombies.filter(zombie=>!zombie.ragdoll),bullets,thrown,pulses,
+			crates:crates.filter(onTrail).map(({site})=>site.body),cards:crates.filter(({opened})=>!opened).map(({cards})=>cards)}))
 			refill(gpu[name],bodies.map(bodyRow));
 		refill(gpu.ragdolls,[...zombies,...corpses,me].filter(body=>body.ragdoll).flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
-		for(const name in WEAPONS)refill(gpu[name],[...name===held?standing:[],...crates.flatMap(crate=>crate.weapon===name?crate.gun:[])].map(bodyRow))
+		for(const name in WEAPONS)refill(gpu[name],(name===held?standing:[]).map(bodyRow))
 	}
 	if(playing)logChanges(); // runs while paused too, so the pause itself is logged
 	assign(uni,{uFocus:[...center,+walk],uHidden:+(walk&&isHidden(isoYaw)),
@@ -1451,7 +1585,7 @@ frame=now=>{
 	if(walk){ // the stencil darkens each pixel once however many parts overlap
 		uni.uShadow=1;
 		gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,1);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);gl.depthMask(false);
-		for(const name of['player',held,'zombies','ragdolls'])draw(name);
+		for(const name of['player',held,'zombies','ragdolls','crates'])draw(name);
 		gl.depthMask(true);gl.disable(gl.STENCIL_TEST);
 		uni.uShadow=0
 	}
@@ -1476,7 +1610,7 @@ function saveGame(){
 	const lists={champions,contenders,lastWave,past},
 		herd=[...new Set(values(lists).flat())]; // no repeats, since one zombie can be in several lists
 	try{
-		localStorage.setItem(SAVE_KEY,JSON.stringify({seed:world.seed,generation,weapon:held,
+		localStorage.setItem(SAVE_KEY,JSON.stringify({seed:world.seed,generation,weapon:gun,
 			herd:herd.map(({genes,born,age,damageDealt})=>({genes,born,age,damageDealt})),
 			lists:mapValues(lists,list=>list.map(zombie=>herd.indexOf(zombie)))}));
 		saveBtn.disabled=true;loadBtn.disabled=false // nothing saved can change until play resumes
@@ -1492,7 +1626,7 @@ function loadGame(){
 }
 
 const LOGGED_CHANGES={
-	game:()=>walk?'playing':'paused'
+	game:()=>!walk?'paused':offer?'choosing':'playing'
 },
 nameFor=(value,limits)=>Object.keys(limits).find(name=>value<=limits[name]),
 distanceName=body=>nameFor(gap(body,me),STYLE.distance),
@@ -1512,26 +1646,30 @@ MOMENT={
 	distance:({nearest})=>nearest?distanceName(nearest):'no zombies',
 	crowd:({around})=>around?nameFor(around,STYLE.crowd):'',
 	place:()=>me.indoors?'indoors':world.sites.some(isBeside)?'building':isOnHill()?'hill':'open',
-	trigger:({around})=>play.fired?'shooting':around?'holding fire':'' // every gun reaches medium, though a wall can still block the shot
+	trigger:({near})=>play.fired?'shooting':!near.length?'': // every gun reaches medium
+		play.readyFor<STYLE.every*STYLE.ready?'cooling down':
+		near.some(clearShot)?'holding fire':'no clear shot'
 },
-newPlay=()=>({time:0,nextLook:STYLE.every,start:{x:me.x,z:me.z,walked:me.walked},fired:false,moments:[],shots:{},kills:{},cratesPassed:0}),
+newPlay=()=>({time:0,nextLook:STYLE.every,start:{x:me.x,z:me.z,walked:me.walked},fired:false,readyFor:0,moments:[],shots:{},kills:{},cratesPassed:0}),
 noteEvent=what=>play.moments.push({what,seconds:0}),
 noteMoment=()=>{
 	const gaps=zombies.map(zombie=>gap(zombie,me)),
-		seen={nearest:zombies[gaps.indexOf(min(...gaps))],around:gaps.filter(far=>far<=STYLE.distance.medium).length},
+		near=zombies.filter((_,idx)=>gaps[idx]<=STYLE.distance.medium),
+		seen={nearest:zombies[gaps.indexOf(min(...gaps))],near,around:near.length},
 		what=values(MOMENT).map(read=>read(seen)).filter(Boolean).join(' ');
 	if(play.moments.at(-1)?.what!==what)noteEvent(what);
 	play.moments.at(-1).seconds+=STYLE.every;
-	play.fired=false
+	play.fired=false;play.readyFor=0
 },
-// a crate counts as passed when the player leaves its building without trading
-noteCrates=()=>crates.forEach((crate,idx)=>{
-	if(isBeside(world.sites[idx]))crate.visit??='passed';
-	else{
-		play.cratesPassed+=crate.visit==='passed';
-		crate.visit=null
+// a crate counts as passed when the player leaves its surroundings without opening it
+noteCrates=()=>{
+	for(const crate of crates){
+		if(crate.opened)continue;
+		const beside=isBeside(crate.site);
+		play.cratesPassed+=crate.beside&&!beside;
+		crate.beside=beside
 	}
-}),
+},
 // waits for the last pellet, so a shot and its result share a wave
 noteShot=({weapon,distance,landed})=>{
 	const tally=play.shots[`${weapon} ${distance}`]??={landed:0,fired:0};
@@ -1543,9 +1681,11 @@ noteKill=(zombie,{weapon})=>{
 },
 watchPlay=dt=>{
 	play.time+=dt;
+	if(cooldown<=0)play.readyFor+=dt;
+	noteCrates(); // every frame, since a sprint can pass a crate between two looks
 	if(play.time<play.nextLook)return;
 	play.nextLook+=STYLE.every;
-	noteMoment();noteCrates()
+	noteMoment()
 },
 describePlay=()=>{
 	const{time,start,moments,shots,kills,cratesPassed}=play,
@@ -1569,7 +1709,7 @@ logChanges=()=>{
 	for(const[name,read]of entries(LOGGED_CHANGES)){
 		const before=lastLogged[name],value=read();
 		if(value===before)continue;
-		record(`$add{name} ${before===undefined?'':before+' -> '}${value}`);
+		record(`${name} ${before===undefined?'':before+' -> '}${value}`);
 		lastLogged[name]=value
 	}
 };
