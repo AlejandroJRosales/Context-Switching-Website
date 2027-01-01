@@ -120,10 +120,10 @@ WEAPONS={
 	mac10:{pellets:1,damage:PISTOL.damage/4,spray:.05,every:.06,range:90,auto:true},
 	grenade:{uses:3,every:.8,range:30,blast:6,damage:6,flight:.7,tint:[1.5,.6,.15]}, // damage tops the toughest zombie
 	shock:{uses:3,every:.8,range:22,freeze:5,tint:[.35,.75,1.5]}},
-CRATE={size:[1.8,.9,1],lid:.15,overhang:.1,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10'], // too tall to step onto
+CRATE={size:[1.8,.9,1],lid:.15,overhang:.1,gap:.1,reach:1.8,starter:'pistol',stock:['pistol','shotgun','mac10'], // too tall to step onto
 	trail:{sprint:3,chance:.5,retry:.5,most:1,farthest:150,side:6,drop:1,clear:5}, // chance is how often a place for a crate gets one
 	prize:[.36,.8,-.75]}, // the point of a gun model that sits on the middle of the lid
-CARDS={kills:20,heals:[.05,.1,.15],boost:2,waves:1,
+CARDS={kills:20,weapons:['shotgun','mac10','shock'],heals:[.05,.1,.15],boost:2,waves:1,
 	abilities:{speed:'',jump:'',strength:'take half damage '},
 	settle:.4}, // so a tap meant for the game picks nothing
 PULSE={time:.35,sparks:40},
@@ -1071,7 +1071,7 @@ newCrate=site=>{
 	const{design,x,y,z,outOf,facing}=site,at=add([x,y,z],outOf(design.cratePlace),1),
 		yaw=facing+PI/2, // lies along the lid
 		[prizeX,prizeY,prizeZ]=add(add(at,[0,CRATE.size[1],0],1),turnBy(yaw)(CRATE.prize),-1);
-	return{site,at,indoors:design.rooms.length>0,opened:false,beside:false,weapon:pickWeapon(),
+	return{site,at,indoors:design.rooms.length>0,opened:false,beside:false,weapon:pick(CRATE.stock),
 		prize:{...newBody(prizeX,prizeY,prizeZ,yaw),ground:groundAt(at[0],at[2])}}
 },
 // shaped like a building site, so the same code handles both kinds of crate
@@ -1112,7 +1112,6 @@ equip=weapon=>{
 	if(uses===Infinity)gun=weapon
 },
 pick=list=>list[floor(random()*list.length)],
-pickWeapon=()=>pick(['grenade','shock',pick(CRATE.stock)]),
 DEAL={
 	health:()=>{
 		const share=pick(CARDS.heals);
@@ -1123,7 +1122,7 @@ DEAL={
 		return{name:`x${CARDS.boost} ${ability}`,detail:`${CARDS.abilities[ability]}for ${CARDS.waves} wave${CARDS.waves>1?'s':''}`,take:()=>{me.powers[ability]=CARDS.waves*ZOMBIE.every}}
 	},
 	weapon:()=>{
-		const weapon=pickWeapon(),{uses,freeze}=WEAPONS[weapon];
+		const weapon=pick(CARDS.weapons),{uses,freeze}=WEAPONS[weapon];
 		return{name:weapon,detail:(freeze?'freezes zombies, ':'')+(uses?`${uses} uses`:''),take:()=>equip(weapon)}
 	}
 },
