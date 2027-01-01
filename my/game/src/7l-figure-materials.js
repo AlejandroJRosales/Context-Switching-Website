@@ -1,7 +1,7 @@
 // The shaders that pose people and billboards, and what each instance feeds them
 import * as THREE from 'three';
 import {
-  ZOMBIES, NPC_TORSO_REGIONS, NPC_BUILD_BASE_MEAN, HUMAN_RIG, HUMAN_LEG, HUMAN_NECK, HUMAN_CROUCH, HUMAN_FIGHT,
+  NPC_TORSO_REGIONS, NPC_BUILD_BASE_MEAN, HUMAN_RIG, HUMAN_LEG, HUMAN_NECK, HUMAN_CROUCH, HUMAN_FIGHT,
   HUMAN_CROUCH_DROP, HUMAN_ARM_FLARE, HUMAN_PET, PET_BEND_LEVELS, NPC_WIDTH_LIMITS, NPC_GIRTH_STEPS, HUMAN_RAG_ROWS,
   HUMAN_LEAN, HUMAN_BOB, GUN_POSE, GUN_DRAW, GUN_RELOAD, HUMAN_ATLAS, HUMAN_FACE_TILE, HUMAN_BODY_TILE, BB_DIRS,
   BB_PHASES, BB_POSES, BB_BLOCK, BB_MIP_BIAS
@@ -23,13 +23,8 @@ export function writeHumanDown(a, now, half, out, o) {
   out[o + 2] = share > 0 ? Math.sin(share * Math.PI / 2) * (Math.abs(Math.cos(angle)) * half.depth + Math.abs(Math.sin(angle)) * half.width) : 0;
   out[o + 3] = 0;
 }
-export function zombieSkinRGB(L) {
-  const { rgb, share } = ZOMBIES.skin, mix = sh => Math.round(((L.skinRGB >> sh) & 255) * (1 - share) + ((rgb >> sh) & 255) * share);
-  return mix(16) * 65536 + mix(8) * 256 + mix(0);
-}
-export const skinOf = a => a.zombie ? zombieSkinRGB(a.look) : a.look.skinRGB;
-export function writeHumanLook(L, look, shape, o, skin = L.skinRGB) {
-  look[o] = skin; look[o + 1] = L.shirt; look[o + 2] = L.pants; look[o + 3] = L.code;
+export function writeHumanLook(L, look, shape, o) {
+  look[o] = L.skinRGB; look[o + 1] = L.shirt; look[o + 2] = L.pants; look[o + 3] = L.code;
   for (let i = 0; i < NPC_TORSO_REGIONS.length; i++) shape[o + i] = L.shape[NPC_TORSO_REGIONS[i]];
 }
 // Cards widen by build alone

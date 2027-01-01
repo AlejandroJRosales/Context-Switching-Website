@@ -1,7 +1,7 @@
 // Photographed with the intro scene's renderer, so the cards show the game's own people
 import * as THREE from 'three';
 import {
-  MODE_PORTRAIT, PLAYER_FIGURE, BRAIN_SCALE, BRAIN_HALF_H, BRAIN_ABOVE, NPC_UNIT, NPC_FIGHT_MOVES, RULE_PEOPLE, WEAPONS
+  MODE_PORTRAIT, PLAYER_FIGURE, BRAIN_SCALE, BRAIN_HALF_H, BRAIN_ABOVE, NPC_UNIT, RULE_PEOPLE, WEAPONS
 } from './1-config.js';
 import {
   invalidate
@@ -48,14 +48,6 @@ const DRESS = {
     person.brain = null;
     person.gun = WEAPONS[RULE_PEOPLE.weapon];
     person.lastShotAt = ecosystem.time;   // a recent shot holds the gun up
-    return null;
-  },
-  zombies(person) {
-    const punch = NPC_FIGHT_MOVES.human;
-    person.turn();
-    person.playing = punch;
-    person.moveAt = person.fightFrom = ecosystem.time - punch.moveS * punch.peak;   // held at full reach
-    person.fightUntil = ecosystem.time + punch.moveS;
     return null;
   }
 };

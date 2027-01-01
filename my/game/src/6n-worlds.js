@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
   roadWidth, PATH_KINDS, NPC_DEER_POPULATION, NPC_PLANT_POPULATION, PLANT_REGROW_P, PLANT_SPOT_TRIES, DEER_GREEN_SHARE,
   DEER_AREAS, WILD_FLOAT_DEPTH, NPC_CITY_PEOPLE_WEIGHT, NPC_WILD_PEOPLE_WEIGHT, NPC_UNIT, CONFIG, CABIN_SIDE_REACH,
-  CABIN_SCALE, CABIN_M, WILD_LOOK, MIX_BLEND, MIX_RING_MIN, MIX_RING_MAX, MIX_PARK_SHARE, MIX_SINK, CAR_WID, ZOMBIES,
+  CABIN_SCALE, CABIN_M, WILD_LOOK, MIX_BLEND, MIX_RING_MIN, MIX_RING_MAX, MIX_PARK_SHARE, MIX_SINK, CAR_WID,
   APOCALYPSE, TREE_MODELS
 } from './1-config.js';
 import {
@@ -460,7 +460,7 @@ export class WildernessWorld {
 
   population() {
     const o = this.opts, P = CONFIG.people;
-    const peopleScale = o.zombies ? ZOMBIES.peopleCountScale : o.apocalypse ? APOCALYPSE.peopleCountScale : 1;   // the people only
+    const peopleScale = o.apocalypse ? APOCALYPSE.peopleCountScale : 1;   // the people only
     const wildHumans = this.city
       ? Math.round(P * NPC_WILD_PEOPLE_WEIGHT / (NPC_WILD_PEOPLE_WEIGHT + NPC_CITY_PEOPLE_WEIGHT)) : P;
     return (this.city ? this.city.population(P - wildHumans) : []).concat([

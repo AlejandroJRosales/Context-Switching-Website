@@ -5,11 +5,6 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Tinyworld</title>
 <style>
-:root {
-	--knob: 20px;
-	--track-height: 14px;
-	--overhang: 2px;
-}
 html, body {
 	margin: 0;
 	height: 100%;
@@ -27,21 +22,6 @@ canvas {
 	height: 100%;
 	touch-action: none;
 }
-button {
-	border: 0;
-	background: none;
-	color: inherit;
-	cursor: pointer;
-	pointer-events: auto;
-	touch-action: manipulation;
-}
-svg {
-	display: block;
-	width: var(--knob);
-	height: var(--knob);
-	fill: none;
-	stroke: currentColor;
-}
 #hud {
 	position: fixed;
 	top: 10px;
@@ -49,40 +29,11 @@ svg {
 	display: flex;
 	align-items: center;
 	gap: 14px;
-	pointer-events: none;
 }
-#walk {
-	padding: 0 2px 0 12px;
-	span {
-		display: block;
-		position: relative;
-		width: 30px;
-		height: var(--track-height);
-		border-radius: var(--track-height);
-		background: #ffffff59;
-		transition: background .15s;
-	}
-	span::after {
-		content: '';
-		position: absolute;
-		top: calc((var(--track-height) - var(--knob))/2);
-		left: calc(-1*var(--overhang));
-		width: var(--knob);
-		height: var(--knob);
-		border-radius: 50%;
-		background: #fff;
-		transition: left .15s;
-	}
-	&[aria-pressed=true] span { background: #6fc283; }
-	&[aria-pressed=true] span::after { left: calc(100% - var(--knob) + var(--overhang)); }
-}
-#refresh { padding: 1px; }
 #fullscreen {
 	position: fixed;
 	top: calc(8px + env(safe-area-inset-top));
 	right: calc(10px + env(safe-area-inset-right));
-	padding: 4px;
-	svg { width: 23px; height: 23px; }
 }
 #load {
 	position: fixed;
@@ -99,19 +50,10 @@ svg {
 <body>
 <canvas id="c"></canvas>
 <div id="hud">
-	<button id="walk" aria-label="Walk mode" aria-pressed="false"><span></span></button>
-	<button id="refresh" aria-label="New world">
-		<svg viewBox="0 0 24 24">
-			<path d="M19.42 4.58A10.5 10.5 0 1 0 21.87 15.59" stroke-width="2.9"/>
-			<path d="M24 0V10.6H13.5Z" fill="currentColor" stroke="none"/>
-		</svg>
-	</button>
+	<button id="view">View</button>
+	<button id="new">New</button>
+	<button id="fullscreen">Fullscreen</button>
 </div>
-<button id="fullscreen" aria-label="Toggle fullscreen">
-	<svg viewBox="0 0 24 24" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-		<path d="M3.5 8.5V5.5a2 2 0 0 1 2-2h3M15.5 3.5h3a2 2 0 0 1 2 2v3M20.5 15.5v3a2 2 0 0 1-2 2h-3M8.5 20.5h-3a2 2 0 0 1-2-2v-3"/>
-	</svg>
-</button>
 <div id="load">Generating world...</div>
 <script type="module">
 
@@ -748,12 +690,10 @@ function toggleMode() {
 	cam.mode = walking ? 'walk' : 'orbit';
 	pointers.clear(); releaseStick();
 	if (walking) land(); else document.exitPointerLock?.();
-	walkSwitch.setAttribute('aria-pressed',walking);
 }
 
 const on = (target,events,handler,options) => events.split(' ').forEach(name => target.addEventListener(name,handler,options)),
-	TOUCH = matchMedia('(pointer: coarse)').matches,
-	walkSwitch = byId('walk');
+	TOUCH = matchMedia('(pointer: coarse)').matches;
 
 on(window,'keydown',e => {
 	keys[e.code] = true;
@@ -762,8 +702,8 @@ on(window,'keydown',e => {
 on(window,'keyup',e => { keys[e.code] = false; });
 
 const onPress = (button,action) => { button.onclick = () => { action(); button.blur(); }; }; // blurred so Space jumps instead of pressing it again
-onPress(walkSwitch,toggleMode);
-onPress(byId('refresh'),newWorld);
+onPress(byId('view'),toggleMode);
+onPress(byId('new'),newWorld);
 
 // browsers only allow the landscape lock while fullscreen
 const fullscreenButton = byId('fullscreen'), root = document.documentElement,

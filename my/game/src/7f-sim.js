@@ -7,15 +7,15 @@ import {
   POUNCE_LAND_SHORT, NPC_AGE_DEPLETION_RATE, REPRO_NEED_SHARE, MATE_TIME_MULT, REPRO_NEED_MAX, NPC_MATURITY_TICKS,
   GROWTH_MIN_SCALE, NPC_ADULT_AGE, NPC_TICKS_PER_YEAR, NPC_START_AGE, TURN_RATES, HUMAN_TURN_RATE, NPC_UNIT, NPC_RADIUS,
   NPC_COLLIDE_H, NPC_SIZE_Z_MAX, NPC_SIZE_HERITABILITY, NPC_TYPE_IDS, HUNTS_MASK, HUNTED_BY_MASK, NIGHT_PREY_MASK,
-  CAR_GLANCE, CAR_ALIGN, NPC_DRINK_SECONDS, NEED_FULL, RULE_PEOPLE, WEAPONS, ZOMBIES, NPC_KIND_SPECS, NPC_KINDS,
-  NPC_KIND_IDS, ZOMBIE_KIND_ID, SHOOTS_ON_SIGHT_MASK, ARMED_STANDS_MASK, NPC_GENE_START, NPC_FOOD_PER_HEALTH_TICK,
+  CAR_GLANCE, CAR_ALIGN, NPC_DRINK_SECONDS, NEED_FULL, RULE_PEOPLE, WEAPONS, ARMED_STANDS_MASK,
+  NPC_GENE_START, NPC_FOOD_PER_HEALTH_TICK,
   BROKEN_BONE, PLANT_MAX_HEALTH, RAGDOLL_MAX_DV, BULLET_G, bulletDragPerM, BULLET_PUSH_SCALE, BULLET_MAX,
   BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, PLAYER_HEIGHT, PLAYER_RADIUS, PLANT_SIGHT_CELL,
   NPC_CONTACT_CELL, NPC_ATTACK_COOLDOWN_S, NPC_ATTACK_DAMAGE_PER_S, NPC_BITE_COOLDOWN_S, NPC_FIGHT_DAMAGE_PER_S,
   NPC_FIGHT_REF_STRENGTH, NIGHT_SUN_ALT_DEG, NPC_SPAWN_GAP, HUNTS_LIST, WATER_SIGHT_CELL, NPC_HIT_ACCEL_MS2,
   NPC_HOLD_ACCEL_MS2, NPC_DOWN_MIN_S, NPC_DOWN_S_PER_EXCESS, NPC_DOWN_MAX_S, NPC_GETUP_S, NPC_BUMP_DIST,
   NPC_BUMP_CONTACT_S, BUMP_RESTITUTION, BUMP_SAFE_J, BUMP_HEALTH_PER_J, CORPSE_S, CORPSE_MAX, FALL_SETTLE_MS,
-  FALL_SETTLE_S, STAGGER_STOP_MS2, CARRION_MASK, APOCALYPSE, NPC_KIND_COUNT, HUMAN_KIND_ID
+  FALL_SETTLE_S, STAGGER_STOP_MS2, CARRION_MASK, NPC_TYPE_COUNT, HUMAN_TYPE_ID
 } from './1-config.js';
 import {
   TWO_PI, wrapAngle, shortestTurn, turnToward, tools, sound, cellKey, SpatialGrid, ContactGrid, perfProbe
@@ -123,13 +123,8 @@ export class Animal extends Entity {
     const spec = SPECIES[type];
     this.spec = spec;
     this.typeId = NPC_TYPE_IDS[type];
-    // Relation masks read kindId and bodies read typeId, since a person who turns changes only kind
-    this.kindId = NPC_KIND_IDS[type];
-    this.kindSpec = NPC_KIND_SPECS[type];
-    this.zombie = false;          // never undone
-    this.turnAt = Infinity;       // Infinity while uninfected
     this.brokenBone = false;      // for life
-    this.gaits = GAIT_MS[type];   // m/s, replaced when a person turns
+    this.gaits = GAIT_MS[type];   // m/s
     this.speed = spec.speed;   // setBodyRates must follow any write to speed or strength
     this.strength = NPC_GENE_START.strength;
     this.WATER_SPEED_FACTOR = 0.45;
@@ -186,13 +181,9 @@ export class Animal extends Entity {
     this.fleeUntil = 0;
     this.bumpScale = 1;
 
-    // One roll splits people into a zombie slice, an armed brainless slice and the rest
     const human = type === 'human';
-    const zombieShare = ecosystem.seedingZombies ? RULE_PEOPLE.zombieShare : 0;   // only at world load in Zombies mode
-    const roll = human ? Math.random() : 1;   // 1 puts every other species in no slice
-    this.seedZombie = roll < zombieShare;                                         // true means no brain, no gun, and turned by startOutbreak
-    const armed = !this.seedZombie && roll < zombieShare + ecosystem.armedShare;  // true means no brain and a gun
-    const ruled = human && (this.seedZombie || armed || ecosystem.brainlessOn);    // true means no brain, so the rule AI drives it
+    const armed = human && Math.random() < ecosystem.armedShare;   // true means no brain and a gun
+    const ruled = armed || (human && ecosystem.brainlessOn);       // true means no brain, so the rule AI drives it
     this.brain = spec.brain && !ruled ? new SpikingNetwork(Animal.INPUT_DIMS) : null;
     this.ACTION_HOLD = this.brain ? 60 : RULE_THINK_TICKS;
     this.gun = armed ? WEAPONS[RULE_PEOPLE.weapon] : null;   // RULE_PEOPLE gives endless rounds
@@ -312,7 +303,7 @@ export class Animal extends Entity {
 
     this.senseAnimals(grid);
     // In Survivor the player is a predator to what people hunt
-    if (ecosystem.avatar.isThreatTo(this.kindId)) this.senseIfCloser(T.predator, ecosystem.avatar.position);
+    if (ecosystem.avatar.isThreatTo(this.typeId)) this.senseIfCloser(T.predator, ecosystem.avatar.position);
     this.sensePlants();
     this.senseFoodBoxes();
     this.senseWater();
@@ -323,7 +314,7 @@ export class Animal extends Entity {
 
   senseAnimals(grid) {
     const { predator, food, mate } = this.targets;
-    const kind = this.kindId, huntedBy = HUNTED_BY_MASK[kind], hunts = HUNTS_MASK[kind];
+    const typeId = this.typeId, huntedBy = HUNTED_BY_MASK[typeId], hunts = HUNTS_MASK[typeId];
     const eye = Animal._eye, seen = ecosystem._qSeen;
     const n = grid.queryInto(seen, eye.x, eye.z, this.visionDistance);
     for (let i = 0; i < n; i++) {
@@ -331,10 +322,10 @@ export class Animal extends Entity {
       if (other === this) continue;
       const spot = other.position, dx = spot.x - eye.x, dz = spot.z - eye.z;
       if (dx * dx + dz * dz > this.visionDistSq) continue;
-      const kindBit = 1 << other.kindId;
-      if ((huntedBy & kindBit) !== 0) this.senseIfCloser(predator, spot);
-      if ((hunts & kindBit) !== 0) this.senseIfCloser(food, spot);
-      if (other.kindId === kind && this.sex !== other.sex) this.senseIfCloser(mate, spot);
+      const typeBit = 1 << other.typeId;
+      if ((huntedBy & typeBit) !== 0) this.senseIfCloser(predator, spot);
+      if ((hunts & typeBit) !== 0) this.senseIfCloser(food, spot);
+      if (other.typeId === typeId && this.sex !== other.sex) this.senseIfCloser(mate, spot);
     }
   }
 
@@ -514,11 +505,11 @@ export class Animal extends Entity {
 
   canHunt(q) {
     if (q === null || !q.alive || !ecosystem.night) return false;
-    return q === ecosystem.avatar ? q.isPreyFor(this.kindId) : (NIGHT_PREY_MASK[this.kindId] & (1 << q.kindId)) !== 0;
+    return q === ecosystem.avatar ? q.isPreyFor(this.typeId) : (NIGHT_PREY_MASK[this.typeId] & (1 << q.typeId)) !== 0;
   }
 
   mayAttack(q) {
-    if (this.kindSpec.pack !== true) return true;
+    if (this.spec.pack !== true) return true;
     return this.packMassKg >= q.bodyMassKg() || this.packHeightM >= q.bodyHeightM();
   }
 
@@ -570,7 +561,7 @@ export class Animal extends Entity {
     this.quarry = null;
     this.onSight = null;
     // At night, night prey is quarry even if fled by day
-    const quarryMask = ecosystem.night ? NIGHT_PREY_MASK[this.kindId] : 0;
+    const quarryMask = ecosystem.night ? NIGHT_PREY_MASK[this.typeId] : 0;
 
     this.scanNeighbours(grid, quarryMask);
     const { predator, mate, packHunter, shootOnSight } = _scan;
@@ -597,11 +588,11 @@ export class Animal extends Entity {
 
   scanNeighbours(grid, quarryMask) {
     const x = this.position.x, z = this.position.z, r = this.visionDistance, vd = this.visionDistSq;
-    const food = this.food, foodId = this.foodId, kind = this.kindId, sex = this.sex;
-    // An armed animal stands against some kinds it would otherwise flee
-    const armed = this.gun !== null, sightMask = armed ? SHOOTS_ON_SIGHT_MASK[kind] | ecosystem.peopleShotMask : 0, standMask = armed ? ARMED_STANDS_MASK[kind] : 0;
-    const huntedBy = HUNTED_BY_MASK[kind] & ~quarryMask & ~standMask;
-    const pack = this.kindSpec.pack === true;   // true means packmates are summed, so no early stop
+    const food = this.food, foodId = this.foodId, typeId = this.typeId, sex = this.sex;
+    // An armed animal stands against some species it would otherwise flee
+    const armed = this.gun !== null, sightMask = armed ? ecosystem.peopleShotMask : 0, standMask = armed ? ARMED_STANDS_MASK[typeId] : 0;
+    const huntedBy = HUNTED_BY_MASK[typeId] & ~quarryMask & ~standMask;
+    const pack = this.spec.pack === true;   // true means packmates are summed, so no early stop
     const joins = quarryMask !== 0 && pack;     // true means it looks for packmates' hunts to join
     // No early stop, as smaller prey may lie farther
     const wantsPrey = (food !== null && food !== 'plant') || quarryMask !== 0;
@@ -628,15 +619,15 @@ export class Animal extends Entity {
         for (let b = 0; b < bucket.length; b++) {
           const other = bucket[b];
           if (other === this || !other.alive) continue;
-          const oid = other.kindId, kindBit = 1 << oid;
-          if ((actsOnMask & kindBit) === 0 && (oid !== kind || (!pack && other.sex === sex))) continue;
+          const oid = other.typeId, typeBit = 1 << oid;
+          if ((actsOnMask & typeBit) === 0 && (oid !== typeId || (!pack && other.sex === sex))) continue;
           const at = other.position, dx = at.x - x, dz = at.z - z, d2 = dx * dx + dz * dz;
           if (d2 > vd) continue;
           const key = firstKey + b;
-          if ((quarryMask & kindBit) !== 0 || oid === foodId) addPrey(other, d2, key, 1);
-          else if ((sightMask & kindBit) !== 0) this.takeIfSeen(shootOnSight, other, d2, key);
-          else if ((huntedBy & kindBit) !== 0) this.takeIfSeen(predator, other, d2, key);
-          else if (oid === kind) {
+          if ((quarryMask & typeBit) !== 0 || oid === foodId) addPrey(other, d2, key, 1);
+          else if ((sightMask & typeBit) !== 0) this.takeIfSeen(shootOnSight, other, d2, key);
+          else if ((huntedBy & typeBit) !== 0) this.takeIfSeen(predator, other, d2, key);
+          else if (oid === typeId) {
             if (pack) { _scan.packKg += other.bodyMassKg(); _scan.packM += other.bodyHeightM(); }
             if (joins && other.priority === 'hunt' && this.canHunt(other.quarry)) this.takeIfSeen(packHunter, other, d2, key);
             if (other.sex !== sex) this.takeIfSeen(mate, other, d2, key);
@@ -651,11 +642,11 @@ export class Animal extends Entity {
     if (best.yieldsTo(d2, key) && this.inSight(other.position.x, other.position.y, other.position.z)) best.take(other, d2, key);
   }
 
-  // By kind as a predator, or as prey by night (isPreyFor) or always (isFoodFor, zombies)
+  // By species as a predator, or as prey by night
   assessPlayer(predatorD2) {
     const player = ecosystem.avatar, now = ecosystem.time;
-    const isPrey = player.isPreyFor(this.kindId) || player.isFoodFor(this.foodId);
-    const isThreat = player.isThreatTo(this.kindId);
+    const isPrey = player.isPreyFor(this.typeId);
+    const isThreat = player.isThreatTo(this.typeId);
     if (!isThreat) this.playerNoticedAt = NaN;
     if (!isThreat && !isPrey) return;
     const at = player.position, d2 = this.groundD2(at), inRange = d2 <= this.visionDistSq;
@@ -681,22 +672,21 @@ export class Animal extends Entity {
     this.avoidNeed = Infinity;
   }
 
-  // Night prey is hunted, while food is only chased when hunger leads
+  // Smallest then nearest. Night prey is hunted, while food is only chased when hunger leads
   choosePrey(quarryMask) {
     let bestSize = Infinity, bestD2 = Infinity, bestKey = -1, best = null;
-    const bySize = this.kindSpec.nearestPrey !== true;   // true means smallest then nearest (coyotes), false means nearest only (zombies)
     for (let i = 0; i < _nPrey; i++) {
       const prey = _preyObj[i], d2 = _preyD2[i], key = _preyKey[i];
       _preyObj[i] = null;
       if (!this.mayAttack(prey)) continue;
-      const size = bySize ? Animal.preySize(prey) : 0;
+      const size = Animal.preySize(prey);
       if (!(Animal.preyAhead(size, d2, bestSize, bestD2) || (size === bestSize && d2 === bestD2 && key > bestKey))) continue;
       if (_preySight[i] === 1 && !this.inSight(prey.position.x, prey.position.y, prey.position.z)) continue;
       bestSize = size; bestD2 = d2; bestKey = key; best = prey;
     }
     this.prey = best;
     if (best === null) return;
-    const isQuarry = best === ecosystem.avatar ? best.isPreyFor(this.kindId) : (quarryMask & (1 << best.kindId)) !== 0;
+    const isQuarry = best === ecosystem.avatar ? best.isPreyFor(this.typeId) : (quarryMask & (1 << best.typeId)) !== 0;
     if (isQuarry) this.quarry = best;
     this.seen(this.targets.food, best.position);
   }
@@ -830,7 +820,6 @@ export class Animal extends Entity {
       + this.foodNeed * 0.0001;
     this.avoidNeed = 0;
     if (this.health <= Animal.DEATH_HEALTH) { this.alive = false; return; }
-    if (now >= this.turnAt) this.turn();
     regenStep(this, this.maxHealth, NEED_FULL, Animal.DRINK_SHARE_PER_S, NPC_TICK_S);
     if (this.fleeFrom !== null && now >= this.heldUntil()) this.fleeAttacker();
 
@@ -859,7 +848,7 @@ export class Animal extends Entity {
     if (hungry && this.priority === 'food' && this.canShoot(this.prey)) return this.prey;
     return null;
   }
-  // The last attacker, a looter's player, then kinds it shoots on sight once its kills are looted
+  // The last attacker, a looter's player, then people it shoots on sight once its kills are looted
   fightTarget(now) {
     if (now < this.foeUntil && this.canShoot(this.foe)) return this.foe;
     if (this.looter && this.canShoot(ecosystem.avatar)) return ecosystem.avatar;   // alive only in Survivor play
@@ -956,14 +945,14 @@ export class Animal extends Entity {
 
   // The armed shoot back, and the unarmed flee an aimer in their field of view
   aimedAtBy(aimer, now) {
-    if (this.brain !== null || this.zombie) return;
+    if (this.brain !== null) return;
     if (this.gun !== null) { this.foe = aimer; this.foeUntil = now + RULE_PEOPLE.foeS; return; }
     const p = aimer.position;
     if (this.inFov(p.x, p.y, p.z)) this.fleeAimer(aimer, now);
   }
   // Aiming again while the threat is pending or running only extends it
   fleeAimer(aimer, now) {
-    if (this.brain !== null || this.zombie) return;
+    if (this.brain !== null) return;
     this.aimer = aimer;
     if (!(now < this.avoidAimerUntil)) this.avoidAimerFrom = now + NPC_REACT_S;
     this.avoidAimerUntil = Math.max(this.avoidAimerFrom, now) + RULE_PEOPLE.foeS;
@@ -1012,7 +1001,7 @@ export class Animal extends Entity {
   // The speed gene and look are fixed for life, so these are computed once instead of per call
   setBodyRates() {
     this.paceShare = this.look ? this.look.pace : 1;
-    this.moveSpeedPerS = this.speed * this.paceShare * this.gaits.walk / GAIT_MS[this.type].walk;   // the ratio is 1 except for zombies
+    this.moveSpeedPerS = this.speed * this.paceShare;
     // Each factor is relative to its species reference
     this.foodIncrement = this.startHealth * NPC_FOOD_PER_HEALTH_TICK * (this.speed / this.spec.speed) * this.strength *
       this.toughness * (this.massAtHeightKg(this.adultHeightM()) / REF_ADULT_KG[this.type]);
@@ -1022,29 +1011,11 @@ export class Animal extends Entity {
     this.toughness = t;
     this.maxHealth = this.health = this.startHealth * t;
   }
-  // -1 is the kind id for plants or nothing
+  // -1 is the type id for plants or nothing
   setFood(food) {
     this.food = food;
-    this.foodId = NPC_KIND_IDS[food] ?? -1;
+    this.foodId = NPC_TYPE_IDS[food] ?? -1;
   }
-  infect(now) {
-    if (!this.zombie && this.turnAt === Infinity) this.turnAt = now + ZOMBIES.turnS;
-  }
-  turn() {
-    this.zombie = true;
-    this.gaits = GAIT_MS.zombie;
-    this.setBodyRates();
-    this.turnAt = Infinity;
-    this.kindId = ZOMBIE_KIND_ID;
-    this.kindSpec = ZOMBIES;
-    this.brain = null;
-    this.ACTION_HOLD = RULE_THINK_TICKS;
-    this.actionTimer = 0;
-    this.gun = null; this.foe = null; this.foeUntil = 0; this.onSight = null;
-    this.setFood(ZOMBIES.food);
-    this.prey = null; this.quarry = null; this.priority = null;
-  }
-  get kind() { return NPC_KINDS[this.kindId]; }
   // Toughness divides the chance only below the sure share
   rollBone(damage) {
     if (this.brokenBone) return;
@@ -1128,7 +1099,6 @@ export class Animal extends Entity {
     child.setSizeZ(h * midZ + Math.sqrt(1 - h * h / 2) * tools.gauss());
     if (child.look) inheritHumanLook(child.look, this.look, partner.look);
     child.setBodyRates();   // speed, strength, toughness and look are final from here
-    if (this.zombie) child.turn();   // zombies mate only zombies, and their young are born turned
 
     if (child.brain && this.brain && partner.brain) {   // a child rolled brainless stays so
       const ParentBrain = Math.random() < 0.5 ? this.brain : partner.brain;
@@ -1453,16 +1423,15 @@ export class Ecosystem {
     this.plantGrid = null;
     this.plantSight = null;
     this.waterSight = null;
-    this.aliveById = new Int32Array(NPC_KIND_COUNT);
-    this.canHuntById = new Uint8Array(NPC_KIND_COUNT);           // 1 while its prey lives
+    this.aliveById = new Int32Array(NPC_TYPE_COUNT);
+    this.canHuntById = new Uint8Array(NPC_TYPE_COUNT);           // 1 while its prey lives
     this.night = false;   // true once the sun is below NIGHT_SUN_ALT_DEG
     this.afterContacts = [];   // fn(dt) after each tick's contacts
     this.avatar = null;        // registered by the game
-    this.brainlessOn = false;  // Zombies and Apocalypse, where nobody has a brain
+    this.brainlessOn = false;  // Apocalypse, where nobody has a brain
     this.armedShare = 0;
     this.apocalypse = false;   // true in Apocalypse mode, where armed people loot the people they kill
-    this.peopleShotMask = 0;   // the living people's kind bit in Apocalypse, else 0
-    this.seedingZombies = false; // true only while the world's first people spawn in Zombies mode
+    this.peopleShotMask = 0;   // the living people's type bit in Apocalypse, else 0
 
     this._qPlant = [];
     this._qWater = [];
@@ -1542,24 +1511,15 @@ export class Ecosystem {
     foodBoxes.buildSight(spanX, spanZ);
     this.brainlessOn = provider.opts?.brainless === true;   // read by Animal's constructor, at spawn and birth
     this.apocalypse = provider.opts?.apocalypse === true;
-    this.peopleShotMask = this.apocalypse ? 1 << HUMAN_KIND_ID : 0;
-    const modeArmedShare = this.apocalypse ? APOCALYPSE.armedShare : RULE_PEOPLE.armedShare;
-    this.armedShare = provider.opts?.armed === true ? modeArmedShare : 0;
-    const outbreak = !provider.drive && provider.opts?.zombies === true;   // the intro drives its own walkers, so it has no outbreak
+    this.peopleShotMask = this.apocalypse ? 1 << HUMAN_TYPE_ID : 0;
+    this.armedShare = provider.opts?.armed === true ? RULE_PEOPLE.armedShare : 0;
 
     occ.build();
     const plan = provider.population();
     for (const g of plan) if (g.type === 'plant') for (let i = 0; i < g.count; i++) this.spawnPlant(g.src);
-    this.seedingZombies = outbreak;   // the zombie slice is rolled only for these first people, never at birth
     for (const g of plan) if (g.type !== 'plant') this.spawn(g.type, g.count, g.src);
-    this.seedingZombies = false;
-    if (outbreak) this.startOutbreak();
     this.ready = true;
     this.shownPop = -1;
-  }
-
-  startOutbreak() {
-    for (const a of this.animals) if (a.seedZombie && !a.zombie) a.turn();
   }
 
   spawnPlant(src) {
@@ -1633,7 +1593,7 @@ export class Ecosystem {
     const cg = this.contact, items = cg.items, runs = cg.runsFor(px, pz, this._contactR);
     for (let q = 0; q < runs; q++) for (let i = cg.runStart[q], iEnd = cg.runEnd[q]; i < iEnd; i++) {
       const other = items[i];
-      if (other !== a && other.alive && other.kindId === a.kindId &&
+      if (other !== a && other.alive && other.typeId === a.typeId &&
         other.sex === 'female' && other.lookForMate &&
         tools.distSq(px, pz, other.position.x, other.position.z) < Ecosystem.CONTACT_DIST_SQ) {
         const child = a.mate(other);
@@ -1664,7 +1624,7 @@ export class Ecosystem {
 
       const down = a.isDown(now);
       // Armed people attack only by shooting, so they strike nothing on contact
-      const hunts = !down && a.gun === null && this.canHuntById[a.kindId] ? HUNTS_MASK[a.kindId] : 0;
+      const hunts = !down && a.gun === null && this.canHuntById[a.typeId] ? HUNTS_MASK[a.typeId] : 0;
       // Taken on first use, since most animals neither strike nor bump
       const vel = this._bumpVel;
       let velocityTaken = false;
@@ -1673,7 +1633,7 @@ export class Ecosystem {
         const other = items[i];
         if (other === a || !other.alive) continue;
         const dx = other.position.x - px, dz = other.position.z - pz, d2 = dx * dx + dz * dz;
-        if ((hunts & (1 << other.kindId)) !== 0 && d2 < Ecosystem.CONTACT_DIST_SQ) {
+        if ((hunts & (1 << other.typeId)) !== 0 && d2 < Ecosystem.CONTACT_DIST_SQ) {
           if (a.nextAttackAt <= now && a.mayAttack(other)) {
             // Taken before the strike, which turns a and holds it
             if (!velocityTaken) { this.takeBumpVelocity(a, now, vel); velocityTaken = true; }
@@ -1691,7 +1651,7 @@ export class Ecosystem {
 
       const canEat = a.noEatUntil <= now;
       // The coarse sight grid's few cells answer most of these from cache
-      const bites = canEat && a.kindSpec.grazes && a.nextBiteAt <= now && this.plantSight.holdsAny(px, pz, Ecosystem.PLANT_REACH_QUERY_R);
+      const bites = canEat && a.spec.grazes && a.nextBiteAt <= now && this.plantSight.holdsAny(px, pz, Ecosystem.PLANT_REACH_QUERY_R);
       const nPlant = bites ? this.plantGrid.queryInto(this._qPlant, px, pz, Ecosystem.PLANT_REACH_QUERY_R) : 0;
       for (let i = 0; i < nPlant; i++) {
         const plant = this._qPlant[i];
@@ -1703,7 +1663,7 @@ export class Ecosystem {
         }
       }
 
-      const crate = canEat && a.kindSpec.crates === true ? foodBoxes.touching(this._qBox, px, a.position.y, pz) : null;
+      const crate = canEat && a.spec.crates === true ? foodBoxes.touching(this._qBox, px, a.position.y, pz) : null;
       if (crate) { a.eatBox(); foodBoxes.eat(crate); }
 
       if (surfaceFor(a, px, pz) < 0) {
@@ -1713,11 +1673,10 @@ export class Ecosystem {
   }
 
   contactHit(a, b) {
-    const now = this.time, mutual = (HUNTS_MASK[b.kindId] & (1 << a.kindId)) !== 0;   // true means b fights back in kind
+    const now = this.time, mutual = (HUNTS_MASK[b.typeId] & (1 << a.typeId)) !== 0;   // true means b fights back in kind
     a.strike(b);
     if (mutual) this.fightHit(a, b);
     else this.applyHit(b, a, b.startHealth * NPC_ATTACK_DAMAGE_PER_S * NPC_ATTACK_COOLDOWN_S * a.strength);
-    if (a.zombie && b.alive && Math.random() < ZOMBIES.infectChance) b.infect(now);
     a.nextAttackAt = now + NPC_ATTACK_COOLDOWN_S;
   }
 
@@ -1806,11 +1765,11 @@ export class Ecosystem {
   eatCorpses() {
     const c = this.corpses, cg = this.contact, items = cg.items, now = this.time;
     for (let i = c.length - 1; i >= 0; i--) {
-      const body = c[i], bit = 1 << body.kindId, px = body.position.x, pz = body.position.z;
+      const body = c[i], bit = 1 << body.typeId, px = body.position.x, pz = body.position.z;
       const runs = cg.runsFor(px, pz, this._contactR);
       eat: for (let q = 0; q < runs; q++) for (let k = cg.runStart[q], kEnd = cg.runEnd[q]; k < kEnd; k++) {
         const a = items[k];
-        if (!a.alive || (CARRION_MASK[a.kindId] & bit) === 0 || a.foodNeed <= 0 || a.isDown(now) || a.noEatUntil > now) continue;
+        if (!a.alive || (CARRION_MASK[a.typeId] & bit) === 0 || a.foodNeed <= 0 || a.isDown(now) || a.noEatUntil > now) continue;
         if (tools.distSq(px, pz, a.position.x, a.position.z) >= Ecosystem.CONTACT_DIST_SQ) continue;
         a.feedOn(body);
         this.removeCorpse(body);
@@ -1996,11 +1955,11 @@ export class Ecosystem {
           this.collide(a);
           const fx = a.position.x - a._fx, fz = a.position.z - a._fz, f2 = fx * fx + fz * fz;
           if (f2 > this.drift2) this.drift2 = f2;
-          alive[a.kindId]++;
+          alive[a.typeId]++;
         }
       }
     }
-    for (let t = 0; t < NPC_KIND_COUNT; t++) {
+    for (let t = 0; t < NPC_TYPE_COUNT; t++) {
       const prey = HUNTS_LIST[t];
       let any = 0;
       for (let k = 0; k < prey.length; k++) if (alive[prey[k]]) { any = 1; break; }

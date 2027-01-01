@@ -2,9 +2,9 @@
 
 export const MAP_SIZE_SCALES = Array.from({ length: 10 }, (_, i) => 20 + 10 * i);
 export const WORLD_SIZES = {
-  small: { mapSize: 4, people: 500 },
-  medium: { mapSize: 5, people: 1000 },
-  large: { mapSize: 6, people: 2000 }
+  small: { mapSize: 4, people: 1000 },
+  medium: { mapSize: 5, people: 2000 },
+  large: { mapSize: 6, people: 4000 }
 };
 export const CITY_LADDER = [500, 350, 200];
 export const DEFAULT_LEVELS = 3;
@@ -16,10 +16,8 @@ export const PLAYER_HEIGHT = 1.753;   // 5'9", feet to crown
 export const EYE_HEIGHT = PLAYER_HEIGHT - HEAD_CLEAR;
 export const PLAYER_RADIUS = 0.35;
 // Real speeds in m/s, where a jog is also how an animal flees a threat that is not yet close
-const PEOPLE_REAL_MS = { walk: 1.4, jog: 3, run: 6.5 };
 const REAL_GAIT_MS = {
-  human: PEOPLE_REAL_MS,
-  zombie: PEOPLE_REAL_MS,
+  human: { walk: 1.4, jog: 3, run: 6.5 },
   deer: { walk: 1.3, jog: 4.5, run: 15.6 },
   coyote: { walk: 1.3, jog: 3.5, run: 17.9 },
   cat: { walk: 0.7, jog: 2.2, run: 13.4 }
@@ -27,7 +25,6 @@ const REAL_GAIT_MS = {
 // Tune speeds here, where 1 is the real speed. The human row moves the player too
 const GAIT_SCALE = {
   human: { walk: 1, jog: 1, run: 1.5 },
-  zombie: { walk: 1, jog: 1, run: 1.5 },
   deer: { walk: 1, jog: 1, run: 1 },
   coyote: { walk: 1, jog: 1, run: 1 },
   cat: { walk: 1, jog: 1, run: 1 }
@@ -378,7 +375,7 @@ export const NPC_TICK_S = 0.016;
 export const DAY_S = 1200;
 export const NPC_CITY_PEOPLE_WEIGHT = 3000;
 export const NPC_WILD_PEOPLE_WEIGHT = 900;
-export const NPC_DEER_POPULATION = 125;
+export const NPC_DEER_POPULATION = 250;
 export const NPC_PLANT_POPULATION = NPC_DEER_POPULATION * 10;
 export const DIET_WATER_SHARE = 0.3;
 export const PLANT_REGROW_P = 0.03;
@@ -463,7 +460,7 @@ export const POUNCE_LAND_SHORT = 0.5;
 export const FIGHT_KEY_FIELDS = ['rise', 'lunge', 'pitch', 'head', 'front', 'back'];
 export const NPC_AGE_DEPLETION_RATE = 0;
 export const REPRO_NEED_SHARE = 0.4;
-// Times the base wait between young, with zombies counted as people
+// Times the base wait between young
 const PEOPLE_GRACE = 3;
 const WILDLIFE_GRACE = 3;
 export const MATE_TIME_MULT = 4;
@@ -560,35 +557,19 @@ export const NPC_REF_MASS_KG = {
 };
 
 const walkUnits = type => GAIT_MS[type].walk / NPC_UNIT;   // Arena units per second
-// Arena units, and relation fields such as `hunts` name kinds
+// Arena units, and relation fields such as `hunts` name species
 export const SPECIES = {
-  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, shootsOnSight: { zombie: true }, armedStands: { zombie: true, coyote: true }, food: null, grazes: true, crates: true, speed: walkUnits('human'), health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: PEOPLE_GRACE, childDrop: 20 },
+  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, armedStands: { coyote: true }, food: null, grazes: true, crates: true, speed: walkUnits('human'), health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: PEOPLE_GRACE, childDrop: 20 },
   coyote: { brain: false, hunts: { deer: true, human: true }, carrion: { deer: true, human: true }, nightPrey: { human: true }, pack: true, food: 'deer', grazes: false, speed: walkUnits('coyote'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 6.5, lift: 11.5, grace: WILDLIFE_GRACE, childDrop: 10 },
   deer: { brain: false, hunts: {}, food: 'plant', grazes: true, speed: walkUnits('deer'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 }
 };
 export const NPC_TYPES = Object.keys(SPECIES);
-// A zombie is a flag on a person, not a species, and relates to others as kind `zombie`
-export const ZOMBIES = {
-  peopleCountScale: 5,
-  nearestPrey: true,
-  infectChance: 0.25,                    // per contact hit
-  turnS: 10,                             // sim seconds, acting and looking normal until then
-  hunts: { human: true },
-  carrion: { human: true, zombie: true },
-  food: 'human',
-  grazes: false, crates: false,
-  skin: { rgb: 0x7fa05a, share: 0.6 }    // drawing only, blended this share toward rgb
-};
-// Species go first, so their kind ids equal their type ids
-export const NPC_KIND_SPECS = { ...SPECIES, zombie: ZOMBIES };
-export const NPC_KINDS = Object.keys(NPC_KIND_SPECS);
 export const NPC_GENE_START = { strength: 1, toughness: 1 };
 export const NPC_FOOD_PER_HEALTH_TICK = 0.000003;
 export const BROKEN_BONE = { sureDamageShare: 0.5, chanceBelowSure: 0.05 };
-// One roll per person splits zombies, armed brainless people and the rest
+// People on the rule AI, all of Apocalypse's
 export const RULE_PEOPLE = {
-  armedShare: 0.05,
-  zombieShare: 0.50,
+  armedShare: 0.1,
   food: 'deer',
   weapon: 'glock19',
   rangeM: 40,
@@ -606,10 +587,8 @@ export const RULE_PEOPLE = {
   lootS: 1,             // matches the player's squat
   lootRounds: { max: 30, nextShare: 0.95 }
 };
-// Zombies mode's living people and guns, with the zombies left out
 export const APOCALYPSE = {
-  peopleCountScale: ZOMBIES.peopleCountScale * (1 - RULE_PEOPLE.zombieShare),
-  armedShare: RULE_PEOPLE.armedShare / (1 - RULE_PEOPLE.zombieShare)
+  peopleCountScale: 2.5   // times the world size's people
 };
 
 export const NPC_REF_BODY_FAT = Object.fromEntries(Object.keys(NPC_REF_BMI).map(sex =>
@@ -629,18 +608,13 @@ export const NPC_TYPE_IDS = {};
 NPC_TYPES.forEach((t, i) => { NPC_TYPE_IDS[t] = i; });
 export const NPC_TYPE_COUNT = NPC_TYPES.length;
 export const HUMAN_TYPE_ID = NPC_TYPE_IDS.human;
-export const NPC_KIND_IDS = Object.fromEntries(NPC_KINDS.map((k, i) => [k, i]));
-export const NPC_KIND_COUNT = NPC_KINDS.length;
-export const HUMAN_KIND_ID = NPC_KIND_IDS.human;
-export const ZOMBIE_KIND_ID = NPC_KIND_IDS.zombie;
-const kindMask = field => NPC_KINDS.map(h => NPC_KINDS.reduce((m, t, i) => NPC_KIND_SPECS[h][field]?.[t] === true ? m | (1 << i) : m, 0));
-export const HUNTS_MASK = kindMask('hunts');
-export const HUNTED_BY_MASK = NPC_KINDS.map(t => NPC_KINDS.reduce((m, h, i) => NPC_KIND_SPECS[h].hunts[t] === true ? m | (1 << i) : m, 0));
-export const CARRION_MASK = kindMask('carrion');
-export const NIGHT_PREY_MASK = kindMask('nightPrey');
-export const SHOOTS_ON_SIGHT_MASK = kindMask('shootsOnSight');
-export const ARMED_STANDS_MASK = kindMask('armedStands');
-export const HUNTS_LIST = NPC_KINDS.map(h => Object.keys(NPC_KIND_SPECS[h].hunts).filter(t => t in NPC_KIND_IDS).map(t => NPC_KIND_IDS[t]));
+const relationMask = field => NPC_TYPES.map(h => NPC_TYPES.reduce((m, t, i) => SPECIES[h][field]?.[t] === true ? m | (1 << i) : m, 0));
+export const HUNTS_MASK = relationMask('hunts');
+export const HUNTED_BY_MASK = NPC_TYPES.map(t => NPC_TYPES.reduce((m, h, i) => SPECIES[h].hunts[t] === true ? m | (1 << i) : m, 0));
+export const CARRION_MASK = relationMask('carrion');
+export const NIGHT_PREY_MASK = relationMask('nightPrey');
+export const ARMED_STANDS_MASK = relationMask('armedStands');
+export const HUNTS_LIST = NPC_TYPES.map(h => Object.keys(SPECIES[h].hunts).filter(t => t in NPC_TYPE_IDS).map(t => NPC_TYPE_IDS[t]));
 export const WATER_SIGHT_CELL = 20;
 export const HIGH_NPC_LOD_DIST = 120;      // metres
 export const HIGH_FAR_STAT_DIST = 240;
@@ -798,9 +772,9 @@ class WorldConfig {
       worldWidth: 850,
       worldHeight: 600
     };
-    this.initialDeer = 400;
+    this.initialDeer = 800;
     this.initialCoyotes = Math.round(this.initialDeer * YELLOWSTONE_COYOTES / YELLOWSTONE_DEER);
-    this.initialPlants = 9000;
+    this.initialPlants = 18000;
     this.probSpawnPlant = 0.03;
     this.groundY = 5;
     this.applySize(scale, 3000);
@@ -1045,8 +1019,7 @@ export const MODE_PORTRAIT = {
   // `viewM` is the height the photo spans, and `aboveHeadM` the room over the head inside it
   shots: {
     observer: { viewM: 1.35, aboveHeadM: 0.57, facing: 0.35 },
-    apocalypse: { viewM: 1.4, aboveHeadM: 0.16, facing: 0.4 },
-    zombies: { viewM: 1.4, aboveHeadM: 0.16, facing: 0 }
+    apocalypse: { viewM: 1.4, aboveHeadM: 0.16, facing: 0.4 }
   }
 };
 
@@ -1060,7 +1033,7 @@ export const VITALS_MODES = {
   stats: { on: true, panel: true, comp: false },
   comp: { on: true, panel: true, comp: true }
 };
-// Nobody has a brain in the Survivor modes, so their labels leave Neural out
+// Nobody has a brain in Apocalypse, so its labels leave Neural out
 export const VITALS_CYCLES = {
   observer: { start: 'neural', labels: { off: 'Off', neural: 'Neural', stats: 'Neural+Stats', comp: 'Neural+Stats+Comp' } },
   survivor: { start: 'off', labels: { off: 'Off', stats: 'Stats', comp: 'Stats+Comp' } }

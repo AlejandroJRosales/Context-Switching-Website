@@ -1,7 +1,7 @@
 // Draws nothing, and reaches the gun view and HUD through gamePorts
 import * as THREE from 'three';
 import {
-  NEED_FULL, RULE_PEOPLE, HUMAN_KIND_ID, NPC_GENE_START, NPC_FIGHT_MOVES, HUNTS_MASK, NIGHT_PREY_MASK, ZOMBIES,
+  NEED_FULL, RULE_PEOPLE, NPC_GENE_START, NPC_FIGHT_MOVES, HUNTS_MASK, NIGHT_PREY_MASK,
   DIET_WATER_SHARE, WEAPONS, OBSERVER_WEAPON, CHEAT_GUN, BULLET_AIM_M, GRAVITY, EYE_HEIGHT, HEAD_CLEAR, HUMAN_GAIT_JUMP,
   PLAYER_RADIUS, NPC_RADIUS, NPC_ATTACK_COOLDOWN_S, CARRION_MASK, HUMAN_TYPE_ID
 } from './1-config.js';
@@ -135,7 +135,7 @@ function cabinAt(x, y, z) {
 }
 
 // Each world's sim clock starts at 0, and a stale stamp would block the gun or fists
-const GAME_CLOCKS = { nextShotAt: 0, reloadUntil: -1, turnAt: Infinity };   // -1 is no reload under way, Infinity is uninfected
+const GAME_CLOCKS = { nextShotAt: 0, reloadUntil: -1 };   // -1 is no reload under way
 const AVATAR_CLOCKS = { nextAttackAt: 0, moveAt: -Infinity, fightFrom: 0, fightUntil: 0, downAt: -Infinity, downUntil: 0 };
 
 // The gun leaves the body, so looting it draws like an unarmed one
@@ -179,7 +179,7 @@ export const game = {
   _aimFrom: new THREE.Vector3(), _aimDir: new THREE.Vector3(),
 
   avatar: {
-    type: 'player', kindId: HUMAN_KIND_ID, alive: false, prey: false, position: new THREE.Vector3(),
+    type: 'player', typeId: HUMAN_TYPE_ID, alive: false, prey: false, position: new THREE.Vector3(),
     strength: NPC_GENE_START.strength,   // the player has no genes, so a founder's
     startHealth: SURVIVOR_CONFIG.maxHealth, maxHealth: SURVIVOR_CONFIG.maxHealth,   // a bullet's damage is a share of startHealth
     ...AVATAR_CLOCKS,
@@ -199,18 +199,12 @@ export const game = {
     bodyMassKg() { return physique.massKg(); },
     fightMassKg() { return physique.fightMassKg(); },
     condition() { return conditionShare(game.health, SURVIVOR_CONFIG.maxHealth, game.foodNeed, game.waterNeed); },
-    isThreatTo(tid) { return this.alive && (HUNTS_MASK[HUMAN_KIND_ID] & (1 << tid)) !== 0 && !this.isPreyFor(tid); },
-    isPreyFor(tid) { return this.alive && this.prey && (NIGHT_PREY_MASK[tid] & (1 << HUMAN_KIND_ID)) !== 0; },
-    // By day and night
-    isFoodFor(foodId) { return this.alive && foodId === HUMAN_KIND_ID; },
-    infect(now) {
-      if (!game.on || game.sheltered || game.dead || game.turnAt !== Infinity) return;
-      game.turnAt = now + ZOMBIES.turnS;
-    },
+    isThreatTo(tid) { return this.alive && (HUNTS_MASK[HUMAN_TYPE_ID] & (1 << tid)) !== 0 && !this.isPreyFor(tid); },
+    isPreyFor(tid) { return this.alive && this.prey && (NIGHT_PREY_MASK[tid] & (1 << HUMAN_TYPE_ID)) !== 0; },
     // Health only in Survivor, and `feeds` is false for bump impacts
     takeHit(attacker, damage, feeds = true) {
       if (!game.on || game.sheltered || game.dead) return;
-      game.hurt(damage, attacker.kind);   // causes is keyed by kind
+      game.hurt(damage, attacker.type);   // causes is keyed by species
       if (game.dead && feeds) attacker.feedOn(this);
       else game.rollInjuries(damage);
     },
@@ -470,7 +464,6 @@ export const game = {
     if (this.foodNeed >= NEED_FULL) this.hurt(N.starvingPerS * dt, 'starving');
     if (this.waterNeed >= NEED_FULL) this.hurt(N.parchedPerS * dt, 'parched');
     if (this.dead) return;
-    if (ecosystem.time >= this.turnAt) { this.die('turned'); gamePorts.hud.draw(); return; }
     this.regen(dt);
 
     if (gamePorts.gun.aiming) this.aimAtPeople();
@@ -519,16 +512,16 @@ export const game = {
     }
   },
 
-  // Prey that cannot fight back is eaten on touch, and zombies strike unanswered
+  // Prey that cannot fight back is eaten on touch, and the rest trade blows
   touchAnimals(px, pz, R) {
     const av = this.avatar, now = ecosystem.time;
     const n = ecosystem.animalGrid.queryInto(this._q, px, pz, R.radius);
     for (let i = 0; i < n; i++) {
       const d = this._q[i];
       if (!d.alive) continue;
-      const playerHunts = (HUNTS_MASK[HUMAN_KIND_ID] & (1 << d.kindId)) !== 0;   // true means the player strikes it on touch
-      const huntsPlayer = (HUNTS_MASK[d.kindId] & (1 << HUMAN_KIND_ID)) !== 0;   // true means it strikes the player on touch
-      if (!playerHunts && !huntsPlayer) continue;
+      const playerHunts = (HUNTS_MASK[HUMAN_TYPE_ID] & (1 << d.typeId)) !== 0;   // true means the player strikes it on touch
+      const huntsPlayer = (HUNTS_MASK[d.typeId] & (1 << HUMAN_TYPE_ID)) !== 0;   // true means it strikes the player on touch
+      if (!playerHunts) continue;
       if (Math.abs(d.position.y - av.position.y) > R.height) continue;
       if (tools.distSq(px, pz, d.position.x, d.position.z) > R.radius * R.radius) continue;
       if (!huntsPlayer) {
@@ -536,7 +529,7 @@ export const game = {
         av.feedOn(d);
         continue;
       }
-      if (playerHunts && av.nextAttackAt <= now && !av.isDown(now)) {
+      if (av.nextAttackAt <= now && !av.isDown(now)) {
         av.strike(d);
         ecosystem.fightHit(av, d);
         av.nextAttackAt = now + NPC_ATTACK_COOLDOWN_S;
@@ -624,8 +617,8 @@ export const game = {
   },
 
   carcassInReach(px, feet, pz) {
-    const mask = CARRION_MASK[HUMAN_KIND_ID];
-    return this.corpseInReach(px, feet, pz, c => (mask & (1 << c.kindId)) !== 0);
+    const mask = CARRION_MASK[HUMAN_TYPE_ID];
+    return this.corpseInReach(px, feet, pz, c => (mask & (1 << c.typeId)) !== 0);
   },
 
   lootableInReach(px, feet, pz) {

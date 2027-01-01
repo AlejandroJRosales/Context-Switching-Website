@@ -46,13 +46,13 @@ These are notes:
 ## checks/smoke.mjs: load the page and read the game's Debug readout
 
 ```
-node tools/checks/smoke.mjs <rootDir> <page.html> [--wild] [--low] [--walk] [--zombies] [--fast] [--three <local three dir>]
+node tools/checks/smoke.mjs <rootDir> <page.html> [--wild] [--low] [--walk] [--apocalypse] [--fast] [--three <local three dir>]
 ```
 
 It serves `rootDir` from a local static server and opens the page in headless Chromium (SwiftShader). It reads the Debug readout (graphics, shader programs and failed links, people, script errors) on the intro scene. Options:
 
 - `--wild`: read it again after a wilderness load (the City switch on the Settings card's page turned off, then Launch) and Observer, Go.
-- `--zombies`: choose the Zombies card instead of Observer.
+- `--apocalypse`: choose the Apocalypse card instead of Observer.
 - `--walk` (with `--wild`): walk, jump and sprint on the keyboard, then read the readout again.
 - `--low`: start on Graphics low.
 - `--fast`: Small world size, a 480x300 viewport, shorter waits, and one readout at the last stage. A run takes about 1 to 2.5 minutes.
@@ -62,54 +62,24 @@ It exits 1 on any script error, failed request, renderer crash or failed shader 
 
 Run one page at a time, because parallel runs crash the headless renderer. High graphics with `--walk` crashes SwiftShader's renderer some of the time, so use `--low` with `--walk`.
 
-## checks/zombies.mjs: zombie behaviour through the frame loop
-
-```
-node tools/checks/zombies.mjs <rootDir> [--three <local three dir>] --part observer|killed|turned
-```
-
-It loads the smallest City-off wilderness on Graphics low (`checks/lib/game-page.mjs`), and imports the page's own `src` modules from inside the page. That gives it the same module instances the game runs, so it needs no test hooks in the game. It wraps a few methods to log what happens (contact hits, turns, matings, meals, shots, deaths) and moves bodies to set up encounters. Each test ends on a game condition, or after 3 minutes (`WAIT_LIMIT_MS` in `lib/game-page.mjs`). A test that runs out of time is reported as timed out, not passed, and the next test runs.
-
-Parts, one page load each, all in Zombies mode (`openGame`'s `mode`):
-
-- `observer` (the sim tests; encounters are set up away from the player):
-  - the loading line's zombie count
-  - infection and the 10 s turn, with the victim acting normally until then
-  - converts keeping their body traits
-  - a hungry zombie chasing and striking a living person
-  - armed people shooting a zombie on sight
-  - unarmed rule people fleeing zombies
-  - zombie mating, zombie children, and the genes they inherit, plus no mixed matings
-  - the hunger rule for every animal, and per tick for a lone zombie
-  - broken bones and the toughness-divided chance
-  - the infection rate over at least 100 rolls
-  - zombie diet, coyotes ignoring zombies, and rules sampled every tick
-- `killed`: in Survivor, a hungry zombie hunts the standing player until the run ends.
-- `turned`: in Survivor, a zombie hits the player until one hit infects. Then every zombie is sent away and the run must end, as "Turned into a zombie", 10 s later.
-
-When a test moves an animal it also sets `_fx` and `_fz`, so the contact search's drift stays small. Headless SwiftShader runs this world at about 2 sim ticks a second, so 10 s of sim time takes about 5 real minutes. The 10 s turn tests can time out there and need a faster machine. Run one part at a time, never in parallel with another browser check.
-
 ## checks/features.mjs: world switches, gun loot and the slot menu
 
 ```
 node tools/checks/features.mjs <rootDir> [--three <local three dir>]
 ```
 
-One Zombies page load (`openGame`'s `mode`), then a second in Observer. It checks:
+One Apocalypse page load (`openGame`'s `mode`), then a second in Observer. It checks:
 
-- zombies at load, and the loading line's zombie count above 0
-- every zombie then removed (health 0), so the gun, aiming and loot tests run without them
-- in Zombies no person has a brain, and about `RULE_PEOPLE.armedShare` are armed
+- in Apocalypse no person has a brain, and about `RULE_PEOPLE.armedShare` are armed
 - in Observer every person has a brain and none is armed
 - an armed person shoots a coyote it sees, without fleeing
 - gun loot: 4,000 direct `game.loot` calls on armed bodies give the gun with 1 to 30 rounds, magazine first, with a mean matching the 5% falloff
 - the slot menu through real key presses and taps: open, use, holster, drop, close
 - a looted gun's rounds merging into a carried gun with no free slot
-- a zombie drawn with the green-blended skin (`zombieSkinRGB`)
-- about half of all people brainless, aiming at rule people (armed ones fire, unarmed ones flee), `ZOMBIES.startShare`, and the player going down at death
+- about half of all people brainless, aiming at rule people (armed ones fire, unarmed ones flee), and the player going down at death
 - a second load with Brainless people on: no brains, about half of them armed
 
-Each test is capped at 3 minutes like `zombies.mjs`. `until` polls from the test side, because `waitForFunction`'s own timeout missed on the slow headless page.
+Each test is capped at 3 minutes (`WAIT_LIMIT_MS` in `lib/game-page.mjs`). `until` polls from the test side, because `waitForFunction`'s own timeout missed on the slow headless page.
 
 ## checks/fingerprint.mjs: the simulation gives the same result
 
@@ -117,7 +87,7 @@ Each test is capped at 3 minutes like `zombies.mjs`. `until` polls from the test
 node tools/checks/fingerprint.mjs <rootDir> [--three <local three dir>] [--scene observer-city] [--ticks 1200] [--save old.json] [--against old.json]
 ```
 
-It runs Observer, Zombies and Apocalypse, each with City on and off, on a Medium world with seeded randomness, a fixed clock and made-up terrain heights (`checks/lib/fixed-run.mjs`). It prints a hash of the finished world and of the final state: every creature's position, heading, health, food, water, targets and brain, plus corpses, plants, crates, bullets and the player. Save the original once with `--save`, then compare a change with `--against`. A difference names the first of 6 checkpoints that differs. It takes about 2.5 minutes, reaches no network, and exits 1 on any difference or script error. Half of each run is night, so night hunting is covered.
+It runs Observer and Apocalypse, each with City on and off, on a Medium world with seeded randomness, a fixed clock and made-up terrain heights (`checks/lib/fixed-run.mjs`). It prints a hash of the finished world and of the final state: every creature's position, heading, health, food, water, targets and brain, plus corpses, plants, crates, bullets and the player. Save the original once with `--save`, then compare a change with `--against`. A difference names the first of 6 checkpoints that differs. It takes about 2.5 minutes, reaches no network, and exits 1 on any difference or script error. Half of each run is night, so night hunting is covered.
 
 ## checks/compare-speed.mjs: time two versions against each other
 

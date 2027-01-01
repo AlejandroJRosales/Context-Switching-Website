@@ -12,7 +12,7 @@ const threeDir = args.includes('--three') ? args[args.indexOf('--three') + 1] : 
 const wild = args.includes('--wild');
 const low = args.includes('--low');   // the saved choice the game reads at startup
 const walk = args.includes('--walk');   // covers player collision and footing
-const zombies = args.includes('--zombies');   // Zombies plays Survivor, so game.update and the avatar run
+const apocalypse = args.includes('--apocalypse');   // Apocalypse plays Survivor, so game.update and the avatar run
 const fast = args.includes('--fast');
 if (!rootDir || !pagePath) { console.error('usage: node smoke.mjs <rootDir> <page.html> [--three <dir>] [--wild]'); process.exit(2); }
 
@@ -80,12 +80,12 @@ if (!fast || !wild) { r = await readout('intro'); bad ||= r.failed || r.scriptEr
 if (wild) {
   const t0 = Date.now();
   if (fast) await page.evaluate(() => document.querySelector('.sizebtn[data-size="small"]').click());
-  await page.evaluate(zombies => {
-    document.querySelector(`#modecards [data-play="${zombies ? 'zombies' : 'observer'}"]`).click();
+  await page.evaluate(apocalypse => {
+    document.querySelector(`#modecards [data-play="${apocalypse ? 'apocalypse' : 'observer'}"]`).click();
     const city = document.querySelector('#worldoptions .switch[data-opt="city"]');
     if (city.classList.contains('on')) city.click();
     document.getElementById('go').click();
-  }, zombies);
+  }, apocalypse);
   await page.waitForFunction(() => { const c = document.getElementById('choose'); return c && getComputedStyle(c).display !== 'none' && c.offsetParent !== null; }, null, { timeout: LOAD_TIMEOUT_MS });
   console.log(`[wild] choice shown after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   await page.evaluate(() => document.getElementById('chooseGo').click());

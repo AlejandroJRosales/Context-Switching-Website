@@ -8,7 +8,7 @@ const rootDir = args[0];
 if (!rootDir) { console.error('usage: node fingerprint.mjs <rootDir> [--three <dir>] [--scene <mode-city|mode-wild>] [--ticks <n>] [--save <file>] [--against <file>]'); process.exit(2); }
 const threeDir = option('--three', null), ticks = Number(option('--ticks', 1200));
 const saveFile = option('--save', null), againstFile = option('--against', null);
-const scenes = ['observer', 'zombies', 'apocalypse'].flatMap(mode => [true, false].map(city => ({ name: `${mode}-${city ? 'city' : 'wild'}`, mode, city })))
+const scenes = ['observer', 'apocalypse'].flatMap(mode => [true, false].map(city => ({ name: `${mode}-${city ? 'city' : 'wild'}`, mode, city })))
   .filter(scene => [scene.name, 'all'].includes(option('--scene', 'all')));
 const against = againstFile ? JSON.parse(fs.readFileSync(againstFile, 'utf8')) : null;
 const CHECKPOINTS = 6;   // so a difference can be placed in time
@@ -43,7 +43,7 @@ async function runInPage({ ticks, checkpoints }) {
     add(window.randomState(), ecosystem.animals.length, ecosystem.corpses.length, ecosystem.plants.length, ecosystem.projectiles.list.length, ecosystem.drift2);
     for (const a of [...ecosystem.animals, ...ecosystem.corpses]) {
       add(a.position.x, a.position.y, a.position.z, a.heading, a.targetHeading, a.facingAngle, a.health, a.foodNeed, a.waterNeed, a.reproductionNeed,
-        a.kindId, a.alive, a.moving, a.sprinting, a.bumpScale, a.focusX, a.focusZ, a.downUntil, a.actionTimer, a.inventory.length);
+        a.typeId, a.alive, a.moving, a.sprinting, a.bumpScale, a.focusX, a.focusZ, a.downUntil, a.actionTimer, a.inventory.length);
       for (const target of Object.values(a.targets)) add(target.known, target.x, target.z, target.dist);
       if (a.brain) add(...a.brain.wIA, ...a.brain.wAO, ...a.brain.hA, ...a.brain.hB);
       if (a.fall) add(...a.fall.body.pos);

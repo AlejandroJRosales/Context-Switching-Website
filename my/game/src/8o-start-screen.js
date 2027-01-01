@@ -30,19 +30,17 @@ export function worldSizeChoice() {
   return { scale: MAP_SIZE_SCALES[mapSize - 1], people, ladder: CITY_LADDER };
 }
 
-// Zombies, apocalypse, armed and brainless have no switch, since setNextMode sets them
-export const loadOpts = { car: true, terrain: true, people: true, deer: true, plants: true, buildings: true, zombies: false, apocalypse: false, armed: false, brainless: false };
+// Apocalypse, armed and brainless have no switch, since setNextMode sets them
+export const loadOpts = { car: true, terrain: true, people: true, deer: true, plants: true, buildings: true, apocalypse: false, armed: false, brainless: false };
 // `survivor` false is Observer, and `brainless` puts every person on the rule AI
 const PLAY_MODES = {
-  observer: { survivor: false, zombies: false, apocalypse: false, brainless: false, armed: false },
-  zombies: { survivor: true, zombies: true, apocalypse: false, brainless: true, armed: true },
-  apocalypse: { survivor: true, zombies: false, apocalypse: true, brainless: true, armed: true }
+  observer: { survivor: false, apocalypse: false, brainless: false, armed: false },
+  apocalypse: { survivor: true, apocalypse: true, brainless: true, armed: true }
 };
 let nextMode = 'observer';   // a PLAY_MODES key
 function setNextMode(m) {
   nextMode = m;
   const pm = PLAY_MODES[m];
-  loadOpts.zombies = pm.zombies;
   loadOpts.apocalypse = pm.apocalypse;
   loadOpts.brainless = pm.brainless;
   loadOpts.armed = pm.armed;

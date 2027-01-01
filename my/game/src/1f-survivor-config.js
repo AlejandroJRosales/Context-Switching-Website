@@ -1,4 +1,4 @@
-// The player's needs, injuries, items, crafting and loot in the Survivor modes
+// The player's needs, injuries, items, crafting and loot in Apocalypse
 import {
   PLAYER_RADIUS, PLANT_MAX_HEALTH, SPECIES, BROKEN_BONE, PLANT_BITE_NUTRITION
 } from './1-config.js';
@@ -54,9 +54,7 @@ export const SURVIVOR_CONFIG = {
     coyote: 'Killed by a coyote',
     starving: 'Starved',
     parched: 'Died of thirst',
-    human: 'Shot by a person',  // the only living people who hurt the player
-    zombie: 'Killed by a zombie',
-    turned: 'Turned into a zombie'
+    human: 'Shot by a person'
   }
 };
 

@@ -65,7 +65,7 @@ function plantSway(material, time) {
 
 class PlantRenderer {
   constructor() {
-    this.MAX_INSTANCES = 15000;
+    this.MAX_INSTANCES = 30000;
     this.GEOMETRY = plantGeometry();
     this.time = { value: 0 };     // sim seconds
     this.MATERIAL = plantSway(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.time);

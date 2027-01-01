@@ -158,17 +158,15 @@ export function teardownWorld() {
 }
 
 function populationMade() {
-  const made = { human: 0, coyote: 0, deer: 0, zombie: 0, ruled: 0, armed: 0 };
+  const made = { human: 0, coyote: 0, deer: 0, ruled: 0, armed: 0 };
   for (const a of ecosystem.animals) {
     made[a.type]++;
-    if (a.zombie) made.zombie++;
-    else if (a.type === 'human' && !a.brain) { made.ruled++; if (a.gun) made.armed++; }
+    if (a.type === 'human' && !a.brain) { made.ruled++; if (a.gun) made.armed++; }
   }
   return made;
 }
 export const peopleText = m =>
-  `${fmt(m.human)} people: ${fmt(m.human - m.ruled - m.zombie)} with a two-lobe brain, ${fmt(m.ruled)} without (${fmt(m.armed)} armed), ` +
-  `${fmt(m.zombie)} zombies`;
+  `${fmt(m.human)} people: ${fmt(m.human - m.ruled)} with a two-lobe brain, ${fmt(m.ruled)} without (${fmt(m.armed)} armed)`;
 
 const plannedCount = (plan, type) => plan.reduce((n, g) => n + (g.type === type ? g.count : 0), 0);
 

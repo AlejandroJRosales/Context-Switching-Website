@@ -50,7 +50,7 @@ export async function openGame({ rootDir, pagePath = 'index.html', threeDir = nu
   if (!fixedRun) await page.waitForTimeout(SETTLE_MS);
   await page.evaluate(({ mode, switches, size, city }) => {
     window.reseed?.();
-    // The mode card goes first, since it sets the people, armed share and zombies
+    // The mode card goes first, since it sets the people and armed share
     document.querySelector(`#modecards [data-play="${mode}"]`).click();
     for (const [opt, on] of Object.entries(switches)) {
       const el = document.querySelector(`#worldoptions .switch[data-opt="${opt}"]`);

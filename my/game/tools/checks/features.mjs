@@ -20,7 +20,7 @@ async function section(name, fn) {
   }
 }
 
-const g = await openGame({ rootDir, threeDir, mode: 'zombies' });
+const g = await openGame({ rootDir, threeDir, mode: 'apocalypse' });
 await g.page.evaluate(async () => {
   const sim = await import('/src/7f-sim.js'), cfg = await import('/src/1-config.js'), col = await import('/src/5-collision.js');
   const pg = { ...await import('/src/8b-player-state.js'), ...await import('/src/8e-survivor.js'), ...await import('/src/8h-survivor-hud.js'), ...await import('/src/5c-loot.js') };
@@ -41,37 +41,25 @@ await g.page.evaluate(async () => {
   window.F = { sim, cfg, pg, E, shots, inView, cur: {} };
 });
 
-await section('Zombies: the outbreak', async () => {
-  const line = /(\d[\d,]*) zombies/.exec(g.loadText);
-  const n = await g.page.evaluate(() => F.E.animals.filter(a => a.zombie).length);
-  check('Zombies mode starts with zombies', n > 0 && line !== null && line[1] !== '0', `${n} zombies alive; loading line "${line ? line[0] : 'none'}"`);
-});
-// Health 0 removes them through the sim's own death path
-await section('clearing the outbreak', async () => {
-  await g.page.evaluate(() => { for (const a of F.E.animals) if (a.zombie && a.alive) a.health = 0; });
-  const left = await g.until(() => F.E.animals.filter(a => a.alive && (a.zombie || a.turnAt !== Infinity)).length === 0);
-  check('every zombie gone and nobody turning before the gun tests', left === true, String(left));
-});
-
 await section('rule people', async () => {
   const r = await g.page.evaluate(() => {
     const people = F.E.animals.filter(a => a.type === 'human');
     return { people: people.length, brained: people.filter(a => a.brain !== null).length, armed: people.filter(a => a.gun !== null).length };
   });
   const share = F.cfg.RULE_PEOPLE.armedShare, sd = Math.sqrt(r.people * share * (1 - share));
-  check('in Zombies, no person has a brain', r.people > 0 && r.brained === 0, `${r.brained} brained of ${r.people}`);
-  check('in Zombies, about RULE_PEOPLE.armedShare of people are armed', Math.abs(r.armed - share * r.people) < 4 * sd, `${r.armed} of ${r.people} (4 sd = ${(4 * sd).toFixed(0)})`);
+  check('in Apocalypse, no person has a brain', r.people > 0 && r.brained === 0, `${r.brained} brained of ${r.people}`);
+  check('in Apocalypse, about RULE_PEOPLE.armedShare of people are armed', Math.abs(r.armed - share * r.people) < 4 * sd, `${r.armed} of ${r.people} (4 sd = ${(4 * sd).toFixed(0)})`);
 });
 
 await section('armed people and coyotes', async () => {
   const r = await g.page.evaluate(() => {
-    const c = F.cfg, h = c.HUMAN_KIND_ID, coyote = 1 << c.NPC_KIND_IDS.coyote, zombie = 1 << c.ZOMBIE_KIND_ID;
+    const c = F.cfg, coyote = 1 << c.NPC_TYPE_IDS.coyote;
     const s = F.E.animals.find(a => a.alive && a.gun !== null && a.foe === null), k = F.E.animals.find(a => a.alive && a.type === 'coyote');
     s.answerHit(k);   // the retaliation a coyote's bite triggers
-    return { zombieOnSight: (c.SHOOTS_ON_SIGHT_MASK[h] & zombie) !== 0, coyoteOnSight: (c.SHOOTS_ON_SIGHT_MASK[h] & coyote) !== 0,
-      standsCoyote: (c.ARMED_STANDS_MASK[h] & coyote) !== 0, foe: s.foe === k };
+    return { peopleOnSight: (F.E.peopleShotMask & 1 << c.HUMAN_TYPE_ID) !== 0, coyoteOnSight: (F.E.peopleShotMask & coyote) !== 0,
+      standsCoyote: (c.ARMED_STANDS_MASK[c.HUMAN_TYPE_ID] & coyote) !== 0, foe: s.foe === k };
   });
-  check('armed people shoot zombies on sight, coyotes only once attacked, and stand against both', r.zombieOnSight && !r.coyoteOnSight && r.standsCoyote && r.foe, JSON.stringify(r));
+  check('armed people shoot people on sight, coyotes only once attacked, and stand against coyotes', r.peopleOnSight && !r.coyoteOnSight && r.standsCoyote && r.foe, JSON.stringify(r));
 });
 
 await section('gun loot', async () => {
@@ -153,31 +141,7 @@ await section('gun rounds merge', async () => {
     `rounds ${r.before} to ${r.after}, ${r.guns} gun in the inventory, magazine still ${r.mag}`);
 });
 
-await section('zombie skin', async () => {
-  await g.page.evaluate(async () => {
-    F.r = { ...await import('/src/7n-animal-renderer.js'), ...await import('/src/7l-figure-materials.js') };
-    const z = F.E.animals.find(a => a.alive && a.type === 'human' && !a.zombie && a.gun === null);
-    z.turn(); z.foodNeed = 0;
-    F.cur = { z };
-  });
-  let r = false;
-  for (const end = Date.now() + WAIT_LIMIT_MS; !r && Date.now() < end; await g.page.waitForTimeout(2000)) {
-    r = await g.page.evaluate(() => {
-      const { z } = F.cur, H = F.r.animalRenderer.human, av = F.E.avatar;
-      if (!z.alive) return { died: true };
-      const k = H.lookOwner.indexOf(z);
-      if (k >= 0) return { drawn: H.look.array[k * 4], want: F.r.zombieSkinRGB(z.look), own: z.look.skinRGB };
-      const x = av.position.x + 3, w = av.position.z;
-      z.position.x = x; z.position.z = w; z.freeX = x; z.freeZ = w; z._fx = x; z._fz = w;
-      return false;
-    });
-  }
-  if (!r) throw new Error('Timeout');
-  check('a zombie is drawn with the green-blended skin', !r.died && r.drawn === r.want && r.want !== r.own,
-    r.died ? 'it died first' : `drawn ${r.drawn.toString(16)}, own ${r.own.toString(16)}`);
-});
-
-await section('aiming at people (Zombies)', async () => {
+await section('aiming at people (Apocalypse)', async () => {
   // The player may start in a cabin, whose walls hide it from everyone
   await g.page.evaluate(async () => { F.prov = await import('/src/4-provider.js'); F.col = await import('/src/5-collision.js'); });
   await g.until(() => {
@@ -190,7 +154,7 @@ await section('aiming at people (Zombies)', async () => {
   });
   const setup = await g.page.evaluate(() => {
     const av = F.E.avatar, now = F.E.time;
-    const rule = F.E.animals.filter(a => a.alive && a.type === 'human' && a.brain === null && !a.zombie && a.gun !== null && a.foe === null);
+    const rule = F.E.animals.filter(a => a.alive && a.type === 'human' && a.brain === null && a.gun !== null && a.foe === null);
     const out = {};
     for (const armed of [true, false]) {
       const p = rule[armed ? 0 : 1];
@@ -212,16 +176,6 @@ await section('aiming at people (Zombies)', async () => {
     return F.cur.fled && (F.cur.shot || s.lastShotAt > 0) ? { fled: true, shotHit: !!F.cur.shot, fired: s.lastShotAt > 0 } : false;
   });
   check('the unarmed one flees the player, the armed one fires at the player', r.fled && r.fired, JSON.stringify(r));
-});
-
-await section('outbreak share', async () => {
-  const r = await g.page.evaluate(() => {
-    const count = () => F.E.animals.filter(a => a.type === 'human' && a.zombie).length, before = count();
-    const want = F.E.animals.filter(a => a.seedZombie && !a.zombie).length;   // none are rolled with Zombies off
-    F.E.startOutbreak();   // as Zombies mode starts
-    return { z: count() - before, want };
-  });
-  check('the zombie slice turns at the start', r.z === r.want, `${r.z} zombies, ${r.want} expected`);
 });
 
 await section('death fall', async () => {

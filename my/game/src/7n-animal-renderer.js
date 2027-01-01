@@ -43,7 +43,7 @@ import {
   paintHumanAtlas, paintQuadrupedAtlas
 } from './7k-skin-painters.js';
 import {
-  HUMAN_INSTANCE_ATTRS, writeHumanDown, skinOf, writeHumanLook, humanCardWidth, coatMaterial, HUMAN_RAG_TEXELS,
+  HUMAN_INSTANCE_ATTRS, writeHumanDown, writeHumanLook, humanCardWidth, coatMaterial, HUMAN_RAG_TEXELS,
   HUMAN_VERTEX_PARS, HUMAN_VERTEX_MAIN, humanMaterials, BB_BAKE_OUT, billboardMaterials
 } from './7l-figure-materials.js';
 import {
@@ -165,8 +165,7 @@ class AnimalRenderer {
         const b = rest.boundingBox;
         return { depth: Math.max(b.max.z, -b.min.z), width: Math.max(b.max.x, -b.min.x) };
       })(),
-      lookOwner: new Array(this.MAX_INSTANCES).fill(null),
-      lookZombie: new Uint8Array(this.MAX_INSTANCES)        // turning redraws the skin
+      lookOwner: new Array(this.MAX_INSTANCES).fill(null)
     };
 
     const gun = buildGunMesh(false);
@@ -217,8 +216,7 @@ class AnimalRenderer {
       frame: perCard('bFrame'),
       tint: perCard('bTint'),
       width: perCard('bWidth', 1),
-      cardOwner: new Array(cardMax).fill(null),
-      cardZombie: new Uint8Array(cardMax)
+      cardOwner: new Array(cardMax).fill(null)
     };
   }
 
@@ -707,10 +705,10 @@ class AnimalRenderer {
       frame[o + 3] = a.moving ? 1 + ((Math.round(a.animTime * BB_PHASE_K) % BB_PHASES) + BB_PHASES) % BB_PHASES : 0;
     }
     p.billboarded++;
-    if (B.cardOwner[n] === a && B.cardZombie[n] === +a.zombie) return;
-    B.cardOwner[n] = a; B.cardZombie[n] = +a.zombie;
+    if (B.cardOwner[n] === a) return;
+    B.cardOwner[n] = a;
     if (human) {
-      tint[o] = skinOf(a); tint[o + 1] = L.shirt; tint[o + 2] = L.pants; tint[o + 3] = HUMAN_HAIR[+L.female][L.variant];
+      tint[o] = L.skinRGB; tint[o + 1] = L.shirt; tint[o + 2] = L.pants; tint[o + 3] = HUMAN_HAIR[+L.female][L.variant];
       width[n] = humanCardWidth(L);
     } else {
       tint[o] = p.cardTints[a.sex]; tint[o + 1] = tint[o + 2] = tint[o + 3] = 0;
@@ -737,9 +735,9 @@ class AnimalRenderer {
       this._humanPose.pose(a.fall, row, H.ragdoll.image.data, a.position.x, originY, a.position.z, a.facingAngle);
       d.ragdollBones = true;
     } else writeHumanDown(a, now, H.lieHalf, down, o);
-    if (H.lookOwner[n] === a && H.lookZombie[n] === +a.zombie) return;
-    H.lookOwner[n] = a; H.lookZombie[n] = +a.zombie;
-    writeHumanLook(a.look, H.look.array, H.shape.array, o, skinOf(a));
+    if (H.lookOwner[n] === a) return;
+    H.lookOwner[n] = a;
+    writeHumanLook(a.look, H.look.array, H.shape.array, o);
     d.looksFrom = Math.min(d.looksFrom, n);
   }
 
