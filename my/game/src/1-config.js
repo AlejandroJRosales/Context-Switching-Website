@@ -560,11 +560,20 @@ export const NPC_REF_MASS_KG = {
 };
 
 const walkUnits = type => GAIT_MS[type].walk / NPC_UNIT;   // Arena units per second
+// How a calm rule animal spends its time. Without a row it goes for any need at once, however small
+const DEER_WANDER = {
+  needFrom: 5, needUntil: 0.5,   // it goes to eat or drink at the first, and stops at the second, out of NEED_FULL
+  calmS: 10,                     // keeps going this long after the threat is out of sight
+  legM: [60, 200],               // length of one straight walk
+  turnRad: 0.6,                  // most it turns between walks with nothing in the way
+  clearM: 3,                     // open ground a new direction needs ahead
+  fleeKeepRad: 1.75              // a fleeing one holds its heading until it is this far off straight away from the threat
+};
 // Arena units, and relation fields such as `hunts` name species
 export const SPECIES = {
   human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, armedStands: { coyote: true }, food: null, grazes: true, crates: true, speed: walkUnits('human'), health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: PEOPLE_GRACE, childDrop: 20 },
   coyote: { brain: false, hunts: { deer: true, human: true }, carrion: { deer: true, human: true }, nightPrey: { human: true }, pack: true, food: 'deer', grazes: false, speed: walkUnits('coyote'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 6.5, lift: 11.5, grace: WILDLIFE_GRACE, childDrop: 10 },
-  deer: { brain: false, hunts: {}, food: 'plant', grazes: true, speed: walkUnits('deer'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 }
+  deer: { brain: false, hunts: {}, food: 'plant', grazes: true, wander: DEER_WANDER, speed: walkUnits('deer'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 }
 };
 export const NPC_TYPES = Object.keys(SPECIES);
 export const NPC_GENE_START = { strength: 1, toughness: 1 };

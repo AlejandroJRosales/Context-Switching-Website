@@ -159,6 +159,8 @@ export class Animal extends Entity {
 
     this.targets = { food: new SenseTarget(), water: new SenseTarget(), predator: new SenseTarget(), mate: new SenseTarget() };
     this.priority = null;          // a goal such as 'predator' or 'food', or null when exploring
+    this.seeking = { food: false, water: false };   // true from needFrom down to needUntil, for species with a wander row
+    this.calmAt = -Infinity;       // when it stops being wary of the last threat
     this.speedScale = 1;
     this.sprinting = false;
     this.nextAttackAt = 0;
@@ -399,25 +401,35 @@ export class Animal extends Entity {
     if (Math.random() <= 1 - Math.pow(1 - RULE_EXPLORE_P, RULE_THINK_TICKS)) this.newExploreCoords();
     this.searchByRules(grid);
     const { food, water, predator, mate } = this.targets;
+    const wander = this.spec.wander, lastGoal = this.priority, hitWall = this.bumpScale < 1;
+    const goal = { food: food.known && this.wants('food'), water: water.known && this.wants('water'), mate: mate.known && this.wants('mate') };
 
     let best = null, bestV = -Infinity;
     if (predator.known && this.avoidNeed > bestV) { best = 'predator'; bestV = this.avoidNeed; }
     // A night hunt outranks all but fleeing
     if (this.quarry !== null && best === null) { best = 'hunt'; bestV = Infinity; }
-    if (food.known && this.foodNeed > bestV) { best = 'food'; bestV = this.foodNeed; }
-    if (water.known && this.waterNeed > bestV) { best = 'water'; bestV = this.waterNeed; }
-    if (mate.known && this.reproductionNeed > bestV) { best = 'mate'; bestV = this.reproductionNeed; }
+    // It finishes a meal or a drink before the other, or two close needs would turn it back and forth
+    if (wander && best === null && (lastGoal === 'food' || lastGoal === 'water') && goal[lastGoal]) { best = lastGoal; bestV = Infinity; }
+    if (goal.food && this.foodNeed > bestV) { best = 'food'; bestV = this.foodNeed; }
+    if (goal.water && this.waterNeed > bestV) { best = 'water'; bestV = this.waterNeed; }
+    if (goal.mate && this.reproductionNeed > bestV) { best = 'mate'; bestV = this.reproductionNeed; }
     // The body of someone it shot comes before everything but fleeing
     const lootBody = this.bodyToLoot();
     if (best !== 'predator' && lootBody !== null) best = 'loot';
     // A fight comes before all but fleeing, while prey is shot within the food goal instead
     if (best !== 'predator' && this.gun !== null && this.fightTarget(ecosystem.time) !== null) best = 'fight';
     this.priority = best;
+    if (wander && best === 'predator') this.calmAt = ecosystem.time + wander.calmS;
+    // The old focus can lie back toward a threat or behind the wall
+    if (wander && best === null && (lastGoal !== null || hitWall)) this.newExploreCoords();
 
     const x = this.position.x, z = this.position.z;
     if (best === 'predator') {
       const ax = x - predator.x, az = z - predator.z;
-      if (ax !== 0 || az !== 0) this.headTo(wrapAngle(Math.atan2(ax, az)));
+      if (ax !== 0 || az !== 0) {
+        const away = wrapAngle(Math.atan2(ax, az));
+        this.headTo(wander ? this.fleeAngle(away, lastGoal === 'predator', hitWall) : away);
+      }
     } else if (best === 'hunt') { this.focusX = this.quarry.position.x; this.focusZ = this.quarry.position.z; }
     else if (best === 'loot') { this.focusX = lootBody.position.x; this.focusZ = lootBody.position.z; }
     else if (best === 'food') { this.focusX = food.x; this.focusZ = food.z; }
@@ -432,6 +444,33 @@ export class Animal extends Entity {
     this.bumpScale = 1;
     if (best !== 'predator' && !fighting) this.aimAtFocus();
     this.moving = !fighting;
+  }
+
+  // Straight away from the nearest threat flips it back and forth between two threats, or against a wall
+  fleeAngle(away, fleeing, hitWall) {
+    const { fleeKeepRad, clearM } = this.spec.wander, { x, z } = this.position;
+    const turn = shortestTurn(away - this.heading);
+    if (fleeing && !hitWall && Math.abs(turn) < fleeKeepRad) return this.heading;
+    // Halfway, so it slips out sideways between two threats
+    const wanted = fleeing && !hitWall ? this.heading + turn / 2 : away;
+    const side = turn > 0 ? -1 : 1;   // toward its present heading, tried first
+    for (let off = 0; off <= fleeKeepRad; off += fleeKeepRad / 5) {
+      for (const angle of [wanted + side * off, wanted - side * off]) {
+        if (isOpen(x + Math.sin(angle) * clearM, z + Math.cos(angle) * clearM)) return wrapAngle(angle);
+      }
+    }
+    return wrapAngle(wanted);
+  }
+
+  // Any need counts for a species without a wander row
+  wants(need) {
+    const W = this.spec.wander;
+    if (!W) return true;
+    if (need !== 'mate') {
+      const level = need === 'food' ? this.foodNeed : this.waterNeed;
+      this.seeking[need] = level >= (this.seeking[need] ? W.needUntil : W.needFrom);
+    }
+    return ecosystem.time >= this.calmAt && (need === 'mate' ? this.lookForMate : this.seeking[need]);
   }
 
   aimAtFocus() {
@@ -749,7 +788,22 @@ export class Animal extends Entity {
     target.see(spot, dx / h, dz / h, dy / Math.hypot(h, dy), Math.min(1, h / this.visionDistance));
   }
 
+  // Roughly straight on, turning further with each try that is blocked
+  aheadCoords() {
+    const { turnRad, legM: [shortest, longest], clearM } = this.spec.wander, tries = 12;
+    for (let k = 0; k < tries; k++) {
+      const spread = turnRad + (Math.PI - turnRad) * k / (tries - 1);
+      const angle = this.heading + (Math.random() * 2 - 1) * spread, leg = shortest + Math.random() * (longest - shortest);
+      const dx = Math.sin(angle), dz = Math.cos(angle), { x, z } = this.position;
+      if (!isOpen(x + dx * clearM, z + dz * clearM) || !isOpen(x + dx * leg, z + dz * leg)) continue;
+      this.focusX = x + dx * leg; this.focusZ = z + dz * leg;
+      return true;
+    }
+    return false;
+  }
+
   newExploreCoords() {
+    if (this.spec.wander && this.aheadCoords()) return;
     for (let k = 0; k < 10; k++) {
       this.focusX = ecosystem.minX + Math.random() * (ecosystem.maxX - ecosystem.minX);
       this.focusZ = ecosystem.minZ + Math.random() * (ecosystem.maxZ - ecosystem.minZ);
