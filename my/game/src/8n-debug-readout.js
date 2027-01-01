@@ -6,6 +6,9 @@ import {
   perfProbe
 } from './2-core.js';
 import {
+  treeOcclusion
+} from './2b-tree-occlusion.js';
+import {
   renderer, scene, MSAA_SAMPLES, sun, sunShade, hemi, moon, camera, msaa, viewPos
 } from './3-gfx.js';
 import {
@@ -78,12 +81,11 @@ const debugReadout = {
     const samples = graphics.highOrUltra ? MSAA_SAMPLES : 1, px = size.x * size.y;
     // 0 while a map is not made
     const side = target => renderer.shadowMap.enabled && target ? target.width : 0;
-    const moverSide = side(sun.shadow.map), nearSide = side(sunShade.statics.near.target);
-    const worldSide = side(sunShade.statics.world.target);
-    const shadowPx = moverSide * moverSide + nearSide * nearSide + worldSide * worldSide;
-    // Two canvas buffers of 4 B, the MSAA samples plus their resolved copy, and shadow maps at 8 B a texel
+    const moverSide = side(sun.shadow.map), nearSide = side(sunShade.staticNear.target);
+    const shadowPx = moverSide * moverSide + nearSide * nearSide;
+    // Two canvas buffers of 4 B, the MSAA samples plus their resolved copy, tree occlusion, and shadow maps at 8 B a texel
     const colorB = MSAA_HALF_FLOAT ? 8 : 4;
-    const fbBytes = px * 8 + (graphics.highOrUltra ? px * samples * (colorB + 4) + px * colorB : 0) + shadowPx * 8;
+    const fbBytes = px * 8 + (graphics.highOrUltra ? px * samples * (colorB + 4) + px * colorB + treeOcclusion.bytes(px) : 0) + shadowPx * 8;
     const heap = performance.memory ? `JS heap ${mb(performance.memory.usedJSHeapSize)} of ${mb(performance.memory.jsHeapSizeLimit)} MB` :
       'JS heap: not reported by this browser';
     const B = this.battery;
@@ -95,7 +97,7 @@ const debugReadout = {
     return [
       `CPU: ${navigator.hardwareConcurrency || '?'} logical cores | ${busy}`,
       `GPU: ${wait} | ${(px / 1e6).toFixed(2)} M px x ${samples} sample${samples > 1 ? 's' : ''} = ` +
-      `${(px * samples / 1e6).toFixed(1)} M samples per frame | shadow maps ${shadowPx ? `movers ${moverSide}^2, near ${nearSide}^2, world ${worldSide ? `${worldSide}^2` : 'off'}` : 'off'}`,
+      `${(px * samples / 1e6).toFixed(1)} M samples per frame | shadow maps ${shadowPx ? `movers ${moverSide}^2, near ${nearSide}^2` : 'off'}`,
       `Memory: ${heap} | device ${navigator.deviceMemory ? `~${navigator.deviceMemory} GB` : 'not reported'} | ` +
       `framebuffers ~${mb(fbBytes)} MB (est.) | three: ${m.geometries} geometries, ${m.textures} textures`,
       `Battery: ${battery}`

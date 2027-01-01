@@ -2,9 +2,9 @@
 
 export const MAP_SIZE_SCALES = Array.from({ length: 10 }, (_, i) => 20 + 10 * i);
 export const WORLD_SIZES = {
-  small: { mapSize: 4, people: 1000 },
-  medium: { mapSize: 5, people: 2000 },
-  large: { mapSize: 6, people: 4000 }
+  small: { mapSize: 4, people: 500 },
+  medium: { mapSize: 5, people: 1000 },
+  large: { mapSize: 6, people: 2000 }
 };
 export const CITY_LADDER = [500, 350, 200];
 export const DEFAULT_LEVELS = 3;
@@ -889,21 +889,40 @@ export const WILD_LOOK = {
   }
 };
 
-const SHADOW_STATIC_HEIGHT_M = 600;   // metres above and below a static map's centre
-// Sizes are texels a side, capped by the GPU, where 8192 costs about 512 MB and 4096 about 128 MB
+const SHADOW_STATIC_HEIGHT_M = 600;   // metres above and below the static map's centre
+// Sizes are texels a side, capped by the GPU, where 4096 costs about 128 MB
 export const SHADOW_BY_LEVEL = {
   low: { maps: false, hillSoftness: WILD_LOOK.shadowSoftness },
   high: {
     maps: true, hillSoftness: WILD_LOOK.shadowSoftness, boxHalf: SHADOW_BOX_HALF, nearMapMax: SHADOW_MAP_MAX,
-    moverMapMax: SHADOW_MAP_MAX, worldMapMax: 0, staticHeightM: SHADOW_STATIC_HEIGHT_M, softness: SHADOW_SOFTNESS,
+    moverMapMax: SHADOW_MAP_MAX, staticHeightM: SHADOW_STATIC_HEIGHT_M, softness: SHADOW_SOFTNESS,
     // Caps on redraws, by sun turn and by animals nearer than moverDist
     sunStepDeg: SHADOW_SUN_STEP_DEG, moverHz: SHADOW_ANIMAL_HZ, moverDist: SHADOW_ANIMAL_DIST
   },
   ultra: {
     maps: true, hillSoftness: 2 * WILD_LOOK.shadowSoftness, boxHalf: SHADOW_BOX_HALF, nearMapMax: SHADOW_MAP_MAX,
-    moverMapMax: SHADOW_MAP_MAX, worldMapMax: 8192, staticHeightM: SHADOW_STATIC_HEIGHT_M, softness: 1,
+    moverMapMax: SHADOW_MAP_MAX, staticHeightM: SHADOW_STATIC_HEIGHT_M, softness: 1,
     sunStepDeg: SHADOW_SUN_STEP_DEG, moverHz: SHADOW_ANIMAL_HZ, moverDist: SHADOW_ANIMAL_DIST
   }
+};
+
+// Screen space ambient occlusion on trees, which darkens the gaps between leaves
+export const TREE_OCCLUSION = {
+  radiusM: 1.2,
+  strength: 1.5,
+  least: 0.45,                     // light left in the deepest gap
+  biasM: 0.03, biasPerM: 0.002,    // ignored height, growing with distance as depth loses precision
+  maxScreen: 0.1,                  // cap on the radius, as a share of the screen's height
+  turns: 3,                        // of the sample spiral
+  fadeM: [60, 110],
+  blurTexels: 4, blurSlope: 0.04,  // distance change a texel, as a share of distance, that still counts as one surface
+  sunlit: [0.25, 0.7], sunlitKeep: 0.6   // brightness range over which sunlit leaves keep this share of their light
+};
+// Null is off, and `scale` is the pass's share of the frame's width and height
+export const TREE_OCCLUSION_BY_LEVEL = {
+  low: null,
+  high: { samples: 8, scale: 0.5 },
+  ultra: { samples: 16, scale: 0.5 }
 };
 
 // A null far reaches the loaded world's corners plus farMargin
@@ -974,6 +993,7 @@ export const KEY_BINDINGS = {
   right: ['KeyD', 'ArrowRight'],
   jump: ['Space'],
   run: ['ShiftLeft', 'ShiftRight'],
+  crouch: ['ControlLeft', 'ControlRight'],
   view: ['KeyV']
 };
 

@@ -26,12 +26,20 @@ export const knobEl = document.getElementById('knob');
 export const climbEl = document.getElementById('climb');
 const upEl = document.getElementById('up');
 const downEl = document.getElementById('down');
+
+// Shared by the crouch key and the stick's double tap
+function toggleCrouch() {
+  if (!player.inCar && !player.flying && !pov.global) stance.toggleCrouch();
+}
+
 export function bindKeys() {
   addEventListener('pointerdown', e => { controls.pointerType = e.pointerType; }, true);
   addEventListener('keydown', e => {
     keys.add(e.code);
     wake();
     if (KEY_BINDINGS.jump.includes(e.code) && play.active) e.preventDefault();
+    // A toggle, since holding Control with W would close the browser tab. Off with the mouse free, so copying text never crouches
+    if (KEY_BINDINGS.crouch.includes(e.code) && !e.repeat && play.locked) toggleCrouch();
   });
   addEventListener('keyup', e => { keys.delete(e.code); wake(); });
 }
@@ -88,7 +96,7 @@ export function bindTouch() {
         stickEl.classList.add('on');
         const now = performance.now();
         if (now - lastStickTapAt < TAP_GAP_MS) {
-          if (!player.inCar && !player.flying) stance.toggleCrouch();
+          toggleCrouch();
           lastStickTapAt = 0;
         } else lastStickTapAt = now;
       } else if (controls.lookId === null) {

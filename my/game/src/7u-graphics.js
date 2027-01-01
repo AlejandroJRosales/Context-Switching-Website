@@ -2,11 +2,14 @@ import * as THREE from 'three';
 import {
   EYE_HEIGHT, LOW_PIXEL_RATIO, CAMERA_NEAR, GLOBAL_VIEW, FOG_EDGE, SHADOW_BY_LEVEL, VIEW_BY_LEVEL, LOW_NPC_LOD_DIST,
   LOW_FAR_STAT_DIST, GRAPHICS_KEY, SHADOW_AHEAD, HIGH_NPC_LOD_DIST, HIGH_FAR_STAT_DIST, SHADOW_FOLLOW_STEP, SUN_DIST,
-  SHADOWS_ENABLED, DETAIL
+  SHADOWS_ENABLED, DETAIL, TREE_OCCLUSION_BY_LEVEL
 } from './1-config.js';
 import {
   invalidate
 } from './2-core.js';
+import {
+  treeOcclusion
+} from './2b-tree-occlusion.js';
 import {
   renderer, scene, camera, sun, msaa, perf, detailOn, sunShade, savedGraphics, hazeOff, snapToTexels
 } from './3-gfx.js';
@@ -31,12 +34,9 @@ export const graphics = {
   get highOrUltra() { return this.level !== 'low'; },
   sunStepCos: 1,       // cosine of the turn before the maps redraw
   _nearBox: { target: new THREE.Vector3() },
-  _worldBox: { target: new THREE.Vector3() },
-  staticCentreY: 0,    // the player's ground when it was taken
-  staticCentreVersion: -1,   // providers.version at that time
   anchor: new THREE.Vector3(Infinity, 0, Infinity),
   sunDir: new THREE.Vector3(-0.5, 1, 0.4).normalize(),
-  staticSunDir: new THREE.Vector3(),   // at the last redraw of every static map
+  staticSunDir: new THREE.Vector3(),   // at the last redraw of the static map
   lastRefresh: -1e9,
   force: true,
   staticVersion: -1,
@@ -59,6 +59,7 @@ export const graphics = {
     animalRenderer.humanDetail(detail);
     const pr = Math.min(devicePixelRatio, high ? 2 : LOW_PIXEL_RATIO);
     if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
+    treeOcclusion.use(TREE_OCCLUSION_BY_LEVEL[this.level], renderer.capabilities);
     if (!high) msaa.dispose();
     perf.lowPower = !high;
     perf.npcLodDist = high ? HIGH_NPC_LOD_DIST : LOW_NPC_LOD_DIST;
@@ -75,7 +76,6 @@ export const graphics = {
     }
     sun.castShadow = on;
     if (!on) sunShade.staticOff();
-    else if (!S.worldMapMax) sunShade.staticOff('world');
     this.force = true;
     this.placeSun();
     invalidate();
@@ -130,7 +130,7 @@ export const graphics = {
     return Math.hypot(farX, farZ, S.staticHeightM);
   },
 
-  // Reaches as far toward the sun as the world map's, so ridge trees up-sun shade the box too
+  // Reaches across the whole world toward the sun, so ridge trees up-sun shade the box too
   nearBox(S) {
     const box = this._nearBox;
     box.sunDir = this.sunDir;
@@ -142,25 +142,6 @@ export const graphics = {
     box.distance = this.staticReach(box.target, S) + 1;
     box.near = 1;
     box.far = box.distance + depthPastCentre;
-    return box;
-  },
-
-  // The centre's height is held for the world, since following the player would shift the map each redraw
-  worldBox(S) {
-    const box = this._worldBox, b = providers.active.bounds;
-    box.sunDir = this.sunDir;
-    box.size = Math.min(S.worldMapMax, renderer.capabilities.maxTextureSize);
-    box.softness = S.softness;
-    if (providers.version !== this.staticCentreVersion) {
-      this.staticCentreY = renderInputs.player.pos.y - EYE_HEIGHT;
-      this.staticCentreVersion = providers.version;
-    }
-    box.target.set((b.minX + b.maxX) / 2, this.staticCentreY, (b.minZ + b.maxZ) / 2);
-    const reach = this.staticReach(box.target, S);
-    box.half = reach;
-    box.distance = reach + 1;
-    box.near = 1;
-    box.far = 2 * reach + 2;
     return box;
   },
 
@@ -207,10 +188,9 @@ export const graphics = {
     const dx = aim.x - this.anchor.x, dz = aim.z - this.anchor.z;
     const moved = !(dx * dx + dz * dz <= SHADOW_FOLLOW_STEP * SHADOW_FOLLOW_STEP);
     const S = SHADOW_BY_LEVEL[this.level];
-    // Static maps redraw only when the sun turns, the world changes or the near box moves
-    const sunOrWorld = this.force || providers.version !== this.staticVersion;
-    const nearDue = sunOrWorld || moved, worldDue = sunOrWorld && S.worldMapMax > 0;
-    const due = nearDue || this.castersChanged(false) ||
+    // The static map redraws only when the sun turns, the world changes or its box moves
+    const staticDue = this.force || providers.version !== this.staticVersion || moved;
+    const due = staticDue || this.castersChanged(false) ||
       (now - this.lastRefresh >= 1000 / S.moverHz && this.animalsChanged(false));
     if (!due) return;
     if (this.force || moved) {
@@ -222,13 +202,13 @@ export const graphics = {
     // Set here so the record is in the new map's space
     sun.updateMatrixWorld();
     sun.shadow.updateMatrices(sun);
-    if (nearDue) sunShade.drawStatic('near', this.nearBox(S));
-    if (worldDue) sunShade.drawStatic('world', this.worldBox(S));
+    if (staticDue) {
+      sunShade.drawStatic(this.nearBox(S));
+      this.staticSunDir.copy(this.sunDir);
+    }
     this.staticVersion = providers.version;
     this.animalsChanged(true);
     this.castersChanged(true);
-    // Frequent small redraws would otherwise keep the world map behind the sun
-    if (sunOrWorld) this.staticSunDir.copy(this.sunDir);
     this.lastRefresh = now;
     this.force = false;
   }

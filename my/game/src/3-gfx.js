@@ -8,6 +8,9 @@ import {
 import {
   wrapAngle, smooth01
 } from './2-core.js';
+import {
+  treeOcclusion, SHADE_TREES_GLSL, fullScreenPass, FULL_SCREEN_VERTEX
+} from './2b-tree-occlusion.js';
 
 export function savedGraphics() {
   try { const v = localStorage.getItem(GRAPHICS_KEY); return GRAPHICS_LEVELS.includes(v) ? v : null; }
@@ -93,17 +96,14 @@ function shadowBias(depthM) {
           ${at}`);
   } else console.warn('Shadow edge fade not applied: three\'s shadow chunk changed');
 }
-// Combined by min, so overlaps are never darker than the darkest layer
-function staticMap() {
-  return {
-    target: null, camera: null,
-    on: { value: 0 },                          // 1 once drawn
-    map: { value: null },
-    matrix: { value: new THREE.Matrix4() },
-    params: { value: new THREE.Vector4() }     // x texels a side, y depth bias, z softness in texels
-  };
-}
-const staticNear = staticMap(), staticWorld = staticMap();
+// Combined with the movers' map by min, so overlaps are never darker than the darkest layer
+const staticNear = {
+  target: null, camera: null,
+  on: { value: 0 },                          // 1 once drawn
+  map: { value: null },
+  matrix: { value: new THREE.Matrix4() },
+  params: { value: new THREE.Vector4() }     // x texels a side, y depth bias, z softness in texels
+};
 
 export const sunShade = {
   uniforms: {
@@ -115,11 +115,9 @@ export const sunShade = {
     uHorizonSun: { value: new THREE.Vector4() },           // x blend toward the second tile, y the sun's slope, zw 1 / atlas size
     uHorizonSoft: { value: WILD_LOOK.shadowSoftness },     // set from hillSoftness in SHADOW_BY_LEVEL
     uStaticNearOn: staticNear.on, uStaticNearMap: staticNear.map,
-    uStaticNearMatrix: staticNear.matrix, uStaticNearParams: staticNear.params,
-    uStaticWorldOn: staticWorld.on, uStaticWorldMap: staticWorld.map,
-    uStaticWorldMatrix: staticWorld.matrix, uStaticWorldParams: staticWorld.params
+    uStaticNearMatrix: staticNear.matrix, uStaticNearParams: staticNear.params
   },
-  statics: { near: staticNear, world: staticWorld },
+  staticNear,
   depthBySide: null, // by the side three's shadow pass would draw
 
   setMoverMap(S) {
@@ -134,8 +132,8 @@ export const sunShade = {
     sun.shadow.radius = S.softness;
   },
 
-  drawStatic(name, box) {
-    const s = this.statics[name];
+  drawStatic(box) {
+    const s = this.staticNear;
     if (s.target && s.target.width !== box.size) { s.target.dispose(); s.target = null; }
     if (!s.target) {
       s.target = new THREE.WebGLRenderTarget(box.size, box.size,
@@ -193,12 +191,11 @@ export const sunShade = {
   },
 
   // Reads lit and frees its GPU memory
-  staticOff(name) {
-    for (const s of name ? [this.statics[name]] : Object.values(this.statics)) {
-      s.on.value = 0;
-      s.map.value = null;
-      if (s.target) { s.target.dispose(); s.target = null; }
-    }
+  staticOff() {
+    const s = this.staticNear;
+    s.on.value = 0;
+    s.map.value = null;
+    if (s.target) { s.target.dispose(); s.target = null; }
   }
 };
 
@@ -237,10 +234,10 @@ THREE.Material.prototype.onBuild = function (object, sh) {
   if (chunk.split(atStart).length === 2 && chunk.split(atShadow).length === 2) {
     THREE.ShaderChunk.lights_pars_begin = pars + `
 uniform vec3 uSunShadeSun;
-uniform float uHorizonOn, uHorizonSoft, uStaticNearOn, uStaticWorldOn;
-uniform sampler2D uHorizonMap, uStaticNearMap, uStaticWorldMap;
-uniform vec4 uHorizonGrid, uHorizonTiles, uHorizonSun, uStaticNearParams, uStaticWorldParams;
-uniform mat4 uStaticNearMatrix, uStaticWorldMatrix;
+uniform float uHorizonOn, uHorizonSoft, uStaticNearOn;
+uniform sampler2D uHorizonMap, uStaticNearMap;
+uniform vec4 uHorizonGrid, uHorizonTiles, uHorizonSun, uStaticNearParams;
+uniform mat4 uStaticNearMatrix;
 // 1 is lit, also outside the baked grid and before the bake
 float sunShadeHills( vec3 w ) {
 	if ( uHorizonOn < 0.5 ) return 1.0;
@@ -261,15 +258,7 @@ float sunShade;   // declared out here since three unrolls the loop without a sc
 		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
 		if ( directLight.visible && receiveShadow ) {
 			sunShade = min( sunShade, getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) );
-			if ( uStaticNearOn > 0.5 || uStaticWorldOn > 0.5 ) {
-				vec4 nearCoord = uStaticNearMatrix * vec4( sunShadeW, 1.0 );
-				float nearShade = uStaticNearOn > 0.5 ? getShadow( uStaticNearMap, uStaticNearParams.xx, uStaticNearParams.y, uStaticNearParams.z, nearCoord ) : 1.0;
-				// The world map takes over across the near map's fading edge
-				vec2 nearEdge = min( nearCoord.xy, 1.0 - nearCoord.xy );
-				float nearCover = uStaticNearOn * smoothstep( 0.0, ${SHADOW_EDGE_FADE.toFixed(4)}, min( nearEdge.x, nearEdge.y ) );
-				float worldShade = uStaticWorldOn > 0.5 ? getShadow( uStaticWorldMap, uStaticWorldParams.xx, uStaticWorldParams.y, uStaticWorldParams.z, uStaticWorldMatrix * vec4( sunShadeW, 1.0 ) ) : 1.0;
-				sunShade = min( sunShade, min( nearShade, mix( worldShade, 1.0, nearCover ) ) );
-			}
+			if ( uStaticNearOn > 0.5 ) sunShade = min( sunShade, getShadow( uStaticNearMap, uStaticNearParams.xx, uStaticNearParams.y, uStaticNearParams.z, uStaticNearMatrix * vec4( sunShadeW, 1.0 ) ) );
 		}
 		#endif
 		directLight.color *= sunShade;`);
@@ -292,11 +281,12 @@ export function resetGroundPlane() { ground.visible = true; ground.position.y = 
 
 // Low and VR draw directly
 export const msaa = {
-  target: null, qScene: null, qCam: null, quad: null, _size: new THREE.Vector2(),
+  target: null, present: null, _size: new THREE.Vector2(),
 
   ensure() {
     renderer.getDrawingBufferSize(this._size);
     const w = Math.max(1, this._size.x), h = Math.max(1, this._size.y);
+    if (this.target !== null && !!this.target.depthTexture !== treeOcclusion.on) this.dispose();
     if (this.target === null) {
       const ext = renderer.extensions;
       const half = MSAA_HALF_FLOAT && (ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float'));
@@ -304,36 +294,37 @@ export const msaa = {
         samples: MSAA_SAMPLES, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType
       });
       if (!half) this.target.texture.colorSpace = THREE.SRGBColorSpace;
-      if (this.quad === null) {
-        const mat = new THREE.ShaderMaterial({
-          uniforms: { tDiffuse: { value: null } },
-          vertexShader: `varying vec2 vUv;
-void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      if (treeOcclusion.on) this.target.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+      if (this.present === null) {
+        this.present = fullScreenPass(new THREE.ShaderMaterial({
+          uniforms: { tDiffuse: { value: null }, uOcclude: { value: 0 }, ...treeOcclusion.uniforms },
+          vertexShader: FULL_SCREEN_VERTEX,
           fragmentShader: `uniform sampler2D tDiffuse;
+uniform float uOcclude;
 varying vec2 vUv;
-void main() {
+${SHADE_TREES_GLSL}void main() {
   gl_FragColor = texture2D(tDiffuse, vUv);
+  if (uOcclude > 0.5) gl_FragColor = vec4(shadeTrees(gl_FragColor.rgb, 1.0 - gl_FragColor.a, vUv), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`,
           depthTest: false, depthWrite: false
-        });
-        this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
-        this.quad.frustumCulled = false;
-        this.qScene = new THREE.Scene();
-        this.qScene.add(this.quad);
-        this.qCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        }));
       }
-      this.quad.material.uniforms.tDiffuse.value = this.target.texture;
+      this.present.uniforms.uOcclude.value = treeOcclusion.on ? 1 : 0;
+      this.present.uniforms.tDiffuse.value = this.target.texture;
     } else if (this.target.width !== w || this.target.height !== h) this.target.setSize(w, h);
     return this.target;
   },
 
   render() {
     renderer.setRenderTarget(this.ensure());
+    treeOcclusion.mark.value = treeOcclusion.on ? 1 : 0;
     renderer.render(scene, camera);
+    treeOcclusion.mark.value = 0;
+    if (treeOcclusion.on) treeOcclusion.render(renderer, this.target, camera);
     renderer.setRenderTarget(null);
-    renderer.render(this.qScene, this.qCam);
+    this.present.render(renderer);
   },
 
   dispose() {

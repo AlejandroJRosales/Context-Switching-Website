@@ -6,6 +6,9 @@ import {
   bounds, invalidate
 } from './2-core.js';
 import {
+  treeOcclusion
+} from './2b-tree-occlusion.js';
+import {
   scene, perf, castStaticShadow
 } from './3-gfx.js';
 import {
@@ -186,6 +189,7 @@ vec3 treeTurned(vec3 v) {
       prev.call(mat, sh, r);
       sh.uniforms.uTreeMap = { value: map };
       sh.uniforms.uTreesNear = this.nearest;
+      sh.uniforms.uTreeMark = treeOcclusion.mark;
       sh.vertexShader = this.placing + parts.attributes + parts.varyings + sh.vertexShader
         .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
   ${parts.normal}`)
@@ -194,7 +198,7 @@ vec3 treeTurned(vec3 v) {
   ${parts.place}`)
         // Lambert reads this only to place shadows
         .replace('vViewPosition = - mvPosition.xyz;', 'vViewPosition = -(viewMatrix * vec4(treeLit, 1.0)).xyz;');
-      sh.fragmentShader = 'uniform sampler2D uTreeMap;\n' + parts.varyings + sh.fragmentShader
+      sh.fragmentShader = 'uniform sampler2D uTreeMap;\nuniform float uTreeMark;\n' + parts.varyings + sh.fragmentShader
         .replace('#include <color_fragment>', `#include <color_fragment>
   ${parts.sample}
   diffuseColor.rgb = mix(${color(C.trunk)}, mix(${color(C[foliage + 'Dark'])}, ${color(C[foliage + 'Light'])}, vTreeTint), treeLeaf)
@@ -202,7 +206,9 @@ vec3 treeTurned(vec3 v) {
         .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
   ${parts.shadeNormal}`)
         .replace('#include <aomap_fragment>', `#include <aomap_fragment>
-  reflectedLight.indirectDiffuse *= mix(${glslNumber(S.foot)}, 1.0, vTreeRise);`);
+  reflectedLight.indirectDiffuse *= mix(${glslNumber(S.foot)}, 1.0, vTreeRise);`)
+        .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+  gl_FragColor.a = 1.0 - uTreeMark;`);
     };
     mat.customProgramCacheKey = () => prevKey.call(mat) + `|tree${foliage}${key}`;
     return mat;
