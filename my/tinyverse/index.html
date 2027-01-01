@@ -1,0 +1,1128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Tinyverse</title>
+<style>
+* {margin:0;padding:0;user-select:none}
+html,body {height:100dvh;overflow:hidden;background:#000;font-family:'Courier New',monospace;font-size:12px}
+#gl {display:block;width:100%;height:100%;touch-action:none}
+#hud,#look {position:absolute;inset:0;pointer-events:none}
+#look {pointer-events:auto;z-index:1}
+.pad,.nub {position:absolute;border-radius:50%;border:1px solid rgba(255,255,255,.25)}
+.pad {bottom:24px;width:120px;height:120px;background:rgba(255,255,255,.08);pointer-events:auto;z-index:3}
+#joy {left:24px}
+.hold {right:24px;width:90px;height:90px;bottom:39px;display:flex;align-items:center;justify-content:center}
+#flyUp {bottom:139px}
+#flyUp,#flyDown {display:none}
+.nub {left:35px;top:35px;width:50px;height:50px;background:rgba(255,255,255,.25)}
+#info {position:absolute;top:8px;left:8px;color:#fff;line-height:1.5;white-space:pre;z-index:4}
+.btn {pointer-events:auto;background:rgba(0,0,0,.5);color:#fff;padding:6px 10px;text-align:center}
+#gear {position:absolute;top:8px;right:8px;z-index:5;border-radius:4px;font-size:16px;line-height:1}
+#btns {position:absolute;top:44px;right:8px;display:none;flex-direction:column;gap:6px;z-index:4;background:rgba(0,0,0,.55);padding:8px;border-radius:6px}
+#btns.open,.row {display:flex;gap:6px}
+.row .btn {flex:1 1 0;min-width:0}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud">
+	<div id="info"></div>
+	<button class="btn" id="gear">=</button>
+	<div id="btns">
+		<button class="btn" id="flyBtn">FLY: 0</button>
+		<button class="btn" id="rainBtn">RAIN: /</button>
+		<button class="btn" id="audioBtn">AUDIO: 0</button>
+		<button class="btn" id="resetBtn">RESET</button>
+	</div>
+	<div class="pad" id="joy"><div class="nub"></div></div>
+	<div class="pad hold" id="jump">JUMP</div>
+	<div class="pad hold" id="flyUp">UP</div>
+	<div class="pad hold" id="flyDown">DOWN</div>
+	<div id="look"></div>
+</div>
+<script type="module">
+const { PI, abs, atan2, ceil, cos, floor, hypot, imul, max, min, pow, random, round, sin, sqrt, tan } = Math, TAU = PI * 2;
+
+// GL ENUMS - numeric so js minifier can inline them
+const DEPTH_BUFFER_BIT = 256, COLOR_BUFFER_BIT = 16384, TRIANGLES = 4, SRC_ALPHA = 770, ONE_MINUS_SRC_ALPHA = 771, FRONT = 1028,
+	CULL_FACE = 2884, DEPTH_TEST = 2929, BLEND = 3042, UNPACK_ALIGNMENT = 3317, TEXTURE_2D = 3553, UNSIGNED_BYTE = 5121,
+	UNSIGNED_INT = 5125, FLOAT = 5126, DEPTH_COMPONENT = 6402, RGBA = 6408, LUMINANCE = 6409, NEAREST = 9728, LINEAR = 9729,
+	TEXTURE_MAG_FILTER = 10240, TEXTURE_MIN_FILTER = 10241, TEXTURE_WRAP_S = 10242, TEXTURE_WRAP_T = 10243, CLAMP_TO_EDGE = 33071,
+	DEPTH_COMPONENT16 = 33189, TEXTURE0 = 33984, ARRAY_BUFFER = 34962, ELEMENT_ARRAY_BUFFER = 34963, STATIC_DRAW = 35044,
+	DYNAMIC_DRAW = 35048, FRAGMENT_SHADER = 35632, VERTEX_SHADER = 35633, FRAMEBUFFER_COMPLETE = 36053, COLOR_ATTACHMENT0 = 36064,
+	DEPTH_ATTACHMENT = 36096, FRAMEBUFFER = 36160, RENDERBUFFER = 36161;
+
+// state flags
+const NO_DEPTH_TEST = 1, NO_DEPTH_WRITE = 2, BLENDED = 4, CULLED = 8;
+
+// TUNABLES
+
+// world
+const PLANT_SPAWN_CHANCE = 0.01, WORLD_EDGE_MARGIN = 20, WATER_CLIP_RANGE = 32, NO_WATER = 1e9;
+
+// terrain
+const TERRAIN_AMP = 220, TERRAIN_FEATURE = 360, TERRAIN_OCTAVES = 5, MOUNTAIN_AMP = 3000, MOUNTAIN_FEATURE = 4000, MOUNTAIN_OCTAVES = 3,
+	MOUNTAIN_THRESHOLD = 0.34, BIOME_FEATURE = 4000, BIOME_LOW = 0.5, BIOME_HIGH = 0.72, PLAINS_AMP = 0.35, TERRAIN_COLS = 160, TERRAIN_ROWS = 120;
+
+// creatures
+const MAX_CREATURES = 1000, MAX_PLANTS = 12000, GENE_LEN = 21, GENE_MUT_RATE = 0.03, CHANNEL_MAX = 4095, GROUND_OFFSET = 1.5,
+	MAX_SPEED = 30, MOVE_COST = 0.02, SPEED_GENE_MIN = 0.6, SPEED_GENE_SPAN = 0.8, BASE_COST = 0.005, LIFESPAN = 100, SENESCENCE = 0.02,
+	VISION_RADIUS = 1000, SENSE_INTERVAL = 0.3, FORAGE_HUNGER = 0.9, DRINK_REACH = 50, DRINK_THIRST = 0.6, DRINK_DRAIN = 0.003, DEHYDRATION_COST = 0.02,
+	MATE_SENSE_RADIUS = 320, MATE_REACH = 26, MATE_ENERGY = 0.82, MATE_ENERGY_HOLD = 0.5, MATE_COOLDOWN = 12, MATE_COST = 0.25,
+	WANDER_MIN_INTERVAL = 0.7, WANDER_MAX_INTERVAL = 2.8, WANDER_TURN_SCALE = 2.2, WANDER_REST_CHANCE = 0.18, BASE_CREATURES = 50, BASE_PLANTS = 800;
+
+// player
+const WALK_SPEED = 220, FLY_SPEED = 400, FLY_LIFT = 280, GRAVITY = 320, EYE_HEIGHT = 28, JUMP_VELOCITY = 150, JUMPS = 2, STEP_GRIP = 8, STEP_STRIDE = 90, LOOK_SENSITIVITY = 0.005;
+
+// rain
+const RAIN_DROPS = 3000, RAIN_STRIDE = 4, RAIN_RADIUS = 700, RAIN_FALL_HEIGHT = 1000, RAIN_FALL_SPEED = 1300, RAIN_GAIN_SCALE = 0.22, RAIN_MODES = '/10';
+
+// sky
+const DAY_SECONDS = TAU / 0.005, HOUR_SECONDS = DAY_SECONDS / 24, NIGHT_TOP = [0.02, 0.03, 0.07], NIGHT_BOTTOM = [0.05, 0.06, 0.11], NIGHT_AMBIENT = [0.03, 0.04, 0.08],
+	DAY_TOP = [0.3, 0.45, 0.7], DAY_BOTTOM = [0.55, 0.65, 0.8], DAY_AMBIENT = [0.46, 0.5, 0.58], SUN_TINT = [1, 0.92, 0.78], MOON_TINT = [0.13, 0.15, 0.22];
+
+// shadows
+const SHADOW_SIZE = 1024, SHADOW_REFRESH = 5, SHADOW_RANGE = 1500;
+
+// footstep sounds on land then in water, [freqStart, freqEnd, resonance, volume, duration, lowpass]
+const STEP_SOUNDS = [[1000, 500, 0.4, 0.09, 0.06, true], [600, 120, 2, 0.18, 0.4, false]];
+
+// FIELD INDICES - creature and plant state lives in arrays of typed arrays
+const X = 0, Y = 1, Z = 2, SIZE = 3, RED = 4, GREEN = 5, BLUE = 6, FACING = 7, SEX = 8, HEADING = 9, SPEED = 10, ENERGY = 11, HYDRATION = 12,
+	WANDER_TURN = 13, WANDER_SPEED = 14, WANDER_REST = 15, WANDER_TIMER = 16, SENSE_TIMER = 17, TARGET_X = 18, TARGET_Z = 19, TARGET_KIND = 20,
+	COOLDOWN = 21, AGE = 22, GENERATION = 23, ALIVE = 24, SPEED_GENE = 25, CREATURE_FIELDS = 26, CREATURE_STRIDE = 9;
+const SEED = 3, PLANT_FIELDS = 4, PLANT_STRIDE = 4;
+const FEMALE = 0, MALE = 1;
+const TARGET_NONE = 0, TARGET_PLANT = 1, TARGET_WATER = 2, TARGET_MATE = 3;
+const TARGET_TURN_RATE = new Float32Array([0, 2.6, 2.6, 2.6]), TARGET_THROTTLE = new Float32Array([0, 0.85, 0.85, 0.9]);
+
+// water field relax neighbours as [dCol, dRow] pairs, negated by the backward sweep
+const NEIGHBORS = [-1, 0, 0, -1, -1, -1, 1, -1];
+
+// MATH
+const clamp = (v, lo, hi) => max(lo, min(hi, v));
+const mix = (a, b, t) => a + (b - a) * t;
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const dist2 = (ax, az, bx, bz) => (ax - bx) * (ax - bx) + (az - bz) * (az - bz);
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const scale3 = (a, t) => a.map(v => v * t);
+const mix3 = (a, b, t) => a.map((v, k) => mix(v, b[k], t));
+const along = (a, dir, t) => a.map((v, k) => v + dir[k] * t);
+const norm3 = a => { const len = hypot(...a); return scale3(a, len ? 1 / len : 0); };
+const smoothStep = t => t * t * (3 - 2 * t);
+const mat4 = () => new Float32Array(16);
+
+const perspective = (out, fovy, aspect, near, far) => {
+	const f = 1 / tan(fovy / 2), nf = 1 / (near - far);
+	out.set([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+};
+// symmetric box, half is the half width and height
+const ortho = (out, half, near, far) => {
+	const nf = 1 / (near - far);
+	out.set([1 / half, 0, 0, 0, 0, 1 / half, 0, 0, 0, 0, 2 * nf, 0, 0, 0, (far + near) * nf, 1]);
+};
+const lookAt = (out, eye, center) => {
+	const z = norm3(along(eye, center, -1)), x = norm3(cross(UP, z)), y = cross(z, x);
+	out.set([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1]);
+};
+const mat4Mul = (out, a, b) => {
+	for (let i = 0; i < 16; i++) {
+		const r = i & 3, c = i & 12;
+		out[i] = a[r] * b[c] + a[r + 4] * b[c + 1] + a[r + 8] * b[c + 2] + a[r + 12] * b[c + 3];
+	}
+};
+
+// RNG + NOISE
+const NOISE = new Uint8Array(512);
+let RNG;
+
+const mulberry32 = a => () => {
+	a = (a + 0x6d2b79f5) | 0;
+	let t = imul(a ^ (a >>> 15), 1 | a);
+	t = (t + imul(t ^ (t >>> 7), 61 | t)) ^ t;
+	return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const jitter = span => (RNG() - 0.5) * span;
+
+const shuffleNoise = () => {
+	const base = Uint8Array.from({ length: 256 }, (_, i) => i);
+	for (let i = 255; i > 0; i--) { const j = (RNG() * (i + 1)) | 0; [base[i], base[j]] = [base[j], base[i]]; }
+	NOISE.set(base); NOISE.set(base, 256);
+};
+const noiseHash = (ix, iz) => NOISE[(ix + NOISE[iz & 255]) & 255] / 255;
+const valueNoise = (x, z) => {
+	const ix = floor(x), iz = floor(z), ux = smoothStep(x - ix), uz = smoothStep(z - iz);
+	return noiseHash(ix, iz) * (1 - ux) * (1 - uz) + noiseHash(ix + 1, iz) * ux * (1 - uz)
+		+ noiseHash(ix, iz + 1) * (1 - ux) * uz + noiseHash(ix + 1, iz + 1) * ux * uz;
+};
+const fbm = (x, z, freq, amp, octaves, offX, offZ, ridged) => {
+	let sum = 0, norm = 0;
+	for (let o = 0; o < octaves; o++) {
+		let n = valueNoise(x * freq + o * offX, z * freq - o * offZ);
+		if (ridged) { n = 1 - abs(n * 2 - 1); n *= n; }
+		sum += n * amp; norm += amp; amp *= 0.5; freq *= 2;
+	}
+	return sum / norm;
+};
+
+// WORLD STATE
+let worldScale = 35, worldSize, worldHalf, waterLevel, seed;
+// sampled grids are [step, cols, origin, ...data], the world is square so rows == cols
+let HEIGHTS, MASK, FIELD, CELLS;
+
+const scaled = n => round((n * max(worldScale, 1)) / 10);
+const inWorld = v => { const limit = worldHalf - WORLD_EDGE_MARGIN; return clamp(v, -limit, limit); };
+
+const reseed = power => {
+	seed = (random() * 1e9) | 0;
+	RNG = mulberry32(seed);
+	waterLevel = round(RNG() * 10) ** power;
+};
+
+const gridCoord = (g, v) => (v - g[2]) / g[0];
+const gridCell = (g, x, z, bias) => clamp((gridCoord(g, z) + bias) | 0, 0, g[1] - 1) * g[1] + clamp((gridCoord(g, x) + bias) | 0, 0, g[1] - 1);
+const gridInside = (g, cx, cz, margin) => cx >= 0 && cz >= 0 && cx < g[1] - margin && cz < g[1] - margin;
+const gridBuild = (step, pad, ...fills) => {
+	const cols = ceil((worldSize + pad * 2) / step) + 1, origin = -worldHalf - pad;
+	return [step, cols, origin, ...fills.map(fill => new Float32Array(cols * cols).map((_, i) => fill(origin + (i % cols) * step, origin + ((i / cols) | 0) * step)))];
+};
+
+// TERRAIN
+const terrainHeightExact = (x, z) => {
+	const h = pow(fbm(x, z, 1 / TERRAIN_FEATURE, 1, TERRAIN_OCTAVES, 13.7, 7.3, false), 1.35), biomeFreq = 1 / BIOME_FEATURE,
+		biome = valueNoise(x * biomeFreq + 101.7, z * biomeFreq - 58.3), mountainMask = smoothStep(clamp((biome - BIOME_LOW) / (BIOME_HIGH - BIOME_LOW), 0, 1)),
+		ridge = max(0, fbm(x, z, 1 / MOUNTAIN_FEATURE, 20, MOUNTAIN_OCTAVES, 31.4, 17.1, true) - MOUNTAIN_THRESHOLD) / (1 - MOUNTAIN_THRESHOLD);
+	return h * TERRAIN_AMP * mix(PLAINS_AMP, 1, mountainMask) - TERRAIN_AMP * 0.15 + ridge * ridge * MOUNTAIN_AMP * mountainMask;
+};
+const terrainHeight = (x, z) => {
+	const fx = gridCoord(HEIGHTS, x), fz = gridCoord(HEIGHTS, z), cx = fx | 0, cz = fz | 0;
+	if (!gridInside(HEIGHTS, cx, cz, 1)) return terrainHeightExact(x, z);
+	const h = HEIGHTS[3], cols = HEIGHTS[1], i = cz * cols + cx;
+	return mix(mix(h[i], h[i + 1], fx - cx), mix(h[i + cols], h[i + cols + 1], fx - cx), fz - cz);
+};
+const surfaceY = (x, z) => max(terrainHeight(x, z), waterLevel);
+
+// WATER FIELD - nearest-water lookup
+const isWaterExact = (x, z) => terrainHeightExact(x, z) < waterLevel;
+const isWaterAt = (x, z) => {
+	const cx = gridCoord(MASK, x) | 0, cz = gridCoord(MASK, z) | 0;
+	return gridInside(MASK, cx, cz, 0) ? MASK[3][cz * MASK[1] + cx] : isWaterExact(x, z);
+};
+const relaxWaterField = ([step, cols, origin, fx, fz]) => {
+	const n = cols * cols;
+	for (const dir of [1, -1]) for (let t = 0; t < n; t++) {
+		const cell = dir > 0 ? t : n - 1 - t, col = cell % cols, row = (cell / cols) | 0, wx = origin + col * step, wz = origin + row * step;
+		for (let k = 0; k < 8; k += 2) {
+			const fromCol = col + dir * NEIGHBORS[k], fromRow = row + dir * NEIGHBORS[k + 1], from = fromRow * cols + fromCol;
+			if (fromCol < 0 || fromRow < 0 || fromCol >= cols || fromRow >= cols || fx[from] === NO_WATER) continue;
+			if (fx[cell] === NO_WATER || dist2(fx[from], fz[from], wx, wz) < dist2(fx[cell], fz[cell], wx, wz)) { fx[cell] = fx[from]; fz[cell] = fz[from]; }
+		}
+	}
+};
+
+// CREATURES + PLANTS - state tables
+const C = Array.from({ length: CREATURE_FIELDS }, (_, k) =>
+	new (k === SEX || k === TARGET_KIND || k === ALIVE ? Uint8Array : k === GENERATION ? Uint16Array : Float32Array)(MAX_CREATURES));
+const P = Array.from({ length: PLANT_FIELDS }, () => new Float32Array(MAX_PLANTS));
+const GENES = new Uint8Array(MAX_CREATURES * GENE_LEN), creatureInst = new Float32Array(MAX_CREATURES * CREATURE_STRIDE), plantInst = new Float32Array(MAX_PLANTS * PLANT_STRIDE);
+// cell chains, head is the first index per cell and next links the rest
+const creatureCells = { F: C, next: new Int32Array(MAX_CREATURES), head: null }, plantCells = { F: P, next: new Int32Array(MAX_PLANTS), head: null };
+
+let creatureCount = 0, plantCount = 0, plantsDirty = 1;
+// scan results shared by every nearest-target search
+let scanSelf = -1, foundIdx = -1, foundX = 0, foundZ = 0;
+
+const cellOf = (F, i) => gridCell(CELLS, F[X][i], F[Z][i], 0);
+const cellLink = ({ F, next, head }, i) => { const cell = cellOf(F, i); next[i] = head[cell]; head[cell] = i; };
+const cellUnlink = ({ F, next, head }, i) => {
+	const cell = cellOf(F, i); let j = head[cell];
+	if (j === i) { head[cell] = next[i]; return; }
+	while (j !== -1 && next[j] !== i) j = next[j];
+	if (j !== -1) next[j] = next[i];
+};
+
+const scanNearest = ({ F, next, head }, px, pz, reach, accept) => {
+	const radius = max(1, ceil(reach / CELLS[0])), cx = gridCoord(CELLS, px) | 0, cz = gridCoord(CELLS, pz) | 0, last = CELLS[1] - 1,
+		colMin = max(0, cx - radius), colMax = min(last, cx + radius), rowMax = min(last, cz + radius);
+	let best = reach * reach;
+	foundIdx = -1;
+	for (let row = max(0, cz - radius); row <= rowMax; row++) for (let col = colMin; col <= colMax; col++)
+		for (let j = head[row * CELLS[1] + col]; j !== -1; j = next[j]) {
+			if (!accept(j)) continue;
+			const d2 = dist2(F[X][j], F[Z][j], px, pz);
+			if (d2 < best) { best = d2; foundIdx = j; }
+		}
+	if (foundIdx === -1) return false;
+	foundX = F[X][foundIdx]; foundZ = F[Z][foundIdx];
+	return true;
+};
+const anyPlant = () => true;
+const scanPlants = (px, pz, reach) => scanNearest(plantCells, px, pz, reach, anyPlant);
+const otherMate = j => j !== scanSelf && C[ALIVE][j] && C[SEX][j] !== C[SEX][scanSelf] && mateReady(j);
+const scanMates = (px, pz, reach, self) => { scanSelf = self; return scanNearest(creatureCells, px, pz, reach, otherMate); };
+const scanWater = (px, pz, reach) => {
+	const cell = gridCell(FIELD, px, pz, 0.5);
+	if (FIELD[3][cell] === NO_WATER) return false;
+	foundX = FIELD[3][cell]; foundZ = FIELD[4][cell];
+	return dist2(foundX, foundZ, px, pz) <= reach * reach;
+};
+
+const uploadInstances = (buf, data, F, stride, count) => {
+	for (let k = 0; k < stride; k++) { const f = F[k]; for (let i = 0; i < count; i++) data[i * stride + k] = f[i]; }
+	upload(ARRAY_BUFFER, buf, data.subarray(0, count * stride), DYNAMIC_DRAW);
+};
+
+// CREATURES - genes
+const geneDecode = i => {
+	const codon = k => { const at = i * GENE_LEN + k * 3; return GENES[at] * 16 + GENES[at + 1] * 4 + GENES[at + 2]; };
+	for (let k = 0; k < 3; k++) C[RED + k][i] = (codon(k * 2) * 64 + codon(k * 2 + 1)) / CHANNEL_MAX;
+	C[SEX][i] = codon(6) < 32 ? FEMALE : MALE;
+	C[SPEED_GENE][i] = SPEED_GENE_MIN + SPEED_GENE_SPAN * C[BLUE][i];
+};
+// random bases without parents, else crossover then mutation
+const geneInit = (i, parents) => {
+	const base = i * GENE_LEN;
+	for (let k = 0; k < GENE_LEN; k++) GENES[base + k] = parents ? GENES[parents[RNG() < 0.5 ? 0 : 1] * GENE_LEN + k] : RNG() * 4;
+	if (parents) for (let k = base; k < base + GENE_LEN; k++) if (RNG() < GENE_MUT_RATE) {
+		const next = (RNG() * 3) | 0;
+		GENES[k] = next + (next >= GENES[k]);
+	}
+	geneDecode(i);
+};
+
+// CREATURES - drives and steering
+const wanderChoose = i => {
+	C[WANDER_TURN][i] = RNG() + RNG() - 1;
+	const resting = C[WANDER_REST][i] = RNG() < WANDER_REST_CHANCE ? 1 : 0;
+	C[WANDER_SPEED][i] = resting ? 0.1 + RNG() * 0.2 : 0.35 + RNG() * 0.65;
+	C[WANDER_TIMER][i] = mix(WANDER_MIN_INTERVAL, WANDER_MAX_INTERVAL, RNG());
+};
+const retarget = i => { C[TARGET_KIND][i] = TARGET_NONE; C[SENSE_TIMER][i] = 0; };
+const mateReady = i => C[COOLDOWN][i] <= 0 && C[ENERGY][i] >= (C[TARGET_KIND][i] === TARGET_MATE ? MATE_ENERGY_HOLD : MATE_ENERGY);
+
+const senseTick = i => {
+	C[SENSE_TIMER][i] = SENSE_INTERVAL * (0.75 + RNG() * 0.5);
+	const x = C[X][i], z = C[Z][i];
+	const kind = C[TARGET_KIND][i] = C[ENERGY][i] < FORAGE_HUNGER && scanPlants(x, z, VISION_RADIUS) ? TARGET_PLANT
+		: C[HYDRATION][i] < DRINK_THIRST && scanWater(x, z, VISION_RADIUS) ? TARGET_WATER
+		: mateReady(i) && scanMates(x, z, MATE_SENSE_RADIUS, i) ? TARGET_MATE : TARGET_NONE;
+	if (kind !== TARGET_NONE) { C[TARGET_X][i] = foundX; C[TARGET_Z][i] = foundZ; }
+};
+const steerToTarget = (i, maxTurn) => {
+	const diff = atan2(C[TARGET_X][i] - C[X][i], C[TARGET_Z][i] - C[Z][i]) - C[HEADING][i];
+	C[HEADING][i] += clamp(atan2(sin(diff), cos(diff)), -maxTurn, maxTurn);
+};
+
+// CREATURES - lifecycle
+const creatureInit = (x, z, heading, size, energy, hydration, generation, parents) => {
+	const i = creatureCount++;
+	C[X][i] = x; C[Y][i] = surfaceY(x, z) + GROUND_OFFSET; C[Z][i] = z;
+	C[HEADING][i] = C[FACING][i] = heading;
+	C[SIZE][i] = size; C[ENERGY][i] = energy; C[HYDRATION][i] = hydration; C[GENERATION][i] = generation;
+	C[SPEED][i] = C[AGE][i] = 0; C[ALIVE][i] = 1;
+	geneInit(i, parents);
+	wanderChoose(i);
+	C[WANDER_TIMER][i] *= RNG();
+	C[COOLDOWN][i] = MATE_COOLDOWN * (parents ? 1 : RNG());
+	C[TARGET_KIND][i] = TARGET_NONE;
+	C[SENSE_TIMER][i] = RNG() * SENSE_INTERVAL;
+};
+const creatureSpawn = () => creatureInit(jitter(worldSize) * 0.9, jitter(worldSize) * 0.9, RNG() * TAU, 4 + RNG() * 4, 0.5 + RNG() * 0.5, 0.5 + RNG() * 0.5, 0);
+const creatureBirth = (a, b) => {
+	const angle = RNG() * TAU, distance = 8 + RNG() * 10, middle = F => (F[a] + F[b]) * 0.5;
+	let energy = 0;
+	for (const parent of [a, b]) {
+		const share = C[ENERGY][parent] * MATE_COST;
+		C[ENERGY][parent] -= share; energy += share;
+		C[COOLDOWN][parent] = MATE_COOLDOWN;
+		retarget(parent);
+	}
+	creatureInit(inWorld(middle(C[X]) + cos(angle) * distance), inWorld(middle(C[Z]) + sin(angle) * distance), RNG() * TAU,
+		middle(C[SIZE]) * (0.9 + RNG() * 0.2), energy, 1, max(C[GENERATION][a], C[GENERATION][b]) + 1, [a, b]);
+};
+const compactCreatures = () => {
+	let write = 0;
+	for (let read = 0; read < creatureCount; read++) {
+		if (!C[ALIVE][read]) continue;
+		if (write !== read) {
+			for (const F of C) F[write] = F[read];
+			GENES.copyWithin(write * GENE_LEN, read * GENE_LEN, (read + 1) * GENE_LEN);
+		}
+		write++;
+	}
+	creatureCount = write;
+};
+const adjustPopulation = delta => {
+	const target = clamp(creatureCount + delta, 0, MAX_CREATURES);
+	while (creatureCount < target) creatureSpawn();
+	creatureCount = target;
+};
+
+const updateCreatures = dt => {
+	creatureCells.head.fill(-1);
+	for (let i = 0; i < creatureCount; i++) cellLink(creatureCells, i);
+	plantsGrow(dt);
+	for (let i = 0; i < creatureCount; i++) {
+		C[WANDER_TIMER][i] -= dt;
+		if (C[WANDER_TIMER][i] <= 0) wanderChoose(i);
+		if (C[COOLDOWN][i] > 0) C[COOLDOWN][i] -= dt;
+		C[SENSE_TIMER][i] -= dt;
+		if (C[SENSE_TIMER][i] <= 0) senseTick(i);
+		const kind = C[TARGET_KIND][i], rest = kind === TARGET_NONE ? C[WANDER_REST][i] : 0, throttle = kind === TARGET_NONE ? C[WANDER_SPEED][i] : TARGET_THROTTLE[kind];
+		if (kind === TARGET_NONE) C[HEADING][i] += C[WANDER_TURN][i] * WANDER_TURN_SCALE * dt * (1 - 0.7 * rest);
+		else steerToTarget(i, TARGET_TURN_RATE[kind] * dt);
+		C[SPEED][i] = mix(C[SPEED][i], throttle * MAX_SPEED * C[SPEED_GENE][i] * (1 - 0.85 * rest), min(1, dt * 3));
+		const vx = sin(C[HEADING][i]) * C[SPEED][i] * dt, vz = cos(C[HEADING][i]) * C[SPEED][i] * dt, nextX = C[X][i] + vx, nextZ = C[Z][i] + vz, x = inWorld(nextX), z = inWorld(nextZ);
+		C[FACING][i] = vx * vx + vz * vz > 1e-6 ? atan2(vx, vz) : C[HEADING][i];
+		if (x !== nextX) C[HEADING][i] = PI - C[HEADING][i];
+		if (z !== nextZ) C[HEADING][i] = -C[HEADING][i];
+		C[X][i] = x; C[Y][i] = surfaceY(x, z) + GROUND_OFFSET; C[Z][i] = z;
+		C[AGE][i] += dt;
+		const idle = 1 - 0.5 * rest, pastPrime = max(0, C[AGE][i] - LIFESPAN) / LIFESPAN, speedRatio = C[SPEED][i] / MAX_SPEED;
+		C[HYDRATION][i] = max(0, C[HYDRATION][i] - DRINK_DRAIN * dt * idle);
+		C[ENERGY][i] -= (speedRatio * speedRatio * MOVE_COST + BASE_COST + SENESCENCE * (pastPrime / (1 + pastPrime)) + (C[HYDRATION][i] > 0 ? 0 : DEHYDRATION_COST)) * dt * idle;
+		if (C[TARGET_KIND][i] === TARGET_WATER && scanWater(x, z, DRINK_REACH)) { C[HYDRATION][i] = 1; retarget(i); }
+		if (scanPlants(x, z, 16 + C[SIZE][i])) {
+			C[ENERGY][i] = min(1, C[ENERGY][i] + 0.35);
+			plantRemove(foundIdx);
+			retarget(i);
+		}
+		if (C[TARGET_KIND][i] === TARGET_MATE && creatureCount < MAX_CREATURES && mateReady(i) && scanMates(x, z, MATE_REACH + C[SIZE][i], i)) creatureBirth(i, foundIdx);
+		if (C[ENERGY][i] <= 0) C[ALIVE][i] = 0;
+	}
+	compactCreatures();
+};
+
+// PLANTS
+const plantPlace = (x, z) => {
+	const y = terrainHeight(x, z);
+	if (y < waterLevel + 3) return 0;
+	P[X][plantCount] = x; P[Y][plantCount] = y; P[Z][plantCount] = z; P[SEED][plantCount] = RNG() * TAU;
+	cellLink(plantCells, plantCount++);
+	return plantsDirty = 1;
+};
+const plantRemove = i => {
+	cellUnlink(plantCells, i);
+	if (i !== --plantCount) {
+		cellUnlink(plantCells, plantCount);
+		for (const F of P) F[i] = F[plantCount];
+		cellLink(plantCells, i);
+	}
+	plantsDirty = 1;
+};
+const plantCoord = () => jitter(worldSize) * 0.96;
+const scatterPlants = (add, triesEach) => {
+	for (let placed = 0, tries = 0; placed < add && tries < add * triesEach; tries++) placed += plantPlace(plantCoord(), plantCoord());
+};
+const plantsGrow = dt => {
+	if (plantCount >= MAX_PLANTS || RNG() >= PLANT_SPAWN_CHANCE * dt * 60) return;
+	const seeded = plantCount > 0 && RNG() < 0.7, parent = seeded ? (RNG() * plantCount) | 0 : 0;
+	const near = F => clamp(seeded ? F[parent] + jitter(120) : plantCoord(), -worldHalf, worldHalf);
+	plantPlace(near(P[X]), near(P[Z]));
+};
+const adjustPlants = delta => {
+	scatterPlants(min(delta, MAX_PLANTS - plantCount), 8);
+	while (delta++ < 0 && plantCount > 0) plantRemove(plantCount - 1);
+};
+
+// WEATHER
+const rainData = new Float32Array(RAIN_DROPS * RAIN_STRIDE);
+let rainMode = 0, rainOn = false, rainIntensity = 0, rainTarget = 0, rainNextRoll = 0, rainTop = 0;
+
+const dropReset = (o, cx, cz) => {
+	rainData[o] = cx + jitter(2 * RAIN_RADIUS);
+	rainData[o + 1] = rainTop - RNG() * RAIN_FALL_HEIGHT;
+	rainData[o + 2] = cz + jitter(2 * RAIN_RADIUS);
+	rainData[o + 3] = RNG();
+};
+const rainBuild = () => {
+	rainTop = max(120, waterLevel + 600 + worldScale * 8);
+	for (let o = 0; o < rainData.length; o += RAIN_STRIDE) dropReset(o, 0, 0);
+};
+// mode 0 rolls random weather, mode 1 forces rain, mode 2 forces clear
+const rainUpdate = dt => {
+	if (rainMode === 0 && simTime >= rainNextRoll) {
+		rainNextRoll = simTime + 20 + RNG() * 40;
+		rainTarget = RNG() < 0.35 ? 0.4 + RNG() * 0.6 : 0;
+	}
+	rainIntensity = mix(rainIntensity, rainMode ? 2 - rainMode : rainTarget, min(1, dt * (rainMode ? 0.6 : 0.4)));
+	rainOn = rainMode === 1 || rainIntensity > 0.02;
+	if (!rainOn) return;
+	for (let o = 0; o < rainData.length; o += RAIN_STRIDE) {
+		rainData[o] += 40 * dt; rainData[o + 1] -= RAIN_FALL_SPEED * dt; rainData[o + 2] += 18 * dt;
+		if (rainData[o + 1] < waterLevel - 20 || dist2(rainData[o], rainData[o + 2], cam[0], cam[2]) > RAIN_RADIUS * RAIN_RADIUS * 1.2) dropReset(o, cam[0], cam[2]);
+	}
+	upload(ARRAY_BUFFER, RAIN_INST[0], rainData, DYNAMIC_DRAW);
+};
+const cycleRainMode = () => {
+	rainMode = (rainMode + 1) % RAIN_MODES.length;
+	if (rainMode === 0) rainNextRoll = 0;
+	label('rainBtn', 'RAIN: ' + RAIN_MODES[rainMode]);
+};
+
+// SKY
+const simClock = seconds => {
+	const days = seconds / DAY_SECONDS, dayIndex = floor(days), minute = round((days - dayIndex) * 1440) % 1440;
+	const stamp = new Date(Date.UTC(2000, 0, 1 + dayIndex, 0, minute)).toISOString();
+	return `${stamp.slice(5, 7)}/${stamp.slice(8, 10)} ${stamp.slice(11, 16)}`;
+};
+// returns [height above the horizon, brightness, color]
+const bodyLight = (dir, tint) => { const up = max(0, dir[1]), light = pow(up, 0.5); return [up, light, scale3(tint, light)]; };
+
+// AUDIO
+let audioOn = false, audioCtx, masterGain, noiseBuffer, rainGain, rainGainLevel = -1, stepDistance = 0;
+
+const chain = (...nodes) => { for (let k = 1; k < nodes.length; k++) nodes[k - 1].connect(nodes[k]); };
+const gainNode = level => { const node = audioCtx.createGain(); node.gain.value = level; return node; };
+// looping noise through a filter into a gain, returned as [source, filter, gain]
+const noiseVoice = (type, resonance, level) => {
+	const source = audioCtx.createBufferSource(), filter = audioCtx.createBiquadFilter(), gain = gainNode(level);
+	source.buffer = noiseBuffer; filter.type = type; filter.Q.value = resonance;
+	chain(source, filter, gain, masterGain);
+	return [source, filter, gain];
+};
+
+const audioInit = () => {
+	if (!audioOn) return;
+	if (!audioCtx) {
+		const AC = window.AudioContext || window.webkitAudioContext;
+		if (!AC) return;
+		audioCtx = new AC();
+		masterGain = gainNode(1);
+		chain(masterGain, audioCtx.destination);
+		noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate, audioCtx.sampleRate);
+		const samples = noiseBuffer.getChannelData(0);
+		for (let i = 0; i < samples.length; i++) samples[i] = random() * 2 - 1;
+		const [source, filter, gain] = noiseVoice('bandpass', 0.4, 0);
+		source.loop = true;
+		filter.frequency.value = 2400;
+		rainGain = gain;
+		source.start();
+	}
+	audioCtx.resume();
+};
+const playNoise = (freqStart, freqEnd, resonance, volume, duration, lowpass) => {
+	if (!audioCtx) return;
+	const now = audioCtx.currentTime, end = now + duration, [source, filter, gain] = noiseVoice(lowpass ? 'lowpass' : 'bandpass', resonance, volume);
+	source.playbackRate.value = 0.8 + random() * 0.4;
+	for (const [param, from, to] of [[filter.frequency, freqStart, freqEnd], [gain.gain, volume, 0.0001]]) {
+		param.setValueAtTime(from, now);
+		param.exponentialRampToValueAtTime(to, end);
+	}
+	source.start(now);
+	source.stop(end);
+};
+const rainVolume = level => {
+	if (!rainGain || abs(level - rainGainLevel) <= 0.01) return;
+	rainGainLevel = level;
+	rainGain.gain.setTargetAtTime(level * RAIN_GAIN_SCALE, audioCtx.currentTime, 0.6);
+};
+const toggleAudio = () => {
+	audioOn = !audioOn;
+	label('audioBtn', 'AUDIO: ' + +audioOn);
+	if (audioOn) audioInit(); else audioCtx?.suspend();
+};
+
+// GL PLUMBING - programs are [glProgram, locationCache]
+// geometries are [buffer, layout, indexBuffer, count], instances are [buffer, layout]
+// layouts are flat [name, size, name, size, ...] float lists
+const program = (...sources) => {
+	const prog = gl.createProgram();
+	sources.forEach((src, k) => {
+		const shader = gl.createShader(k ? FRAGMENT_SHADER : VERTEX_SHADER);
+		gl.shaderSource(shader, src); gl.compileShader(shader); gl.attachShader(prog, shader);
+	});
+	gl.linkProgram(prog);
+	return [prog, {}];
+};
+const loc = ([prog, cache], name, kind) => name in cache ? cache[name] : (cache[name] = gl[`get${kind}Location`](prog, name));
+const upload = (target, buf, data, usage) => { gl.bindBuffer(target, buf); gl.bufferData(target, data, usage); return buf; };
+const texture = (unit, tex, cols, rows, format, type, data, filter) => {
+	gl.activeTexture(TEXTURE0 + unit);
+	gl.bindTexture(TEXTURE_2D, tex);
+	gl.texImage2D(TEXTURE_2D, 0, format, cols, rows, 0, format, type, data);
+	for (const param of [TEXTURE_MIN_FILTER, TEXTURE_MAG_FILTER]) gl.texParameteri(TEXTURE_2D, param, filter);
+	for (const param of [TEXTURE_WRAP_S, TEXTURE_WRAP_T]) gl.texParameteri(TEXTURE_2D, param, CLAMP_TO_EDGE);
+	return tex;
+};
+
+// cached GL state so passes only send changes, attribState[loc] is 0 while disabled, else divisor + 1
+const attribState = [];
+let passFlags = -1;
+
+const bindLayout = (prog, buf, layout, divisor) => {
+	let stride = 0, offset = 0;
+	for (let k = 1; k < layout.length; k += 2) stride += layout[k] * 4;
+	gl.bindBuffer(ARRAY_BUFFER, buf);
+	for (let k = 0; k < layout.length; k += 2) {
+		const at = loc(prog, layout[k], 'Attrib');
+		if (at >= 0) {
+			if (attribState[at] !== divisor + 1) {
+				if (!attribState[at]) gl.enableVertexAttribArray(at);
+				EXT_INSTANCE?.vertexAttribDivisorANGLE(at, divisor);
+				attribState[at] = divisor + 1;
+			}
+			gl.vertexAttribPointer(at, layout[k + 1], FLOAT, false, stride, offset);
+		}
+		offset += layout[k + 1] * 4;
+	}
+};
+// uniform type follows the value, number -> 1f, [int] -> 1iv, vec2..vec4 -> Nfv, 16 -> mat4
+const uniforms = (prog, list) => {
+	for (let k = 0; k < list.length; k += 2) {
+		const at = loc(prog, list[k], 'Uniform'), v = list[k + 1];
+		if (typeof v === 'number') gl.uniform1f(at, v);
+		else if (v.length > 4) gl.uniformMatrix4fv(at, false, v);
+		else gl[v.length > 1 ? `uniform${v.length}fv` : 'uniform1iv'](at, v);
+	}
+};
+const toggle = (cap, enabled) => enabled ? gl.enable(cap) : gl.disable(cap);
+const passState = flags => {
+	if (flags === passFlags) return;
+	passFlags = flags;
+	toggle(DEPTH_TEST, !(flags & NO_DEPTH_TEST));
+	gl.depthMask(!(flags & NO_DEPTH_WRITE));
+	toggle(BLEND, flags & BLENDED);
+	toggle(CULL_FACE, flags & CULLED);
+};
+const renderTarget = (fb, cols, rows, rgb) => {
+	gl.bindFramebuffer(FRAMEBUFFER, fb);
+	gl.viewport(0, 0, cols, rows);
+	// clear only reaches the depth buffer while depth writes are on
+	passState(0);
+	gl.clearColor(...rgb, 1);
+	gl.clear(COLOR_BUFFER_BIT | DEPTH_BUFFER_BIT);
+};
+const pass = (prog, geo, flags, inst, instances, extra = []) => {
+	if (inst && !(EXT_INSTANCE && instances)) return;
+	gl.useProgram(prog[0]);
+	bindLayout(prog, geo[0], geo[1], 0);
+	if (inst) bindLayout(prog, inst[0], inst[1], 1);
+	if (geo[2]) gl.bindBuffer(ELEMENT_ARRAY_BUFFER, geo[2]);
+	uniforms(prog, SCENE); uniforms(prog, extra);
+	passState(flags);
+	if (inst) EXT_INSTANCE.drawArraysInstancedANGLE(TRIANGLES, 0, geo[3], instances);
+	else if (geo[2]) gl.drawElements(TRIANGLES, geo[3], UNSIGNED_INT, 0);
+	else gl.drawArrays(TRIANGLES, 0, geo[3]);
+};
+
+// SHADERS
+const WORLD_GLSL = `
+uniform mat4 uVP;
+void place(vec3 world){ gl_Position=uVP*vec4(world, 1.0); }
+`;
+const LIGHT_GLSL = `
+uniform vec3 uSunDir, uSunColor, uMoonDir, uMoonColor, uAmbient;
+float lambert(vec3 n, vec3 l){ return max(dot(normalize(n), l), .0); }
+`;
+const FOG_GLSL = `
+uniform vec3 uFogColor;
+uniform float uFogDist;
+uniform highp vec3 uEye;
+vec3 applyFog(vec3 col, vec3 wp){
+	float fog=clamp(length(wp-uEye)/uFogDist, .0, 1.0);
+	return mix(col, uFogColor, fog*fog);
+}
+`;
+const SHADED_GLSL = `
+${LIGHT_GLSL}
+uniform sampler2D uShadowMap;
+uniform mat4 uLightVP;
+uniform float uShadowTexel, uShadowMode;
+float sampleShadowDepth(vec2 uv){
+	vec4 c=texture2D(uShadowMap, uv);
+	return mix(c.r, dot(c, vec4(1.0, 1.0/255.0, 1.0/65025.0, 1.0/16581375.0)), uShadowMode);
+}
+float shadowFactor(vec3 worldPos, float ndotl){
+	vec4 lp=uLightVP*vec4(worldPos, 1.0);
+	vec3 proj=lp.xyz/lp.w*.5+.5;
+	if (proj.x<.0||proj.x>1.0||proj.y<.0||proj.y>1.0||proj.z>1.0) return 1.0;
+	float bias=clamp(.0012*(1.0-ndotl), .0004, .0028), lit=.0;
+	for (int x=-1; x<=0; x++) for (int y=-1; y<=0; y++)
+		lit+=proj.z-bias <= sampleShadowDepth(proj.xy+vec2(float(x)+.5, float(y)+.5)*uShadowTexel) ? .25 : .0;
+	return mix(.25, 1.0, lit);
+}
+vec3 shade(vec3 n, vec3 wp, vec3 sunColor){
+	float diff=lambert(n, uSunDir);
+	return uAmbient+sunColor*diff*shadowFactor(wp, diff)+uMoonColor*lambert(n, uMoonDir);
+}
+`;
+const DEPTH_FS = `
+precision highp float;
+uniform float uShadowMode;
+vec4 packDepth(float d){
+	vec4 c=fract(d*vec4(1.0, 255.0, 65025.0, 16581375.0));
+	return c-c.yzww*vec4(vec3(1.0/255.0), .0);
+}
+void main(){ gl_FragColor=uShadowMode > .5 ? packDepth(gl_FragCoord.z) : vec4(1.0); }
+`;
+const TERRAIN_VS = `
+${WORLD_GLSL}
+attribute vec3 aPos, aNormal;
+varying vec3 vN, vW;
+void main(){ vN=aNormal; place(vW=aPos); }
+`;
+const TERRAIN_FS = `
+precision mediump float;
+uniform float uWaterLevel;
+varying vec3 vN;
+varying highp vec3 vW;
+${SHADED_GLSL}
+${FOG_GLSL}
+void main(){
+	float slope=1.0-clamp(vN.y, .0, 1.0), hN=clamp((vW.y-uWaterLevel)/600.0, .0, 1.0);
+	vec3 sand=vec3(.76,.70,.50), grass=vec3(.26,.52,.24), rock=vec3(.42,.40,.38), snow=vec3(.92,.94,.97);
+	vec3 col=mix(sand, grass, smoothstep(.0,.04,hN));
+	col=mix(col, rock, smoothstep(.30,.55,hN));
+	col=mix(col, snow, smoothstep(.85,.95,hN));
+	col=mix(col, rock, smoothstep(.45,.85,slope));
+	gl_FragColor=vec4(applyFog(col*shade(vN, vW, uSunColor), vW), 1.0);
+}
+`;
+const CREATURE_VS = `
+${WORLD_GLSL}
+attribute vec3 aPos, aNormal, aInstPos, aInstColor;
+attribute float aHorn, aInstScale, aInstHeading, aInstSex;
+varying vec3 vN, vColor, vW;
+void main(){
+	float s=sin(aInstHeading), c=cos(aInstHeading);
+	mat3 rot=mat3(c,.0,-s, .0,1.0,.0, s,.0,c);
+	vN=rot*aNormal;
+	vColor=aInstColor;
+	vW=aInstPos+rot*(mix(aPos, vec3(.0, .45, 1.6), aHorn*aInstSex)*aInstScale);
+	place(vW);
+}
+`;
+const CREATURE_FS = `
+precision mediump float;
+varying vec3 vN, vColor, vW;
+${SHADED_GLSL}
+void main(){ gl_FragColor=vec4(vColor*shade(vN, vW, vec3(1.0)), 1.0); }
+`;
+const PLANT_VS = `
+${WORLD_GLSL}
+uniform float uTime;
+attribute vec3 aPos, aInstPos;
+attribute float aV, aInstSeed;
+varying float vV;
+void main(){
+	vV=aV;
+	float w=sin(uTime*1.5+aInstSeed)*1.6*aV;
+	place(aInstPos+aPos+vec3(w, .0, w*.5));
+}
+`;
+const PLANT_FS = `
+precision mediump float;
+varying float vV;
+${LIGHT_GLSL}
+void main(){ gl_FragColor=vec4(mix(vec3(.18,.32,.10), vec3(.40,.65,.22), vV)*(uAmbient+uSunColor*.6+uMoonColor*.6), 1.0); }
+`;
+const WATER_VS = `
+${WORLD_GLSL}
+uniform vec4 uClipMap;
+uniform float uWaterLevel;
+attribute vec2 aPos;
+varying vec3 vW;
+void main(){ place(vW=vec3(aPos.x*uClipMap.x, uWaterLevel, aPos.y*uClipMap.y)); }
+`;
+const WATER_FS = `
+precision highp float;
+uniform sampler2D uClipTex;
+uniform vec4 uClipMap;
+uniform float uTime;
+uniform vec3 uSkyTop;
+varying vec3 vW;
+${LIGHT_GLSL}
+${FOG_GLSL}
+vec3 glint(vec3 l, vec3 n, vec3 v, vec3 color, float power){ return color*min(pow(max(dot(reflect(-l, n), v), .0), power), 1.0)*.4; }
+void main(){
+	vec2 clipG=(vW.xz+uClipMap.xy)/(uClipMap.xy*2.0)*(uClipMap.zw-1.0);
+	if (texture2D(uClipTex, (clipG+.5)/uClipMap.zw).r > .5) discard;
+	float detail=clamp(1.0-length(uEye-vW)/uFogDist, .0, 1.0);
+	vec2 p=vW.xz*.02;
+	float n1=sin(p.x*1.3+uTime*.8)+cos(p.y*1.7-uTime*.6), n2=sin((p.x+p.y)*2.1+uTime*1.1);
+	vec3 N=normalize(vec3((n1+n2)*.05*detail, 1.0, (n1-n2)*.05*detail)), V=normalize(uEye-vW);
+	vec3 deep=vec3(.05,.18,.30), shallow=vec3(.10,.35,.45);
+	vec3 col=mix(mix(deep, shallow, .3)*uAmbient, uSkyTop, pow(1.0-max(dot(V,N),.0), 3.0));
+	col+=glint(uSunDir, N, V, uSunColor, 20.0)+glint(uMoonDir, N, V, uMoonColor, 40.0);
+	gl_FragColor=vec4(applyFog(col, vW), .92);
+}
+`;
+const SKY_VS = `
+attribute vec2 aPos;
+varying vec2 vUv;
+void main(){ vUv=aPos*.5+.5; gl_Position=vec4(aPos, .0, 1.0); }
+`;
+const SKY_FS = `
+precision mediump float;
+uniform vec3 uSkyTop, uSkyBottom;
+uniform vec2 uSunScreen, uMoonScreen;
+uniform float uSunUp, uMoonUp;
+varying vec2 vUv;
+float orb(vec2 center, float up, float r0, float r1, float g0, float g1){
+	float d=distance(vUv, center);
+	return (smoothstep(r0, r1, d)+smoothstep(g0, .0, d)*g1)*up;
+}
+void main(){
+	vec3 sky=mix(uSkyBottom, uSkyTop, pow(vUv.y, .7));
+	vec3 sun=vec3(1.0,.95,.8)*orb(uSunScreen, uSunUp, .06, .02, .5, .35);
+	vec3 moon=vec3(.85,.88,1.0)*orb(uMoonScreen, uMoonUp, .045, .03, .28, .18);
+	gl_FragColor=vec4(sky+sun+moon, 1.0);
+}
+`;
+const RAIN_VS = `
+${WORLD_GLSL}
+uniform vec3 uRight;
+uniform float uWidth, uLen;
+attribute vec2 aPos;
+attribute vec3 aInstPos;
+attribute float aInstSeed;
+varying float vT;
+void main(){
+	vT=aPos.y*.5+.5;
+	place(aInstPos+uRight*(aPos.x*uWidth)+vec3(.0, aPos.y*(uLen*(.6+.4*aInstSeed)), .0));
+}
+`;
+const RAIN_FS = `
+precision mediump float;
+uniform vec3 uColor;
+uniform float uAlpha;
+varying float vT;
+void main(){ gl_FragColor=vec4(uColor, uAlpha*(.15+.85*vT)); }
+`;
+// the depth variant of a world-space program swaps its view-projection for the light's
+const depthProgram = vs => program(vs.replace(/uVP/g, 'uLightVP'), DEPTH_FS);
+
+// GEOMETRY
+const FLAT_LAYOUT = ['aPos', 2], TERRAIN_LAYOUT = ['aPos', 3, 'aNormal', 3], CREATURE_LAYOUT = [...TERRAIN_LAYOUT, 'aHorn', 1], PLANT_LAYOUT = ['aPos', 3, 'aV', 1],
+	CREATURE_INST_LAYOUT = ['aInstPos', 3, 'aInstScale', 1, 'aInstColor', 3, 'aInstHeading', 1, 'aInstSex', 1], SEED_INST_LAYOUT = ['aInstPos', 3, 'aInstSeed', 1];
+
+const quad = (a, b, c, d) => [a, b, c, c, b, d];
+const lattice = (rows, cols, vertex) => {
+	const verts = [], idx = [];
+	for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) {
+		const k = verts.push(vertex(r / rows, c / cols, r, c)) - 1;
+		if (r < rows && c < cols) idx.push(...quad(k, k + cols + 1, k + 1, k + cols + 2));
+	}
+	return [verts, idx];
+};
+const unindex = ([verts, idx]) => idx.map(k => verts[k]);
+
+const sphere = (cy, cz, radius) => unindex(lattice(8, 10, (v, u) => {
+	const phi = v * PI, theta = u * TAU, nx = sin(phi) * cos(theta), ny = cos(phi), nz = sin(phi) * sin(theta);
+	return [nx * radius, cy + ny * radius, cz + nz * radius, nx, ny, nz, 0];
+}));
+const tube = (radius, halfLen) => unindex(lattice(1, 10, (v, u) => {
+	const nx = cos(u * TAU), ny = sin(u * TAU);
+	return [nx * radius, ny * radius, v ? halfLen : -halfLen, nx, ny, 0, 0];
+}));
+const horn = (baseY, baseZ, length, radius, pitch, segs) => {
+	const cp = cos(pitch), sp = sin(pitch), slope = radius / length, inv = 1 / sqrt(1 + slope * slope);
+	const turn = (x, y, z, dy, dz) => [x, dy + y * cp - z * sp, dz + y * sp + z * cp];
+	const vertex = (at, r, z) => {
+		const nx = cos((at / segs) * TAU), ny = sin((at / segs) * TAU);
+		return [...turn(nx * r, ny * r, z, baseY, baseZ), ...turn(nx * inv, ny * inv, slope * inv, 0, 0), 1];
+	};
+	return Array.from({ length: segs }, (_, j) => [vertex(j, radius, 0), vertex(j + 0.5, 0, length), vertex(j + 1, radius, 0)]).flat();
+};
+
+const staticGeo = (verts, layout) => [upload(ARRAY_BUFFER, gl.createBuffer(), new Float32Array(verts.flat()), STATIC_DRAW), layout, 0, verts.length];
+
+const clipData = new Uint8Array((TERRAIN_COLS + 1) * (TERRAIN_ROWS + 1));
+const buildTerrain = () => {
+	const step = worldSize / TERRAIN_COLS, height = terrainHeightExact;
+	const [verts, idx] = lattice(TERRAIN_ROWS, TERRAIN_COLS, (v, u, row, col) => {
+		const x = -worldHalf + u * worldSize, z = -worldHalf + v * worldSize, y = height(x, z);
+		clipData[row * (TERRAIN_COLS + 1) + col] = clamp(0.5 + (y - waterLevel) / WATER_CLIP_RANGE, 0, 1) * 255;
+		return [x, y, z, ...norm3([height(x - step, z) - height(x + step, z), 2 * step, height(x, z - step) - height(x, z + step)])];
+	});
+	upload(ARRAY_BUFFER, TERRAIN_GEO[0], new Float32Array(verts.flat()), STATIC_DRAW);
+	upload(ELEMENT_ARRAY_BUFFER, TERRAIN_GEO[2], new Uint32Array(idx), STATIC_DRAW);
+	TERRAIN_GEO[3] = idx.length;
+	texture(2, clipTex, TERRAIN_COLS + 1, TERRAIN_ROWS + 1, LUMINANCE, UNSIGNED_BYTE, clipData, LINEAR);
+};
+
+// SHADOWS
+const lightView = mat4(), lightProj = mat4(), lightVP = mat4();
+let shadowReady = false;
+
+const shadowTexture = (unit, attachment, format, type) =>
+	gl.framebufferTexture2D(FRAMEBUFFER, attachment, TEXTURE_2D, texture(unit, gl.createTexture(), SHADOW_SIZE, SHADOW_SIZE, format, type, null, NEAREST), 0);
+const initShadow = () => {
+	gl.bindFramebuffer(FRAMEBUFFER, shadowFB);
+	shadowTexture(DEPTH_EXT ? 3 : 1, COLOR_ATTACHMENT0, RGBA, UNSIGNED_BYTE);
+	if (DEPTH_EXT) shadowTexture(1, DEPTH_ATTACHMENT, DEPTH_COMPONENT, UNSIGNED_INT);
+	else {
+		const rb = gl.createRenderbuffer();
+		gl.bindRenderbuffer(RENDERBUFFER, rb);
+		gl.renderbufferStorage(RENDERBUFFER, DEPTH_COMPONENT16, SHADOW_SIZE, SHADOW_SIZE);
+		gl.framebufferRenderbuffer(FRAMEBUFFER, DEPTH_ATTACHMENT, RENDERBUFFER, rb);
+	}
+	shadowReady = gl.checkFramebufferStatus(FRAMEBUFFER) === FRAMEBUFFER_COMPLETE;
+	gl.bindFramebuffer(FRAMEBUFFER, null);
+};
+const updateLightVP = sunDir => {
+	const texel = (SHADOW_RANGE * 2) / SHADOW_SIZE, snap = v => round(v / texel) * texel, focus = [snap(cam[0]), surfaceY(cam[0], cam[2]), snap(cam[2])];
+	lookAt(lightView, along(focus, norm3([sunDir[0], max(sunDir[1], 0.15), sunDir[2]]), worldSize), focus);
+	ortho(lightProj, SHADOW_RANGE, 1, worldSize * 2);
+	mat4Mul(lightVP, lightProj, lightView);
+};
+
+// PLAYER + CAMERA
+const UP = [0, 1, 0], cam = [0, 1250, 0], keys = {}, viewProj = mat4(), projMatrix = mat4(), viewMatrix = mat4();
+let yaw = PI, pitch = -0.25, velocityY = 0, jumpsLeft = JUMPS, flying = false, prevJump = false, moveX = 0, moveY = 0, viewW = 1, viewH = 1;
+
+const held = (...names) => names.some(name => keys[name]);
+const applyLookDelta = (dx, dy) => {
+	yaw -= dx * LOOK_SENSITIVITY;
+	pitch = clamp(pitch - dy * LOOK_SENSITIVITY, -1.4, 1.4);
+};
+
+const updatePlayer = (dt, forward, right) => {
+	const moveFwd = held('s') ? -1 : held('w') ? 1 : moveY, moveSide = held('d') ? -1 : held('a') ? 1 : moveX, jump = held(' ', 'spacebar'), down = held('shift', 'control', 'c'),
+		speed = flying ? FLY_SPEED : WALK_SPEED, dx = (forward[0] * moveFwd + right[0] * moveSide) * speed * dt, dz = (forward[2] * moveFwd + right[2] * moveSide) * speed * dt;
+	cam[0] += dx; cam[2] += dz;
+	if (flying) cam[1] += (jump - down) * FLY_LIFT * dt;
+	else {
+		stepDistance += abs(dx) + abs(dz);
+		if (jump && !prevJump && jumpsLeft > 0) { velocityY = JUMP_VELOCITY; jumpsLeft--; }
+		const groundY = terrainHeight(cam[0], cam[2]), floorY = groundY + EYE_HEIGHT;
+		velocityY -= GRAVITY * dt;
+		cam[1] += velocityY * dt;
+		const onGround = cam[1] <= floorY + STEP_GRIP && velocityY <= 0;
+		if (onGround) { cam[1] = floorY; velocityY = 0; jumpsLeft = JUMPS; }
+		if (stepDistance > STEP_STRIDE) {
+			stepDistance = 0;
+			if (onGround) {
+				const tune = 0.85 + random() * 0.3, [f0, f1, ...rest] = STEP_SOUNDS[groundY < waterLevel ? 1 : 0];
+				playNoise(f0 * tune, f1 * tune, ...rest);
+			}
+		}
+	}
+	prevJump = jump;
+};
+const updateCamera = () => {
+	perspective(projMatrix, 1.05, viewW / viewH, 4, worldSize * 1.4);
+	lookAt(viewMatrix, cam, along(cam, [sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)], 1));
+	mat4Mul(viewProj, projMatrix, viewMatrix);
+};
+const screenOf = dir => {
+	const p = along(cam, dir, 1000), clip = r => viewProj[r] * p[0] + viewProj[r + 4] * p[1] + viewProj[r + 8] * p[2] + viewProj[r + 12], w = clip(3);
+	return [0, 1].map(r => w > 0 ? (clip(r) / w) * 0.5 + 0.5 : -1);
+};
+
+// FRAME LOOP + HUD
+let SCENE = [], paused = false, rafId = 0, frameCount = 0, lastFrameMs = 0, simTime = DAY_SECONDS / 2, fpsElapsed = 0, fpsFrames = 0, fps = 0;
+
+const byId = id => document.getElementById(id);
+const on = (el, type, fn, opts) => el.addEventListener(type, fn, opts);
+const label = (id, text) => { byId(id).textContent = text; };
+const show = (id, visible) => { byId(id).style.display = visible ? 'flex' : 'none'; };
+
+const resize = () => {
+	canvas.width = viewW = floor(canvas.clientWidth);
+	canvas.height = viewH = floor(canvas.clientHeight);
+};
+const updateFps = dt => {
+	fpsElapsed += dt; fpsFrames++;
+	if (fpsElapsed >= 0.5) { fps = round(fpsFrames / fpsElapsed); fpsElapsed = fpsFrames = 0; }
+};
+const updateInfoPanel = () => {
+	let males = 0, maxGeneration = 0;
+	const average = field => { let sum = 0; for (let i = 0; i < creatureCount; i++) sum += C[field][i]; return sum / max(1, creatureCount); };
+	for (let i = 0; i < creatureCount; i++) { males += C[SEX][i]; maxGeneration = max(maxGeneration, C[GENERATION][i]); }
+	label('info', `3.0.2 FPS ${fps} seed ${seed}
+scale ${worldScale} waterLevel ${waterLevel}
+tri ${TERRAIN_GEO[3] / 3} shadowRef ${SHADOW_REFRESH} shadowSize ${SHADOW_SIZE}
+${creatureCount}C (${creatureCount - males}F/${males}M) ${plantCount}P
+avg energy ${average(ENERGY).toFixed(2)} avg speed ${average(SPEED).toFixed(1)}
+max gen ${maxGeneration} avg age ${average(AGE).toFixed(0)}s ${simClock(simTime)}`);
+};
+
+const frame = now => {
+	const dt = clamp((now - lastFrameMs) / 1000, 0, 0.05);
+	lastFrameMs = now;
+	simTime += dt;
+	updateFps(dt);
+	const right = [cos(yaw), 0, -sin(yaw)];
+	updatePlayer(dt, [sin(yaw), 0, cos(yaw)], right);
+	updateCamera();
+	const angle = simTime * (TAU / DAY_SECONDS) - PI / 2, sunDir = norm3([cos(angle), sin(angle), 0]), moonDir = scale3(sunDir, -1),
+		[sunUp, day, sunColor] = bodyLight(sunDir, SUN_TINT), [moonUp, , moonColor] = bodyLight(moonDir, MOON_TINT), skyBottom = mix3(NIGHT_BOTTOM, DAY_BOTTOM, day);
+	SCENE = [
+		'uVP', viewProj, 'uLightVP', lightVP, 'uShadowMap', [1], 'uShadowTexel', 1 / SHADOW_SIZE, 'uShadowMode', DEPTH_EXT ? 0 : 1,
+		'uClipTex', [2], 'uClipMap', [worldHalf, worldHalf, TERRAIN_COLS + 1, TERRAIN_ROWS + 1],
+		'uSunDir', sunDir, 'uSunColor', sunColor, 'uSunUp', sunUp, 'uSunScreen', screenOf(sunDir),
+		'uMoonDir', moonDir, 'uMoonColor', moonColor, 'uMoonUp', moonUp, 'uMoonScreen', screenOf(moonDir),
+		'uAmbient', mix3(NIGHT_AMBIENT, DAY_AMBIENT, day), 'uSkyTop', mix3(NIGHT_TOP, DAY_TOP, day), 'uSkyBottom', skyBottom,
+		'uFogColor', skyBottom, 'uFogDist', worldSize * 0.9, 'uEye', cam, 'uTime', simTime, 'uWaterLevel', waterLevel
+	];
+	if (frameCount % SHADOW_REFRESH === 0) {
+		updateLightVP(sunDir);
+		if (shadowReady) {
+			renderTarget(shadowFB, SHADOW_SIZE, SHADOW_SIZE, [1, 1, 1]);
+			pass(DEPTH_TERRAIN_PROG, TERRAIN_GEO, CULLED);
+			pass(DEPTH_CREATURE_PROG, CREATURE_GEO, CULLED, CREATURE_INST, creatureCount);
+		}
+	}
+	updateCreatures(dt);
+	uploadInstances(CREATURE_INST[0], creatureInst, C, CREATURE_STRIDE, creatureCount);
+	if (plantsDirty) { uploadInstances(PLANT_INST[0], plantInst, P, PLANT_STRIDE, plantCount); plantsDirty = 0; }
+	rainUpdate(dt);
+	rainVolume(rainIntensity > 0.03 ? rainIntensity : 0);
+	renderTarget(null, viewW, viewH, skyBottom);
+	pass(SKY_PROG, FLAT_GEO, NO_DEPTH_TEST | NO_DEPTH_WRITE);
+	pass(TERRAIN_PROG, TERRAIN_GEO, 0);
+	pass(CREATURE_PROG, CREATURE_GEO, 0, CREATURE_INST, creatureCount);
+	pass(PLANT_PROG, PLANT_GEO, 0, PLANT_INST, plantCount);
+	pass(WATER_PROG, FLAT_GEO, NO_DEPTH_WRITE | BLENDED);
+	pass(RAIN_PROG, FLAT_GEO, NO_DEPTH_WRITE | BLENDED, RAIN_INST, rainOn ? RAIN_DROPS : 0, [
+		'uRight', right, 'uWidth', 0.5, 'uLen', 14, 'uColor', [0.62 * sunUp + 0.3, 0.68 * sunUp + 0.34, 0.78 * sunUp + 0.4], 'uAlpha', 0.42 * max(0.15, rainIntensity)
+	]);
+	if (frameCount++ % 60 === 0) updateInfoPanel();
+	rafId = paused ? 0 : requestAnimationFrame(frame);
+};
+
+const togglePaused = () => {
+	paused = !paused;
+	label('timeLabel', paused ? 'P' : 'R');
+	cancelAnimationFrame(rafId);
+	lastFrameMs = performance.now();
+	if (!paused) rafId = requestAnimationFrame(frame);
+};
+const shiftSimTime = hours => {
+	simTime = max(0, simTime + hours * HOUR_SECONDS);
+	if (paused) frame(lastFrameMs = performance.now());
+};
+
+const rebuildWorld = () => {
+	worldSize = max(500, scaled(5000)); worldHalf = worldSize / 2;
+	CELLS = gridBuild(70, 0);
+	for (const cells of [creatureCells, plantCells]) cells.head = new Int32Array(CELLS[1] * CELLS[1]).fill(-1);
+	shuffleNoise();
+	HEIGHTS = gridBuild(8, 16, terrainHeightExact);
+	MASK = gridBuild(16, 16, isWaterExact);
+	FIELD = gridBuild(64, 0, (x, z) => isWaterAt(x, z) ? x : NO_WATER, (x, z) => isWaterAt(x, z) ? z : NO_WATER);
+	relaxWaterField(FIELD);
+	buildTerrain();
+	creatureCount = plantCount = 0;
+	adjustPopulation(max(scaled(BASE_CREATURES), 5));
+	scatterPlants(clamp(scaled(BASE_PLANTS), 10, MAX_PLANTS), 4);
+	rainBuild();
+	lastFrameMs = performance.now();
+};
+const adjustWorldScale = delta => { worldScale = clamp(worldScale + delta, 0, 40); rebuildWorld(); };
+const toggleFly = () => {
+	flying = !flying;
+	label('flyBtn', 'FLY: ' + +flying);
+	velocityY = 0;
+	keys[' '] = keys.shift = false;
+	if (HAS_TOUCH) for (const [id, visible] of [['jump', !flying], ['flyUp', flying], ['flyDown', flying]]) show(id, visible);
+};
+
+// INPUT
+const HAS_TOUCH = 'ontouchstart' in window || (navigator.maxTouchPoints | 0) > 0, PASSIVE = { passive: false };
+let lookX = 0, lookY = 0, joyX = 0, joyY = 0, pointerLocked = false, dragging = false;
+
+const lookFrom = p => { lookX = p.clientX; lookY = p.clientY; };
+const lookTo = p => { applyLookDelta(p.clientX - lookX, p.clientY - lookY); lookFrom(p); };
+const joyMove = p => {
+	const dx = p.clientX - joyX, dy = p.clientY - joyY, magnitude = min(1, hypot(dx, dy) / 55), angle = atan2(dy, dx);
+	moveX = -cos(angle) * magnitude; moveY = -sin(angle) * magnitude;
+	nub.style.transform = `translate(${-moveX * 35}px,${-moveY * 35}px)`;
+};
+const joyStart = p => {
+	const rect = byId('joy').getBoundingClientRect();
+	joyX = rect.left + rect.width / 2; joyY = rect.top + rect.height / 2;
+	joyMove(p);
+};
+const joyEnd = () => { moveX = moveY = 0; nub.style.transform = ''; };
+
+const touchPad = (id, start, move, end) => {
+	const el = byId(id); let touchId = null;
+	const tracked = fn => e => { for (const t of e.changedTouches) if (t.identifier === touchId) fn(t, e); };
+	const stop = tracked(() => { touchId = null; end(); });
+	on(el, 'touchstart', e => { const t = e.changedTouches[0]; touchId = t.identifier; start(t); e.preventDefault(); }, PASSIVE);
+	on(el, 'touchmove', tracked((t, e) => { move(t); e.preventDefault(); }), PASSIVE);
+	on(el, 'touchend', stop);
+	on(el, 'touchcancel', stop);
+};
+
+// each stepper is [name, title, unit shown after the sign, step, action]
+const STEPPERS = [['scale', 'S', '', 5, adjustWorldScale], ['pop', 'C', '50', 50, adjustPopulation], ['plant', 'P', '50', 50, adjustPlants], ['time', 'T', '2H', 2, shiftSimTime]];
+
+const bindInput = () => {
+	if (HAS_TOUCH) {
+		touchPad('joy', joyStart, joyMove, joyEnd);
+		touchPad('look', lookFrom, lookTo, () => {});
+		for (const [id, key] of [['jump', ' '], ['flyUp', ' '], ['flyDown', 'shift']]) for (const type of ['touchstart', 'touchend', 'touchcancel'])
+			on(byId(id), type, e => { keys[key] = type === 'touchstart'; e.preventDefault(); }, PASSIVE);
+		on(document, 'touchstart', audioInit, { once: true });
+	} else {
+		for (const id of ['joy', 'look', 'jump']) show(id, false);
+		on(canvas, 'click', () => {
+			audioInit();
+			(canvas.requestPointerLock || canvas.mozRequestPointerLock || canvas.webkitRequestPointerLock)?.call(canvas);
+		});
+	}
+	for (const type of ['keydown', 'keyup']) on(window, type, e => {
+		const key = e.key.toLowerCase(), down = keys[key] = type === 'keydown';
+		if (down && key === 'r') cycleRainMode();
+	});
+	on(document, 'pointerlockchange', () => { pointerLocked = !!(document.pointerLockElement || document.mozPointerLockElement || document.webkitPointerLockElement); });
+	on(document, 'mousedown', e => { if (!pointerLocked) { dragging = true; lookFrom(e); } });
+	on(document, 'mouseup', () => { dragging = false; });
+	on(document, 'mousemove', e => {
+		if (pointerLocked) applyLookDelta(e.movementX || e.mozMovementX || 0, e.movementY || e.mozMovementY || 0);
+		else if (dragging) lookTo(e);
+	});
+	const click = (id, fn) => on(byId(id), 'click', fn);
+	for (const [name, title, unit, step, adjust] of STEPPERS) {
+		const button = (part, text) => `<button class="btn" id="${name + part}">${text}</button>`;
+		byId('btns').insertAdjacentHTML('beforeend', `<span class="row">${button('Down', '-' + unit)}${button('Label', title)}${button('Up', '+' + unit)}</span>`);
+		click(name + 'Down', () => adjust(-step));
+		click(name + 'Up', () => adjust(step));
+	}
+	click('timeLabel', togglePaused);
+	click('gear', () => byId('btns').classList.toggle('open'));
+	click('flyBtn', toggleFly);
+	click('rainBtn', cycleRainMode);
+	click('audioBtn', toggleAudio);
+	click('resetBtn', () => { reseed(1); rebuildWorld(); });
+	on(window, 'resize', resize);
+};
+
+// INIT
+const canvas = byId('gl'), nub = byId('joy').querySelector('.nub'),
+	gl = canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'high-performance' }) || canvas.getContext('experimental-webgl'),
+	EXT_INSTANCE = gl.getExtension('ANGLE_instanced_arrays'), DEPTH_EXT = ['WEBGL', 'WEBKIT_WEBGL', 'MOZ_WEBGL'].some(prefix => gl.getExtension(prefix + '_depth_texture')),
+	shadowFB = gl.createFramebuffer(), clipTex = gl.createTexture(),
+	TERRAIN_PROG = program(TERRAIN_VS, TERRAIN_FS), CREATURE_PROG = program(CREATURE_VS, CREATURE_FS), PLANT_PROG = program(PLANT_VS, PLANT_FS),
+	WATER_PROG = program(WATER_VS, WATER_FS), SKY_PROG = program(SKY_VS, SKY_FS), RAIN_PROG = program(RAIN_VS, RAIN_FS),
+	DEPTH_TERRAIN_PROG = depthProgram(TERRAIN_VS), DEPTH_CREATURE_PROG = depthProgram(CREATURE_VS),
+	TERRAIN_GEO = [gl.createBuffer(), TERRAIN_LAYOUT, gl.createBuffer(), 0],
+	CREATURE_GEO = staticGeo([...tube(0.5, 0.9), ...sphere(0, 0.9, 0.5), ...sphere(0, -0.9, 0.5), ...sphere(0.35, 1.45, 0.45), ...horn(0.45, 1.6, 0.95, 0.16, -0.55, 8)], CREATURE_LAYOUT),
+	PLANT_GEO = staticGeo([[4, 0], [0, 4]].flatMap(([x, z]) => quad([-x, 0, -z, 0], [x, 0, z, 0], [-x, 11, -z, 1], [x, 11, z, 1])), PLANT_LAYOUT),
+	FLAT_GEO = staticGeo(quad([-1, -1], [1, -1], [-1, 1], [1, 1]), FLAT_LAYOUT),
+	CREATURE_INST = [gl.createBuffer(), CREATURE_INST_LAYOUT], PLANT_INST = [gl.createBuffer(), SEED_INST_LAYOUT], RAIN_INST = [gl.createBuffer(), SEED_INST_LAYOUT];
+
+gl.getExtension('OES_element_index_uint');
+gl.pixelStorei(UNPACK_ALIGNMENT, 1);
+gl.blendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA);
+gl.cullFace(FRONT);
+
+bindInput();
+resize();
+initShadow();
+reseed(2);
+shuffleNoise();
+rebuildWorld();
+cam[2] = worldSize * 0.35;
+rafId = requestAnimationFrame(frame);
+</script>
+</body>
+</html>
