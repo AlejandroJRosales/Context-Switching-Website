@@ -1,0 +1,1444 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Nova Orbis</title>
+  <style>
+    :root {
+      --font-ui: ui-monospace, "SF Mono", Menlo, monospace;
+      /* every gap in the menu is one of these three */
+      --gap-s: 8px;
+      --gap-m: 16px;
+      --gap-l: 24px;
+      --tap-pad: 10px;     /* above and below a tappable word, so gaps next to one subtract it */
+      --label-w: 128px;    /* the option labels' column, every row's first option starts at this edge */
+      --option-cols: repeat(3, 11em);    /* each column is as wide as the longest option, so every row lines up */
+      --btn-pad: 10px;
+      --card-w: 860px;     /* the menu's widest, one line for the longest row of choices */
+      --text-w: 460px;     /* the widest line of prose */
+      --card-left: 48px;   /* the menu's left edge on wide screens */
+      --menu-ink: #eef2f0;
+      --menu-ink-soft: #c0c8c8;
+      --menu-ink-dim: #9aa5a6;
+      --menu-line: rgba(238, 242, 240, 0.28);
+      --menu-shade: rgba(8, 12, 16, 0.72);
+      --menu-accent: #ffffff;
+      --menu-accent-ink: #0b140a;
+      --card-top: 6vh;    /* the menu's top edge, fixed so opening a row or loading never moves the title */
+      --panel-gap: 16px;   /* least space between the card and the screen's edges, every side */
+    }
+
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #10131a;
+      overscroll-behavior: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    canvas {
+      display: block;
+      touch-action: none;
+    }
+
+    #panel {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      --font-ui: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", Georgia, serif;   /* the menu's own font, while play keeps the root's */
+      background: var(--menu-shade);
+      font: 400 14px/1.5 var(--font-ui);
+      font-variant-numeric: lining-nums;
+      color: var(--menu-ink);
+      text-shadow: 0 1px 3px rgba(8, 12, 16, 0.8);   /* readable where the city behind is bright */
+      z-index: 10;
+    }
+
+    #panel.hidden {
+      display: none;
+    }
+
+    #card {
+      box-sizing: border-box;
+      width: min(var(--card-w), calc(100vw - 2 * var(--panel-gap)));
+      padding: 0 0 20px;
+    }
+
+    #card h1 {
+      width: fit-content;
+      font: 700 clamp(34px, min(11vw, 15vh), 72px)/1.1 var(--font-ui);   /* shrinks on narrow phones, to stay on one line, and on short ones */
+      letter-spacing: 0.01em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      margin: 0;
+    }
+
+    #card p {
+      margin: 0 0 var(--gap-m);
+      max-width: var(--text-w);
+      color: var(--menu-ink-dim);
+      font-size: 14px;
+    }
+
+    /* the sliders sit beside the two cards, or under them on an upright phone */
+    #playerpick {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: center;
+      gap: var(--gap-m) var(--gap-l);
+    }
+
+    #playercards {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--gap-m);
+    }
+
+    #playercards:not(:has(.on[data-player="custom"])) + #playercustom {
+      display: none;
+    }
+
+    @media (max-width: 720px) and (orientation: portrait) {
+      #playerpick {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      #playercards {
+        gap: var(--gap-s);
+      }
+    }
+
+    .pickcard {
+      display: flex;
+      flex-direction: column;
+      padding: 0;
+      background: rgba(8, 12, 16, 0.6);
+      border: 1px solid var(--menu-line);
+      color: var(--menu-ink-soft);
+      text-align: left;
+      text-shadow: inherit;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: border-color 0.15s;
+    }
+
+    .pickcard:is(.on, :hover, :focus-visible) {
+      outline: none;
+      border-color: var(--menu-accent);
+    }
+
+    .pickcard.on {
+      outline: 1px solid var(--menu-accent);   /* a thicker line than hover's, with no change in size */
+    }
+
+    .pickcard canvas {
+      box-sizing: border-box;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 4 / 5;
+      object-fit: cover;
+      object-position: top;
+    }
+
+    .pickcard strong {
+      padding: var(--gap-s) 12px;
+      color: var(--menu-ink);
+      font: 500 16px/1.2 var(--font-ui);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    #addr {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 11px 13px;
+      background: rgba(8, 12, 16, 0.6);
+      color: var(--menu-ink);
+      border: 1px solid var(--menu-line);
+      border-radius: 0;
+      font: inherit;
+      font-size: 16px;   /* below 16px iOS zooms the page into a focused field */
+    }
+
+    #randomcity {
+      margin-top: var(--gap-s);
+    }
+
+    #addr:focus {
+      outline: 2px solid var(--menu-accent);
+      outline-offset: -1px;
+      border-color: transparent;
+    }
+
+    /* .lead is lit when nothing in its .menu is hovered or focused, so one entry always is */
+    .item {
+      display: block;
+      width: fit-content;
+      margin: 0;
+      padding: var(--tap-pad) 0;
+      background: none;
+      border: 0;
+      color: var(--menu-ink-soft);
+      font: 500 20px/1.3 var(--font-ui);
+      letter-spacing: 0.04em;
+      text-align: left;
+      text-transform: uppercase;
+      text-shadow: inherit;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: color 0.15s;
+    }
+
+    .item:is(:hover, :focus-visible),
+    .menu:not(:has(.item:is(:hover, :focus-visible))) .lead {
+      color: var(--menu-accent);
+    }
+
+    #chooseGo {
+      margin-top: calc(var(--gap-l) - var(--tap-pad));
+    }
+
+    #go:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    #status {
+      margin-top: var(--gap-m);
+      min-height: 1.5em;
+      font-size: 14px;
+      color: var(--menu-ink-dim);
+    }
+
+    /* its gap would push down the pages after it */
+    #status:empty {
+      display: none;
+    }
+
+    #status.error {
+      color: #d98b7a;
+    }
+
+    #worldoptions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 176px));
+      gap: var(--gap-m) 0;
+      margin-top: var(--gap-m);
+    }
+
+    .switch {
+      display: flex;
+      width: fit-content;
+      align-items: center;
+      gap: 10px;
+      padding: 0;
+      background: none;
+      border: 0;
+      color: var(--menu-ink-soft);
+      font: 400 15px/1 var(--font-ui);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      text-shadow: inherit;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .switch:focus-visible {
+      outline: 2px solid var(--menu-accent);
+      outline-offset: 3px;
+    }
+
+    .switch .track {
+      position: relative;
+      flex: none;
+      box-sizing: border-box;
+      width: 38px;
+      height: 22px;
+      border-radius: 11px;
+      background: rgba(8, 12, 16, 0.6);
+      border: 1px solid var(--menu-line);
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .switch .thumb {
+      position: absolute;
+      left: 2px;
+      top: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--menu-ink-dim);
+      transition: transform 0.15s, background 0.15s;
+    }
+
+    .switch.on .track {
+      background: var(--menu-accent);
+      border-color: transparent;
+    }
+
+    .switch.on .thumb {
+      transform: translateX(16px);
+      background: var(--menu-accent-ink);
+    }
+
+    .switch.on {
+      color: var(--menu-ink);
+    }
+
+    /* one .cardpage is open under the title at a time (showCardPage) */
+    .cardpage,
+    #choose {
+      margin-top: var(--gap-l);
+    }
+
+    .cardpage:not(.open) {
+      display: none;
+    }
+
+    .sizebtn:not(.on)+.edit {
+      display: none;
+    }
+
+    /* Back at the left edge, Next or Launch at the right */
+    .pagenav {
+      display: flex;
+      align-items: center;
+      margin-top: calc(var(--gap-l) - var(--tap-pad));
+    }
+
+    /* a phone on its side has little height to spare */
+    @media (max-height: 480px) {
+      #card {
+        --card-top: 2vh;
+      }
+
+      .cardpage {
+        margin-top: var(--gap-s);
+      }
+
+      .pagenav {
+        margin-top: 0;
+      }
+    }
+
+    .pagenav .next {
+      margin-left: auto;
+    }
+
+    /* on wide screens Next starts where the options' last column does */
+    @media (min-width: 721px) {
+      #intropage .pagenav {
+        display: grid;
+        grid-template-columns: calc(var(--label-w) - var(--btn-pad)) var(--option-cols);
+        font-size: 16px;   /* the options' own, since their columns are in em */
+      }
+
+      #intropage .credit {
+        grid-column: 1 / -2;
+      }
+
+      #intropage .next {
+        margin-left: var(--btn-pad);
+      }
+    }
+
+    /* with no sliders beside the two player cards, Launch ends where the cards do */
+    @media (min-width: 721px), (orientation: landscape) {
+      #playerpick:not(:has(.on[data-player="custom"])) + .pagenav {
+        width: calc(50% - var(--gap-l) / 2);
+      }
+    }
+
+    #card.loading>.cardpage {
+      display: none;
+    }
+
+    #steps {
+      list-style: none;
+      margin: 18px 0 0;
+      padding: 0;
+      font: 400 15px/1.35 var(--font-ui);
+    }
+
+    #steps[hidden] {
+      display: none;
+    }
+
+    #steps li {
+      display: grid;
+      grid-template-columns: 18px 1fr auto;
+      column-gap: 8px;
+      padding: 7px 0;
+    }
+
+    #steps li[hidden] {
+      display: none;
+    }
+
+    #steps li:not([hidden]) ~ li:not([hidden]) {
+      border-top: 1px solid rgba(238, 242, 240, 0.14);
+    }
+
+    #steps .mark {
+      grid-row: 1 / span 2;
+      text-align: center;
+    }
+
+    #steps .name {
+      color: var(--menu-ink);
+    }
+
+    #steps .time {
+      color: var(--menu-ink-dim);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* each digit is a one-line window onto a column of digits that slides past it */
+    #steps .clock {
+      display: flex;
+    }
+
+    #steps .digit {
+      height: 1.35em;   /* one line of #steps */
+      overflow: hidden;
+    }
+
+    #steps .digit>span {
+      display: block;
+      white-space: pre;
+      will-change: transform;
+    }
+
+    #steps .detail {
+      grid-column: 2 / span 2;
+      color: var(--menu-ink-dim);
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+
+    #steps li.wait {
+      opacity: 0.4;
+    }
+
+    #steps li.wait .mark::before {
+      content: '\25CB';
+    }
+
+    #steps li.active .mark::before {
+      content: '\25D0';
+      display: inline-block;
+      animation: spin 1s linear infinite;
+    }
+
+    #steps li.done .mark::before {
+      content: '\2713';
+      color: var(--menu-accent);
+    }
+
+    #steps li.off .mark::before {
+      content: '\2013';
+      color: var(--menu-ink-dim);
+    }
+
+    #steps li.error .mark::before {
+      content: '\2715';
+      color: #d98b7a;
+    }
+
+    #steps li.error .detail {
+      color: #d98b7a;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    #dot {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      width: 3px;
+      height: 3px;
+      margin: -1.5px 0 0 -1.5px;
+      background: rgba(255, 255, 255, 0.7);
+      border-radius: 50%;
+      pointer-events: none;
+      z-index: 5;
+      display: none;
+    }
+
+    #dot.on {
+      display: block;
+    }
+
+    #stick {
+      position: fixed;
+      width: 110px;
+      height: 110px;
+      margin: -55px 0 0 -55px;
+      border: 1px solid rgba(232, 228, 220, 0.3);
+      border-radius: 50%;
+      pointer-events: none;
+      z-index: 6;
+      display: none;
+    }
+
+    #stick.on {
+      display: block;
+    }
+
+    #knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 46px;
+      height: 46px;
+      margin: -23px 0 0 -23px;
+      background: rgba(232, 228, 220, 0.28);
+      border-radius: 50%;
+    }
+
+    #fly,
+    #car,
+    #drift,
+    #pet,
+    #gear,
+    #climb button,
+    .pedal {
+      padding: 12px 18px;
+      background: rgba(16, 19, 26, 0.45);
+      color: rgba(232, 228, 220, 0.75);
+      border: 1px solid rgba(232, 228, 220, 0.3);
+      border-radius: 3px;
+      font: 400 13px/1 var(--font-ui);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      touch-action: manipulation;
+      cursor: pointer;
+    }
+
+    #fly {
+      position: fixed;
+      right: 18px;
+      bottom: 182px;
+      width: 59px;
+      padding: 12px 0;
+      z-index: 6;
+      display: none;
+    }
+
+    #fly.on {
+      display: block;
+    }
+
+    /* the car button takes the fly button's slot when a car is in reach */
+    #car {
+      position: fixed;
+      right: 18px;
+      bottom: 182px;
+      min-width: 59px;
+      padding: 12px 0;
+      z-index: 6;
+      display: none;
+    }
+
+    #car.on {
+      display: block;
+    }
+
+    /* sits above the car button, so the offset is its 50px plus a gap. Drift shows in the car and Pet on foot */
+    #drift,
+    #pet {
+      position: fixed;
+      right: 18px;
+      bottom: 240px;
+      min-width: 59px;
+      padding: 12px 0;
+      z-index: 6;
+      display: none;
+    }
+
+    #drift.on,
+    #pet.on {
+      display: block;
+    }
+
+    #drift.held {
+      background: rgba(232, 228, 220, 0.85);
+      color: #10131a;
+      border-color: transparent;
+    }
+
+    .pedal {
+      position: fixed;
+      bottom: 24px;
+      box-sizing: border-box;
+      padding: 0;
+      align-items: center;
+      justify-content: center;
+      z-index: 6;
+      display: none;
+      touch-action: none;
+    }
+
+    .pedal.on {
+      display: flex;
+    }
+
+    .pedal.held {
+      background: rgba(232, 228, 220, 0.85);
+      color: #10131a;
+      border-color: transparent;
+    }
+
+    #gas {
+      right: 18px;
+      width: 57px;
+      height: 95px;
+    }
+
+    #brake {
+      right: 89px;
+      width: 61px;
+      height: 65px;
+    }
+
+    #gas svg,
+    #brake svg {
+      display: block;
+      margin: 0 auto;
+      fill: currentColor;
+      pointer-events: none;
+    }
+
+    #gas svg {
+      width: 30px;
+      height: 48px;
+    }
+
+    #brake svg {
+      width: 38px;
+      height: 24px;
+    }
+
+    #sprint svg,
+    #jump svg,
+    #attack svg,
+    #fly svg {
+      display: block;
+      margin: 0 auto;
+      fill: currentColor;
+      pointer-events: none;
+    }
+
+    #sprint svg {
+      width: 34px;
+      height: 34px;
+    }
+
+    #jump svg {
+      width: 34px;
+      height: 34px;
+    }
+
+    #fly svg {
+      width: 26px;
+      height: 26px;
+    }
+
+    #sprint {
+      right: 18px;
+      width: 59px;
+      height: 88px;
+    }
+
+    #jump {
+      right: 89px;
+      width: 59px;
+      height: 70px;
+    }
+
+    #attack {
+      right: 18px;
+      bottom: 121px;
+      width: 59px;
+      height: 52px;
+    }
+
+    #attack svg {
+      width: 34px;
+      height: 34px;
+    }
+
+    #stick.flick {
+      height: 46px;
+      margin-top: -23px;
+      border-radius: 23px;
+    }
+
+    #fly.flying,
+    #climb button.held {
+      background: rgba(232, 228, 220, 0.85);
+      color: #10131a;
+      border-color: transparent;
+    }
+
+    #climb {
+      position: fixed;
+      right: 18px;
+      bottom: 24px;
+      width: 74px;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 6;
+      display: none;
+    }
+
+    #climb.on {
+      display: flex;
+    }
+
+    #climb button {
+      width: 100%;
+      font-size: 15px;
+      padding: 10px 0;
+    }
+
+    body.foot-touch #climb button {
+      position: fixed;
+      bottom: 24px;
+      box-sizing: border-box;
+      padding: 0;
+      width: 59px;
+    }
+
+    body.foot-touch #up {
+      right: 18px;
+      height: 88px;
+    }
+
+    body.foot-touch #down {
+      right: 89px;
+      height: 70px;
+    }
+
+    #gear {
+      position: fixed;
+      right: 18px;
+      top: 16px;
+      z-index: 10;
+      display: none;
+    }
+
+    #gear.on {
+      display: block;
+    }
+
+    #gear {
+      padding: 11px;
+    }
+
+    #gear svg {
+      display: block;
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    #gear .icon-close,
+    #gear.open .icon-gear {
+      display: none;
+    }
+
+    #gear.open .icon-close {
+      display: block;
+    }
+
+    /* the world is paused behind it, and the gear stays above it to close it */
+    #settings {
+      position: fixed;
+      inset: 0;
+      box-sizing: border-box;
+      padding: 62px max(18px, calc((100vw - 560px) / 2)) 18px;
+      overflow-y: auto;
+      background: rgba(12, 15, 21, 0.86);
+      z-index: 9;
+      display: none;
+    }
+
+    /* phones in landscape, content beside the gear */
+    @media (orientation: landscape) and (max-height: 500px) {
+      #settings {
+        padding: 12px 76px 12px max(18px, calc((100vw - 560px) / 2));
+      }
+
+      #settings h2 {
+        margin-bottom: 6px;
+      }
+
+      #settings h2.second {
+        margin-top: 8px;
+      }
+
+      #settings .chips button {
+        padding: 5px 9px;
+      }
+    }
+
+    #settings.on {
+      display: block;
+    }
+
+    #settings h2 {
+      margin: 0 0 9px;
+      font: 400 11px/1 var(--font-ui);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: rgba(232, 228, 220, 0.45);
+    }
+
+    #settings h2.second {
+      margin-top: 16px;
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    /* stacked chip rows (a row, then its Pause row) keep the same gap as wrapped chips */
+    .chips+.chips {
+      margin-top: 6px;
+    }
+
+    .chips button {
+      padding: 7px 10px;
+      background: rgba(16, 19, 26, 0.45);
+      color: rgba(232, 228, 220, 0.75);
+      border: 1px solid rgba(232, 228, 220, 0.3);
+      border-radius: 3px;
+      font: 400 12px/1 var(--font-ui);
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .chips button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    .chips button.sel {
+      background: rgba(232, 228, 220, 0.85);
+      color: #10131a;
+      border-color: transparent;
+    }
+
+
+    /* the card scrolls when a phone is short */
+    #panel {
+      align-items: flex-start;
+      justify-content: flex-start;
+      box-sizing: border-box;
+      padding: var(--panel-gap) 0;   /* kept when the card outgrows the screen and its auto margins fall to 0 */
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    #card {
+      margin: var(--card-top) auto auto;
+    }
+
+    /* the shade fades out past the menu so the live city stays in view */
+    @media (min-width: 560px) and (orientation: landscape) {
+      #panel {
+        background: linear-gradient(90deg, var(--menu-shade) calc(var(--card-left) + var(--card-w) * 0.9), transparent calc(var(--card-left) + var(--card-w) * 1.8));
+      }
+
+      #card {
+        width: min(var(--card-w), calc(100vw - var(--card-left) - var(--panel-gap)));
+        margin-left: var(--card-left);
+      }
+    }
+
+    #card .for-wilderness,
+    #card .for-place {
+      display: none;
+    }
+
+    #card[data-mode="wilderness"] .for-wilderness {
+      display: block;
+    }
+
+    #card[data-mode="city"] .for-place {
+      display: block;
+    }
+
+    #card[data-mode="city"] #picks.for-place {
+      display: grid;
+    }
+
+    /* no buildings exist with City off */
+    #card[data-mode="wilderness"] #worldoptions .switch[data-opt="buildings"] {
+      display: none;
+    }
+
+    #modes {
+      margin: 0 0 16px;
+    }
+
+    #modes button {
+      font-size: 14px;
+      padding: 9px 16px;
+    }
+
+    #seed {
+      grid-column: 2 / -1;
+      justify-self: start;
+      margin-left: var(--btn-pad);   /* the box starts where the options' words do */
+      width: 9.5em;
+      padding: 9px 12px;
+      background: rgba(8, 12, 16, 0.6);
+      color: var(--menu-ink);
+      border: 1px solid var(--menu-line);
+      border-radius: 0;
+      font: inherit;
+      font-size: 16px;
+    }
+
+    #seed:focus {
+      outline: 2px solid var(--menu-accent);
+      outline-offset: -1px;
+      border-color: transparent;
+    }
+
+    /* one grid for every row keeps option columns aligned */
+    .sizerow {
+      display: grid;
+      grid-template-columns: calc(var(--label-w) - var(--btn-pad)) var(--option-cols);
+      align-items: baseline;   /* the label's words sit on the same line as the buttons' */
+      font: 400 16px/1 var(--font-ui);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--menu-ink-soft);
+    }
+
+    /* wrapped lines have only their tap areas between them, so a row's own gap sets it apart */
+    .sizerow+.sizerow {
+      margin-top: var(--gap-m);
+    }
+
+    /* under the title the words start where cards would, not a tap area lower */
+    .menu>.sizerow:has(>.sizebtn):first-child {
+      margin-top: calc(-1 * var(--tap-pad));
+    }
+
+    .sizerow>.sizebtn {
+      justify-self: start;   /* the tap area is the word, not the whole column */
+      white-space: nowrap;
+      text-align: left;
+    }
+
+    /* a wrapped line starts under the first option, not the label (child 1) */
+    @media (min-width: 721px) {
+      .sizerow>.sizebtn:nth-child(3n + 2) {
+        grid-column: 2;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .sizerow {
+        --option-cols: 7em minmax(0, 1fr);
+      }
+
+      .sizerow>.sizebtn:nth-child(2n + 2) {
+        grid-column: 2;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .sizerow {
+        --label-w: 92px;
+        --btn-pad: 7px;
+        font-size: 14px;
+      }
+    }
+
+    /* label, value, slider. Options start at the values' edge, so every row lines up */
+    .customrow {
+      display: grid;
+      grid-template-columns: 6.4em 3.8em minmax(0, 1fr);
+      column-gap: var(--gap-s);
+      align-items: center;
+      min-height: 36px;
+      font: 400 15px/1 var(--font-ui);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--menu-ink-soft);
+    }
+
+    .customrow .options {
+      grid-column: 2 / -1;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .customrow .sizebtn {
+      padding-inline: 0;
+      text-align: left;
+    }
+
+    .customrow input {
+      width: 100%;
+      margin: 0;
+      accent-color: var(--menu-accent);
+    }
+
+    @media (max-width: 480px) {
+      .customrow {
+        font-size: 14px;
+      }
+    }
+
+    /* white and bold mark the picked choice */
+    .sizebtn {
+      padding: var(--tap-pad) var(--btn-pad);
+      background: none;
+      color: var(--menu-ink-dim);
+      border: 0;
+      font: inherit;
+      letter-spacing: inherit;
+      text-transform: inherit;
+      text-shadow: inherit;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .sizebtn.on {
+      color: var(--menu-accent);
+      text-shadow: 0.4px 0 currentColor, -0.4px 0 currentColor, 0 1px 3px rgba(8, 12, 16, 0.8);   /* bolder at the same width, so a pick never moves the row */
+    }
+
+    #randomcity {
+      margin-left: calc(-1 * var(--btn-pad));
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .sizebtn {
+      transition: color 0.15s, transform 0.08s;
+    }
+
+    .sizebtn:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    @media (hover: hover) {
+      .sizebtn:not(.on):not(:disabled):hover {
+        color: var(--menu-accent);
+      }
+    }
+
+    .item:focus-visible,
+    .sizebtn:focus-visible {
+      outline: 2px solid var(--menu-ink);
+      outline-offset: 2px;
+    }
+
+    #card.choosing>*:not(h1):not(#choose) {
+      display: none !important;
+    }
+
+    #choose {
+      display: none;
+    }
+
+    #card.choosing #choose {
+      display: block;
+    }
+
+    /* the loading and Go screens sit in the middle, with the shade even behind them */
+    #panel:has(#card:is(.loading, .choosing)) {
+      background: var(--menu-shade);
+    }
+
+    #card:is(.loading, .choosing) {
+      margin: auto;
+      padding: 0;
+    }
+
+    #card.choosing {
+      width: fit-content;
+    }
+
+    #card.loading {
+      width: min(520px, calc(100vw - 2 * var(--panel-gap)));   /* wider than the title, which centers on it */
+    }
+
+    #card.loading #steps {
+      min-height: 246px;   /* three steps with wrapped details, so the title holds still as the text changes */
+    }
+
+    #card:is(.loading, .choosing) h1,
+    #choose .item {
+      margin-inline: auto;
+    }
+
+    #choose .sizerow {
+      --label-w: 128px;   /* Fullscreen is the longest label */
+      --option-cols: auto auto;
+      justify-content: center;
+    }
+
+    /* where Back is on the other pages */
+    #card .credit {
+      margin: 0;
+      font-size: 17px;
+    }
+
+    @media (max-width: 480px) {
+      #card .credit {
+        font-size: 15px;   /* leaves room for Next on the same line */
+      }
+    }
+
+    #card .credit a {
+      color: inherit;
+    }
+
+    /* the view under a water surface is tinted; UI layers stay clear */
+    #water-tint {
+      position: fixed;
+      inset: 0;
+      display: none;
+      pointer-events: none;
+      background: rgba(12, 59, 106, 0.28);
+      z-index: 1;
+    }
+
+    #water-tint.on {
+      display: block;
+    }
+
+    /* selectable, in a game that otherwise blocks selection */
+    #debuginfo {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      height: 240px;
+      margin: 12px 0 0;
+      padding: 8px;
+      resize: vertical;
+      background: rgba(16, 19, 26, 0.6);
+      color: rgba(232, 228, 220, 0.85);
+      border: 1px solid rgba(232, 228, 220, 0.3);
+      border-radius: 3px;
+      font: 400 10px/1.35 var(--font-ui);
+      -webkit-user-select: text;
+      user-select: text;
+      -webkit-touch-callout: default;
+    }
+
+    #debuginfo[hidden] {
+      display: none;
+    }
+
+    #moreinfo {
+      margin: 12px 0 0;
+      font: 400 13px/1.4 var(--font-ui);
+      color: rgba(232, 228, 220, 0.85);
+      white-space: pre-line;
+    }
+
+    #vr-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 8;
+    }
+
+    #vr-hud {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      padding: 8px 12px;
+      font: 400 14px/1.3 var(--font-ui);
+      color: #e8e4dc;
+      background: rgba(12, 15, 21, 0.6);
+      border-radius: 3px;
+    }
+
+    #vr-hint {
+      position: absolute;
+      bottom: 15px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 6px 12px;
+      font: 400 11px/1.3 var(--font-ui);
+      color: rgba(232, 228, 220, 0.75);
+      background: rgba(12, 15, 21, 0.6);
+      border-radius: 3px;
+    }
+
+    body.hud-off #dot {
+      visibility: hidden;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #steps li.active .mark::before {
+        animation: none;
+      }
+
+      .item,
+      .sizebtn {
+        transition: none;
+      }
+
+      .sizebtn:active {
+        transform: none;
+      }
+    }
+  </style>
+  <script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.min.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+
+<body>
+
+  <div id="water-tint"></div>
+  <div id="panel">
+    <div id="card" data-mode="city">
+      <h1>Nova Orbis</h1>
+      <!-- shown once the world is loaded, since pointer lock needs a tap -->
+      <div id="choose" class="menu">
+        <!-- applied at Go, which is the tap fullscreen and audio need -->
+        <div id="fullscreenrow" class="sizerow" role="radiogroup" aria-label="Fullscreen">
+          <span>Fullscreen</span>
+          <button class="sizebtn on" data-fullscreen="off" role="radio" aria-checked="true">Off</button>
+          <button class="sizebtn" data-fullscreen="on" role="radio" aria-checked="false">On</button>
+        </div>
+        <div id="soundrow" class="sizerow" role="radiogroup" aria-label="Sound">
+          <span>Sound</span>
+          <button class="sizebtn on" data-sound="off" role="radio" aria-checked="true">Off</button>
+          <button class="sizebtn" data-sound="on" role="radio" aria-checked="false">On</button>
+        </div>
+        <button id="chooseGo" class="item lead">Go</button>
+      </div>
+      <!-- the start runs intropage, then playerpage. data-page opens a page, and a page's Back opens its data-back -->
+      <div id="intropage" class="cardpage menu open">
+        <!-- the presets are built from PICKS in 9-main, ahead of Custom -->
+        <div id="picks" class="sizerow for-place" role="radiogroup" aria-label="City">
+          <span>City</span>
+          <button class="sizebtn" data-place="custom" role="radio" aria-checked="false">Custom</button>
+          <button class="sizebtn edit" data-page="placecustom" aria-label="Edit custom city">Edit</button>
+        </div>
+        <div id="sizerow" class="sizerow" role="radiogroup" aria-label="World size">
+          <span>World</span>
+          <button class="sizebtn" data-size="small" role="radio" aria-checked="false">Small</button>
+          <button class="sizebtn on" data-size="medium" role="radio" aria-checked="true">Medium</button>
+          <button class="sizebtn" data-size="large" role="radio" aria-checked="false">Large</button>
+        </div>
+        <div id="viewrow" class="sizerow" role="radiogroup" aria-label="View">
+          <span>View</span>
+          <button class="sizebtn" data-view="1st" role="radio" aria-checked="false">First</button>
+          <button class="sizebtn on" data-view="3rd" role="radio" aria-checked="true">Third</button>
+          <button class="sizebtn" data-view="global" role="radio" aria-checked="false">Global</button>
+        </div>
+        <!-- applied and saved at once -->
+        <div id="graphicsrow" class="sizerow" role="radiogroup" aria-label="Graphics">
+          <span>Graphics</span>
+          <button class="sizebtn" data-quality="low" role="radio" aria-checked="false">Low</button>
+          <button class="sizebtn" data-quality="high" role="radio" aria-checked="false">High</button>
+          <button class="sizebtn" data-quality="ultra" role="radio" aria-checked="false">Ultra</button>
+        </div>
+        <div id="seedrow" class="sizerow">
+          <label for="seed">Seed</label>
+          <input id="seed" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12"
+            value="03132024">
+        </div>
+        <div id="worldoptions">
+          <button class="switch on" data-opt="city" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>City</button>
+          <button class="switch on" data-opt="car" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>Car</button>
+          <button class="switch on" data-opt="terrain" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>Terrain</button>
+          <button class="switch on" data-opt="people" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>People</button>
+          <button class="switch on" data-opt="deer" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>Deer</button>
+          <button class="switch on" data-opt="plants" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>Plants</button>
+          <button class="switch on" data-opt="buildings" role="switch" aria-checked="true"><span class="track"><span
+                class="thumb"></span></span>Buildings</button>
+        </div>
+        <div class="pagenav">
+          <p class="credit"><span id="gameversion">1.0.1.7.1</span> by <a href="https://www.contextswitching.org/my/aboutme">Alejandro Rosales</a></p>
+          <button class="item next lead" data-page="playerpage">Next</button>
+        </div>
+      </div>
+      <div id="playerpage" class="cardpage menu" data-back="intropage">
+        <div id="playerpick">
+          <!-- both pictures are drawn by 8p, the custom one again on every change below -->
+          <div id="playercards" role="radiogroup" aria-label="Player body">
+            <button class="pickcard on" data-player="random" role="radio" aria-checked="true">
+              <canvas width="480" height="600" aria-hidden="true"></canvas>
+              <strong>Random</strong>
+            </button>
+            <button class="pickcard" data-player="custom" role="radio" aria-checked="false">
+              <canvas width="480" height="600" aria-hidden="true"></canvas>
+              <strong>Custom</strong>
+            </button>
+          </div>
+          <!-- shown while Custom is picked. Slider ranges and starts come from PLAYER_CUSTOM in 1-config -->
+          <div id="playercustom">
+            <div class="customrow" role="radiogroup" aria-label="Sex">Sex
+              <div class="options">
+                <button class="sizebtn on" data-sex="male" role="radio" aria-checked="true">M</button>
+                <button class="sizebtn" data-sex="female" role="radio" aria-checked="false">F</button>
+              </div>
+            </div>
+            <div class="customrow" role="radiogroup" aria-label="Body type">Body type
+              <div class="options">
+                <button class="sizebtn" data-type="endo" role="radio" aria-checked="false">Endo</button>
+                <button class="sizebtn on" data-type="meso" role="radio" aria-checked="true">Meso</button>
+                <button class="sizebtn" data-type="ecto" role="radio" aria-checked="false">Ecto</button>
+              </div>
+            </div>
+            <label class="customrow">Age <output id="pAgeOut"></output><input id="pAge" type="range" step="1"></label>
+            <label class="customrow">Body fat <output id="pFatOut"></output><input id="pFat" type="range" step="1"></label>
+            <label class="customrow">Height <output id="pHeightOut"></output><input id="pHeight" type="range" step="1"></label>
+            <label class="customrow">Weight <output id="pWeightOut"></output><input id="pWeight" type="range" step="1"></label>
+          </div>
+        </div>
+        <div class="pagenav">
+          <button class="item back">Back</button>
+          <!-- startWorld in 9-main starts the chosen world -->
+          <button id="go" class="item next lead">Launch</button>
+        </div>
+      </div>
+      <p id="status"></p>
+      <ol id="steps" hidden></ol>
+      <div id="placecustom" class="cardpage menu" data-back="intropage">
+        <p>Enter any address and the game will build it from OpenStreetMap data. This may take a bit longer to load while the
+          map data downloads.</p>
+        <input id="addr" type="text" value="The Loop, Chicago, IL" placeholder="The Loop, Chicago, IL" spellcheck="false"
+          autocomplete="off" aria-label="Address">
+        <button id="randomcity" class="sizebtn">Random map</button>
+        <div class="pagenav">
+          <button class="item back lead">Back</button>
+        </div>
+      </div>
+      </div>
+    </div>
+  </div>
+  <div id="dot"></div>
+  <div id="stick">
+    <div id="knob"></div>
+  </div>
+  <button id="fly" aria-label="Fly"><svg viewBox="0 0 48 48" aria-hidden="true">
+      <path
+        d="M4 36C6 20 20 8 44 6C42 12 38 15 32 16C38 17 39 20 35 23C31 25 27 25 23 25C28 27 28 30 24 32C18 35 11 36 4 36Z" />
+    </svg></button>
+  <button id="car">Drive</button>
+  <button id="drift" aria-pressed="false">Drift</button>
+  <button id="pet">Pet</button>
+  <button id="brake" class="pedal" aria-label="Brake"><svg viewBox="0 0 64 40" aria-hidden="true">
+      <path fill-rule="evenodd"
+        d="M6 4H58Q62 4 61 8L57 32Q56 36 52 36H12Q8 36 7 32L3 8Q2 4 6 4ZM13.7 12a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M21.7 12a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M29.7 12a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M37.7 12a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M45.7 12a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M13.7 20a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M21.7 20a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M29.7 20a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M37.7 20a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M45.7 20a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M13.7 28a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M21.7 28a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M29.7 28a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M37.7 28a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M45.7 28a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0" />
+    </svg></button>
+  <button id="gas" class="pedal" aria-label="Gas"><svg viewBox="0 0 40 64" aria-hidden="true">
+      <path fill-rule="evenodd"
+        d="M18 4H32Q36 4 36 8V56Q36 60 32 60H8Q4 60 4 56V26Q4 23 6 21L16 6Q17 4 18 4ZM23.7 14a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M11.7 24a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M23.7 24a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M11.7 33a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M23.7 33a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M11.7 42a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M23.7 42a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M11.7 51a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0M23.7 51a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0" />
+    </svg></button>
+  <button id="sprint" class="pedal" aria-label="Sprint"><svg viewBox="0 0 100 100" aria-hidden="true">
+      <path fill-rule="evenodd"
+        d="M33.3 29L30.9 30.5L18.9 41.5L17.2 43.8L16.5 46.7L17 49.6L18.5 52.1L20.8 53.8L23.7 54.5L26.6 54L28.3 53.1L31.6 50.2L44.1 28.5L36 28.5ZM80.5 9.2L79.4 7.1L76.9 4.3L74.9 3L71.4 1.7L67.8 1.6L65.4 2L62.1 3.6L60.2 5.2L58.6 7.1L57.5 9.2L56.6 12.8L56.6 15.2L57 17.6L58.7 21.1L56.6 21.4L53.5 22.7L52.1 23.7L49.7 26.1L33.7 53.5L32.4 56.6L32 60L32.4 63.4L33.7 66.5L35.8 69.2L38.5 71.3L41.6 72.6L45 73L46.7 72.9L48.8 72.4L53.3 75.5L49.8 88.8L49.6 92.1L50.2 94.3L51.3 96.2L52.9 97.8L55.8 99.2L59.1 99.4L61.3 98.8L63.2 97.7L65.4 95.2L66.2 93.2L71.2 74.2L71.5 71.9L71.2 69.6L70.8 68.6L69.6 66.6L67.9 65.1L60.2 59.6L65.2 51L68.7 54.1L70.5 55.1L72.5 55.5L75.5 55.1L77.3 54.2L90.3 45.2L91.7 43.9L93.1 41.3L93.5 38.4L93.1 36.5L92.2 34.7L90.1 32.7L87.3 31.6L84.4 31.7L82.6 32.3L73.7 38.4L72.6 37.4L72.9 35.7L72.9 32.3L72 29L70.5 26.4L73.8 25.5L75.9 24.4L77.8 22.8L80 19.9L81 17.6L81.4 15.2L81.4 12.8ZM8.6 71.8L6.8 73.1L5.5 74.9L4.5 78.1L4.6 80.3L5.2 82.5L7.1 85.2L10 86.9L12.1 87.5L14.3 87.4L33.3 84.4L35.4 83.8L38.1 81.9L42.4 76.3L38.7 75.2L35 73.1L31.9 70L30.7 68.3L29.4 65.3L27.3 68.1L11.7 70.6Z" />
+    </svg></button>
+  <button id="jump" class="pedal" aria-label="Jump"><svg viewBox="0 0 623 712" aria-hidden="true">
+      <path transform="matrix(1 0 0 -1 0 712)"
+        d="M508 711 c-66 -13 -100 -86 -68 -143 45 -79 163 -60 181 29 13 66 -48 126 -113 114z M45 575 c-56 -14 -60 -94 -5 -112 9 -3 6 -5 48 31 l39 32 18 7 c10 4 36 16 58 25 22 9 41 17 41 18 1 1 -194 0 -199 -1z M356 575 c-8 -1 -21 -5 -31 -8 -8 -3 -17 -7 -59 -24 -27 -12 -88 -38 -100 -43 -4 -2 -10 -4 -12 -5 -4 -2 -16 -11 -33 -26 -16 -12 -44 -35 -62 -51 -41 -33 -45 -37 -50 -45 -28 -46 17 -101 68 -85 10 3 14 6 60 44 l44 37 -4 -8 c-32 -65 -27 -107 16 -130 5 -3 20 -8 99 -38 17 -6 31 -11 31 -12 0 0 12 -34 26 -76 30 -91 32 -94 48 -102 l5 -3 26 0 26 0 5 3 c12 5 23 22 26 37 3 16 4 13 -34 127 l-34 103 -4 2 c-3 1 -8 4 -12 6 -5 3 -16 9 -25 13 -9 5 -22 12 -29 16 l-13 7 1 4 c10 33 36 73 75 113 20 22 30 38 34 55 12 51 -34 98 -88 89z M395 326 c1 -1 14 -8 28 -16 l26 -13 29 -88 29 -88 5 -4 c27 -25 41 -30 64 -25 39 8 59 54 37 88 -5 8 -4 7 -86 77 l-75 65 -7 0 c-4 1 -16 2 -27 2 -11 1 -21 2 -22 3 -2 0 -2 0 -1 -1z" />
+    </svg></button>
+  <button id="attack" class="pedal" aria-label="Attack"><svg viewBox="0 0 48 48" aria-hidden="true">
+      <rect x="10" y="9" width="6.4" height="15" rx="3.2" />
+      <rect x="17.2" y="7.5" width="6.4" height="16.5" rx="3.2" />
+      <rect x="24.4" y="7.5" width="6.4" height="16.5" rx="3.2" />
+      <rect x="31.6" y="9" width="6.4" height="15" rx="3.2" />
+      <rect x="10" y="25" width="28" height="13.5" rx="5" />
+      <rect x="15" y="39.5" width="18" height="6" rx="1.5" />
+    </svg></button>
+  <div id="climb"><button id="up">&#x2191;</button><button id="down">&#x2193;</button></div>
+  <button id="gear" aria-label="Settings">
+    <svg class="icon-gear" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+    <svg class="icon-close" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  </button>
+  <div id="settings">
+    <div id="skyset">
+      <h2>Time of day</h2>
+      <div class="chips" id="times"></div>
+      <div class="chips"><button id="pauseTime" aria-pressed="false">Pause</button></div>
+      <h2 class="second">Weather</h2>
+      <div class="chips" id="skies"></div>
+      <div class="chips"><button id="pauseSky" aria-pressed="false">Pause</button></div>
+    </div>
+    <h2 class="second">View</h2>
+    <div class="chips">
+      <button id="pov">3rd person</button>
+      <button id="rays">Vision rays: off</button>
+      <button id="vitals">Vitals: Neural</button>
+      <button id="hudbtn" class="sel" aria-pressed="true">HUD</button>
+      <button id="gfx">Graphics: high</button>
+      <button id="collision">Collision: Ragdoll</button>
+      <button id="animaldmg" aria-pressed="false">Animal damage</button>
+      <button id="fs" aria-pressed="false">Fullscreen</button>
+      <button id="sound" aria-pressed="false">Sound</button>
+      <button id="vr" hidden>Enter VR</button>
+    </div>
+    <h2 class="second">Other</h2>
+    <div class="chips">
+      <button id="tomenu">Back to intro</button>
+      <button id="debug" aria-pressed="false">Debug</button>
+      <button id="morebtn" aria-pressed="false">More</button>
+      <button id="debugcopy" hidden>Copy</button>
+    </div>
+    <textarea id="debuginfo" readonly hidden spellcheck="false" aria-label="Debug info"></textarea>
+    <p id="moreinfo" hidden></p>
+  </div>
+  <div id="vr-overlay">
+    <div id="vr-hud">
+      <div id="vr-stats"></div>
+    </div>
+    <div id="vr-hint">Left stick: move, right stick: turn, A: jump, B: new population</div>
+  </div>
+
+  <script type="module" src="src/9-main.js"></script>
+</body>
+
+</html>

@@ -1,0 +1,314 @@
+import * as THREE from 'three';
+import {
+  CAR_SCALE, CAR_WID, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, CAR_CIRCLES, CAR_R, CAR_STEP_UP, CAR_TOP,
+  PATH_KINDS, roadWidth, STREET_STEP, CABIN, CABIN_FRONT_REACH, CABIN_SCALE, CABIN_M, CABIN_CAR_GAP, CABIN_CAR_WALKWAY,
+  CAR_MASS_KG, CAR_STEER_MAX, CAR_STEER_FALL, CAR_STEER_RATE, CAR_BRAKE, CAR_ACCEL_MAX, CAR_POWER, CAR_REV_MAX,
+  CAR_REV_ACCEL, CAR_ROLL, carDragPerM, CAR_ENGINE_BRK, CAR_HANDBRAKE, CAR_G, CAR_DRIFT, CAR_GRIP, CAR_SUBSTEP,
+  CAR_GLANCE, CAR_ALIGN, EYE_HEIGHT, CAR_REACH, LAND_EPS, HEAD_CLEAR, PLAYER_RADIUS
+} from './1-config.js';
+import {
+  loop, invalidate, shortestTurn
+} from './2-core.js';
+import {
+  scene
+} from './3-gfx.js';
+import {
+  paintedMaterial
+} from './3b-painted-parts.js';
+import {
+  TRUCK_SHAPE, CAR_PAINT, CAR_DETAIL, carBodyGeometry, carWheelGeometry
+} from './3c-car-model.js';
+import {
+  groundAt, isWaterAt
+} from './4-provider.js';
+import {
+  shellAt, solidOverlap, resolveCollisions
+} from './5-collision.js';
+import {
+  ecosystem
+} from './7f-sim.js';
+import {
+  graphics
+} from './7u-graphics.js';
+import {
+  player, physique, pedal
+} from './8b-player-state.js';
+
+export const car = {
+  reset() { setPlayerInCar(false); this.placed = false; this.mesh.visible = false; this.speed = this.slip = this.steer = this.spin = 0; this.startLeftS = 0; this.gasShare = 0; },
+  startLeftS: 0,            // no throttle or steering until 0
+  placed: false,
+  transit: null,            // { entering, t, walkS, x0, z0, x1, z1 } while getting in or out, else null
+  x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0,
+  speed: 0,        // m/s, negative in reverse
+  slip: 0,         // m/s along carRight, bleeding to 0 at the tyres' grip
+  gasShare: 0,     // for the engine sound only
+  steer: 0,        // radians, + left
+  spin: 0,
+  mesh: null, front: [], wheels: []
+};
+
+{
+  const C = TRUCK_SHAPE, paint = paintedMaterial();   // also shared by the wheels
+  const root = new THREE.Group();
+  const g = new THREE.Group();
+  g.scale.setScalar(CAR_SCALE);
+  root.add(g);
+  g.add(new THREE.Mesh(carBodyGeometry(C, CAR_PAINT.body, CAR_DETAIL.full), paint));
+  const wheelGeo = carWheelGeometry(C, CAR_DETAIL.full);
+  for (const [sx, axle] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(sx * C.track / 2, C.wheelR, C.axles[axle]);
+    const w = new THREE.Mesh(wheelGeo, paint);
+    w.rotation.order = 'YXZ';
+    pivot.add(w);
+    g.add(pivot);
+    car.wheels.push(w);
+    if (axle === 0) car.front.push(pivot);
+  }
+  root.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });   // a mover, so it goes in three's sun.shadow map
+  root.rotation.order = 'YXZ';
+  root.visible = false;
+  scene.add(root);
+  car.mesh = root;
+}
+
+function settleCar() {
+  const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw);
+  const rx = Math.cos(car.yaw), rz = -Math.sin(car.yaw);
+  const hb = CAR_WHEELBASE / 2, ht = CAR_TRACK / 2;
+  const hf = groundAt(car.x + fx * hb, car.z + fz * hb);
+  const hr = groundAt(car.x - fx * hb, car.z - fz * hb);
+  const hR = groundAt(car.x + rx * ht, car.z + rz * ht);
+  const hL = groundAt(car.x - rx * ht, car.z - rz * ht);
+  car.y = (hf + hr + hR + hL) / 4;
+  car.pitch = Math.atan2(hf - hr, CAR_WHEELBASE);
+  car.roll = Math.atan2(hR - hL, CAR_TRACK);
+}
+
+function syncCarMesh() {
+  const m = car.mesh;
+  m.position.set(car.x, car.y, car.z);
+  m.rotation.set(car.pitch, car.yaw, car.roll);
+  for (const p of car.front) p.rotation.y = car.steer;
+  for (const w of car.wheels) w.rotation.x = -car.spin;
+  loop.sceneDirty = true;
+}
+
+function carFits(x, z, yaw, margin = 0.2) {
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  for (const o of CAR_CIRCLES) {
+    const cx = x + fx * o, cz = z + fz * o, g = groundAt(cx, cz);
+    if (shellAt(cx, cz) >= 0 || isWaterAt(cx, cz)) return false;
+    if (solidOverlap(cx, cz, CAR_R + margin, g + CAR_STEP_UP, g + CAR_TOP)) return false;
+  }
+  return true;
+}
+
+export function placeCar(roads, x, z) {
+  const cands = [];
+  for (const r of roads || []) {
+    if (PATH_KINDS.has(r.kind)) continue;
+    const half = roadWidth(r) / 2;
+    const side = Math.max(0, half - CAR_WID / 2 - 0.3);
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const [x0, z0] = r.pts[i], [x1, z1] = r.pts[i + 1];
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      if (len < 0.01) continue;
+      const ux = (x1 - x0) / len, uz = (z1 - z0) / len;
+      const yaw = Math.atan2(-ux, -uz);
+      const n = Math.max(1, Math.ceil(len / STREET_STEP));
+      for (let k = 0; k <= n; k++) {
+        const px = x0 + (x1 - x0) * k / n - uz * side;
+        const pz = z0 + (z1 - z0) * k / n + ux * side;
+        const d = (px - x) ** 2 + (pz - z) ** 2;
+        if (d < 25 || d > 150 * 150) continue;
+        cands.push({ px, pz, yaw, d });
+      }
+    }
+  }
+  cands.sort((a, b) => a.d - b.d);
+  let spot = cands.find(c => carFits(c.px, c.pz, c.yaw));
+  if (!spot) {
+    for (let d = 5; d <= 80 && !spot; d += 1) {
+      for (let i = 0; i < 24; i++) {
+        const a = i / 24 * 2 * Math.PI, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
+        if (carFits(px, pz, player.yaw)) { spot = { px, pz, yaw: player.yaw }; break; }
+      }
+    }
+  }
+  setCar(spot);
+}
+
+function setCar(spot) {
+  car.placed = !!spot;
+  car.mesh.visible = car.placed;
+  car.speed = car.steer = car.spin = 0;
+  if (!spot) return;
+  car.x = spot.px; car.z = spot.pz; car.yaw = spot.yaw;
+  settleCar();
+  syncCarMesh();
+  invalidate();
+}
+export function parkBesideCabin(c, yaw) {
+  const s = CABIN_SCALE * CABIN_M;
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+  const halfDoor = CABIN.doorW / 2 * s;
+  const floorFront = CABIN_FRONT_REACH * s;
+  const carBack = -CAR_CIRCLES[0] + CAR_R;
+  const ahead = floorFront + CABIN_CAR_GAP + carBack;
+  const side = halfDoor + CABIN_CAR_WALKWAY + CAR_WID / 2;
+  // Only step out or aside, never into the doorway's lane
+  for (let df = 0; df <= 6; df += 0.5) {
+    for (let ds = 0; ds <= 3; ds += 0.5) {
+      for (const sign of [1, -1]) {
+        const lat = sign * (side + ds), fwd = ahead + df;
+        const px = c.x + rx * lat + fx * fwd, pz = c.z + rz * lat + fz * fwd;
+        if (carFits(px, pz, yaw)) { setCar({ px, pz, yaw }); return true; }
+      }
+    }
+  }
+  return false;
+}
+
+const _carPos = new THREE.Vector3();
+
+const _push = { x: 0, z: 0 };
+function moveCar(dx, dz) {
+  car.x += dx; car.z += dz;
+  let any = false;
+  _push.x = _push.z = 0;
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false;
+    const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw);
+    for (const o of CAR_CIRCLES) {
+      const cx = car.x + fx * o, cz = car.z + fz * o, g = groundAt(cx, cz);
+      _carPos.set(cx, g, cz);
+      if (resolveCollisions(_carPos, CAR_R, g, g + CAR_TOP, CAR_STEP_UP)) {
+        const px = _carPos.x - cx, pz = _carPos.z - cz;
+        car.x += px; car.z += pz;
+        _push.x += px; _push.z += pz;
+        moved = any = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return any ? _push : null;
+}
+
+export function carMassKg() { return CAR_MASS_KG + (player.inCar ? physique.massKg() : 0); }
+export function carRight(yaw) { return [Math.cos(yaw), -Math.sin(yaw)]; }
+
+// Throttle and steer are in [-1, 1], + left
+export function carPhysics(dt, throttle, steer, handbrake) {
+  if (dt <= 0) return;
+  const v = car.speed;
+
+  const lock = CAR_STEER_MAX / (1 + Math.abs(v) / CAR_STEER_FALL);
+  const target = steer * lock;
+  const ds = target - car.steer, maxDs = CAR_STEER_RATE * dt;
+  car.steer += Math.max(-maxDs, Math.min(maxDs, ds));
+
+  let a = 0;
+  if (throttle > 0) {
+    if (v < -0.3) a = CAR_BRAKE * throttle;
+    else a = throttle * Math.min(CAR_ACCEL_MAX, CAR_POWER / Math.max(v, 1));
+  } else if (throttle < 0) {
+    if (v > 0.3) a = CAR_BRAKE * throttle;
+    else if (v > -CAR_REV_MAX) a = CAR_REV_ACCEL * throttle;
+  }
+  let resist = CAR_ROLL + carDragPerM(carMassKg()) * v * v + (throttle === 0 ? CAR_ENGINE_BRK : 0);
+  if (handbrake) resist += CAR_HANDBRAKE;
+  const slope = -CAR_G * Math.sin(car.pitch);
+
+  let nv = v + (a + slope) * dt;
+  // Resistance never reverses motion, so a stopped car stays on gentle slopes
+  const r = resist * dt;
+  if (nv > 0) nv = Math.max(0, nv - r);
+  else if (nv < 0) nv = Math.min(0, nv + r);
+  if (nv < -CAR_REV_MAX) nv = -CAR_REV_MAX;
+  car.speed = nv;
+
+  const drifting = pedal.drift;
+  // Capped at tyre slide, with a higher cap in a drift so the body can turn faster than its path
+  let yawRate = car.speed * Math.tan(car.steer) / CAR_WHEELBASE;
+  const s = Math.abs(car.speed);
+  if (s > 0.5) {
+    const cap = (drifting ? CAR_DRIFT.yawGrip : CAR_GRIP) / s;
+    yawRate = Math.max(-cap, Math.min(cap, yawRate));
+  }
+  // In a drift the velocity keeps its world direction through the turn
+  const [rx0, rz0] = carRight(car.yaw);
+  const wx = -Math.sin(car.yaw) * car.speed + rx0 * car.slip, wz = -Math.cos(car.yaw) * car.speed + rz0 * car.slip;
+  car.yaw += yawRate * dt;
+  if (drifting) {
+    const [rx1, rz1] = carRight(car.yaw);
+    car.speed = -wx * Math.sin(car.yaw) - wz * Math.cos(car.yaw);
+    car.slip = wx * rx1 + wz * rz1;
+  }
+  const grip = (drifting ? (handbrake ? CAR_DRIFT.handbrakeGrip : CAR_DRIFT.grip) : CAR_GRIP) * dt;
+  car.slip = car.slip > 0 ? Math.max(0, car.slip - grip) : Math.min(0, car.slip + grip);
+  const slipMax = Math.abs(car.speed) * Math.tan(CAR_DRIFT.maxSlideDeg * Math.PI / 180);
+  car.slip = Math.max(-slipMax, Math.min(slipMax, car.slip));
+
+  const along = car.speed * dt, side = car.slip * dt;
+  const n = Math.max(1, Math.ceil(Math.hypot(along, side) / CAR_SUBSTEP));
+  for (let k = 0; k < n; k++) {
+    const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw), [rx, rz] = carRight(car.yaw);
+    const hit = moveCar((fx * along + rx * side) / n, (fz * along + rz * side) / n);
+    if (hit) {
+      const len = Math.hypot(hit.x, hit.z);
+      if (len > 1e-6) {
+        const nx = hit.x / len, nz = hit.z / len;
+        const dot = fx * nx + fz * nz;
+        if (car.speed * dot < 0) car.speed *= 1 - dot * dot;
+        const sdot = rx * nx + rz * nz;   // the slide into the wall stops the same way
+        if (car.slip * sdot < 0) car.slip *= 1 - sdot * sdot;
+        if (Math.abs(dot) < CAR_GLANCE) {
+          let tx = -nz, tz = nx;
+          if (tx * fx + tz * fz < 0) { tx = -tx; tz = -tz; }
+          const dy = shortestTurn(Math.atan2(-tx, -tz) - car.yaw);
+          car.yaw += dy * CAR_ALIGN;
+        }
+      }
+    }
+  }
+
+  car.spin += (car.speed * dt) / CAR_WHEEL_R;
+  if (ecosystem.ready) { car.x = ecosystem.fitX(car.x); car.z = ecosystem.fitZ(car.z); }
+  settleCar();
+  syncCarMesh();
+}
+
+export function carNear() {
+  if (!car.placed || player.flying) return false;
+  const d = Math.hypot(player.pos.x - car.x, player.pos.z - car.z);
+  const feet = player.pos.y - EYE_HEIGHT;
+  return d < CAR_REACH && feet > car.y - 1 && feet < car.y + CAR_TOP;
+}
+
+export function pushPlayerFromCar() {
+  if (!car.placed) return false;
+  const feet = player.pos.y - EYE_HEIGHT;
+  if (feet >= car.y + CAR_TOP - LAND_EPS || player.pos.y + HEAD_CLEAR <= car.y) return false;
+  let pushed = false;
+  const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw), min = CAR_R + PLAYER_RADIUS;
+  for (const o of CAR_CIRCLES) {
+    const cx = car.x + fx * o, cz = car.z + fz * o;
+    let dx = player.pos.x - cx, dz = player.pos.z - cz;
+    const d = Math.hypot(dx, dz);
+    if (d < min) {
+      if (d < 1e-6) { dx = -fz; dz = fx; } else { dx /= d; dz /= d; }
+      player.pos.x = cx + dx * min;
+      player.pos.z = cz + dz * min;
+      pushed = true;
+    }
+  }
+  return pushed;
+}
+
+export function setPlayerInCar(on) {
+  player.inCar = on;
+  if (physique.mesh) physique.mesh.castShadow = !on;
+  graphics.force = true;
+}
