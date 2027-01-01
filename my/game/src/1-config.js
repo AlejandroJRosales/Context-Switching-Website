@@ -279,6 +279,19 @@ export const WEATHER_SCHEMES = {
 export const WEATHER_BLEND = { overcast: 0.85, fog: 0.9 };
 // `horizon` shapes the climb from haze to high, and `glow` is how tightly the glow hugs the sun
 export const SKY_GRADIENT = { horizon: 0.55, glow: 14 };
+// Lengths are in cloud heights, the distance from the ground straight up to the layer
+export const CLOUDS = {
+  tiles: [3.2, 1.3],      // one repeat of the noise map, for the cloud shapes and for their detail
+  detail: 0.35,           // share of the shape taken from the detail
+  drift: [0.011, 0.004],  // a second, east and south
+  sparse: 0.72, full: 0.24,   // noise level where cloud begins, as the weather's cloud goes from 0 to 100
+  edge: 0.13,             // how far past that level a cloud turns solid
+  deep: 0.42,             // and where it is at its darkest
+  sunlit: 0.6,            // how far lit cloud goes from the haze to the sun's colour
+  shade: 0.78,            // brightness of the darkest cloud against the haze
+  curve: 0.12,            // keeps clouds from shrinking to nothing at the horizon
+  horizon: [0.02, 0.2]    // heights of view between which they fade in, above the haze
+};
 // The sun's disc is whiter than its light, or it shows as a dark orange dot against its own glow
 export const SUN_DISC_WHITE = 0.75;
 // Applied to every lit surface, in linear units. Light above `knee` rolls off toward white instead of clipping
@@ -839,6 +852,16 @@ export const WILD_LOOK = {
   trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01 },
   // Least and spread of the mottling, and the sky light left at a tree's foot
   treeShade: { mottle: [0.75, 0.5], foot: 0.45 },
+  // Crags by lighting alone, so collisions still follow the smooth mesh
+  rockRelief: {
+    sizes: [40, 15, 5.5],       // metres, from crags to cracks
+    shares: [0.42, 0.33, 0.25],
+    strata: 2.2,                // how many times flatter than wide the layers are
+    warp: 0.5,                  // how far each size is bent by the ones above it
+    steepness: 0.7,             // how far the crags turn from the light
+    crevice: 1.2,               // how much darker crevices are painted, which shows in shade too
+    pixelFade: [0.15, 0.5]      // a size fades out as a pixel covers this much of it, or it would shimmer
+  },
   sunMatchDeg: [10, 8],         // degrees from the sun over which a light's share of the hill shadow fades
   colors: {
     grass: [0.35, 0.40, 0.21], dry: [0.49, 0.46, 0.31], forest: [0.17, 0.22, 0.12], sand: [0.64, 0.54, 0.39],
@@ -900,6 +923,7 @@ export const BLOB_SPREAD = 1.25;
 // Metres
 export const DETAIL = {
   on: { ultra: true, high: true, low: true },
+  noiseTexels: 256,   // a side of the one noise map the ground and the walls share
   prelit: {
     base: 0.62, baseH: 2.2,
     eaves: 0.86, eavesH: 0.7,
@@ -910,13 +934,17 @@ export const DETAIL = {
     sillH: 0.12, sillOut: 0.06, sill: 1.22,
     ledgeH: 0.18, ledge: 0.84,
     grimeH: 5, grime: 0.82,
-    streak: 0.14, streakL: 0.9
+    streak: 0.14, streakL: 0.9,
+    // Metres per repeat of the noise map, each with its strength. Runoff is stretched tall, as rain marks a wall
+    grainM: 3.7, grain: 0.35,
+    stainM: 24, stain: 0.3,
+    runoffM: [12, 90], runoff: 0.25
   },
   ground: {
-    texels: 256,
     tile: [4, 23],
     fade: [35, 110],
     natural: 0.55, road: 0.4, path: 0.35,
+    wearM: 97, wear: 0.35,   // wide patches on roads and paths, at any distance
     greenK: 20   // high enough that the muted grass still reads as grass
   },
   blobFloor: 0.55,

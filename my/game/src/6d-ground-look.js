@@ -501,7 +501,7 @@ onmessage = e => {
 // Apply it first, since later patches (waterClip, lampLight, groundDetail) build on its colour
 export const groundLook = {
   uniforms: { uLookSea: { value: 0 }, uLookPeak: { value: 1 } },   // metres
-  TERRAIN: { palette: true, ao: true },
+  TERRAIN: { palette: true, relief: true, ao: true },
   LAYER: { palette: false, ao: true },   // for city ground layers
   AREA: { palette: false, blend: true, ao: true },   // for land cover, mixed toward the palette by aWild
   TREE: { palette: false, ao: false },
@@ -511,7 +511,7 @@ export const groundLook = {
   glsl(rgb) { const c = this.color(rgb); return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; },
 
   fragmentHeader() {
-    const C = WILD_LOOK.colors, B = WILD_LOOK.biome, g = c => this.glsl(c), f = x => x.toFixed(5);
+    const C = WILD_LOOK.colors, B = WILD_LOOK.biome, R = WILD_LOOK.rockRelief, g = c => this.glsl(c), f = x => x.toFixed(5);
     return `uniform sampler2D uBakeMap;
 uniform vec4 uBakeBox;
 uniform float uLookSea, uLookPeak;
@@ -526,8 +526,36 @@ float lookNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(lookHash(i), lookHash(i + vec2(1, 0)), f.x), mix(lookHash(i + vec2(0, 1)), lookHash(i + 1.0), f.x), f.y);
 }
-// Sand and seabed only where shore, rock on slopes and above the treeline
-vec3 lookGround(vec3 w, vec3 n, float forest, float shore) {
+float rockHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+// Value noise in w and its exact slope in xyz, after Inigo Quilez
+vec4 rockNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f);
+  vec2 e = vec2(0.0, 1.0);
+  float a = rockHash(i), b = rockHash(i + e.yxx), c = rockHash(i + e.xyx), d = rockHash(i + e.yyx);
+  float a1 = rockHash(i + e.xxy), b1 = rockHash(i + e.yxy), c1 = rockHash(i + e.xyy), d1 = rockHash(i + e.yyy);
+  float x = b - a, y = c - a, z = a1 - a, xy = a - b - c + d, yz = a - c - a1 + c1, zx = a - b - a1 + b1;
+  float xyz = b + c + a1 + d1 - a - d - b1 - c1;
+  return vec4(du * vec3(x + xy * u.y + zx * u.z + xyz * u.y * u.z, y + yz * u.z + xy * u.x + xyz * u.z * u.x,
+    z + zx * u.x + yz * u.y + xyz * u.x * u.y),
+    a + x * u.x + y * u.y + z * u.z + xy * u.x * u.y + yz * u.y * u.z + zx * u.z * u.x + xyz * u.x * u.y * u.z);
+}
+// Adds one size of crag. Each is pushed along the slope so far, which breaks the noise up into ledges
+void addRockLayer(inout vec4 relief, vec3 w, float size, float share, float pixelM) {
+  // Turned off the axes, so the noise's grid does not show, and squashed in height into strata
+  const mat3 turn = mat3(0.0, 0.8, 0.6, -0.8, 0.36, -0.48, -0.6, -0.48, 0.64);
+  const vec3 strata = vec3(1.0, ${f(R.strata)}, 1.0);
+  vec4 n = rockNoise(turn * (w * strata / size + ${f(R.warp)} * relief.xyz));
+  relief += share * (1.0 - smoothstep(${f(R.pixelFade[0])}, ${f(R.pixelFade[1])}, pixelM / size))
+    * vec4(2.0 * (n.xyz * turn) * strata, 2.0 * n.w - 1.0);
+}
+// The slope in xyz, and the height from -1 to 1 in w. In 3D, so cliffs do not stretch it
+vec4 rockRelief(vec3 w, float pixelM) {
+  vec4 relief = vec4(0.0);
+${R.sizes.map((size, k) => `  addRockLayer(relief, w, ${f(size)}, ${f(R.shares[k])}, pixelM);`).join('\n')}
+  return relief;
+}
+// Sand and seabed only where shore, rock on slopes and above the treeline. The last argument gives the share of bare rock
+vec3 lookGround(vec3 w, vec3 n, float forest, float shore, out float rock) {
   float y = w.y - uLookSea, slope = 1.0 - n.y;
   float d = lookNoise(w.xz * 2.0) * 0.15 + lookNoise(w.xz * 0.35) * 0.35 + lookNoise(w.xz * 0.06) * 0.3 + lookNoise(w.xz * 0.012) * 0.2;
   vec3 c = mix(${g(C.grass)}, ${g(C.dry)}, smoothstep(0.45, 0.8, d) * 0.8);
@@ -535,9 +563,12 @@ vec3 lookGround(vec3 w, vec3 n, float forest, float shore) {
   c = mix(c, ${g(C.sand)}, (1.0 - smoothstep(${f(B.beach * 0.5)}, ${f(B.beach)} + d * 3.0, y)) * shore);
   c = mix(c, ${g(C.seabed)}, (1.0 - smoothstep(-4.0, 0.0, y)) * shore);
   float alpine = smoothstep(uLookPeak * ${f(B.treeline * 0.85)}, uLookPeak * ${f(B.treeline * 1.2)}, y + d * 40.0);
-  c = mix(c, ${g(C.rock)} * (0.75 + 0.5 * d), max(smoothstep(0.28, 0.45, slope + d * 0.1), alpine * 0.7));
-  return mix(c, ${g(C.snow)}, smoothstep(uLookPeak * ${f(B.snowline)}, uLookPeak * ${f(B.snowline * 1.12)}, y + d * 60.0)
-    * (1.0 - smoothstep(0.45, 0.65, slope)));
+  rock = max(smoothstep(0.28, 0.45, slope + d * 0.1), alpine * 0.7);
+  c = mix(c, ${g(C.rock)} * (0.75 + 0.5 * d), rock);
+  float snow = smoothstep(uLookPeak * ${f(B.snowline)}, uLookPeak * ${f(B.snowline * 1.12)}, y + d * 60.0)
+    * (1.0 - smoothstep(0.45, 0.65, slope));
+  rock *= 1.0 - snow;
+  return mix(c, ${g(C.snow)}, snow);
 }
 `;
   },
@@ -545,7 +576,7 @@ vec3 lookGround(vec3 w, vec3 n, float forest, float shore) {
   apply(mat, opts) {
     if (!groundBake.uniforms.uBakeMap.value) groundBake.reset();
     const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
-    const u = { ...groundBake.uniforms, ...this.uniforms }, header = this.fragmentHeader();
+    const u = { ...groundBake.uniforms, ...this.uniforms }, header = this.fragmentHeader(), relief = WILD_LOOK.rockRelief;
     mat.onBeforeCompile = (sh, r) => {
       prev.call(mat, sh, r);
       Object.assign(sh.uniforms, u);
@@ -561,14 +592,29 @@ vec3 lookGround(vec3 w, vec3 n, float forest, float shore) {
   vLookW = (modelMatrix * lookW).xyz;${opts.blend ? '\n  vWild = aWild;' : ''}`);
       let fs = wildVarying + header + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
   vec4 lookBake = lookBakeAt(vLookW.xz);` + (opts.palette ? `
-  diffuseColor.rgb = lookGround(vLookW, normalize(vLookN), lookBake.b, lookBake.a);` : ''));
+  float lookRock;
+  diffuseColor.rgb = lookGround(vLookW, normalize(vLookN), lookBake.b, lookBake.a, lookRock);` : '') + (opts.relief ? `
+  vec4 lookRelief = vec4(0.0);
+  float lookPixelM = length(fwidth(vLookW));
+  if (lookRock > 0.0) {
+    lookRelief = rockRelief(vLookW, lookPixelM) * lookRock;
+    diffuseColor.rgb *= max(0.0, 1.0 + ${relief.crevice.toFixed(3)} * lookRelief.w);
+  }` : ''));
+      if (opts.relief) fs = fs.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  if (lookRock > 0.0) {
+    vec3 lookN = normalize(vLookN), lookTilt = lookRelief.xyz - lookN * dot(lookRelief.xyz, lookN);
+    normal = normalize((viewMatrix * vec4(lookN - ${relief.steepness.toFixed(3)} * lookTilt, 0.0)).xyz);
+  }`);
       if (opts.blend) fs = fs.replace('#include <color_fragment>', `#include <color_fragment>
-  if (vWild > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, lookGround(vLookW, normalize(vLookN), lookBake.b, lookBake.a), vWild);`);
+  if (vWild > 0.0) {
+    float lookRock;
+    diffuseColor.rgb = mix(diffuseColor.rgb, lookGround(vLookW, normalize(vLookN), lookBake.b, lookBake.a, lookRock), vWild);
+  }`);
       if (opts.ao) fs = fs.replace('#include <aomap_fragment>', `#include <aomap_fragment>
   reflectedLight.indirectDiffuse *= lookBake.g;`);
       sh.fragmentShader = fs;
     };
-    mat.customProgramCacheKey = () => prevKey.call(mat) + `|groundlook${opts.palette ? 'p' : ''}${opts.blend ? 'b' : ''}${opts.ao ? 'a' : ''}`;
+    mat.customProgramCacheKey = () => prevKey.call(mat) + `|groundlook${opts.palette ? 'p' : ''}${opts.relief ? 'r' : ''}${opts.blend ? 'b' : ''}${opts.ao ? 'a' : ''}`;
     return mat;
   }
 };

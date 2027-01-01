@@ -368,9 +368,9 @@ export function radialAlphaCanvas(size, stops) {
 // A uniform rather than a define, so a Graphics change needs no recompile
 export const detailOn = { value: 0 };
 
-// One channel each for grass, asphalt and bare ground, where 0.5 leaves the colour as it is
-function groundDetailMap() {
-  const S = DETAIL.ground.texels, data = new Uint8Array(S * S * 4);
+// One channel each for grass, asphalt, bare ground and wide soft patches, where 0.5 leaves the colour as it is
+function surfaceNoiseMap() {
+  const S = DETAIL.noiseTexels, data = new Uint8Array(S * S * 4);
   const hash = (x, y, k) => {
     let h = Math.imul(((x % S) + S) % S, 374761393) + Math.imul(((y % S) + S) % S, 668265263) + Math.imul(k, 2246822519) | 0;
     h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -407,7 +407,8 @@ function groundDetailMap() {
     const stone = hash(x, y, 2) > 0.985 ? 0.35 : 0;
     const asphalt = 0.35 * grain + stone + 0.35 * fbm(x, y, 64, 30) - 0.45 * crack[y * S + x];
     const concrete = 0.22 * grain + 0.45 * fbm(x, y, 64, 40) + 0.15 * (noise(x, y, 8, 50) - 0.5);
-    data[i] = to8(grass); data[i + 1] = to8(asphalt); data[i + 2] = to8(concrete); data[i + 3] = 255;
+    const patches = fbm(x, y, 64, 60);   // no grain, since it is drawn large
+    data[i] = to8(grass); data[i + 1] = to8(asphalt); data[i + 2] = to8(concrete); data[i + 3] = to8(patches);
   }
   const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -419,30 +420,30 @@ function groundDetailMap() {
   return t;
 }
 
+export const surfaceNoise = { value: surfaceNoiseMap() };
+
 // Matches the shader's uSurface
 export const SURFACE = { natural: 0, road: 1, path: 2 };
 const SURFACE_STRENGTH = [DETAIL.ground.natural, DETAIL.ground.road, DETAIL.ground.path];
-let detailMap = null;
 
 // Apply it last, so its cache key wraps every earlier patch
 export function groundDetail(mat, surface) {
-  if (!detailMap) detailMap = groundDetailMap();
   const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
   const G = DETAIL.ground, f = n => n.toFixed(3);
-  const uniforms = { uDetailOn: detailOn, uDetailMap: { value: detailMap }, uSurface: { value: surface },
+  const uniforms = { uDetailOn: detailOn, uSurfaceNoise: surfaceNoise, uSurface: { value: surface },
     uSurfaceStrength: { value: SURFACE_STRENGTH[surface] } };
   mat.onBeforeCompile = (sh, r) => {
     prev.call(mat, sh, r);
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = 'varying vec3 vDetailPos;\n' + sh.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\n  vDetailPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = 'uniform float uDetailOn, uSurface, uSurfaceStrength;\nuniform sampler2D uDetailMap;\nvarying vec3 vDetailPos;\n' +
+    sh.fragmentShader = 'uniform float uDetailOn, uSurface, uSurfaceStrength;\nuniform sampler2D uSurfaceNoise;\nvarying vec3 vDetailPos;\n' +
       sh.fragmentShader.replace('#include <alphamap_fragment>', `
   if (uDetailOn > 0.5) {
     float dFade = 1.0 - smoothstep(${f(G.fade[0])}, ${f(G.fade[1])}, distance(vDetailPos, cameraPosition));
     if (dFade > 0.0) {
-      vec3 dNear = texture2D(uDetailMap, vDetailPos.xz * ${f(1 / G.tile[0])}).rgb - 0.5;
-      vec3 dFar = texture2D(uDetailMap, vDetailPos.xz * ${f(1 / G.tile[1])} + 0.37).rgb - 0.5;
+      vec3 dNear = texture2D(uSurfaceNoise, vDetailPos.xz * ${f(1 / G.tile[0])}).rgb - 0.5;
+      vec3 dFar = texture2D(uSurfaceNoise, vDetailPos.xz * ${f(1 / G.tile[1])} + 0.37).rgb - 0.5;
       float dn, df;
       if (uSurface < 0.5) {
         float green = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * ${f(G.greenK)}, 0.0, 1.0);
@@ -451,6 +452,8 @@ export function groundDetail(mat, surface) {
       else { dn = dNear.b; df = dFar.b; }
       diffuseColor.rgb *= max(0.0, 1.0 + 2.0 * uSurfaceStrength * dFade * (dn + 0.6 * df));
     }
+    // Past the fade a road was one flat colour. Natural ground already varies through lookGround
+    if (uSurface > 0.5) diffuseColor.rgb *= 1.0 + 2.0 * ${f(G.wear)} * (texture2D(uSurfaceNoise, vDetailPos.xz / ${f(G.wearM)}).a - 0.5);
   }
 #include <alphamap_fragment>`);
   };

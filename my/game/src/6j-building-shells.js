@@ -13,7 +13,7 @@ import {
   offsetRing, bounds, cellKey, ringArea, seededRandom, dedupeRing, orientRing, hash01
 } from './2-core.js';
 import {
-  cssColor, pushTri, pushQuad, detailOn, rgb, newBuf, bufGeom, castStaticShadow
+  cssColor, pushTri, pushQuad, detailOn, surfaceNoise, rgb, newBuf, bufGeom, castStaticShadow
 } from './3-gfx.js';
 import {
   minHeightOf, mappedHeightOf, parseLength, heightOf
@@ -387,6 +387,7 @@ function facadeMaterial() {
   m.onBeforeCompile = sh => {
     sh.uniforms.uFacadeLit = facadeLit;
     sh.uniforms.uDetailOn = detailOn;
+    sh.uniforms.uSurfaceNoise = surfaceNoise;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
             attribute vec3 win;
@@ -404,6 +405,7 @@ function facadeMaterial() {
       .replace('#include <common>', `#include <common>
             uniform vec2 uFacadeLit;
             uniform float uDetailOn;
+            uniform sampler2D uSurfaceNoise;
             varying vec3 vWin;
             varying vec2 vCorner;
             varying vec3 vFacadePos;
@@ -424,10 +426,19 @@ function facadeMaterial() {
               float seed = floor(vWin.z * 1024.0 + 0.5) / 1024.0;
               float h = vFacadePos.y - vWin.x;
               float wallH = vWin.y - vWin.x;
+              // Only walls carry a seed, so the seed checks below keep u off flat faces
+              vec2 along = normalize(vec2(-vFacadeNrm.z, vFacadeNrm.x));
+              float u = dot(vFacadePos.xz, along) + seed * 37.0;
+              // Before the glass, so windows stay clean
+              if (uDetailOn > 0.5 && seed > 0.0) {
+                vec2 wallM = vec2(u, vFacadePos.y);
+                float grain = texture2D(uSurfaceNoise, wallM / ${f(F.grainM)}).b - 0.5;
+                float stain = texture2D(uSurfaceNoise, wallM / ${f(F.stainM)}).a - 0.5;
+                float runoff = texture2D(uSurfaceNoise, wallM / vec2(${f(F.runoffM[0])}, ${f(F.runoffM[1])}) + 0.37).a - 0.5;
+                diffuseColor.rgb *= max(0.0, 1.0 + 2.0 * (${f(F.grain)} * grain + ${f(F.stain)} * stain + ${f(F.runoff)} * runoff));
+              }
               if (seed > 0.0 && h > 0.0 && h < wallH) {
                 float r1 = fract(seed * 7.13), r2 = fract(seed * 13.7), r3 = fract(seed * 29.3);
-                vec2 along = normalize(vec2(-vFacadeNrm.z, vFacadeNrm.x));
-                float u = dot(vFacadePos.xz, along) + seed * 37.0;
                 float tall = smoothstep(${FACADE_TALL_M[0].toFixed(1)}, ${FACADE_TALL_M[1].toFixed(1)}, wallH);
                 // Only buildings tall enough get a ground-floor band
                 float gf = wallH > 7.0 ? 4.2 + r1 * 0.8 : 0.0;

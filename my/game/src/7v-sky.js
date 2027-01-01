@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import {
-  SKY_SCHEMES, DAY_SCHEME, WEATHER_SCHEMES, WEATHER_BLEND, SKY_GRADIENT, SKY_DIST, SKY_BODY_DEG, SKY_TEX,
+  SKY_SCHEMES, DAY_SCHEME, WEATHER_SCHEMES, WEATHER_BLEND, SKY_GRADIENT, CLOUDS, SKY_DIST, SKY_BODY_DEG, SKY_TEX,
   SUN_DISC_WHITE, SKY_FAR_FRACTION, SKY_FADE_S, FACADE_LIGHTS_DEG, MOON_MAX, MOON_BLEND_DEG
 } from './1-config.js';
 import {
   invalidate, solarVector, moonVector
 } from './2-core.js';
 import {
-  scene, radialAlphaCanvas, camera, LIGHT_UNIT, hemi, sun, MOON_FALLBACK, moon
+  scene, radialAlphaCanvas, surfaceNoise, camera, LIGHT_UNIT, hemi, sun, MOON_FALLBACK, moon
 } from './3-gfx.js';
 import {
   groundBake
@@ -64,20 +64,82 @@ function veilSky(weather, deg, share) {
 const sunDir = new THREE.Vector3();
 const moonDir = new THREE.Vector3();
 
+// The sky, the sun and the moon share these, so a cloud hides the sun and the moon where it is drawn
+const clouds = {
+  uniforms: {
+    uSurfaceNoise: surfaceNoise,
+    uCloudCover: { value: 0 },   // 0 to 1, and 0 skips the noise
+    uCloudDrift: { value: new THREE.Vector4() }   // one offset for each of CLOUDS.tiles
+  },
+  lit: new THREE.Color(), shade: new THREE.Color(),
+
+  // cloudAt gives how solid the cloud is, then how deep
+  glsl() {
+    const C = CLOUDS, f = x => x.toFixed(4);
+    return `uniform sampler2D uSurfaceNoise;
+uniform float uCloudCover;
+uniform vec4 uCloudDrift;
+vec2 cloudAt(vec3 dir) {
+  if (uCloudCover <= 0.0 || dir.y <= ${f(C.horizon[0])}) return vec2(0.0);
+  vec2 p = dir.xz / (dir.y + ${f(C.curve)});
+  float shape = texture2D(uSurfaceNoise, p / ${f(C.tiles[0])} + uCloudDrift.xy).a;
+  float detail = texture2D(uSurfaceNoise, p / ${f(C.tiles[1])} + uCloudDrift.zw).a;
+  float past = mix(shape, detail, ${f(C.detail)}) - mix(${f(C.sparse)}, ${f(C.full)}, uCloudCover);
+  float clearOfHaze = smoothstep(${f(C.horizon[0])}, ${f(C.horizon[1])}, dir.y);
+  return vec2(smoothstep(0.0, ${f(C.edge)}, past) * clearOfHaze, smoothstep(0.0, ${f(C.deep)}, past));
+}
+`;
+  },
+
+  // Wrapped, so the offsets stay precise however long the game runs
+  move(now) {
+    const [east, south] = CLOUDS.drift, [shape, detail] = CLOUDS.tiles, s = now * 0.001;
+    this.uniforms.uCloudDrift.value.set(-east * s / shape % 1, -south * s / shape % 1, -east * s / detail % 1, -south * s / detail % 1);
+  },
+
+  // Fog hides them, and sunlight stops reaching their undersides as they close up
+  light(cloud, fog) {
+    this.uniforms.uCloudCover.value = cloud * (1 - fog);
+    this.lit.copy(shown.haze).lerp(shown.sun, CLOUDS.sunlit * (1 - cloud));
+    this.shade.copy(shown.haze).multiplyScalar(CLOUDS.shade);
+  },
+
+  cover(material) {
+    material.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, this.uniforms);
+      sh.vertexShader = 'varying vec3 vDiscPos;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n  vDiscPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = 'varying vec3 vDiscPos;\n' + this.glsl() + sh.fragmentShader.replace('#include <map_fragment>',
+        '#include <map_fragment>\n  diffuseColor.a *= 1.0 - cloudAt(normalize(vDiscPos - cameraPosition)).x;');
+    };
+    material.customProgramCacheKey = () => 'sky-disc';
+    return material;
+  }
+};
+
 // Drawn behind everything and after it, so only open sky pays for its pixels
 const skyDome = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.ShaderMaterial({
-  uniforms: { uHigh: { value: shown.high }, uHaze: { value: shown.haze }, uGlow: { value: shown.glow }, uSun: { value: sunDir } },
+  uniforms: { uHigh: { value: shown.high }, uHaze: { value: shown.haze }, uGlow: { value: shown.glow }, uSun: { value: sunDir },
+    uCloudLit: { value: clouds.lit }, uCloudShade: { value: clouds.shade }, ...clouds.uniforms },
   vertexShader: `varying vec3 vSkyDir;
 void main() {
   vSkyDir = position;
   gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0)).xyww;
 }`,
-  fragmentShader: `uniform vec3 uHigh, uHaze, uGlow, uSun;
+  fragmentShader: `uniform vec3 uHigh, uHaze, uGlow, uSun, uCloudLit, uCloudShade;
 varying vec3 vSkyDir;
+${clouds.glsl()}// Interleaved gradient noise, after Jorge Jimenez
+float skyDither(vec2 pixel) { return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715)))) - 0.5; }
 void main() {
   vec3 dir = normalize(vSkyDir);
   vec3 sky = mix(uHaze, uHigh, pow(max(dir.y, 0.0), ${SKY_GRADIENT.horizon.toFixed(3)}));
-  gl_FragColor = vec4(mix(sky, uGlow, pow(max(dot(dir, uSun), 0.0), ${SKY_GRADIENT.glow.toFixed(3)})), 1.0);
+  float glow = pow(max(dot(dir, uSun), 0.0), ${SKY_GRADIENT.glow.toFixed(3)});
+  vec2 cloud = cloudAt(dir);
+  // Half the glow, so a cloud near the sun is bright but keeps its shape
+  sky = mix(mix(sky, uGlow, glow), mix(mix(uCloudLit, uCloudShade, cloud.y), uGlow, 0.5 * glow), cloud.x);
+  // Linear size of one 8-bit sRGB step at this colour, so the noise hides banding equally by day and night
+  vec3 sRGBStep = max(vec3(1.0 / 12.92), 2.2749 * pow(max(sky, 0.0), vec3(0.58333))) / 255.0;
+  gl_FragColor = vec4(max(sky + sRGBStep * skyDither(gl_FragCoord.xy), 0.0), 1.0);
   #include <colorspace_fragment>
 }`,
   side: THREE.BackSide, depthWrite: false
@@ -90,9 +152,9 @@ function skyDisc(canvas) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   const size = 2 * SKY_DIST * Math.tan(SKY_BODY_DEG * Math.PI / 360);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), clouds.cover(new THREE.MeshBasicMaterial({
     map: tex, transparent: true, depthWrite: false, fog: false, toneMapped: false
-  }));
+  })));
   mesh.visible = false;
   mesh.frustumCulled = false;
   scene.add(mesh);
@@ -147,6 +209,7 @@ function updateSkyBodies(day, cloud) {
 }
 
 export function placeSkyBodies() {
+  clouds.move(performance.now());
   if (!sunDisc.visible) return;
   // A shorter far plane brings the discs in, keeping their angular size
   const dist = Math.min(SKY_DIST, camera.far * SKY_FAR_FRACTION), k = dist / SKY_DIST;
@@ -207,6 +270,7 @@ export function updateSky() {
 
   veilSky('overcast', s.altDeg, cloud * day);
   veilSky('fog', s.altDeg, fog * day);
+  clouds.light(cloud, fog);
 
   // Below the horizon the light is off but keeps its direction
   graphics.sunDir.set(s.east, s.up, -s.north).normalize();
