@@ -3,7 +3,7 @@ import {
   roadWidth, PATH_KINDS, NPC_DEER_POPULATION, NPC_PLANT_POPULATION, PLANT_REGROW_P, PLANT_SPOT_TRIES, DEER_GREEN_SHARE,
   DEER_AREAS, WILD_FLOAT_DEPTH, NPC_CITY_PEOPLE_WEIGHT, NPC_WILD_PEOPLE_WEIGHT, NPC_UNIT, CONFIG, CABIN_SIDE_REACH,
   CABIN_SCALE, CABIN_M, WILD_LOOK, MIX_BLEND, MIX_RING_MIN, MIX_RING_MAX, MIX_PARK_SHARE, MIX_SINK, CAR_WID, ZOMBIES,
-  APOCALYPSE
+  APOCALYPSE, TREE_MODELS
 } from './1-config.js';
 import {
   ringArea, bounds, pointInRing, invalidate, smoothstep, wrapAngle
@@ -36,7 +36,7 @@ import {
   shelters, placeCabins
 } from './6f-cabins.js';
 import {
-  poleSolid, pebbles, PINE_CONES, buildPines
+  poleSolid, pebbles, trees
 } from './6g-wild-plants.js';
 import {
   roadIndex, nearestRoad
@@ -387,10 +387,12 @@ export class WildernessWorld {
         !this.cabins.some(cb => Math.hypot(cb.x - x, cb.z - z) < clear);
       if (!open || rnd() > this.forest[k] * 0.9 + T.scattered) continue;
       const size = T.minSize + rnd() * (T.maxSize - T.minSize), base = g.at(x, z);
-      list.push({ x, y: base - size * 0.03, z, size, tint: rnd() });
-      solids.push(poleSolid(x, z, PINE_CONES[0][0] * size, base, base + size));
+      const tint = rnd();
+      // The tint doubles as the turn
+      list.push({ x, y: base - size * 0.03, z, radius: TREE_MODELS.pine.radius * size, height: size, tint, turn: tint * 2 * Math.PI });
+      solids.push(poleSolid(x, z, TREE_MODELS.pine.trunkR * size, base, base + size));
     }
-    if (list.length) addWildLayer(buildPines(list));
+    if (list.length) for (const mesh of trees.build('pine', 'needles', list)) addWildLayer(mesh);
     addSolids(solids);
     cover.add(solids);
     return list.length;

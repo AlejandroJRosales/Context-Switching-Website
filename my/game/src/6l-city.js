@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import {
   GRID_CELL, LAYER_BIAS, LAYER_Y, WATER_AREA_KINDS, roadWidth, PATH_KINDS, ROAD_COLOR, PATH_COLOR, AREA_COLOR,
-  MIX_GREEN_KINDS, TREE_TRUNK_TOP_R, TREE_TRUNK_BASE_R, TREE_TRUNK_SOLID_R, ELEV_STEP, BARRIER, ROAD_NEAR, ROAD_FAR,
+  MIX_GREEN_KINDS, TREE_MODELS, ELEV_STEP, BARRIER, ROAD_NEAR, ROAD_FAR,
   TERRAIN_CELL_M
 } from './1-config.js';
 import {
   gridOf, invalidate, bounds
 } from './2-core.js';
 import {
-  newBuf, bufGeom, rgb, ribbon, areaGeom, cellCull, groundDetail, SURFACE, scene, castStaticShadow, tint, nonIndexed,
+  newBuf, bufGeom, rgb, ribbon, areaGeom, cellCull, groundDetail, SURFACE, scene, tint, nonIndexed,
   box, cyl, ground
 } from './3-gfx.js';
 import {
@@ -33,7 +33,7 @@ import {
   wildWater
 } from './6e-wild-water.js';
 import {
-  poleSolid, treeLook
+  poleSolid, trees
 } from './6g-wild-plants.js';
 import {
   roadIndex, pointIndex, nearestRoad
@@ -129,63 +129,20 @@ function buildGround(features, half) {
 }
 
 // The caller files the returned trunk solids with collision and cover
-function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { scene.add(obj); layers.push(obj); }) {
+function buildTrees(list) {
   const solids = [];
-  if (!trees.length) return solids;
-
-  const trunkG = new THREE.CylinderGeometry(TREE_TRUNK_TOP_R, TREE_TRUNK_BASE_R, 1, 6);
-  trunkG.translate(0, 0.5, 0);
-  const crownG = new THREE.IcosahedronGeometry(1, 0);
-  // Tinyworld's needles are shaded smooth, and on a unit ball the normals are the positions
-  crownG.setAttribute('normal', crownG.attributes.position.clone());
-  const trunkRise = new Float32Array(trees.length * 2), crownRise = new Float32Array(trees.length * 2);
-  const tints = new THREE.InstancedBufferAttribute(new Float32Array(trees.length), 1);
-  treeLook.setAttributes(trunkG, 0, tints, trunkRise);
-  treeLook.setAttributes(crownG, 1, tints, crownRise);
-  const material = treeLook.material('leaves');
-  const trunk = new THREE.InstancedMesh(trunkG, material, trees.length);
-  const crown = new THREE.InstancedMesh(crownG, material, trees.length);
-
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const e = new THREE.Euler();
-  const pos = new THREE.Vector3();
-  const scl = new THREE.Vector3();
-
-  for (let i = 0; i < trees.length; i++) {
-    const t = trees[i];
-    const tags = t.tags || null;
+  if (!list.length) return solids;
+  const placed = list.map(({ x, z, tags }) => {
     const h = Math.min(Math.max(parseLength(tags && tags.height) ?? (4.5 + Math.random() * 4), 2), 30);
-    const crownR = Math.min(Math.max((parseLength(tags && tags.diameter_crown) ?? h * 0.55) / 2, 0.6), h * 0.45);
-    const trunkH = Math.max(h - crownR * 1.5, 0.5);
-    const crownY = trunkH + crownR * 0.55, crownHalfH = crownR * 1.15, treeTop = crownY + crownHalfH;
-
-    e.set(0, Math.random() * Math.PI * 2, 0);
-    q.setFromEuler(e);
-
-    const gy = at(t.x, t.z);
-    pos.set(t.x, gy, t.z);
-    scl.set(1, trunkH, 1);
-    trunk.setMatrixAt(i, m.compose(pos, q, scl));
-
-    pos.set(t.x, gy + crownY, t.z);
-    scl.set(crownR, crownHalfH, crownR);
-    crown.setMatrixAt(i, m.compose(pos, q, scl));
-    // 0 at the foot to 1 at the top
-    trunkRise.set([0, trunkH / treeTop], i * 2);
-    crownRise.set([crownY / treeTop, crownHalfH / treeTop], i * 2);
-    tints.array[i] = Math.random();
-    solids.push(poleSolid(t.x, t.z, TREE_TRUNK_SOLID_R, gy, gy + treeTop));
+    const radius = Math.min(Math.max((parseLength(tags && tags.diameter_crown) ?? h * 0.55) / 2, 0.6), h * 0.45);
+    const trunkH = Math.max(h - radius * 1.5, 0.5), height = trunkH + radius * 1.7, y = elevation.at(x, z);
+    solids.push(poleSolid(x, z, TREE_MODELS.broadleaf.trunkR * radius, y, y + height));
+    return { x, y, z, radius, height, turn: Math.random() * Math.PI * 2, tint: Math.random() };
+  });
+  for (const mesh of trees.build('broadleaf', 'leaves', placed)) {
+    scene.add(mesh);
+    layers.push(mesh);
   }
-
-  trunk.instanceMatrix.needsUpdate = true;
-  crown.instanceMatrix.needsUpdate = true;
-  trunk.frustumCulled = false;
-  crown.frustumCulled = false;
-  castStaticShadow(trunk).receiveShadow = true;
-  castStaticShadow(crown).receiveShadow = true;
-  add(trunk);
-  add(crown);
   invalidate();
   return solids;
 }

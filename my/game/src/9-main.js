@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import {
   EYE_HEIGHT, GAME_START_HOUR, LOW_RAY_TARGET_TICKS, HIGH_RAY_TARGET_TICKS, LOW_MORE_INFO_TICKS, HIGH_MORE_INFO_TICKS,
-  NPC_TICK_S, NPC_TICK_SLACK, LOW_WATER_FPS, LOW_RENDER_FPS, CONFIG, WILDERNESS_STEPS, CITY_STEPS, PICKS, RANDOM_CITIES
+  NPC_TICK_S, NPC_TICK_SLACK, LOW_WATER_FPS, LOW_RENDER_FPS, CONFIG, WILDERNESS_STEPS, CITY_STEPS, PICKS, RANDOM_CITIES,
+  TREES_BY_LEVEL
 } from './1-config.js';
 import {
   loop, sound, invalidate, wake, perfProbe, fmt
@@ -25,6 +26,9 @@ import {
 import {
   wildWater
 } from './6e-wild-water.js';
+import {
+  trees
+} from './6g-wild-plants.js';
 import {
   IntroWorld, INTRO_SCENE
 } from './6n-worlds.js';
@@ -340,6 +344,7 @@ function drawWorld(now, xr) {
     wildWater.update(now * 0.001);
   }
   graphics.update(now);
+  trees.update(viewPos, TREES_BY_LEVEL[graphics.level]);
   if (providers.active) {
     providers.active.surface(viewPos.x, viewPos.z, _surf);
     tintEl.classList.toggle('on', _surf.dip < 0 && viewPos.y < _surf.base);

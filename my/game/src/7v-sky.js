@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import {
   SKY_SCHEMES, DAY_SCHEME, WEATHER_SCHEMES, WEATHER_BLEND, SKY_GRADIENT, CLOUDS, SKY_DIST, SKY_BODY_DEG, SKY_TEX,
-  SUN_DISC_WHITE, SKY_FAR_FRACTION, SKY_FADE_S, FACADE_LIGHTS_DEG, MOON_DISC_COLOR, MOON_MAX, MOON_BLEND_DEG
+  SUN_DISC_WHITE, SKY_FAR_FRACTION, SKY_FADE_S, FACADE_LIGHTS_DEG, MOON_MAX, MOON_BLEND_DEG
 } from './1-config.js';
 import {
-  invalidate, solarVector
+  invalidate, solarVector, moonVector
 } from './2-core.js';
 import {
   scene, radialAlphaCanvas, surfaceNoise, camera, LIGHT_UNIT, hemi, sun, MOON_FALLBACK, moon
@@ -164,16 +164,48 @@ function skyDisc(canvas) {
 const sunCanvas = radialAlphaCanvas(SKY_TEX, [[0, 1], [0.30, 1], [0.36, 0.45], [1, 0]]);
 const sunDisc = skyDisc(sunCanvas);
 
-const moonCanvas = radialAlphaCanvas(SKY_TEX, [[0, 1], [0.97, 1], [1, 0]]);
+const moonCanvas = document.createElement('canvas');
+moonCanvas.width = moonCanvas.height = SKY_TEX;
 const moonDisc = skyDisc(moonCanvas);
-moonDisc.material.color.set(MOON_DISC_COLOR);
+let moonShape = NaN;
+
+// The terminator is x = e * sqrt(r^2 - y^2)
+function drawMoon(e) {
+  const g = moonCanvas.getContext('2d'), c = SKY_TEX / 2, r = c - 2;
+  g.clearRect(0, 0, SKY_TEX, SKY_TEX);
+  g.beginPath();
+  g.arc(c, c, r, -Math.PI / 2, Math.PI / 2, false);
+  const n = 48;
+  for (let i = 0; i <= n; i++) {
+    const y = r - (2 * r * i) / n;
+    g.lineTo(c + e * Math.sqrt(Math.max(r * r - y * y, 0)), c + y);
+  }
+  g.closePath();
+  g.fillStyle = '#e6e9ee';
+  g.fill();
+  moonDisc.material.map.needsUpdate = true;
+  moonShape = e;
+}
+
+const _mx = new THREE.Vector3(), _my = new THREE.Vector3(), _mz = new THREE.Vector3();
+const _mBasis = new THREE.Matrix4();
 
 function updateSkyBodies(day, cloud) {
+  const e = sunDir.dot(moonDir);
+  if (!(Math.abs(e - moonShape) < 0.01)) drawMoon(e);
+
   const clear = 1 - 0.85 * cloud;
   sunDisc.material.color.copy(shown.sun).lerp(WHITE, SUN_DISC_WHITE);
   sunDisc.material.opacity = clear;
   moonDisc.material.opacity = clear * (1 - 0.55 * day);
   sunDisc.visible = moonDisc.visible = true;
+
+  _mz.copy(moonDir).negate();
+  _mx.copy(sunDir).addScaledVector(moonDir, -e);
+  if (_mx.lengthSq() < 1e-8) _mx.set(1, 0, 0).addScaledVector(moonDir, -moonDir.x);
+  _mx.normalize();
+  _my.crossVectors(_mz, _mx);
+  moonDisc.quaternion.setFromRotationMatrix(_mBasis.makeBasis(_mx, _my, _mz));
 }
 
 export function placeSkyBodies() {
@@ -186,7 +218,6 @@ export function placeSkyBodies() {
   sunDisc.position.copy(camera.position).addScaledVector(sunDir, dist);
   sunDisc.lookAt(camera.position);
   moonDisc.position.copy(camera.position).addScaledVector(moonDir, dist);
-  moonDisc.lookAt(camera.position);
 }
 
 export const skyFade = {
@@ -263,11 +294,10 @@ export function updateSky() {
   const dark = Math.max(Math.min(Math.max((litFrom - s.altDeg) / (litFrom - litFull), 0), 1), 0.25);
   facadeLit.value.set(dark * 0.1375 * late, dark * (hour >= 22 || hour < 6 ? 0.3 : 0.9));
 
+  const m = moonVector(simSky.site.lat, simSky.site.lon, inst);
   sunDir.set(s.east, s.up, -s.north).normalize();
-  // Always opposite the sun, so it rises at sunset, sets at sunrise and is always full
-  moonDir.copy(sunDir).negate();
-  const moonAltDeg = -s.altDeg;
-  const tm = Math.min(Math.max(moonAltDeg / MOON_BLEND_DEG, 0), 1);
+  moonDir.set(m.east, m.up, -m.north).normalize();
+  const tm = Math.min(Math.max(m.altDeg / MOON_BLEND_DEG, 0), 1);
   moon.position.copy(MOON_FALLBACK).lerp(moonDir, tm).normalize().multiplyScalar(100);
   updateSkyBodies(day, cloud);
 

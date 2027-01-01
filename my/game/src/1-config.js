@@ -334,9 +334,38 @@ export const CITY_FILES = {
   }
 };
 
-export const TREE_TRUNK_TOP_R = 0.14;
-export const TREE_TRUNK_BASE_R = 0.2;
-export const TREE_TRUNK_SOLID_R = TREE_TRUNK_BASE_R * 0.9;
+// Broadleaf lengths are in crown radii, and pine lengths are shares of the tree's height
+export const TREE_MODELS = {
+  broadleaf: {
+    seeds: [11, 29],                   // one model per seed
+    height: 3.84, trunkR: 0.11, trunkTopR: 0.06, forkY: 1.75,
+    crown: { y: 2.69, halfH: 1.15 },
+    limbs: 7, twigsPerLimb: 3,
+    lobes: 11, lobeR: 0.46,            // the crown is this many rounded clumps
+    cardsPerLobe: 10, cardHalf: 0.33,
+    shadowCards: 30, shadowCardHalf: 0.3
+  },
+  pine: {
+    seeds: [7],
+    trunkR: 0.02, radius: 0.31, firstY: 0.23,
+    whorls: 13, boughs: [9, 5],        // rows of boughs, and how many in the lowest and highest row
+    droop: [0.5, 0.1],                // slope down at the foot and at the top
+    boughWidth: 0.45, fold: 0.85,      // shares of a bough's length, where fold is how far its sides hang
+    core: 0.45                         // the dark middle, as a share of the radius
+  }
+};
+export const TREE_TEXTURES = {
+  leafTexels: 256, leafCut: 0.42,
+  farTexels: 256, farCut: 0.4,
+  farViews: 4                          // heights a far tree is pictured from, level to straight above
+};
+// Trees nearer than `dist` get branches and leaves, at most `max` of each kind, and the rest are flat pictures
+export const TREES_BY_LEVEL = {
+  low: { dist: 30, max: 40 },
+  high: { dist: 60, max: 200 },
+  ultra: { dist: 100, max: 500 }
+};
+export const TREE_NEAR_STEP = 3;       // metres walked before the near trees are picked again
 export const SIGN_FONT = '"Iowan Old Style", Palatino, Georgia, serif';
 
 export const SHELL_CELL = 0.5;    // metres, where finer cells shrink the AMBIG band
@@ -852,8 +881,8 @@ export const WILD_LOOK = {
   ao: { radius: 6, strength: 0.012, min: 0.45 },
   biome: { treeline: 0.42, snowline: 0.55, beach: 4 },
   trees: { max: 30000, candidatesPerCell: 1.2, minSize: 9, maxSize: 18, scattered: 0.01 },
-  // Least and spread of the mottling, and the sky light left at a tree's foot
-  treeShade: { mottle: [0.75, 0.5], foot: 0.45 },
+  // Least and spread of the mottling, and the sky light left at a tree's foot. `gain` offsets how much the leaves shade each other
+  treeShade: { mottle: [0.75, 0.5], foot: 0.45, gain: 1.3 },
   // Crags by lighting alone, so collisions still follow the smooth mesh
   rockRelief: {
     sizes: [40, 15, 5.5],       // metres, from crags to cracks
