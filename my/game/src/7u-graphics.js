@@ -17,6 +17,9 @@ import {
   providers
 } from './4-provider.js';
 import {
+  wildWater
+} from './6e-wild-water.js';
+import {
   trees
 } from './6g-wild-plants.js';
 import {
@@ -98,6 +101,7 @@ export const graphics = {
     scene.fog.near = far * FOG_EDGE[0];
     scene.fog.far = far * FOG_EDGE[1];
     hazeOff.value = V.haze && !global ? 0 : 1;
+    wildWater.showOpenSea(!global);
     invalidate();
   },
 

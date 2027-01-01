@@ -1,7 +1,7 @@
 // The wild terrain's shape, its baked light and the colours painted on it
 import * as THREE from 'three';
 import {
-  MIX_GREEN_PULL, MIX_EDGE_FADE, WILD_LOOK, DEFAULT_SEED, TERRAIN_CELL_M, NPC_UNIT, COAST_SEA, COAST_LAND, COAST_WOBBLE
+  MIX_GREEN_PULL, MIX_EDGE_FADE, WILD_LOOK, DEFAULT_SEED, TERRAIN_CELL_M, NPC_UNIT, COAST_SEA, COAST_LAND, COAST_WOBBLE, ISLAND_SHARE
 } from './1-config.js';
 import {
   clamp01, smooth01, smoothstep, wrapAngle, solarVector, invalidate
@@ -133,18 +133,44 @@ class WildTerrain {
     return s;
   }
 
-  // Tinyworld's shape(), with its constants kept inline. `clear` keeps the range out of a city's square
+  // Tinyworld's shape(), with its constants kept inline, as how far out the point is and its height as dry land.
+  // `clear` keeps the range out of a city's square
   shape(u, v, clear) {
     const nz = this.noise;
     const x = u + 0.45 * this.fbm(nz.warp, u * 1.2 + 3.1, v * 1.2 - 1.7, 4);
     const y = v + 0.45 * this.fbm(nz.warp, u * 1.2 - 5.3, v * 1.2 + 2.9, 4);
-    const r = Math.hypot(x, y * 1.1) + 0.35 * this.fbm(nz.coast, u * 2.5, v * 2.5, 5);
-    const land = 1 - smoothstep(0.7, 1.05, r);
+    // A rounded square, so a large island fills the corners instead of being cut off straight at the sides
+    const r = Math.pow(x ** 4 + y ** 4, 0.25) + 0.35 * this.fbm(nz.coast, u * 2.5, v * 2.5, 5);
     const hills = this.fbm(nz.coast, x * 4, y * 4, 6) + 0.5;
     const fade = clear ? smoothstep(clear[0], clear[1], Math.max(Math.abs(u), Math.abs(v))) : 1;
     const range = smoothstep(0.0, 0.35, this.fbm(nz.range, x * 1.3 + 7, y * 1.3 - 3, 3)) * fade;
     const h = 0.02 + 0.12 * hills * hills + 0.9 * range * this.ridged(nz.range, x * 2.2, y * 2.2, 7);
+    return { r, h };
+  }
+
+  // `grow` moves the coast outward
+  heightOf({ r, h }, grow) {
+    const land = 1 - smoothstep(0.7 + grow, 1.05 + grow, r);
     return land * h + (1 - land) * WILD_LOOK.oceanFloor;
+  }
+
+  // The growth that makes dry land ISLAND_SHARE of the bounds, since each seed's coast covers a different share
+  growthFor(half, clear) {
+    const n = 96, samples = [], bounds = { minX: -half, maxX: half, minZ: -half, maxZ: half };
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const u = (i + 0.5) * 2 / n - 1, v = (j + 0.5) * 2 / n - 1;
+        samples.push({ ...this.shape(u, v, clear), x: u * half, z: v * half });
+      }
+    }
+    const washedAway = 0.015;   // beaches lower than this go under as erosion cuts them
+    const dry = s => coastHeight(s.x, s.z, this.heightOf(s, grow), bounds, WILD_LOOK.oceanFloor) > washedAway;
+    let low = -0.5, high = 1.5, grow = 0;
+    for (let k = 0; k < 16; k++) {
+      grow = (low + high) / 2;
+      if (samples.filter(dry).length < ISLAND_SHARE * n * n) low = grow; else high = grow;
+    }
+    return grow;
   }
 
   peak(half) { return WILD_LOOK.peakPerHalf * half; }
@@ -152,8 +178,9 @@ class WildTerrain {
   // Scaled to a peak of 1 before and after erosion
   island(grid, half, clear = null) {
     const { nx, x0, z0, step, data } = grid, c = clear && [clear[0] / half, (clear[0] + clear[1]) / half];
+    const grow = this.growthFor(half, c);
     for (let j = 0; j < nx; j++) {
-      for (let i = 0; i < nx; i++) data[j * nx + i] = this.shape((x0 + i * step) / half, (z0 + j * step) / half, c);
+      for (let i = 0; i < nx; i++) data[j * nx + i] = this.heightOf(this.shape((x0 + i * step) / half, (z0 + j * step) / half, c), grow);
     }
     const normalizePeak = () => {
       let max = 0;

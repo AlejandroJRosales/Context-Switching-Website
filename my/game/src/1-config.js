@@ -808,7 +808,8 @@ export const WILD_FLOAT_DEPTH = 5 * NPC_UNIT;
 export const COAST_SEA = 30;
 export const COAST_LAND = 70;
 export const COAST_WOBBLE = 20;
-export const OCEAN_REACH = 2000;
+export const OCEAN_REACH = 2000;   // sea past the world's bounds, hidden in the Global view
+export const ISLAND_SHARE = 0.75;   // land's share of the bounds, which is all the sea the Global view shows
 
 export const CABIN_SCALE = 1.75;
 export const CABIN_M = NPC_UNIT * PLAYER_HS;

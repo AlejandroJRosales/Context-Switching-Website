@@ -28,8 +28,8 @@ class WildWater {
     this.DEPTH_OFFSET_FACTOR = 1.0;
     this.DEPTH_OFFSET_UNITS = 1.0;
     this.SEGMENTS = 64;
-    this.plane = null;
-    this.seabed = null;
+    this.plane = null;      // the water inside the bounds
+    this.openSea = [];      // the water past them and its bed
     this.depthTex = null;
     this.time = { value: 0 };       // seconds
     this.cityMaps = null;
@@ -237,8 +237,6 @@ vec2 waterSlope(vec2 p) {
       piece(b.minX - R, b.maxX + R, b.minZ - R, b.minZ, 8), piece(b.minX - R, b.maxX + R, b.maxZ, b.maxZ + R, 8),
       piece(b.minX - R, b.minX, b.minZ, b.maxZ, 8), piece(b.maxX, b.maxX + R, b.minZ, b.maxZ, 8)
     ];
-    geometry = mergeGeometries([geometry, ...sea()], false);
-
     // Half floats keep the shore foam bands smooth
     const n = grid.nx, depth = new Uint16Array(n * grid.nz);
     for (let k = 0; k < depth.length; k++) depth[k] = THREE.DataUtils.toHalfFloat(Math.max(0, level - grid.data[k]));
@@ -248,12 +246,16 @@ vec2 waterSlope(vec2 p) {
     this.depthTex = tex;
     const box = new THREE.Vector4(grid.x0 - grid.step / 2, grid.z0 - grid.step / 2, 1 / (n * grid.step), 1 / (grid.nz * grid.step));
 
-    const mesh = new THREE.Mesh(geometry, this.wildMaterial(tex, box, floorDepth));
-    mesh.position.y = level;
-    mesh.renderOrder = 1;
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-    this.plane = mesh;
+    const material = this.wildMaterial(tex, box, floorDepth);
+    const waterMesh = g => {
+      const mesh = new THREE.Mesh(g, material);
+      mesh.position.y = level;
+      mesh.renderOrder = 1;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      return mesh;
+    };
+    const mesh = this.plane = waterMesh(geometry);
 
     // Meets the terrain's own floor at the bounds
     const bed = new THREE.Mesh(mergeGeometries(sea(), false),
@@ -261,19 +263,22 @@ vec2 waterSlope(vec2 p) {
     bed.position.y = level - floorDepth;
     bed.frustumCulled = false;
     scene.add(bed);
-    this.seabed = bed;
+    this.openSea = [waterMesh(mergeGeometries(sea(), false)), bed];
     invalidate();
     return mesh;
   }
 
+  // It carries the sea to the horizon from the shore, but from above it dwarfs the island
+  showOpenSea(on) { for (const mesh of this.openSea) mesh.visible = on; }
+
   reset() { this.dispose(); }
   dispose() {
-    if (this.seabed) {
-      scene.remove(this.seabed);
-      this.seabed.geometry.dispose();
-      this.seabed.material.dispose();
-      this.seabed = null;
+    for (const mesh of this.openSea) {
+      scene.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.material.dispose();
     }
+    this.openSea = [];
     if (this.depthTex) { this.depthTex.dispose(); this.depthTex = null; }
     if (!this.plane) return;
     scene.remove(this.plane);
