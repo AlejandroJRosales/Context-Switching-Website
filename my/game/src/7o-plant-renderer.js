@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  PLANT_LOOK, NPC_UNIT, PLANT_GRID, FOOD_BOX_SIZE
+  PLANT_LOOK, NPC_UNIT, PLANT_GRID, PLANT_DRAW_MAX, FOOD_BOX_SIZE
 } from './1-config.js';
 import {
   invalidate
@@ -65,7 +65,6 @@ function plantSway(material, time) {
 
 class PlantRenderer {
   constructor() {
-    this.MAX_INSTANCES = 30000;
     this.GEOMETRY = plantGeometry();
     this.time = { value: 0 };     // sim seconds
     this.MATERIAL = plantSway(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.time);
@@ -109,7 +108,7 @@ class PlantRenderer {
 
   add(p) {
     if (p._slot >= 0 || !this.cells) return;
-    if (this.count >= this.MAX_INSTANCES) { plantView.pending = true; return; }
+    if (this.count >= PLANT_DRAW_MAX) { plantView.pending = true; return; }
     const c = this.cellAt(p.position.x, p.position.z), slot = c.count++;
     this.count++;
     c.slots[slot] = p;

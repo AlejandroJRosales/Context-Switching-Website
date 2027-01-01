@@ -298,6 +298,8 @@ export const MOON_DISC_COLOR = '#e6e9ee';
 export const MOON_MAX = 0.9;
 export const SHADOW_BOX_HALF = 120;   // ~190 m ahead, ~6 cm per texel at 4096
 export const SHADOW_AHEAD = 70;
+// Metres from the box's centre. Trees past it cast no shadow, or pines on far ridges drop lone sharp shadows on flat ground
+export const TREE_SHADOW_DIST = 2 * SHADOW_BOX_HALF;
 export const SHADOW_EDGE_FADE = 0.15;
 export const SHADOW_MAP_MAX = 4096;
 export const SHADOW_DEPTH = 800;             // metres along the light
@@ -376,9 +378,10 @@ export const DAY_S = 1200;
 export const NPC_CITY_PEOPLE_WEIGHT = 3000;
 export const NPC_WILD_PEOPLE_WEIGHT = 900;
 export const NPC_DEER_POPULATION = 250;
-export const NPC_PLANT_POPULATION = NPC_DEER_POPULATION * 10;
+export const NPC_PLANT_POPULATION = NPC_DEER_POPULATION * 30;
 export const DIET_WATER_SHARE = 0.3;
-export const PLANT_REGROW_P = 0.03;
+export const PLANT_REGROW_P = 0.06;
+export const PLANT_DRAW_MAX = 90000;   // plants past it live but are not drawn, so keep it above every starting count
 export const PLANT_SPOT_TRIES = 30;
 export const PLANT_SIGHT_CELL = 15;
 export const NPC_CONTACT_CELL = 1.5;
@@ -774,8 +777,8 @@ class WorldConfig {
     };
     this.initialDeer = 800;
     this.initialCoyotes = Math.round(this.initialDeer * YELLOWSTONE_COYOTES / YELLOWSTONE_DEER);
-    this.initialPlants = 18000;
-    this.probSpawnPlant = 0.03;
+    this.initialPlants = 54000;
+    this.probSpawnPlant = 0.06;
     this.groundY = 5;
     this.applySize(scale, 3000);
   }

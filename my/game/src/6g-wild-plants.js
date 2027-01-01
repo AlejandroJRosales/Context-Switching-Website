@@ -217,6 +217,8 @@ vec3 treeTurned(vec3 v) {
 
 const NEAR_CAPACITY = Math.max(...Object.values(TREES_BY_LEVEL).map(l => l.max));
 
+const _matrix = new THREE.Matrix4(), _turn = new THREE.Quaternion(), _place = new THREE.Vector3(), _size = new THREE.Vector3();
+
 // One kind's trees in one world. `list` holds { x, y, z, radius, height, tint, turn }
 class TreeField {
   constructor(kind, foliage, list) {
@@ -233,9 +235,8 @@ class TreeField {
 
     // Kept apart from both, so shadows do not change as a tree goes from near to far
     this.shadow = new THREE.InstancedMesh(model.shadow.clone(), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), list.length);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), size = new THREE.Vector3();
-    list.forEach((t, i) => this.shadow.setMatrixAt(i, m.compose(p.set(t.x, t.y, t.z), q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, t.turn),
-      size.set(t.radius, t.height, t.radius))));
+    this.shadow.count = 0;   // until castNear picks them
+    this.shadow.frustumCulled = false;   // its bounds would be those of the first trees picked
     castStaticShadow(this.shadow).layers.disable(0);   // never drawn itself
     this.meshes = [...this.near, this.far, this.shadow];
   }
@@ -279,6 +280,14 @@ class TreeField {
     return found.sort((a, b) => a.d - b.d);
   }
 
+  castNear(centre, reach) {
+    const found = this.around(centre, reach);
+    found.forEach(({ t }, i) => this.shadow.setMatrixAt(i, _matrix.compose(_place.set(t.x, t.y, t.z),
+      _turn.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, t.turn), _size.set(t.radius, t.height, t.radius))));
+    this.shadow.count = found.length;
+    this.shadow.instanceMatrix.needsUpdate = true;
+  }
+
   showNear(found) {
     this.near.forEach((mesh, row) => this.fill(mesh, found.filter(f => f.row === row).map(f => f.t)));
   }
@@ -295,6 +304,11 @@ export const trees = {
     this.fields.push(field);
     this.limits = null;
     return field.meshes;
+  },
+
+  // Runs before the static shadow map is drawn
+  castNear(centre, reach) {
+    for (const field of this.fields) field.castNear(centre, reach);
   },
 
   // Runs before each draw, and picks the near trees again only after the eye has moved a few metres

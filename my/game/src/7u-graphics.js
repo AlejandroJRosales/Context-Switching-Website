@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
   EYE_HEIGHT, LOW_PIXEL_RATIO, CAMERA_NEAR, GLOBAL_VIEW, FOG_EDGE, SHADOW_BY_LEVEL, VIEW_BY_LEVEL, LOW_NPC_LOD_DIST,
   LOW_FAR_STAT_DIST, GRAPHICS_KEY, SHADOW_AHEAD, HIGH_NPC_LOD_DIST, HIGH_FAR_STAT_DIST, SHADOW_FOLLOW_STEP, SUN_DIST,
-  SHADOWS_ENABLED, DETAIL, TREE_OCCLUSION_BY_LEVEL
+  SHADOWS_ENABLED, DETAIL, TREE_OCCLUSION_BY_LEVEL, TREE_SHADOW_DIST
 } from './1-config.js';
 import {
   invalidate
@@ -16,6 +16,9 @@ import {
 import {
   providers
 } from './4-provider.js';
+import {
+  trees
+} from './6g-wild-plants.js';
 import {
   ecosystem
 } from './7f-sim.js';
@@ -130,7 +133,7 @@ export const graphics = {
     return Math.hypot(farX, farZ, S.staticHeightM);
   },
 
-  // Reaches across the whole world toward the sun, so ridge trees up-sun shade the box too
+  // Reaches across the whole world toward the sun, so tall buildings up-sun shade the box too
   nearBox(S) {
     const box = this._nearBox;
     box.sunDir = this.sunDir;
@@ -203,6 +206,7 @@ export const graphics = {
     sun.updateMatrixWorld();
     sun.shadow.updateMatrices(sun);
     if (staticDue) {
+      trees.castNear(this.anchor, TREE_SHADOW_DIST);
       sunShade.drawStatic(this.nearBox(S));
       this.staticSunDir.copy(this.sunDir);
     }
