@@ -84,10 +84,13 @@ SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab
 	bake:{tile:160,rays:24,reach:35}}, // tile in texels
 MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2,
 	radius:.4,height:1.9,step:.7,stride:.25},
-ZOMBIE={every:15,first:3,more:1,max:50,screenEdge:1.375,probe:4,lunge:.2,hitEvery:1,grace:.5,
+RUN={pace:.75, // lower than MOVE.pace, so a sprint takes longer strides instead of only quicker ones
+	blend:10,lean:.3,bounce:.18,kickAt:.5, // kickAt is where in the stride the heel is highest
+	thigh:[.35,.9],knee:[.2,1.75],arm:[0,.9],elbow:[1.5,.3]}, // rest angle, then how far the stride adds to it
+ALIEN={every:15,first:3,more:1,max:50,screenEdge:1.375,probe:4,lunge:.2,hitEvery:1,grace:.5,
 	speed:[5,20],burden:.5,health:[1,8],damage:[2,10], // top speed stays under MOVE.run so running escapes
 	size:{range:[.75,1.25],steepness:12},
-	flash:{time:.1,tint:[1,0,0]}},
+	flash:{time:.1,tint:[2.2,0,0]}},
 RAGDOLL={push:4, // meters per second per point of damage
 	fling:.6,
 	recover:.6,hold:200,
@@ -95,11 +98,14 @@ RAGDOLL={push:4, // meters per second per point of damage
 	tension:20,damp:3,soft:.35,
 	step:.01,solves:4,friction:.1,emerge:1,nearby:3,
 	body:{radius:.13,height:.15,step:.03},
-	// least, relaxed and most angle
+	// least, relaxed and most angle, counted from the standing pose
 	joints:{ // pitch is forward, side is away from the body
-		neck:{pitch:[-.9,.4,1.1],side:[-.7,0,.7]},
-		shoulder:{pitch:[-1,.6,2.8],side:[-.3,.4,1.4]},elbow:{pitch:[0,.9,2.5],side:[-.1,0,.1]},
-		hip:{pitch:[-.8,.9,2],side:[-.3,.2,.8]},knee:{pitch:[-2.4,-.8,0],side:[-.1,0,.1]}}},
+		player:{neck:{pitch:[-.9,.4,1.1],side:[-.7,0,.7]},
+			shoulder:{pitch:[-1,.6,2.8],side:[-.3,.4,1.4]},elbow:{pitch:[0,.9,2.5],side:[-.1,0,.1]},
+			hip:{pitch:[-.8,.9,2],side:[-.3,.2,.8]},knee:{pitch:[-2.4,-.8,0],side:[-.1,0,.1]}},
+		alien:{neck:{pitch:[-.5,.2,.6],side:[-.5,0,.5]},
+			shoulder:{pitch:[-1,-.3,1.1],side:[-.2,.2,.7]},wrist:{pitch:[-1.6,-.5,.1],side:[-.1,0,.1]},
+			hip:{pitch:[-.9,.3,1.1],side:[-.2,.2,.7]},hock:{pitch:[-.3,.3,1.3],side:[-.1,0,.1]}}}},
 GENES={codons:6,mutation:.06,
 	pool:20,allTime:.45,recent:.45,
 	elite:.35,fade:.9,
@@ -122,7 +128,7 @@ WEAPONS={
 	pistol:PISTOL,
 	shotgun:{pellets:9,damage:PISTOL.damage,spray:.13,every:PISTOL.every*2,range:45},
 	mac10:{pellets:1,damage:PISTOL.damage/4,spray:.05,every:.06,range:90,auto:true},
-	grenade:{uses:3,every:.8,range:30,blast:6,damage:ZOMBIE.health[1]+1,flight:.7,tint:[1.5,.6,.15]}, // damage tops the toughest zombie
+	grenade:{uses:3,every:.8,range:30,blast:6,damage:ALIEN.health[1]+1,flight:.7,tint:[1.5,.6,.15]}, // damage tops the toughest alien
 	shock:{uses:3,every:.8,range:22,freeze:5,tint:[.35,.75,1.5]}},
 CRATE={size:[1.8,.9,1],lid:.15,overhang:.1,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10'], // size is too tall to step onto
 	prize:[SHOULDER_X,.8,-.75]}, // gun model point that rests on the middle of the lid
@@ -144,7 +150,7 @@ BASE=-SEABED*PEAK*1.3,
 meters=cells=>(cells-HALF)*CELL,
 cells=m=>m/CELL+HALF,
 cellAt=(x,z)=>round(cells(z))*GRID_SIZE+round(cells(x)),
-WIDEST=2*MOVE.radius*ZOMBIE.size.range[1], // so the widest zombie fits through one broken slice
+WIDEST=2*MOVE.radius*ALIEN.size.range[1], // so the widest alien fits through one broken slice
 TREELINE=BIOME.treeline*PEAK,
 PINE=[[.07,0,.3,0],[.36,.15,.72,1],[.25,.45,1,1]],
 PINE_R=max(...PINE.map(c=>c[0])),
@@ -161,10 +167,10 @@ ROUND={shape:upTo(10).map(k=>[cos(k*PI/5)/2,sin(k*PI/5)/2+.5]),sweep:alongY},
 // paints in percent
 orange=[74,25,12],rust=[50,17,11],brick=[45,17,12],wood=[27,19,16],teal=[15,34,37],skin=[80,58,43],
 grey=[52,45,37],slate=[27,29,31],metal=[58,63,65],stack=[45,64,68],white=[70,72,74],
-moss=[32,56,22],plain=[100,100,100],dim=[50,50,50],tracer=[150,140,95],
+moss=[32,56,22],plain=[100,100,100],tracer=[150,140,95],
 toColor=paint=>paint.map(v=>v/100),
 CARD_PAINTS={health:[62,16,16],ability:[24,30,62],weapon:[60,38,10]},
-undeadTint=[.58,.74,.52], // paler than the grass so zombies stand out
+hide=[33,29,28],ash=[50,44,41],bone=[82,74,66],horn=[40,29,23],ridge=[24,17,14],flesh=[66,40,38],maw=[9,4,5],
 
 // [paint, base center, size, shape, glazed, footprint, stays whole, breakable]
 {bay,sill,door:[doorW,doorH],wall}=SITE,PANE=[.6,sill,doorH].map(m=>m/bay),
@@ -214,8 +220,7 @@ DESIGNS=values({
 	return{radius:len(w,d)/2,floor,cratePlace,rooms,parts:[[white,[0,-4,0],[w,4,d]],...parts,...crate(cratePlace)]}
 }),
 
-arm=(k,sleeve)=>[k,[sleeve,[k*SHOULDER_X,.8,0],[.15,.62,.2]]],
-aimed=parts=>parts.map(part=>[0,part,GUN.shoulder]),
+aimed=parts=>parts.map(part=>[0,part,[...GUN.shoulder,0],true]),
 GUN_ARM=aimed([[orange,[SHOULDER_X,1.24,-.26],[.15,.18,.62]]]),
 GUN_PARTS={
 	pistol:[[metal,[SHOULDER_X,1.27,-.85],[.1,.14,.7]],[slate,[SHOULDER_X,1.06,-.62],[.1,.24,.14]]],
@@ -223,49 +228,122 @@ GUN_PARTS={
 	mac10:[[slate,[SHOULDER_X,1.22,-.74],[.18,.24,.5]],[metal,[SHOULDER_X,1.29,-1.08],[.1,.1,.2]],[metal,[SHOULDER_X,.8,-.7],[.11,.42,.13]]],
 	grenade:[[moss,[SHOULDER_X,1.2,-.7],[.24,.28,.24]],[metal,[SHOULDER_X,1.48,-.7],[.1,.08,.1]]],
 	shock:[[slate,[SHOULDER_X,1.2,-.75],[.2,.22,.5]],[teal,[SHOULDER_X,1.16,-1.08],[.3,.3,.12]],[white,[SHOULDER_X,1.26,-1.2],[.08,.08,.14]]]},
-BACKPACK=[0,[teal,[0,.9,.26],[.42,.5,.22]]],
-figure=(skin,shirt,sleeve,extras)=>[...[-1,1].map(k=>[-k,[slate,[k*.14,0,0],[.22,.85,.26]]]),arm(-1,sleeve),...extras,
-	[0,[shirt,[0,.8,0],[.56,.65,.32]]],
-	[0,[skin,[0,1.45,0],[.32,.36,.32]]],[0,[wood,[0,1.72,.04],[.36,.18,.36]]]],
-playerFigure=rightArm=>[...figure(skin,orange,orange,rightArm),BACKPACK],
+// a figure is four limbs, back pair first and left before right, then a head and a torso
+// each limb and head lists its joints from the body outward and the parts hung on each bone
+boxLimb=(leg,swing,joints,[paint,[x,y,z],[w,h,d]],gunArm=false)=>({leg,swing,joints,gunArm,
+	at:[1,.5,0].map(t=>[x,y+h*t,z]),radii:Array(3).fill(RAGDOLL.body.radius),
+	parts:[.5,0].map(t=>[[paint,[x,y+h*t,z],[w,h/2,d]]])}),
+playerFigure=()=>{
+	const{neck,shoulder,elbow,hip,knee}=RAGDOLL.joints.player,{radius}=RAGDOLL.body;
+	return{
+		limbs:[...[-1,1].map(k=>boxLimb(true,-k,[hip,knee],[slate,[k*.14,0,0],[.22,.85,.26]])),
+			...[-1,1].map(k=>boxLimb(false,k,[shoulder,elbow],[orange,[k*SHOULDER_X,.8,0],[.15,.62,.2]],k>0))],
+		head:{joint:neck,at:[[0,1.45,0],[0,1.81,0]],radii:[radius,radius],
+			parts:[[skin,[0,1.45,0],[.32,.36,.32]],[wood,[0,1.72,.04],[.36,.18,.36]]]},
+		torso:[[orange,[0,.8,0],[.56,.65,.32]],[teal,[0,.9,.26],[.42,.5,.22]]]
+	}
+},
+// a tube through rings of [x, y, z, half width, half height, own paint], cut to part of them by from and to
+tube=(paint,rings,sides=6)=>({paint,rings,sides}),
+onSide=(k,{rings,...part})=>({...part,rings:rings.map(([x,...rest])=>[x*k,...rest])}),
+bothSides=part=>[-1,1].map(k=>onSide(k,part)),
+// a joint sits on a ring of its limb, so the bones always follow the mesh
+tubeLimb=(k,swing,joints,rings,[root,middle])=>{
+	const[footX,,footZ]=rings.at(-1),tip=rings.length-1,on=[root,middle,tip].map(ring=>rings[ring]),
+		toes=[[-.12,-.2],[0,-.27],[.12,-.2],[.03,.13]].map(([dx,dz])=>tube(bone,[[footX+dx*.2,.05,footZ+dz*.1,.04,.035],[footX+dx,.02,footZ+dz,.014,.014]],3)),
+		bend=([x,y,z])=>[x*k,y,z];
+	return{leg:true,swing,joints,at:on.map(bend),radii:on.map(([,,,w])=>w),
+		parts:[[{...tube(hide,rings),to:middle}],[{...tube(hide,rings),from:middle},...toes]].map(parts=>parts.map(part=>onSide(k,part)))}
+},
+alienFigure=()=>{
+	const{neck,shoulder,wrist,hip,hock}=RAGDOLL.joints.alien,stride=.6, // four legs need less swing than two
+		hornAt=t=>[.33+.42*t,1.3+.6*t*(.6+.4*t),-.36+.8*t];
+	return{
+		limbs:[
+			...[-1,1].map(k=>tubeLimb(k,-k*stride,[hip,hock],[[.12,1.2,.52,.07,.13],[.19,1.02,.52,.15,.24],[.23,.76,.43,.14,.2],[.23,.55,.47,.085,.115],
+				[.23,.37,.6,.055,.07,ash],[.23,.16,.55,.045,.05,ash],[.23,.05,.52,.065,.06,bone]],[1,4])),
+			...[-1,1].map(k=>tubeLimb(k,k*stride,[shoulder,wrist],[[.14,1.36,-.26,.08,.15],[.25,1.1,-.3,.16,.25],[.29,.78,-.33,.115,.15],[.28,.5,-.3,.075,.085],
+				[.28,.28,-.34,.06,.065,ash],[.28,.12,-.37,.055,.055,bone],[.28,.05,-.39,.075,.06,bone]],[1,3]))],
+		head:{joint:neck,at:[[0,1.2,-.5],[0,.95,-1]],radii:[.2,.12],parts:[
+			tube(bone,[[0,1.42,-.12,.11,.05,ash],[0,1.46,-.28,.23,.11,ash],[0,1.42,-.48,.27,.15],[0,1.3,-.68,.22,.15],[0,1.14,-.86,.15,.13],[0,1.03,-.96,.1,.07]],8),
+			tube(maw,[[0,1.02,-.84,.1,.1],[0,.95,-.97,.08,.06]]),
+			...bothSides(tube(bone,[[.13,1.12,-.76,.05,.08],[.14,.95,-.93,.045,.06],[.13,.82,-1.05,.045,.04],[.1,.76,-1.13,.02,.02,flesh]],4)), // split jaw
+			...bothSides(tube(bone,[[.2,1.3,-.74,.05,.06],[.3,1.25,-.54,.04,.06],[.33,1.27,-.32,.06,.09,ash]],4)), // strut from brow to horn
+			...bothSides(tube(horn,upTo(9).map(ring=>{const t=ring/8,w=mix(.085,.018,t);return[...hornAt(t),w,w,ring%2?ridge:horn]}),4)),
+			...bothSides(tube(flesh,[[.21,1.19,-.66,.02,.03],[.28,1.16,-.53,.025,.05],[.33,1.17,-.42,.01,.015]],3)), // ear
+			...bothSides(tube(maw,[[.135,1.12,-.9,.018,.018],[.15,1.11,-.92,.012,.012]],3)) // eye
+		]},
+		torso:[
+			tube(hide,[[0,1.02,.82,.08,.1],[0,1,.7,.2,.22],[0,1.01,.48,.25,.27],[0,1.01,.2,.23,.25],[0,1.05,-.08,.29,.32],[0,1.1,-.34,.31,.35],[0,1.15,-.56,.22,.25],[0,1.15,-.72,.13,.15]],8),
+			tube(ash,[[0,.82,-.02,.09,.06],[0,.76,-.2,.17,.13],[0,.79,-.42,.18,.15],[0,.95,-.62,.07,.06]]), // throat sac
+			tube(hide,[[0,1.08,.74,.09,.1],[0,1,.95,.07,.07],[0,.72,1.12,.05,.05],[0,.4,1.2,.035,.035],[0,.2,1.34,.015,.015]],5), // tail
+			...[[.62,1.22],[.44,1.27],[.26,1.27],[.08,1.34],[-.1,1.41]].map(([z,y])=>tube(ash,[[0,y-.03,z-.11,.09,.04],[0,y+.03,z+.02,.13,.06],[0,y+.08,z+.11,.1,.045]],4)) // spine plates
+		]
+	}
+},
+origin=[0,0,0],
+modelOf=({limbs,head,torso})=>[
+	...limbs.flatMap(({swing,at:[hinge],parts})=>parts.flat().map(part=>[swing,part,hinge])),
+	...[...head.parts,...torso].map(part=>[0,part,origin])],
+FIGURES={player:playerFigure(),aliens:alienFigure()},
 MODELS={
-	player:playerFigure(GUN_ARM),
-	zombies:figure(plain,dim,plain,[arm(1,plain)]), // colorless so undeadTint and the hit flash show
+	gunArm:GUN_ARM,
+	aliens:modelOf(FIGURES.aliens),
 	...mapValues(GUN_PARTS,aimed),
 	thrown:[[0,[moss,[0,-.15,0],[.3,.3,.3]]]],
 	pulses:upTo(PULSE.sparks).map(k=>[0,[plain,[cos(k*2*PI/PULSE.sparks),.02,sin(k*2*PI/PULSE.sparks)],[.05,.04,.05]]]),
 	bullets:[[1,[tracer,[0,0,0],[.14,.14,2]]]],
 },
 
-skeletonOf=([legL,legR,armL,armR,torso,skull,hair,...worn])=>{
-	const{neck,shoulder,elbow,hip,knee}=RAGDOLL.joints,
-		points=[],bones=[],limbs=[],boxes=[],
-		addPoint=(at,swing,hangs,planted=false)=>points.push({at,swing,hangs,planted})-1,
-		addBone=(from,to,joint,parent,mirror,way)=>bones[bones.length]={id:bones.length,from,to,ends:[from,to],joint:[joint.pitch,joint.side],parent,mirror,way,length:len(...add(points[to].at,points[from].at,-1))},
-		centerOf=ids=>middleOf(points.map(({at})=>at),ids),
-		addBox=([,[paint,[x,y,z],[w,h,d]]],bone,pivots,from=0,to=1)=>boxes.push({bone,pivots,
-			paint:toColor(paint),size:[w,h*(to-from),d],offset:add([x,y+h*(from+to)/2,z],centerOf(pivots),-1)}),
-		addLimb=(part,upper,lower,fling)=>{ // two bones so it can bend
-			const[swing,[,[x,y,z],[,h]]]=part,top=y+h,isLeg=fling<0,mirror=x<0?-1:1,
-				[root,middle,tip]=[1,.5,0].map(t=>addPoint([x,y+h*t,z],swing,top,isLeg&&!t)),
-				high=addBone(root,middle,upper,null,mirror,-1),low=addBone(middle,tip,lower,high,mirror,-1);
-			addBox(part,high,high.ends,.5,1);addBox(part,low,low.ends,0,.5);
-			limbs.push({root,middle,tip,fling})
-		};
-	// legs swing against the hit, since planted feet resist it
-	for(const leg of[legL,legR])addLimb(leg,hip,knee,-1);
-	for(const arm of[armL,armR])addLimb(arm,shoulder,elbow,1);
-	const[,[,[x,y,z],[,h]]]=skull,base=addPoint([x,y,z],0,0),head=addBone(base,addPoint([x,y+h,z],0,0),neck,null,1,1),
-		core=[...limbs.map(({root})=>root),base];
-	for(const part of[torso,...worn])addBox(part,null,core);
-	addBox(skull,head,head.ends);addBox(hair,head,head.ends);
-	const center=centerOf(core);
-	return{points,bones,limbs,boxes,core,coreShape:core.map(id=>add(points[id].at,center,-1))}
+fromFrame=([right,up,back],[x,y,z],at)=>add(add(add(at,right,x),up,y),back,z),
+toFrame=(frame,v)=>frame.map(axis=>dot(axis,v)),
+coreFrame=(spots,{core})=>{
+	const[hipL,hipR,shoulderL,shoulderR]=core.map(id=>spots[id]),
+		side=unit(add(add(add(hipR,hipL,-1),shoulderR,1),shoulderL,-1)),
+		spine=add(add(add(shoulderL,shoulderR,1),hipL,-1),hipR,-1),
+		back=unit(cross(side,spine));
+	return[side,cross(back,side),back]
 },
-// read off the zombie model so the two cannot drift apart
-SKELETON=skeletonOf(MODELS.zombies),
-// a dead player's right arm hangs loose instead of aiming
-PLAYER_BOXES=skeletonOf(playerFigure([arm(1,orange)])).boxes,
+alongOf=(spots,{from,to})=>unit(add(spots[to],spots[from],-1)),
+frameOf=(spots,core,bone)=>{
+	if(!bone)return core;
+	const up=scale(alongOf(spots,bone),bone.way),back=unit(cross(core[0],up));
+	return[cross(up,back),up,back]
+},
+postureOf=(spots,skeleton)=>{
+	const core=coreFrame(spots,skeleton);
+	return skeleton.bones.map(bone=>{
+		const{way,mirror,parent,joint:[[,relaxed]]}=bone,along=alongOf(spots,bone),socket=frameOf(spots,core,parent),[right,up,back]=socket;
+		return{along,socket,angles:[relaxed+arc(relaxed,atan2(-dot(along,back),way*dot(along,up))),mirror*asin(clamp(dot(along,right),-1,1))]}
+	})
+},
+skeletonOf=(name,{limbs:plan,head,torso})=>{
+	const points=[],bones=[],limbs=[],
+		addPoint=(at,radius,planted=false)=>points.push({at,radius,planted})-1,
+		addBone=(from,to,joint,parent,mirror,way)=>bones[bones.length]={id:bones.length,from,to,ends:[from,to],joint:[joint.pitch,joint.side],parent,mirror,way,length:distance(points[from].at,points[to].at)};
+	for(const{leg,swing,gunArm,joints:[upper,lower],at,radii}of plan){ // two bones so it can bend
+		const mirror=at[0][0]<0?-1:1,[root,middle,tip]=at.map((spot,k)=>addPoint(spot,radii[k],leg&&k===2)),
+			high=addBone(root,middle,upper,null,mirror,-1);
+		addBone(middle,tip,lower,high,mirror,-1);
+		limbs.push({root,middle,tip,leg,swing,gunArm,fling:leg?-1:1}) // legs swing against the hit, since planted feet resist it
+	}
+	const[base,crown]=head.at.map((spot,k)=>addPoint(spot,head.radii[k]));
+	addBone(base,crown,head.joint,null,1,1);
+	const core=[...limbs.map(({root})=>root),base],skeleton={points,bones,limbs,core},
+		rest=points.map(({at})=>at),center=middleOf(rest,core),frame=coreFrame(rest,skeleton);
+	postureOf(rest,skeleton).forEach(({angles},id)=>{
+		bones[id].joint=bones[id].joint.map((limits,k)=>limits.map(limit=>limit+angles[k]))
+	});
+	return assign(skeleton,{
+		coreShape:core.map(id=>toFrame(frame,add(rest[id],center,-1))),
+		// one piece for each bone, and one without a bone for the torso
+		pieces:[[null,core,torso],...[...plan.flatMap(({parts,gunArm})=>parts.map(part=>[part,gunArm])),[head.parts]].map(([parts,gunArm],id)=>[bones[id],bones[id].ends,parts,gunArm])]
+			.map(([bone,pivots,parts,gunArm],k)=>({name:name+k,bone,pivots,parts,gunArm,restFrame:frameOf(rest,frame,bone),restAt:middleOf(rest,pivots)}))
+	})
+},
+// read off the same figures as the models so the two cannot drift apart
+SKELETONS={player:skeletonOf('player',FIGURES.player),aliens:skeletonOf('aliens',FIGURES.aliens)},
+PIECES=values(SKELETONS).flatMap(({pieces})=>pieces),pieceNames=PIECES.map(({name})=>name),
 
 grid=(channels=1)=>new Float32Array(GRID_SIZE*GRID_SIZE*channels),
 
@@ -357,7 +435,7 @@ boxBlur=(src,r)=>{
 	};
 	return pass(pass(src,1),GRID_SIZE)
 },
-ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aSize:1,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:4,aSwing:1,aAim:2,aGround:4,aTint:3,aCenter:3,aRight:3,aUp:3,aBack:3},
+ATTRS={aPos:3,aNrm:3,aLit:3,aPart:1,aInst:4,aInst2:2,aSize:1,aPaint:4,aWall:4,aKind:1,aColor:3,aLimb:2,aPivot:3,aSwing:1,aAim:2,aGround:4,aTint:3,aCenter:3,aRight:3,aUp:3,aBack:3},
 pickSites=(Y,rnd)=>{
 	const sites=[],plot=grid(),siteAt=Array(plot.length),spot=()=>(rnd()*2-1)*LIMIT,pickDesign=()=>DESIGNS[floor(rnd()*DESIGNS.length)];
 	let design=pickDesign(); // kept until it fits, or large designs would turn up less often
@@ -655,14 +733,14 @@ SHADERS={
 	for(float k=.5;k<reads;k++)c+=texture2D(uMap,at+reach*sqrt(k/reads)*vec2(cos(k*${GOLDEN_ANGLE}+uTurn),sin(k*${GOLDEN_ANGLE}+uTurn))).rgb;
 	gl_FragColor=vec4(c/reads,1);`],
 
-	figure:['varying vec3 vColor,vFeet;',` // aInst is feet, heading, aLimb is swing, aims, pivot, aAim is yaw, pitch
-	vec3 pivot=vec3(aLimb.zw,0);mat2 tilt=turn(aLimb.x*aSwing+aLimb.y*aAim.y),aim=turn(aLimb.y*aAim.x),face=turn(aInst.w);
-	vec3 p=aPos-pivot,n=aNrm;p.yz=tilt*p.yz;p.xz=aim*p.xz;p.xz=face*(p.xz+pivot.xz);n.yz=tilt*n.yz;n.xz=face*(aim*n.xz);
-	vec3 w=aInst.xyz+aSize*(p+vec3(0,pivot.y,0));vColor=aColor*aTint;${FIGURE_END}`,FIGURE_FRAG],
+	figure:['varying vec3 vColor,vFeet;',` // aInst is feet, heading, aLimb is swing, aims, aAim is yaw, pitch
+	mat2 tilt=turn(aLimb.x*aSwing+aLimb.y*aAim.y),aim=turn(aLimb.y*aAim.x),face=turn(aInst.w);
+	vec3 p=aPos-aPivot,n=aNrm;p.yz=tilt*p.yz;p.xz=aim*p.xz;p.xz=face*(p.xz+aPivot.xz);n.yz=tilt*n.yz;n.xz=face*(aim*n.xz);
+	vec3 w=aInst.xyz+aSize*(p+vec3(0,aPivot.y,0));vColor=aColor*aTint;${FIGURE_END}`,FIGURE_FRAG],
 
-	ragdolls:['varying vec3 vColor,vFeet;',` // the axes are as long as the sides of the box
+	ragdolls:['varying vec3 vColor,vFeet;',`
 	mat3 axes=mat3(aRight,aUp,aBack);
-	vec3 w=aCenter+axes*aPos,n=normalize(axes*aNrm);vColor=aTint;${FIGURE_END}`,FIGURE_FRAG],
+	vec3 w=aCenter+aSize*(axes*aPos),n=axes*aNrm;vColor=aColor*aTint;${FIGURE_END}`,FIGURE_FRAG],
 };
 
 function program([shared,vertex,frag]){
@@ -703,15 +781,14 @@ drawItem=(prog,buffers,idx)=>{
 	vaos.bindVertexArrayOES(null);
 	return item
 },
-tintOf=body=>body.flash>0?ZOMBIE.flash.tint:body.frozen>0?WEAPONS.shock.tint:body.tint,
+tintOf=body=>body.flash>0?ALIEN.flash.tint:body.frozen>0?WEAPONS.shock.tint:body.tint,
 bodyRow=body=>[body.x,body.y,body.z,body.yaw,body.size,body.swing,body.gunYaw,body.gunPitch,...plane(body),...tintOf(body)],
-ragdollRows=body=>{
-	const{spots}=body.ragdoll,core=coreFrame(spots),ground=plane(body),tint=tintOf(body);
-	return(body.armed?PLAYER_BOXES:SKELETON.boxes).map(({bone,pivots,paint,size,offset})=>{
-		const axes=frameOf(spots,core,bone),side=k=>scale(scale(axes[k],size[k]),body.size);
-		return[body.x,body.y,body.z,body.yaw,...ground,paint[0]*tint[0],paint[1]*tint[1],paint[2]*tint[2],
-			...fromFrame(axes,scale(offset,body.size),middleOf(spots,pivots)),...side(0),...side(1),...side(2)]
-	})
+// one row for each piece of the skeleton, in order
+posedRows=(body,spots)=>{
+	const{skeleton,size,ragdoll}=body,core=coreFrame(spots,skeleton),
+		shared=[body.x,body.y,body.z,body.yaw,size,...plane(body),...tintOf(body)];
+	return skeleton.pieces.map(({bone,pivots,gunArm})=>gunArm&&!ragdoll?null: // while alive it is drawn with the gun
+		[...shared,...middleOf(spots,pivots),...frameOf(spots,core,bone).flat()])
 },
 refill=(item,rows)=>{
 	const{floats,buf}=item,size=rows.length*floats;
@@ -772,8 +849,47 @@ drawInto(blurTarget);
 gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,halfBlurred,0);
 drawInto(null);
 
-const meshOf=(part,more=()=>[])=>partFaces(part).flatMap(f=>fan(f,([s,t])=>[...onFace(f,s,t),...f.n,...more(f)])),
-modelMesh=model=>model.flatMap(([swing,part,pivot])=>meshOf(part,f=>[...f.paint,swing,+!!pivot,...pivot??[0,part[1][1]+part[2][1]]])),
+// a tube gets smooth normals, a box flat ones
+const tubeCorners=({paint,rings,sides,from=-1,to=rings.length})=>{
+	const last=rings.length-1,ringAt=k=>rings[clamp(k,0,last)],
+		hoops=upTo(last+3).map(hoop=>{
+			const k=clamp(hoop-1,0,last),[x,y,z,w,h,own=paint]=rings[k],open=+(k===hoop-1), // an extra hoop shrunk to a point closes each end
+				along=unit(add(ringAt(k+1),ringAt(k-1),-1)),side=unit(add([1,0,0],along,-along[0])),up=cross(along,side);
+			return{along,paint:toColor(own),spots:upTo(sides).map(s=>{
+				const a=s*2*PI/sides;
+				return add(add([x,y,z],side,cos(a)*w*open),up,sin(a)*h*open)
+			})}
+		}),end=hoops.length-1,
+		corner=(hoop,s)=>{
+			const{along,paint,spots}=hoops[hoop],spot=(hoop,s)=>hoops[hoop].spots[(s+sides)%sides],
+				n=hoop===0?scale(along,-1):hoop===end?along:
+					unit(cross(add(spot(hoop,s+1),spot(hoop,s-1),-1),add(spot(hoop+1,s),spot(hoop-1,s),-1)));
+			return{p:spots[s%sides],n,paint}
+		};
+	return upTo(end).slice(from+1,to+1).flatMap(hoop=>upTo(sides).flatMap(s=>
+		[[0,0],[0,1],[1,1],[0,0],[1,1],[1,0]].map(([i,j])=>corner(hoop+i,s+j))))
+},
+cornersOf=part=>part.rings?tubeCorners(part):partFaces(part).flatMap(f=>fan(f,([s,t])=>[{p:onFace(f,s,t),n:f.n,paint:f.paint}])),
+modelRows=model=>model.flatMap(([swing,part,pivot,aims=false])=>{
+	const limb=[swing,+aims,...pivot??[0,part[1][1]+part[2][1],0]];
+	return cornersOf(part).map(({p,n,paint})=>[...p,...n,...paint,...limb])
+}),
+// stored relative to its bone at rest, so posing it is only a frame and a center
+pieceRows=({parts,restFrame,restAt})=>parts.flatMap(cornersOf).map(({p,n,paint})=>
+	[...toFrame(restFrame,add(p,restAt,-1)),...toFrame(restFrame,n),...paint]),
+// corners that match in every value are shared, so the GPU works each out once
+weld=rows=>{
+	const unique=new Map(),idx=rows.map(row=>{
+		const key=row.join();
+		if(!unique.has(key))unique.set(key,{row,place:unique.size});
+		return unique.get(key).place
+	});
+	return[[...unique.values()].flatMap(({row})=>row),idx]
+},
+drawFigure=(prog,rows,attrs,perCopy)=>{
+	const[mesh,idx]=weld(rows);
+	return drawItem(prog,[[mesh,attrs],[[],perCopy,1]],idx)
+},
 
 upload=(Y,nrm,lit,shade,trees,built)=>{
 	for(const free of owned)free();owned=[];
@@ -793,27 +909,26 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 			buildings:[[built.mesh,'aPos aNrm aPaint aWall']],
 			sides:[[sidesMesh(Y),'aPos aNrm aKind']],
 			water:quad,blur:quad,
-			ragdolls:[[meshOf([plain,[0,-.5,0],[1,1,1]]),'aPos aNrm'],
-				[[],'aInst aGround aTint aCenter aRight aUp aBack',1]],
 		};
-	for(const name in MODELS)meshes[name]=[[modelMesh(MODELS[name]),'aPos aNrm aColor aLimb'],[[],'aInst aSize aSwing aAim aGround aTint',1]];
 	gpu={
 		height:tex(GRID_SIZE,toHalf(Y),gl.LUMINANCE,halfFloat.HALF_FLOAT_OES),
 		shade:tex(SHADE_SIZE,shade),
 		light:tex(built.size,built.light,gl.LUMINANCE_ALPHA),
 	};
-	for(const name in meshes)gpu[name]=drawItem(programs[name]??programs.figure,meshes[name],indices[name])
+	for(const name in meshes)gpu[name]=drawItem(programs[name],meshes[name],indices[name]);
+	for(const name in MODELS)gpu[name]=drawFigure(programs.figure,modelRows(MODELS[name]),'aPos aNrm aColor aLimb aPivot','aInst aSize aSwing aAim aGround aTint');
+	for(const piece of PIECES)gpu[piece.name]=drawFigure(programs.ragdolls,pieceRows(piece),'aPos aNrm aColor','aInst aSize aGround aTint aCenter aRight aUp aBack')
 },
 
-// step ignores size, or small zombies could not climb onto a building floor
+// step ignores size, or small aliens could not climb onto a building floor
 sizedShape=({radius,height,step},size)=>({radius:radius*size,height:height*size,step}),
-newBody=(x,y,z,yaw,size=1)=>({x,y,z,yaw,size,shape:sizedShape(MOVE,size),vy:0,walked:0,swing:0,gunYaw:0,gunPitch:0,ground:0,tint:[1,1,1],flash:0}),
+newBody=(x,y,z,yaw,size=1)=>({x,y,z,yaw,size,shape:sizedShape(MOVE,size),vy:0,walked:0,phase:0,swing:0,run:0,lean:0,gunYaw:0,gunPitch:0,ground:0,tint:[1,1,1],flash:0}),
 keys={},axis=(plus,minus)=>(keys[plus]||0)-(keys[minus]||0);
 
 let playing=false,walk=false,
 	me=newBody(0,0,0,0),
 	isoYaw,goalYaw,moveYaw,
-	zombies,corpses,bullets,wait,waves,target,hold,queued,cooldown,crates,thrown,pulses,
+	aliens,corpses,bullets,wait,waves,target,hold,queued,cooldown,crates,thrown,pulses,
 	held,gun,usesLeft, // gun is what held returns to when its uses run out
 	offer=null,
 	champions=[],contenders=[],lastWave=[],past=[],generation=0, // kept by land so the horde adapts across deaths
@@ -827,8 +942,8 @@ land=(weapon=CRATE.starter)=>{
 	if(play)record(describePlay());
 	const y=yAt(0,0);
 	isoYaw=goalYaw=WALK.yaw;
-	me={...newBody(0,y,0,isoYaw+PI),ground:y,gait:'standing',health:HEALTH,safeFor:0,deadFor:0,powers:{},armed:true};
-	zombies=[];corpses=[];bullets=[];thrown=[];pulses=[];offer=null;waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
+	me={...newBody(0,y,0,isoYaw+PI),ground:y,gait:'standing',health:HEALTH,safeFor:0,deadFor:0,powers:{},skeleton:SKELETONS.player};
+	aliens=[];corpses=[];bullets=[];thrown=[];pulses=[];offer=null;waves=hold=0;wait=ALIEN.every;target=null;queued=false;
 	repairWalls();
 	equip(weapon);cooldown=0;crates=world.sites.map(newCrate);play=newPlay()
 },
@@ -1013,7 +1128,9 @@ slide=(body,yaw,dist)=>{
 },
 moveBody=(body,yaw,dist,dt)=>{
 	const walked=slide(body,yaw,dist);
-	body.walked+=walked;body.swing=walked&&MOVE.swing*sin(body.walked*MOVE.pace);
+	body.walked+=walked;
+	body.phase+=walked*mix(MOVE.pace,RUN.pace,body.run)*(cos(yaw-body.yaw)<0?-1:1); // backwards, so a retreat never moonwalks
+	body.swing=walked&&MOVE.swing*sin(body.phase);
 	body.vy-=MOVE.gravity*dt;body.y+=body.vy*dt;
 	const y=clamp(body.y,body.ground,roofOver(body));
 	if(y!==body.y)assign(body,{y,vy:0})
@@ -1038,7 +1155,7 @@ changeHealth=by=>{
 },
 hurt=({damage,yaw})=>{
 	const taken=damage/boost('strength');
-	changeHealth(-taken);me.safeFor=ZOMBIE.grace;
+	changeHealth(-taken);me.safeFor=ALIEN.grace;
 	noteEvent(`hit ${taken.toFixed(1)}`);
 	if(isDead()){noteEvent('died');shove(me,look(yaw,0),damage)}
 },
@@ -1052,7 +1169,10 @@ updatePlayer=dt=>{
 	const fw=axis('KeyW','KeyS')-stick.dy,st=axis('KeyD','KeyA')+stick.dx,push=len(fw,st);
 	if(!push)moveYaw=isoYaw; // held input keeps its direction while the camera turns
 	const way=moveYaw+atan2(st,fw),running=keys.ShiftLeft||keys.ShiftRight||runFinger!==null,
-		dist=(running?MOVE.run:MOVE.walk)*boost('speed')*dt*min(push,1);
+		speed=(running?MOVE.run:MOVE.walk)*boost('speed')*min(push,1),dist=speed*dt,
+		sprint=ease(MOVE.walk,MOVE.run,speed),blend=min(1,RUN.blend*dt);
+	me.run=mix(me.run,sprint,blend);
+	me.lean=mix(me.lean,RUN.lean*sprint*cos(way-me.yaw),blend); // leans the way it travels, even while aiming elsewhere
 	me.way=push?way:null;
 	me.gait=!push?'standing':running?'running':'walking';
 	moveBody(me,way,dist,dt);
@@ -1087,11 +1207,11 @@ DEAL={
 	},
 	ability:()=>{
 		const ability=pick(Object.keys(CARDS.abilities));
-		return{name:`x${CARDS.boost} ${ability}`,detail:`${CARDS.abilities[ability]}for ${CARDS.waves} wave${CARDS.waves>1?'s':''}`,take:()=>{me.powers[ability]=CARDS.waves*ZOMBIE.every}}
+		return{name:`x${CARDS.boost} ${ability}`,detail:`${CARDS.abilities[ability]}for ${CARDS.waves} wave${CARDS.waves>1?'s':''}`,take:()=>{me.powers[ability]=CARDS.waves*ALIEN.every}}
 	},
 	weapon:()=>{
 		const weapon=pick(CARDS.weapons),{uses,freeze}=WEAPONS[weapon];
-		return{name:weapon,detail:(freeze?'freezes zombies, ':'')+(uses?`${uses} uses`:''),take:()=>equip(weapon)}
+		return{name:weapon,detail:(freeze?'freezes aliens, ':'')+(uses?`${uses} uses`:''),take:()=>equip(weapon)}
 	}
 },
 openCrates=()=>{
@@ -1147,7 +1267,7 @@ aimGun=(target,dt)=>{
 // allows for the gun being held to the right
 yawToAim=body=>yawTo(me,body)-asin(min(1,GUN.shoulder[0]/gap(me,body))),
 
-clearShot=zombie=>!wallBetween(placeOf(gunAt()),chest(zombie)),
+clearShot=alien=>!wallBetween(placeOf(gunAt()),chest(alien)),
 // the tilted view shifts anyone uphill or downhill of the gun
 seenAt=body=>{
 	const shift=(chest(body)[1]-gunAt().y)/tan(-WALK.pitch);
@@ -1157,9 +1277,9 @@ findTarget=()=>{
 	const from=gunAt(),way=mouse?yawTo(from,mouseAim()):me.yaw,
 		[spread,reach]=mouse?[0,GUN.hitDist]:[GUN.spread,MOVE.radius]; // a mouse only targets what its own line crosses
 	let best=null,least=Infinity;
-	for(const zombie of zombies){
-		const far=gap(from,zombie),seen=mouse?seenAt(zombie):zombie,angle=abs(arc(way,yawTo(from,seen))),slack=asin(min(1,reach*zombie.size/gap(from,seen)));
-		if(far<WEAPONS[held].range&&angle<spread+slack&&angle<least&&clearShot(zombie)){best=zombie;least=angle}
+	for(const alien of aliens){
+		const far=gap(from,alien),seen=mouse?seenAt(alien):alien,angle=abs(arc(way,yawTo(from,seen))),slack=asin(min(1,reach*alien.size/gap(from,seen)));
+		if(far<WEAPONS[held].range&&angle<spread+slack&&angle<least&&clearShot(alien)){best=alien;least=angle}
 	}
 	return best
 };
@@ -1202,27 +1322,27 @@ flyGrenade=(grenade,dt)=>{
 	if(!blocked)[grenade.x,grenade.y,grenade.z]=next;
 	if(!blocked&&grenade.timeLeft>0&&grenade.y>groundAt(grenade.x,grenade.z))return true;
 	const center=add(placeOf(grenade),[0,1,0],.5); // lifted so a floor does not shield anyone
-	for(const zombie of inReach(center,weapon.blast))wound(zombie,unit(add(chest(zombie),center,-1)),weapon.damage,shot);
+	for(const alien of inReach(center,weapon.blast))wound(alien,unit(add(chest(alien),center,-1)),weapon.damage,shot);
 	addPulse(grenade,weapon.blast,weapon.tint);noteShot(shot);
 	return false
 },
 releaseShock=({range,freeze,tint},shot)=>{
-	for(const zombie of inReach(chest(me),range)){zombie.frozen=freeze;shot.landed=true}
+	for(const alien of inReach(chest(me),range)){alien.frozen=freeze;shot.landed=true}
 	addPulse(me,range,tint);noteShot(shot)
 },
-inReach=(center,reach)=>zombies.filter(zombie=>distance(chest(zombie),center)<reach&&!wallBetween(center,chest(zombie))),
+inReach=(center,reach)=>aliens.filter(alien=>distance(chest(alien),center)<reach&&!wallBetween(center,chest(alien))),
 addPulse=({x,y,z},reach,tint)=>pulses.push({...newBody(x,y,z,0,0),ground:y,tint,reach,age:0}),
 growPulse=(pulse,dt)=>{
 	pulse.age+=dt;pulse.size=pulse.reach*pulse.age/PULSE.time;
 	return pulse.age<PULSE.time
 },
-wound=(zombie,dir,damage,shot)=>{
-	zombie.health-=damage;zombie.flash=ZOMBIE.flash.time;
-	shove(zombie,dir,damage);
+wound=(alien,dir,damage,shot)=>{
+	alien.health-=damage;alien.flash=ALIEN.flash.time;
+	shove(alien,dir,damage);
 	shot.landed=true;
-	if(zombie.health>0)return;
-	zombie.frozen=0; // or the body would stay blue
-	zombies.splice(zombies.indexOf(zombie),1);corpses.push(zombie);noteKill(zombie,shot);
+	if(alien.health>0)return;
+	alien.frozen=0; // or the body would stay blue
+	aliens.splice(aliens.indexOf(alien),1);corpses.push(alien);noteKill(alien,shot);
 	if(random()<CARDS.dropChance&&!isDead())dealCards() // a bullet can land after death, when a heal would revive
 },
 
@@ -1240,27 +1360,6 @@ wallBetween=(from,to)=>world.sites.some(({design,x,y,z,into,solids})=>{
 	})
 }),
 
-fromFrame=([right,up,back],[x,y,z],at)=>add(add(add(at,right,x),up,y),back,z),
-coreFrame=spots=>{
-	const[hipL,hipR,shoulderL,shoulderR]=SKELETON.core.map(id=>spots[id]),
-		side=unit(add(add(add(hipR,hipL,-1),shoulderR,1),shoulderL,-1)),
-		spine=add(add(add(shoulderL,shoulderR,1),hipL,-1),hipR,-1),
-		back=unit(cross(side,spine));
-	return[side,cross(back,side),back]
-},
-alongOf=(spots,{from,to})=>unit(add(spots[to],spots[from],-1)),
-frameOf=(spots,core,bone)=>{
-	if(!bone)return core;
-	const up=scale(alongOf(spots,bone),bone.way),back=unit(cross(core[0],up));
-	return[cross(up,back),up,back]
-},
-postureOf=spots=>{
-	const core=coreFrame(spots);
-	return SKELETON.bones.map(bone=>{
-		const{way,mirror,parent,joint:[[,relaxed]]}=bone,along=alongOf(spots,bone),socket=frameOf(spots,core,parent),[right,up,back]=socket;
-		return{along,socket,angles:[relaxed+arc(relaxed,atan2(-dot(along,back),way*dot(along,up))),mirror*asin(clamp(dot(along,right),-1,1))]}
-	})
-},
 // mimics muscle, which resists near its limit and drifts back
 softLimit=(angle,before,[least,relaxed,most],dt)=>{
 	const{soft,damp,tension}=RAGDOLL,limit=angle>relaxed?most:least,moved=arc(before,angle),
@@ -1272,49 +1371,73 @@ spin=(spots,ids,turn,center=middleOf(spots,ids))=>{
 	for(const id of ids)move(spots[id],cross(turn,add(spots[id],center,-1)),1)
 },
 inertia=(spots,ids,center=middleOf(spots,ids))=>ids.reduce((sum,id)=>sum+distance(spots[id],center)**2,0),
-bendJoints=(spots,before,dt)=>{
-	const posture=postureOf(spots);
-	for(const{id,ends,joint,parent,mirror,way}of SKELETON.bones){
+bendJoints=(spots,before,skeleton,dt)=>{
+	const posture=postureOf(spots,skeleton);
+	for(const{id,ends,joint,parent,mirror,way}of skeleton.bones){
 		const{along,socket,angles}=posture[id],
 			bend=k=>softLimit(angles[k],before[id].angles[k],joint[k],dt),pitch=bend(0),side=bend(1),spread=cos(side),
 			goal=fromFrame(socket,[mirror*sin(side),way*spread*cos(pitch),-spread*sin(pitch)],[0,0,0]),
-			turn=cross(along,goal),holder=parent?parent.ends:SKELETON.core,
+			turn=cross(along,goal),holder=parent?parent.ends:skeleton.core,
 			middle=middleOf(spots,ends),own=inertia(spots,ends,middle),other=inertia(spots,holder),total=own+other;
 		// both sides turn by their inertia, so a joint never spins the whole body
 		spin(spots,ends,divide(scale(turn,other),total),middle);
 		spin(spots,holder,divide(scale(turn,-own),total))
 	}
 },
-keepLengths=(spots,size)=>{
-	for(const{from,to,length}of SKELETON.bones){
+keepLengths=(spots,{skeleton,size})=>{
+	for(const{from,to,length}of skeleton.bones){
 		const apart=add(spots[to],spots[from],-1),fix=(1-length*size/len(...apart))/2;
 		move(spots[from],apart,fix);move(spots[to],apart,-fix)
 	}
-	const{core,coreShape}=SKELETON,center=middleOf(spots,core),frame=coreFrame(spots);
+	const{core,coreShape}=skeleton,center=middleOf(spots,core),frame=coreFrame(spots,skeleton);
 	for(let k=0;k<core.length;k++)spots[core[k]]=fromFrame(frame,scale(coreShape[k],size),center)
 },
-hitWorld=(spots,before,site,{shape,sunk},dt)=>spots.forEach((spot,id)=>{
+hitWorld=(spots,before,site,{skeleton,size,ragdoll:{shape,sunk}},dt)=>spots.forEach((spot,id)=>{
 	// the height it came from tells a floor from a ceiling
-	const{friction,emerge}=RAGDOLL,point={x:spot[0],y:before[id][1],z:spot[2]};
+	const{friction,emerge}=RAGDOLL,{planted,radius}=skeleton.points[id],point={x:spot[0],y:before[id][1],z:spot[2]};
 	collide(point,shape,site);
-	const surface=point.ground+(SKELETON.points[id].planted?0:shape.radius);
+	const surface=point.ground+(planted?0:radius*size);
 	// forcing sunken feet out of a slope at once would launch the body
 	sunk[id]=max(0,(sunk[id]??surface-before[id][1])-emerge*dt);
 	const lowest=surface-sunk[id],y=max(lowest,min(spot[1],roofOver(point,shape))),
 		drag=y===lowest?friction:0;
 	spots[id]=[mix(point.x,before[id][0],drag),y,mix(point.z,before[id][2],drag)]
 }),
-// has to match the walk in the figure shader
-walkPose=body=>{
-	const face=turnBy(body.yaw),[,,,gunArm]=SKELETON.limbs;
-	return SKELETON.points.map(({at:[x,y,z],swing,hangs},id)=>{
-		const aims=body.armed&&(id===gunArm.middle||id===gunArm.tip),tilt=aims?PI/2+body.gunPitch:swing*body.swing,down=y-hangs;
-		return add(placeOf(body),face([x,hangs+down*cos(tilt),z+down*sin(tilt)]),body.size)
-	})
+// a positive angle swings a hanging limb forward
+tilt=([x,y,z],angle)=>{const c=cos(angle),s=sin(angle);return[x,y*c-z*s,y*s+z*c]},
+// where the lean and bounce of the torso take a point of the standing figure
+carry=({skeleton:{points,limbs:[leg]},lean,run,phase},at)=>{
+	const hip=[0,points[leg.root].at[1],0];
+	return add(add(hip,tilt(add(at,hip,-1),-lean),1),[0,RUN.bounce*run*sin(phase)**2,0],1) // highest when both feet are off the ground
 },
-newRagdoll=body=>({spots:walkPose(body),shape:sizedShape(RAGDOLL.body,body.size),speeds:SKELETON.points.map(()=>[0,0,0]),at:placeOf(body),sunk:[],stillFor:0,rows:null}),
+// upper and lower half, both measured from straight down
+limbAngles=({swing,phase,run,gunPitch},limb)=>{
+	if(limb.gunArm)return[PI/2+gunPitch,PI/2+gunPitch];
+	const walk=limb.swing*swing,turn=phase+(limb.swing<0?PI:0),
+		at=([rest,reach],share)=>rest+reach*share,
+		kick=((1+cos(turn-RUN.kickAt))/2)**2, // squared so the leg is nearly straight while it carries weight
+		upper=at(limb.leg?RUN.thigh:RUN.arm,sin(turn)),
+		bend=limb.leg?-at(RUN.knee,kick):at(RUN.elbow,sin(turn));
+	return[mix(walk,upper,run),mix(walk,upper+bend,run)]
+},
+// without a run it has to match the walk in the figure shader, which draws the aliens
+livePose=body=>{
+	const{points,limbs}=body.skeleton,face=turnBy(body.yaw),spots=points.map(({at})=>carry(body,at)),
+		hang=(from,to,angle)=>{spots[to]=add(spots[from],tilt(add(points[to].at,points[from].at,-1),angle),1)};
+	for(const limb of limbs){
+		const{root,middle,tip}=limb,[upper,lower]=limbAngles(body,limb);
+		hang(root,middle,upper);hang(middle,tip,lower)
+	}
+	return spots.map(spot=>add(placeOf(body),face(spot),body.size))
+},
+// keeps the gun and its arm on the shoulder as the torso moves
+gunRow=()=>{
+	const shoulder=[...GUN.shoulder,0],shift=turnBy(me.yaw)(add(carry(me,shoulder),shoulder,-1));
+	return[...add(placeOf(me),shift,1),...bodyRow(me).slice(3)]
+},
+newRagdoll=body=>({spots:livePose(body),shape:sizedShape(RAGDOLL.body,body.size),speeds:body.skeleton.points.map(()=>[0,0,0]),at:placeOf(body),sunk:[],stillFor:0,fallenFor:0,rows:null}),
 shove=(body,dir,damage)=>{
-	const{speeds}=body.ragdoll??=newRagdoll(body),{core,limbs}=SKELETON,speed=damage*RAGDOLL.push,
+	const{speeds}=body.ragdoll??=newRagdoll(body),{core,limbs}=body.skeleton,speed=damage*RAGDOLL.push,
 		push=(id,amount)=>move(speeds[id],dir,amount);
 	body.ragdoll.limp=1;
 	for(const id of core)push(id,speed);
@@ -1325,18 +1448,18 @@ shove=(body,dir,damage)=>{
 },
 // no pose means a dead body, so it falls
 tumble=(body,dt,pose)=>{
-	const{ragdoll}=body,{step,solves,hold,nearby}=RAGDOLL,steps=ceil(dt/step),h=dt/steps,
+	const{ragdoll,skeleton}=body,{step,solves,hold,nearby}=RAGDOLL,steps=ceil(dt/step),h=dt/steps,
 		near=siteNear(body),site=near&&gap(near,body)<near.design.radius+nearby&&near,
 		grip=pose&&mix(hold*h*h,1,(1-ragdoll.limp)**3);
 	for(let n=steps;n--;){
-		const before=ragdoll.spots,posture=postureOf(before),
+		const before=ragdoll.spots,posture=postureOf(before,skeleton),
 			spots=before.map((spot,id)=>add(spot,ragdoll.speeds[id],h));
 		if(!pose)for(const spot of spots)spot[1]-=MOVE.gravity*h*h;
-		bendJoints(spots,posture,h);
+		bendJoints(spots,posture,skeleton,h);
 		// after the joints, or their soft limits would keep the legs bent
-		if(pose)spots.forEach((spot,id)=>move(spot,add(pose[id],spot,-1),SKELETON.points[id].planted?1:grip));
-		for(let k=solves;k--;)keepLengths(spots,body.size);
-		if(!pose)hitWorld(spots,before,site,ragdoll,h); // the walk already keeps a living body out of walls
+		if(pose)spots.forEach((spot,id)=>move(spot,add(pose[id],spot,-1),skeleton.points[id].planted?1:grip));
+		for(let k=solves;k--;)keepLengths(spots,body);
+		if(!pose)hitWorld(spots,before,site,body,h); // the walk already keeps a living body out of walls
 		ragdoll.speeds=spots.map((spot,id)=>divide(add(spot,before[id],-1),h));
 		ragdoll.spots=spots
 	}
@@ -1344,23 +1467,24 @@ tumble=(body,dt,pose)=>{
 settle=(body,dt)=>{
 	const{ragdoll}=body,{still}=RAGDOLL;
 	if(ragdoll.rows){ragdoll.stillFor+=dt;return}
-	body.flash-=dt;
+	body.flash-=dt;ragdoll.fallenFor+=dt;
 	tumble(body,dt);
-	const center=middleOf(ragdoll.spots,SKELETON.core),speed=distance(center,placeOf(body))/dt;
+	const center=middleOf(ragdoll.spots,body.skeleton.core),speed=distance(center,placeOf(body))/dt;
 	[body.x,body.y,body.z]=center;
 	collide(body,ragdoll.shape); // its shadow needs the ground below it
 	ragdoll.stillFor=speed<still.speed?ragdoll.stillFor+dt:0;
-	if(ragdoll.stillFor>still.time)ragdoll.rows=ragdollRows(body)
+	// four legs can creep on a slope for good, so a fall also ends after a while
+	if(ragdoll.stillFor>still.time||ragdoll.fallenFor>DEATH.maxWait)ragdoll.rows=posedRows(body,ragdoll.spots)
 },
 moveRagdolls=dt=>{
-	for(const zombie of zombies){
-		const{ragdoll}=zombie;
+	for(const alien of aliens){
+		const{ragdoll}=alien;
 		if(!ragdoll)continue;
 		ragdoll.limp-=dt/RAGDOLL.recover;
-		if(ragdoll.limp<=0){zombie.ragdoll=null;continue}
-		const at=placeOf(zombie),walked=add(at,ragdoll.at,-1);
+		if(ragdoll.limp<=0){alien.ragdoll=null;continue}
+		const at=placeOf(alien),walked=add(at,ragdoll.at,-1);
 		for(const spot of ragdoll.spots)move(spot,walked,1);ragdoll.at=at;
-		tumble(zombie,dt,walkPose(zombie))
+		tumble(alien,dt,livePose(alien))
 	}
 	corpses=corpses.filter(corpse=>gap(corpse,me)<=KEEP_WITHIN);
 	for(const corpse of corpses)settle(corpse,dt);
@@ -1371,8 +1495,8 @@ moveRagdolls=dt=>{
 flyBullet=(bullet,dt)=>{
 	for(let left=GUN.speed*dt;left>0;left-=GUN.step){
 		const at=placeOf(bullet),next=add(at,bullet.dir,GUN.step),
-			hit=zombies.find(zombie=>{ // one axis alone rules most out
-				const reach=GUN.hitDist*zombie.size;return abs(zombie.x-at[0])<reach&&distance(chest(zombie),at)<reach&&!wallBetween(at,chest(zombie))
+			hit=aliens.find(alien=>{ // one axis alone rules most out
+				const reach=GUN.hitDist*alien.size;return abs(alien.x-at[0])<reach&&distance(chest(alien),at)<reach&&!wallBetween(at,chest(alien))
 			});
 		if(hit)wound(hit,bullet.dir,bullet.damage,bullet.shot);
 		if(hit||bullet.range<=0||bullet.y<yAt(bullet.x,bullet.z)||wallBetween(at,next)){
@@ -1384,7 +1508,7 @@ flyBullet=(bullet,dt)=>{
 	return true
 },
 // the walk camera is orthographic, so clip space needs no divide
-onScreen=(x,y,z)=>[0,1].every(row=>abs(clip[row]*x+clip[4+row]*y+clip[8+row]*z+clip[12+row])<ZOMBIE.screenEdge),
+onScreen=(x,y,z)=>[0,1].every(row=>abs(clip[row]*x+clip[4+row]*y+clip[8+row]*z+clip[12+row])<ALIEN.screenEdge),
 
 randomGenes=()=>upTo(GENES.codons*3).map(()=>floor(random()*4)),
 // the earlier of two picks favors the fit, since each share runs fittest first
@@ -1394,8 +1518,8 @@ mutate=genes=>genes.map(base=>random()<GENES.mutation?(base+1+floor(random()*3))
 express=genes=>{
 	const codon=k=>genes[3*k]*16+genes[3*k+1]*4+genes[3*k+2],
 		[scale,strength,speed]=[0,2,4].map(k=>(codon(k)+codon(k+1))/126),
-		{health,damage,burden,size}=ZOMBIE;
-	return{build:[strength,speed],speed:mix(...ZOMBIE.speed,speed)*(1-burden*strength),
+		{health,damage,burden,size}=ALIEN;
+	return{build:[strength,speed],speed:mix(...ALIEN.speed,speed)*(1-burden*strength),
 		health:round(mix(...health,strength)),damage:mix(...damage,strength),
 		size:mix(...size.range,sigmoid(size.steepness*(scale-.5)))}
 },
@@ -1411,7 +1535,7 @@ fitness=({build})=>{
 	}
 	return total/weights
 },
-fittest=(herd,slots)=>[...herd].map(zombie=>({zombie,score:fitness(zombie)})).sort((a,b)=>b.score-a.score).slice(0,slots).map(({zombie})=>zombie),
+fittest=(herd,slots)=>[...herd].map(alien=>({alien,score:fitness(alien)})).sort((a,b)=>b.score-a.score).slice(0,slots).map(({alien})=>alien),
 // a small herd repeats so the shares always hold
 fillSlots=(herd,slots)=>herd.length?upTo(slots).map(k=>herd[k%herd.length].genes):[],
 // sets keep anyone from ranking twice
@@ -1424,16 +1548,16 @@ breedingPool=()=>{
 	return pool
 },
 spawnWave=()=>{
-	const pool=breedingPool(),before=zombies.length;
+	const pool=breedingPool(),before=aliens.length;
 	record(describePlay());play=newPlay();
 	logPool(pool); // before generation advances, or it would log other scores than chose the pool
 	generation++;
-	for(let k=min(ZOMBIE.first+ZOMBIE.more*waves++,ZOMBIE.max-before);k--;)spawn(mutate(crossover(pickParent(pool),pickParent(pool))));
-	lastWave=zombies.slice(before);contenders=[...zombies]
+	for(let k=min(ALIEN.first+ALIEN.more*waves++,ALIEN.max-before);k--;)spawn(mutate(crossover(pickParent(pool),pickParent(pool))));
+	lastWave=aliens.slice(before);contenders=[...aliens]
 },
 
 offScreenSpot=(from,yaw)=>{
-	for(let reach=0;;reach+=ZOMBIE.probe){
+	for(let reach=0;;reach+=ALIEN.probe){
 		const x=from.x+sin(yaw)*reach,z=from.z-cos(yaw)*reach,y=groundAt(x,z);
 		if(max(abs(x),abs(z))>LIMIT)return null;
 		if(!onScreen(x,y,z))return{x,y,z}
@@ -1443,17 +1567,17 @@ spawn=genes=>{
 	const traits=express(genes);
 	for(let tries=50;tries--;){
 		const angle=random()*2*PI,spot=offScreenSpot(me,angle);
-		// random walked keeps their legs out of step
-		if(spot)return zombies.push({...newBody(spot.x,spot.y,spot.z,angle+PI,traits.size),tint:undeadTint,walked:random()*2*PI,genes,age:0,damageDealt:0,born:generation,recovery:0,frozen:0,...traits})
+		// random phase keeps their legs out of step
+		if(spot)return aliens.push({...newBody(spot.x,spot.y,spot.z,angle+PI,traits.size),skeleton:SKELETONS.aliens,phase:random()*2*PI,genes,age:0,damageDealt:0,born:generation,recovery:0,frozen:0,...traits})
 	}
 },
 
 touching=(a,b)=>a.shape.radius+b.shape.radius,
-pushApart=(zombie,other)=>{
-	const dx=zombie.x-other.x,dz=zombie.z-other.z;
+pushApart=(alien,other)=>{
+	const dx=alien.x-other.x,dz=alien.z-other.z;
 	if(abs(dx)>=WIDEST||abs(dz)>=WIDEST)return; // true for nearly every pair
-	const apart=len(dx,dz),push=touching(zombie,other)-apart;
-	if(push>0&&apart)glide(zombie,yawTo(other,zombie),push)
+	const apart=len(dx,dz),push=touching(alien,other)-apart;
+	if(push>0&&apart)glide(alien,yawTo(other,alien),push)
 },
 
 moveHorde=dt=>{
@@ -1461,26 +1585,26 @@ moveHorde=dt=>{
 	wait-=lifeTime;
 	if(wait<=0){
 		spawnWave();
-		wait+=ZOMBIE.every
+		wait+=ALIEN.every
 	}
-	zombies.forEach((zombie,idx)=>{
-		zombie.recovery-=dt;zombie.flash-=dt;zombie.frozen-=dt;
-		if(zombie.frozen>0)return moveBody(zombie,zombie.yaw,0,dt); // not aging, so a shock never counts in fitness
-		zombie.age+=lifeTime;
-		const far=gap(zombie,me),yaw=yawTo(zombie,me),contact=touching(zombie,me);
-		zombie.yaw=turnTo(zombie.yaw,yaw,MOVE.turn*dt);
-		moveBody(zombie,yaw,clamp(far-contact,0,zombie.speed*dt),dt);
-		const{blockedBy}=zombie; // pushing apart below overwrites it
-		pushApart(zombie,me);
-		const lower=zombie.y<me.y?zombie:me; // the higher one is out of reach above the head of the lower one
-		if(!isDead()&&zombie.recovery<=0){
-			const reachesMe=gap(zombie,me)<contact+ZOMBIE.lunge&&abs(zombie.y-me.y)<lower.shape.height;
+	aliens.forEach((alien,idx)=>{
+		alien.recovery-=dt;alien.flash-=dt;alien.frozen-=dt;
+		if(alien.frozen>0)return moveBody(alien,alien.yaw,0,dt); // not aging, so a shock never counts in fitness
+		alien.age+=lifeTime;
+		const far=gap(alien,me),yaw=yawTo(alien,me),contact=touching(alien,me);
+		alien.yaw=turnTo(alien.yaw,yaw,MOVE.turn*dt);
+		moveBody(alien,yaw,clamp(far-contact,0,alien.speed*dt),dt);
+		const{blockedBy}=alien; // pushing apart below overwrites it
+		pushApart(alien,me);
+		const lower=alien.y<me.y?alien:me; // the higher one is out of reach above the head of the lower one
+		if(!isDead()&&alien.recovery<=0){
+			const reachesMe=gap(alien,me)<contact+ALIEN.lunge&&abs(alien.y-me.y)<lower.shape.height;
 			if(reachesMe?me.safeFor<=0:blockedBy){
-				zombie.recovery=ZOMBIE.hitEvery;
-				if(reachesMe){hurt(zombie);zombie.damageDealt+=zombie.damage}else hitWall(blockedBy,zombie.damage)
+				alien.recovery=ALIEN.hitEvery;
+				if(reachesMe){hurt(alien);alien.damageDealt+=alien.damage}else hitWall(blockedBy,alien.damage)
 			}
 		}
-		for(let k=0;k<idx;k++)pushApart(zombie,zombies[k])
+		for(let k=0;k<idx;k++)pushApart(alien,aliens[k])
 	})
 },
 // yaw 0 faces -z, positive pitch looks up
@@ -1513,7 +1637,9 @@ clipRow=(row,axis,scale,off)=>{
 	clip[12+row]=off
 },
 draw=(name,tex=gpu.shade)=>{ // every texture is read from unit 0
-	const item=gpu[name];gl.useProgram(item.prog);
+	const item=gpu[name];
+	if(!item.copies)return;
+	gl.useProgram(item.prog);
 	for(const send of item.prog.sends)send();
 	gl.bindTexture(gl.TEXTURE_2D,tex);vaos.bindVertexArrayOES(item.vao);
 	if(item.indices)inst.drawElementsInstancedANGLE(gl.TRIANGLES,item.indices,gl.UNSIGNED_INT,0,item.copies);
@@ -1546,12 +1672,17 @@ frame=now=>{
 		bullets=bullets.filter(bullet=>flyBullet(bullet,dt));
 		thrown=thrown.filter(grenade=>flyGrenade(grenade,dt));
 		pulses=pulses.filter(pulse=>growPulse(pulse,dt));
-		const standing=isDead()?[]:[me]; // after moveHorde, which can kill the player
-		for(const[name,bodies]of entries({player:standing,zombies:zombies.filter(zombie=>!zombie.ragdoll),bullets,thrown,pulses}))
+		const gunRows=isDead()?[]:[gunRow()]; // after moveHorde, which can kill the player
+		refill(gpu.gunArm,gunRows);
+		for(const[name,bodies]of entries({aliens:aliens.filter(alien=>!alien.ragdoll),bullets,thrown,pulses}))
 			refill(gpu[name],bodies.map(bodyRow));
-		refill(gpu.ragdolls,[...zombies,...corpses,me].filter(body=>body.ragdoll).flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
+		for(const skeleton of values(SKELETONS)){
+			const posed=[...aliens,...corpses,me].filter(body=>(body.ragdoll||body===me)&&body.skeleton===skeleton)
+				.map(body=>body.ragdoll?.rows??posedRows(body,body.ragdoll?.spots??livePose(body)));
+			skeleton.pieces.forEach(({name},k)=>refill(gpu[name],posed.map(rows=>rows[k]).filter(Boolean)))
+		}
 		const prizes=crates.filter(({opened})=>!opened);
-		for(const name in WEAPONS)refill(gpu[name],[...name===held?standing:[],...prizes.filter(({weapon})=>weapon===name).map(({prize})=>prize)].map(bodyRow))
+		for(const name in WEAPONS)refill(gpu[name],[...name===held?gunRows:[],...prizes.filter(({weapon})=>weapon===name).map(({prize})=>bodyRow(prize))])
 	}
 	if(playing)logChanges(); // runs while paused too, so the pause itself is logged
 	assign(uni,{uFocus:[...center,+walk],uHidden:+(walk&&isHidden(isoYaw)),
@@ -1561,7 +1692,7 @@ frame=now=>{
 	gl.clearColor(...BACKGROUND,1);
 	gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);
 	gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
-	if(walk)for(const name of[...Object.keys(MODELS),'ragdolls'])draw(name);
+	if(walk)for(const name of[...Object.keys(MODELS),...pieceNames])draw(name);
 	draw('trees');
 	draw('buildings',gpu.light);
 	// the heaviest shader, so it comes after what can cover it
@@ -1573,7 +1704,7 @@ frame=now=>{
 	if(walk){ // the stencil darkens each pixel once however many parts overlap
 		uni.uShadow=1;
 		gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,1);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);gl.depthMask(false);
-		for(const name of['player',...Object.keys(WEAPONS),'zombies','ragdolls'])draw(name);
+		for(const name of['gunArm',...Object.keys(WEAPONS),'aliens',...pieceNames])draw(name);
 		gl.depthMask(true);gl.disable(gl.STENCIL_TEST);
 		uni.uShadow=0
 	}
@@ -1596,18 +1727,18 @@ function readSave(){
 // has to cover everything breedingPool reads
 function saveGame(){
 	const lists={champions,contenders,lastWave,past},
-		herd=[...new Set(values(lists).flat())]; // one zombie can be in several lists
+		herd=[...new Set(values(lists).flat())]; // one alien can be in several lists
 	try{
 		localStorage.setItem(SAVE_KEY,JSON.stringify({seed:world.seed,generation,weapon:gun,
 			herd:herd.map(({genes,born,age,damageDealt})=>({genes,born,age,damageDealt})),
-			lists:mapValues(lists,list=>list.map(zombie=>herd.indexOf(zombie)))}));
+			lists:mapValues(lists,list=>list.map(alien=>herd.indexOf(alien)))}));
 		saveBtn.disabled=true;loadBtn.disabled=false // nothing saved can change until play resumes
 	}catch{alert('This browser would not store the save.')}
 }
 
 function loadGame(){
 	// traits come from the genes, so they are not saved
-	const save=readSave(),herd=save.herd.map(zombie=>({...zombie,...express(zombie.genes)}));
+	const save=readSave(),herd=save.herd.map(alien=>({...alien,...express(alien.genes)}));
 	generation=save.generation;
 	({champions,contenders,lastWave,past}=mapValues(save.lists,list=>list.map(place=>herd[place])));
 	loadMap(save.seed??world.seed,()=>startGame(save.weapon)) // older saves can lack the seed or the weapon
@@ -1640,9 +1771,9 @@ MOMENT={
 newPlay=()=>({time:0,nextLook:STYLE.every,start:{x:me.x,z:me.z,walked:me.walked},fired:false,readyFor:0,moments:[],shots:{},kills:{},cratesPassed:0}),
 noteEvent=what=>play.moments.push({what,seconds:0}),
 noteMoment=()=>{
-	const gaps=zombies.map(zombie=>gap(zombie,me)),
-		near=zombies.filter((_,idx)=>gaps[idx]<=STYLE.distance.medium),
-		seen={nearest:zombies[gaps.indexOf(min(...gaps))],near,around:near.length},
+	const gaps=aliens.map(alien=>gap(alien,me)),
+		near=aliens.filter((_,idx)=>gaps[idx]<=STYLE.distance.medium),
+		seen={nearest:aliens[gaps.indexOf(min(...gaps))],near,around:near.length},
 		what=values(MOMENT).map(read=>read(seen)).filter(Boolean).join(' ');
 	if(play.moments.at(-1)?.what!==what)noteEvent(what);
 	play.moments.at(-1).seconds+=STYLE.every;
@@ -1661,8 +1792,8 @@ noteShot=({weapon,distance,landed})=>{
 	const tally=play.shots[`${weapon} ${distance}`]??={landed:0,fired:0};
 	tally.fired++;tally.landed+=landed
 },
-noteKill=(zombie,{weapon})=>{
-	const name=`${weapon} ${distanceName(zombie)}`;
+noteKill=(alien,{weapon})=>{
+	const name=`${weapon} ${distanceName(alien)}`;
 	play.kills[name]=(play.kills[name]??0)+1
 },
 watchPlay=dt=>{
