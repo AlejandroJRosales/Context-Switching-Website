@@ -378,9 +378,11 @@ export const DAY_S = 1200;
 export const NPC_CITY_PEOPLE_WEIGHT = 3000;
 export const NPC_WILD_PEOPLE_WEIGHT = 900;
 export const NPC_DEER_POPULATION = 250;
-export const NPC_PLANT_POPULATION = NPC_DEER_POPULATION * 30;
+// Scales starting plants and regrowth together, so regrowth does not refill a thinned world
+export const PLANT_SCALE = 0.5;
+export const NPC_PLANT_POPULATION = Math.round(NPC_DEER_POPULATION * 30 * PLANT_SCALE);
 export const DIET_WATER_SHARE = 0.3;
-export const PLANT_REGROW_P = 0.06;
+export const PLANT_REGROW_P = 0.06 * PLANT_SCALE;
 export const PLANT_DRAW_MAX = 90000;   // plants past it live but are not drawn, so keep it above every starting count
 export const PLANT_SPOT_TRIES = 30;
 export const PLANT_SIGHT_CELL = 15;
@@ -581,7 +583,7 @@ export const NPC_FOOD_PER_HEALTH_TICK = 0.000003;
 export const BROKEN_BONE = { sureDamageShare: 0.5, chanceBelowSure: 0.05 };
 // People on the rule AI, all of Apocalypse's
 export const RULE_PEOPLE = {
-  armedShare: 0.1,
+  armedShare: 0.01,
   food: 'deer',
   weapon: 'glock19',
   rangeM: 40,
@@ -786,8 +788,8 @@ class WorldConfig {
     };
     this.initialDeer = 800;
     this.initialCoyotes = Math.round(this.initialDeer * YELLOWSTONE_COYOTES / YELLOWSTONE_DEER);
-    this.initialPlants = 54000;
-    this.probSpawnPlant = 0.06;
+    this.initialPlants = Math.round(54000 * PLANT_SCALE);
+    this.probSpawnPlant = 0.06 * PLANT_SCALE;
     this.groundY = 5;
     this.applySize(scale, 3000);
   }
