@@ -9,9 +9,11 @@ body>*{position:fixed}
 canvas{width:100%;height:100%;touch-action:none}
 #bar,#menu:not([hidden]){display:flex}
 #bar{gap:14px;top:calc(8px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right))}
-#menu{flex-direction:column;top:50%;right:calc(14px + env(safe-area-inset-right));transform:translateY(-50%);padding:8px;border-radius:12px;background:#0003;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+#menu{flex-direction:column;top:50%;right:calc(14px + env(safe-area-inset-right));transform:translateY(-50%);padding:8px}
+#menu,#kills{border-radius:12px;background:#0003;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+#menu button,#kills{padding:6px 14px;font-size:14px}
+#kills{left:calc(14px + env(safe-area-inset-left));bottom:calc(14px + env(safe-area-inset-bottom));pointer-events:none}
 button{cursor:pointer;font:inherit;color:inherit;background:none;border:0;touch-action:manipulation}
-#menu button{padding:6px 14px;font-size:14px}
 button:disabled{opacity:.4;cursor:default}
 svg{display:block;width:23px}
 #bar button{padding:4px}
@@ -29,6 +31,7 @@ svg{display:block;width:23px}
 <div id=bar><button id=pause hidden aria-label=Pause aria-pressed=false><svg viewBox="0 0 24 24" fill=currentColor><path class=bars d="M5 3h5v18H5zM14 3h5v18h-5z"/><path class=play d="M6 3v18l15-9z"/></svg></button><button id=fullscreen aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3m7 0h3a2 2 0 0 1 2 2v3m0 7v3a2 2 0 0 1-2 2h-3m-7 0h-3a2 2 0 0 1-2-2v-3"/></svg></button></div>
 <div id=menu><button>New Game</button><button>Load Game</button><button>Save Game</button><button>Debug</button></div>
 <div id=version>0.0.5-opt</div>
+<div id=kills hidden></div>
 <div id=load>Generating world...</div>
 <script type="module">
 
@@ -118,8 +121,9 @@ WEAPONS={
 	grenade:{uses:3,every:.8,range:30,blast:6,damage:6,flight:.7,tint:[1.5,.6,.15]}, // damage tops the toughest zombie
 	shock:{uses:3,every:.8,range:22,freeze:5,tint:[.35,.75,1.5]}},
 CRATE={size:[1.8,.9,1],lid:.15,overhang:.1,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10'], // too tall to step onto
-	trail:{sprint:3,retry:.5,most:1,farthest:150,side:6,drop:1,clear:5}},
-CARDS={heals:[.05,.1,.15],boost:2,waves:1,
+	trail:{sprint:3,chance:.5,retry:.5,most:1,farthest:150,side:6,drop:1,clear:5}, // chance is how often a place for a crate gets one
+	prize:[.36,.8,-.75]}, // the point of a gun model that sits on the middle of the lid
+CARDS={kills:20,heals:[.05,.1,.15],boost:2,waves:1,
 	abilities:{speed:'',jump:'',strength:'take half damage '},
 	settle:.4}, // so a tap meant for the game picks nothing
 PULSE={time:.35,sparks:40},
@@ -225,7 +229,6 @@ MODELS={
 	...mapValues(GUN_PARTS,aimed),
 	// buildings have their crates built in, the buried part fills the gap downhill
 	crates:[...crate([0,0,0]),[moss,[0,-CRATE.trail.drop,0],[CRATE_BODY_W,CRATE.trail.drop,CRATE_BODY_D]]].map(part=>[0,part]),
-	cards:values(CARD_PAINTS).map((paint,k)=>[0,[paint,[(k-1)*.55,0,0],[.42,.6,.06]]]),
 	thrown:[[0,[moss,[0,-.15,0],[.3,.3,.3]]]],
 	pulses:upTo(PULSE.sparks).map(k=>[0,[plain,[cos(k*2*PI/PULSE.sparks),.02,sin(k*2*PI/PULSE.sparks)],[.05,.04,.05]]]),
 	bullets:[[1,[tracer,[0,0,0],[.14,.14,2]]]],
@@ -541,7 +544,7 @@ build=seed=>{
 	return{seed,Y,sites,siteAt,trees,mesh:built.mesh}
 },
 
-[canvas,shootBtn,cardTable,pauseBtn,fullBtn,menu,newBtn,loadBtn,saveBtn,debugBtn,versionLabel,load]=doc.querySelectorAll('canvas,button,#cards,#menu,#version,#load'),gl=canvas.getContext('webgl',{stencil:true}),
+[canvas,shootBtn,cardTable,pauseBtn,fullBtn,menu,newBtn,loadBtn,saveBtn,debugBtn,versionLabel,killLabel,load]=doc.querySelectorAll('canvas,button,#cards,#menu,#version,#kills,#load'),gl=canvas.getContext('webgl',{stencil:true}),
 // asking for an extension enables it
 exts=['ANGLE_instanced_arrays','OES_vertex_array_object','OES_texture_half_float','OES_texture_half_float_linear','OES_element_index_uint'].map(name=>gl?.getExtension(name)),
 [inst,vaos,halfFloat]=exts;
@@ -811,6 +814,7 @@ let playing=false,walk=false, // paused is playing without walk
 	zombies,corpses,bullets,wait,waves,target,hold,queued,cooldown,crates,thrown,pulses,
 	held,gun,usesLeft, // gun is what held returns to when its uses run out
 	offer=null, // play is frozen while set
+		killCount=0,
 	champions=[],contenders=[],lastWave=[],past=[],generation=0, // land keeps these so the horde goes on adapting after a death
 	trigger=null,
 	startedAt=0,debugLog=[],lastLogged={},play=null;
@@ -824,7 +828,7 @@ land=(weapon=CRATE.starter)=>{
 	isoYaw=goalYaw=WALK.yaw;
 	me={...newBody(0,y,0,isoYaw+PI),ground:y,gait:'standing',health:HEALTH,safeFor:0,deadFor:0,sprintFor:0,powers:{},armed:true};
 	zombies=[];corpses=[];bullets=[];thrown=[];pulses=[];offer=null;waves=hold=0;wait=ZOMBIE.every;target=null;queued=false;
-	repairWalls();
+	repairWalls();setKills(0);
 	equip(weapon);cooldown=0;crates=world.sites.map(newCrate);play=newPlay()
 },
 
@@ -832,7 +836,7 @@ setWalk=on=>{
 	walk=on;
 	drags.clear();letGo();runFinger=trigger=null;
 	pauseBtn.hidden=!playing;pauseBtn.ariaPressed=!walk;
-	menu.hidden=versionLabel.hidden=walk;
+	menu.hidden=versionLabel.hidden=walk;killLabel.hidden=!walk;
 	showShoot();showCards();
 	if(!walk){
 		debugBtn.disabled=!playing;
@@ -845,11 +849,13 @@ isActing=()=>walk&&!offer,
 showShoot=()=>{shootBtn.hidden=!(walk&&touchMode)}; // a mouse shoots with left click
 
 let touchMode=matchMedia('(pointer: coarse)').matches;
-window.onpointerdown=({pointerType})=>{
-	if(touchMode||pointerType!=='touch')return;
-	touchMode=true;mouse=null; // a leftover mouse position would keep steering the gun
+// follows the last device used, since a laptop can have both a mouse and a touch screen
+const setTouchMode=on=>{
+	if(on===touchMode)return;
+	touchMode=on;mouse=null; // a leftover mouse position would keep steering the gun
 	showShoot()
 };
+window.onpointerdown=({pointerType})=>{if(pointerType==='touch')setTouchMode(true)};
 
 window.onkeydown=e=>{
 	keys[e.code]=1;
@@ -890,7 +896,7 @@ letGo();
 let runFinger=null,
 	lastTap=-Infinity,
 	mouse=null;
-window.onpointermove=({pointerType,clientX:x,clientY:y})=>{if(pointerType==='mouse'&&!touchMode)mouse={x,y}};
+window.onpointermove=({pointerType,clientX:x,clientY:y})=>{if(pointerType==='mouse'){setTouchMode(false);mouse={x,y}}};
 
 canvas.onpointerdown=({pointerId:id,clientX:x,clientY:y,pointerType,button:btn,timeStamp})=>{
 	canvas.setPointerCapture(id);
@@ -976,7 +982,8 @@ enter=(site,body,{radius,height,step})=>{
 	return floorY
 },
 onTrail=crate=>!crate.indoors,
-siteNear=body=>crates.find(crate=>onTrail(crate)&&gap(crate.site,body)<CRATE.reach+crate.site.design.radius)?.site
+standsOnTrail=crate=>onTrail(crate)&&!crate.skipped,
+siteNear=body=>crates.find(crate=>standsOnTrail(crate)&&gap(crate.site,body)<CRATE.reach+crate.site.design.radius)?.site
 	||world.siteAt[round(cells(body.z))*GRID_SIZE+round(cells(body.x))],
 collide=(body,shape=body.shape,site=siteNear(body))=>{
 	body.indoors=false;body.ceiling=Infinity;body.blockedBy=null; // enter sets these only when they apply
@@ -1061,8 +1068,11 @@ updatePlayer=dt=>{
 },
 
 newCrate=site=>{
-	const{design,x,y,z,outOf,facing}=site,at=add([x,y,z],outOf(design.cratePlace),1),lidY=at[1]+CRATE.size[1];
-	return{site,at,indoors:design.rooms.length>0,opened:false,beside:false,cards:{...newBody(at[0],lidY,at[2],facing),ground:lidY}}
+	const{design,x,y,z,outOf,facing}=site,at=add([x,y,z],outOf(design.cratePlace),1),
+		yaw=facing+PI/2, // lies along the lid
+		[prizeX,prizeY,prizeZ]=add(add(at,[0,CRATE.size[1],0],1),turnBy(yaw)(CRATE.prize),-1);
+	return{site,at,indoors:design.rooms.length>0,opened:false,beside:false,weapon:pickWeapon(),
+		prize:{...newBody(prizeX,prizeY,prizeZ,yaw),ground:groundAt(at[0],at[2])}}
 },
 // shaped like a building site, so the same code handles both kinds of crate
 trailSite=()=>{
@@ -1090,8 +1100,11 @@ offerCrate=dt=>{
 	if(me.sprintFor<sprint||crates.filter(onTrail).length>=most)return;
 	const site=trailSite();
 	if(!site){me.sprintFor-=retry;return}
-	crates.push({...newCrate(site),leash:Infinity});
-	me.sprintFor=0;noteEvent('crate ahead')
+	// a skipped crate still takes up its place, so the chance alone sets how often one appears
+	const skipped=random()>=CRATE.trail.chance;
+	crates.push({...newCrate(site),leash:Infinity,skipped,opened:skipped});
+	me.sprintFor=0;
+	if(!skipped)noteEvent('crate ahead')
 },
 equip=weapon=>{
 	const{uses=Infinity}=WEAPONS[weapon];
@@ -1099,6 +1112,7 @@ equip=weapon=>{
 	if(uses===Infinity)gun=weapon
 },
 pick=list=>list[floor(random()*list.length)],
+pickWeapon=()=>pick(['grenade','shock',pick(CRATE.stock)]),
 DEAL={
 	health:()=>{
 		const share=pick(CARDS.heals);
@@ -1109,7 +1123,7 @@ DEAL={
 		return{name:`x${CARDS.boost} ${ability}`,detail:`${CARDS.abilities[ability]}for ${CARDS.waves} wave${CARDS.waves>1?'s':''}`,take:()=>{me.powers[ability]=CARDS.waves*ZOMBIE.every}}
 	},
 	weapon:()=>{
-		const weapon=pick(['grenade','shock',pick(CRATE.stock)]),{uses,freeze}=WEAPONS[weapon];
+		const weapon=pickWeapon(),{uses,freeze}=WEAPONS[weapon];
 		return{name:weapon,detail:(freeze?'freezes zombies, ':'')+(uses?`${uses} uses`:''),take:()=>equip(weapon)}
 	}
 },
@@ -1117,6 +1131,10 @@ openCrates=()=>{
 	const crate=crates.find(({opened,indoors,at})=>!opened&&me.indoors===indoors&&distance(at,placeOf(me))<CRATE.reach);
 	if(!crate)return;
 	crate.opened=true;
+	noteEvent(`took ${crate.weapon}`);
+	equip(crate.weapon)
+},
+dealCards=()=>{
 	offer=entries(DEAL).map(([kind,deal])=>({kind,...deal()}));
 	const shownAt=performance.now();
 	cardTable.replaceChildren(...offer.map(card=>{
@@ -1162,12 +1180,18 @@ aimGun=(target,dt)=>{
 yawToAim=body=>yawTo(me,body)-asin(min(1,GUN.shoulder[0]/gap(me,body))),
 
 clearShot=zombie=>!wallBetween(placeOf(gunAt()),chest(zombie)),
+// where a body appears at gun height, since the tilted view shifts anyone uphill or downhill
+seenAt=body=>{
+	const shift=(chest(body)[1]-gunAt().y)/tan(-WALK.pitch);
+	return{x:body.x+sin(isoYaw)*shift,z:body.z-cos(isoYaw)*shift}
+},
 findTarget=()=>{
-	const from=gunAt(),way=mouse?yawTo(from,mouseAim()):me.yaw;
+	const from=gunAt(),way=mouse?yawTo(from,mouseAim()):me.yaw,
+		[spread,reach]=mouse?[0,GUN.hitDist]:[GUN.spread,MOVE.radius]; // a mouse only targets what its own line crosses
 	let best=null,least=Infinity;
 	for(const zombie of zombies){
-		const far=gap(from,zombie),angle=abs(arc(way,yawTo(from,zombie))),slack=asin(min(1,zombie.shape.radius/far));
-		if(far<WEAPONS[held].range&&angle<GUN.spread+slack&&angle<least&&clearShot(zombie)){best=zombie;least=angle}
+		const far=gap(from,zombie),seen=mouse?seenAt(zombie):zombie,angle=abs(arc(way,yawTo(from,seen))),slack=asin(min(1,reach*zombie.size/gap(from,seen)));
+		if(far<WEAPONS[held].range&&angle<spread+slack&&angle<least&&clearShot(zombie)){best=zombie;least=angle}
 	}
 	return best
 };
@@ -1230,8 +1254,11 @@ wound=(zombie,dir,damage,shot)=>{
 	shot.landed=true;
 	if(zombie.health>0)return;
 	zombie.frozen=0; // or the body would stay blue
-	zombies.splice(zombies.indexOf(zombie),1);corpses.push(zombie);noteKill(zombie,shot)
+	zombies.splice(zombies.indexOf(zombie),1);corpses.push(zombie);noteKill(zombie,shot);
+	setKills(killCount+1);
+	if(killCount%CARDS.kills===0&&!isDead())dealCards() // a bullet can land after death, when a heal would revive
 },
+setKills=count=>{killCount=count;killLabel.textContent=`Zombies killed ${count}`},
 
 // checks the whole path, since walls are thinner than a bullet step
 wallBetween=(from,to)=>world.sites.some(({design,x,y,z,into,solids})=>{
@@ -1547,7 +1574,7 @@ frame=now=>{
 	// a ragdoll is placed by its torso, so its ground keeps the view steady
 	const center=walk?[me.x,isDead()?me.ground:me.y,me.z]:[0,0,0];
 	aimCamera(center,walk?isoYaw:cam.yaw,half,aspect,V);
-	if(isActing()){ // asked again since a crate may have opened, after aimCamera since spawning needs this view
+	if(isActing()){ // after aimCamera, since spawning needs this view
 		moveHorde(dt);
 		moveRagdolls(dt);
 		bullets=bullets.filter(bullet=>flyBullet(bullet,dt));
@@ -1555,10 +1582,11 @@ frame=now=>{
 		pulses=pulses.filter(pulse=>growPulse(pulse,dt));
 		const standing=isDead()?[]:[me]; // after moveHorde, which can kill the player
 		for(const[name,bodies]of entries({player:standing,zombies:zombies.filter(zombie=>!zombie.ragdoll),bullets,thrown,pulses,
-			crates:crates.filter(onTrail).map(({site})=>site.body),cards:crates.filter(({opened})=>!opened).map(({cards})=>cards)}))
+			crates:crates.filter(standsOnTrail).map(({site})=>site.body)}))
 			refill(gpu[name],bodies.map(bodyRow));
 		refill(gpu.ragdolls,[...zombies,...corpses,me].filter(body=>body.ragdoll).flatMap(body=>body.ragdoll.rows??ragdollRows(body)));
-		for(const name in WEAPONS)refill(gpu[name],(name===held?standing:[]).map(bodyRow))
+		const prizes=crates.filter(({opened})=>!opened);
+		for(const name in WEAPONS)refill(gpu[name],[...name===held?standing:[],...prizes.filter(({weapon})=>weapon===name).map(({prize})=>prize)].map(bodyRow))
 	}
 	if(playing)logChanges(); // runs while paused too, so the pause itself is logged
 	assign(uni,{uFocus:[...center,+walk],uHidden:+(walk&&isHidden(isoYaw)),
@@ -1580,7 +1608,7 @@ frame=now=>{
 	if(walk){ // the stencil darkens each pixel once however many parts overlap
 		uni.uShadow=1;
 		gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,1);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);gl.depthMask(false);
-		for(const name of['player',held,'zombies','ragdolls','crates'])draw(name);
+		for(const name of['player',...Object.keys(WEAPONS),'zombies','ragdolls','crates'])draw(name);
 		gl.depthMask(true);gl.disable(gl.STENCIL_TEST);
 		uni.uShadow=0
 	}
