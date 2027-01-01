@@ -84,9 +84,19 @@ SITE={count:30,tries:20000,spacing:120,maxDrop:5,maxHeight:.3,bay:3,sill:.9,slab
 	bake:{tile:160,rays:24,reach:35}}, // tile in texels
 MOVE={walk:12,run:24,jump:9,gravity:20,turn:12,wade:1.2,swim:.5,climb:1,swing:.7,pace:1.2,
 	radius:.4,height:1.9,step:.7,stride:.25},
-RUN={pace:.75, // lower than MOVE.pace, so a sprint takes longer strides instead of only quicker ones
+RUN={speeds:[MOVE.walk,MOVE.run],rock:0, // speeds are where the walk starts and finishes turning into a run
+	pace:.75, // lower than MOVE.pace, so a sprint takes longer strides instead of only quicker ones
 	blend:10,lean:.3,bounce:.18,kickAt:.5, // kickAt is where in the stride the heel is highest
 	thigh:[.35,.9],knee:[.2,1.75],arm:[0,.9],elbow:[1.5,.3]}, // rest angle, then how far the stride adds to it
+// a dog's gallop, where the hind pair and the front pair take turns and the back stretches between them
+GALLOP={speeds:[2,7],pace:1.3,
+	bounce:-.1, // negative, since the body sinks as the legs spread
+	rock:.09, // nose up as the hind feet push, nose down as the front feet land
+	foldAt:-.4, // where in the stride a paw is tucked the most
+	// lag is for the left and right leg, swing and fold are a rest angle then how far the stride adds to it
+	// slide is in meters, each shoulder and hip moves along with its leg to stand in for a bending spine
+	hind:{lag:[0,.5],swing:[.1,.75],fold:[0,1.1],slide:.1},
+	front:{lag:[PI+.5,PI],swing:[.05,.8],fold:[0,-1.35],slide:.1}},
 ALIEN={every:15,first:3,more:1,max:50,screenEdge:1.375,probe:4,lunge:.2,hitEvery:1,grace:.5,
 	speed:[5,20],burden:.5,health:[1,8],damage:[2,10], // top speed stays under MOVE.run so running escapes
 	size:{range:[.75,1.25],steepness:12},
@@ -236,6 +246,7 @@ boxLimb=(leg,swing,joints,[paint,[x,y,z],[w,h,d]],gunArm=false)=>({leg,swing,joi
 playerFigure=()=>{
 	const{neck,shoulder,elbow,hip,knee}=RAGDOLL.joints.player,{radius}=RAGDOLL.body;
 	return{
+		gait:RUN,
 		limbs:[...[-1,1].map(k=>boxLimb(true,-k,[hip,knee],[slate,[k*.14,0,0],[.22,.85,.26]])),
 			...[-1,1].map(k=>boxLimb(false,k,[shoulder,elbow],[orange,[k*SHOULDER_X,.8,0],[.15,.62,.2]],k>0))],
 		head:{joint:neck,at:[[0,1.45,0],[0,1.81,0]],radii:[radius,radius],
@@ -248,21 +259,22 @@ tube=(paint,rings,sides=6)=>({paint,rings,sides}),
 onSide=(k,{rings,...part})=>({...part,rings:rings.map(([x,...rest])=>[x*k,...rest])}),
 bothSides=part=>[-1,1].map(k=>onSide(k,part)),
 // a joint sits on a ring of its limb, so the bones always follow the mesh
-tubeLimb=(k,swing,joints,rings,[root,middle])=>{
+tubeLimb=(k,swing,gallop,joints,rings,[root,middle])=>{
 	const[footX,,footZ]=rings.at(-1),tip=rings.length-1,on=[root,middle,tip].map(ring=>rings[ring]),
 		toes=[[-.12,-.2],[0,-.27],[.12,-.2],[.03,.13]].map(([dx,dz])=>tube(bone,[[footX+dx*.2,.05,footZ+dz*.1,.04,.035],[footX+dx,.02,footZ+dz,.014,.014]],3)),
 		bend=([x,y,z])=>[x*k,y,z];
-	return{leg:true,swing,joints,at:on.map(bend),radii:on.map(([,,,w])=>w),
+	return{leg:true,swing,gallop:{...gallop,lag:gallop.lag[+(k>0)]},joints,at:on.map(bend),radii:on.map(([,,,w])=>w),
 		parts:[[{...tube(hide,rings),to:middle}],[{...tube(hide,rings),from:middle},...toes]].map(parts=>parts.map(part=>onSide(k,part)))}
 },
 alienFigure=()=>{
 	const{neck,shoulder,wrist,hip,hock}=RAGDOLL.joints.alien,stride=.6, // four legs need less swing than two
 		hornAt=t=>[.33+.42*t,1.3+.6*t*(.6+.4*t),-.36+.8*t];
 	return{
+		gait:GALLOP,
 		limbs:[
-			...[-1,1].map(k=>tubeLimb(k,-k*stride,[hip,hock],[[.12,1.2,.52,.07,.13],[.19,1.02,.52,.15,.24],[.23,.76,.43,.14,.2],[.23,.55,.47,.085,.115],
+			...[-1,1].map(k=>tubeLimb(k,-k*stride,GALLOP.hind,[hip,hock],[[.12,1.2,.52,.07,.13],[.19,1.02,.52,.15,.24],[.23,.76,.43,.14,.2],[.23,.55,.47,.085,.115],
 				[.23,.37,.6,.055,.07,ash],[.23,.16,.55,.045,.05,ash],[.23,.05,.52,.065,.06,bone]],[1,4])),
-			...[-1,1].map(k=>tubeLimb(k,k*stride,[shoulder,wrist],[[.14,1.36,-.26,.08,.15],[.25,1.1,-.3,.16,.25],[.29,.78,-.33,.115,.15],[.28,.5,-.3,.075,.085],
+			...[-1,1].map(k=>tubeLimb(k,k*stride,GALLOP.front,[shoulder,wrist],[[.14,1.36,-.26,.08,.15],[.25,1.1,-.3,.16,.25],[.29,.78,-.33,.115,.15],[.28,.5,-.3,.075,.085],
 				[.28,.28,-.34,.06,.065,ash],[.28,.12,-.37,.055,.055,bone],[.28,.05,-.39,.075,.06,bone]],[1,3]))],
 		head:{joint:neck,at:[[0,1.2,-.5],[0,.95,-1]],radii:[.2,.12],parts:[
 			tube(bone,[[0,1.42,-.12,.11,.05,ash],[0,1.46,-.28,.23,.11,ash],[0,1.42,-.48,.27,.15],[0,1.3,-.68,.22,.15],[0,1.14,-.86,.15,.13],[0,1.03,-.96,.1,.07]],8),
@@ -281,14 +293,9 @@ alienFigure=()=>{
 		]
 	}
 },
-origin=[0,0,0],
-modelOf=({limbs,head,torso})=>[
-	...limbs.flatMap(({swing,at:[hinge],parts})=>parts.flat().map(part=>[swing,part,hinge])),
-	...[...head.parts,...torso].map(part=>[0,part,origin])],
 FIGURES={player:playerFigure(),aliens:alienFigure()},
 MODELS={
 	gunArm:GUN_ARM,
-	aliens:modelOf(FIGURES.aliens),
 	...mapValues(GUN_PARTS,aimed),
 	thrown:[[0,[moss,[0,-.15,0],[.3,.3,.3]]]],
 	pulses:upTo(PULSE.sparks).map(k=>[0,[plain,[cos(k*2*PI/PULSE.sparks),.02,sin(k*2*PI/PULSE.sparks)],[.05,.04,.05]]]),
@@ -317,19 +324,19 @@ postureOf=(spots,skeleton)=>{
 		return{along,socket,angles:[relaxed+arc(relaxed,atan2(-dot(along,back),way*dot(along,up))),mirror*asin(clamp(dot(along,right),-1,1))]}
 	})
 },
-skeletonOf=(name,{limbs:plan,head,torso})=>{
+skeletonOf=(name,{gait,limbs:plan,head,torso})=>{
 	const points=[],bones=[],limbs=[],
 		addPoint=(at,radius,planted=false)=>points.push({at,radius,planted})-1,
 		addBone=(from,to,joint,parent,mirror,way)=>bones[bones.length]={id:bones.length,from,to,ends:[from,to],joint:[joint.pitch,joint.side],parent,mirror,way,length:distance(points[from].at,points[to].at)};
-	for(const{leg,swing,gunArm,joints:[upper,lower],at,radii}of plan){ // two bones so it can bend
+	for(const{leg,swing,gallop,gunArm,joints:[upper,lower],at,radii}of plan){ // two bones so it can bend
 		const mirror=at[0][0]<0?-1:1,[root,middle,tip]=at.map((spot,k)=>addPoint(spot,radii[k],leg&&k===2)),
 			high=addBone(root,middle,upper,null,mirror,-1);
 		addBone(middle,tip,lower,high,mirror,-1);
-		limbs.push({root,middle,tip,leg,swing,gunArm,fling:leg?-1:1}) // legs swing against the hit, since planted feet resist it
+		limbs.push({root,middle,tip,leg,swing,gallop,gunArm,fling:leg?-1:1}) // legs swing against the hit, since planted feet resist it
 	}
 	const[base,crown]=head.at.map((spot,k)=>addPoint(spot,head.radii[k]));
 	addBone(base,crown,head.joint,null,1,1);
-	const core=[...limbs.map(({root})=>root),base],skeleton={points,bones,limbs,core},
+	const core=[...limbs.map(({root})=>root),base],skeleton={gait,points,bones,limbs,core},
 		rest=points.map(({at})=>at),center=middleOf(rest,core),frame=coreFrame(rest,skeleton);
 	postureOf(rest,skeleton).forEach(({angles},id)=>{
 		bones[id].joint=bones[id].joint.map((limits,k)=>limits.map(limit=>limit+angles[k]))
@@ -1129,12 +1136,15 @@ slide=(body,yaw,dist)=>{
 moveBody=(body,yaw,dist,dt)=>{
 	const walked=slide(body,yaw,dist);
 	body.walked+=walked;
-	body.phase+=walked*mix(MOVE.pace,RUN.pace,body.run)*(cos(yaw-body.yaw)<0?-1:1); // backwards, so a retreat never moonwalks
+	body.phase+=walked*mix(MOVE.pace,body.skeleton.gait.pace,body.run)*(cos(yaw-body.yaw)<0?-1:1); // backwards, so a retreat never moonwalks
 	body.swing=walked&&MOVE.swing*sin(body.phase);
 	body.vy-=MOVE.gravity*dt;body.y+=body.vy*dt;
 	const y=clamp(body.y,body.ground,roofOver(body));
 	if(y!==body.y)assign(body,{y,vy:0})
 },
+// how much of the run shows at a speed, from 0 for the walk to 1 for the full run
+runShare=(body,speed)=>ease(...body.skeleton.gait.speeds,speed),
+runBlend=dt=>min(1,RUN.blend*dt),
 plane=({x,z,ground})=>{
 	const slope=[0,0],flat=ground>sample(world.Y,cells(x),cells(z),slope)+.01;
 	if(flat)return[0,1,0,ground];
@@ -1170,7 +1180,7 @@ updatePlayer=dt=>{
 	if(!push)moveYaw=isoYaw; // held input keeps its direction while the camera turns
 	const way=moveYaw+atan2(st,fw),running=keys.ShiftLeft||keys.ShiftRight||runFinger!==null,
 		speed=(running?MOVE.run:MOVE.walk)*boost('speed')*min(push,1),dist=speed*dt,
-		sprint=ease(MOVE.walk,MOVE.run,speed),blend=min(1,RUN.blend*dt);
+		sprint=runShare(me,speed),blend=runBlend(dt);
 	me.run=mix(me.run,sprint,blend);
 	me.lean=mix(me.lean,RUN.lean*sprint*cos(way-me.yaw),blend); // leans the way it travels, even while aiming elsewhere
 	me.way=push?way:null;
@@ -1406,26 +1416,36 @@ hitWorld=(spots,before,site,{skeleton,size,ragdoll:{shape,sunk}},dt)=>spots.forE
 // a positive angle swings a hanging limb forward
 tilt=([x,y,z],angle)=>{const c=cos(angle),s=sin(angle);return[x,y*c-z*s,y*s+z*c]},
 // where the lean and bounce of the torso take a point of the standing figure
-carry=({skeleton:{points,limbs:[leg]},lean,run,phase},at)=>{
-	const hip=[0,points[leg.root].at[1],0];
-	return add(add(hip,tilt(add(at,hip,-1),-lean),1),[0,RUN.bounce*run*sin(phase)**2,0],1) // highest when both feet are off the ground
+carry=({skeleton:{gait,points,limbs:[leg]},lean,run,phase},at)=>{
+	const hip=[0,points[leg.root].at[1],0],pitch=lean+gait.rock*run*cos(phase);
+	return add(add(hip,tilt(add(at,hip,-1),-pitch),1),[0,gait.bounce*run*sin(phase)**2,0],1) // furthest from standing when the legs are spread widest
+},
+reachOf=([rest,reach],share)=>rest+reach*share,
+// squared so the leg is nearly straight while it carries weight
+foldShare=(turn,peak)=>((1+cos(turn-peak))/2)**2,
+// these two give the angle of the upper half, then how far the lower half bends from it
+runAngles=({phase},{leg,swing})=>{
+	const turn=phase+(swing<0?PI:0);
+	return leg?[reachOf(RUN.thigh,sin(turn)),-reachOf(RUN.knee,foldShare(turn,RUN.kickAt))]:
+		[reachOf(RUN.arm,sin(turn)),reachOf(RUN.elbow,sin(turn))]
+},
+gallopAngles=({phase},{lag,swing,fold})=>{
+	const turn=phase-lag;
+	return[reachOf(swing,sin(turn)),reachOf(fold,foldShare(turn,GALLOP.foldAt))]
 },
 // upper and lower half, both measured from straight down
-limbAngles=({swing,phase,run,gunPitch},limb)=>{
+limbAngles=(body,limb)=>{
+	const{swing,run,gunPitch}=body;
 	if(limb.gunArm)return[PI/2+gunPitch,PI/2+gunPitch];
-	const walk=limb.swing*swing,turn=phase+(limb.swing<0?PI:0),
-		at=([rest,reach],share)=>rest+reach*share,
-		kick=((1+cos(turn-RUN.kickAt))/2)**2, // squared so the leg is nearly straight while it carries weight
-		upper=at(limb.leg?RUN.thigh:RUN.arm,sin(turn)),
-		bend=limb.leg?-at(RUN.knee,kick):at(RUN.elbow,sin(turn));
+	const walk=limb.swing*swing,[upper,bend]=limb.gallop?gallopAngles(body,limb.gallop):runAngles(body,limb);
 	return[mix(walk,upper,run),mix(walk,upper+bend,run)]
 },
-// without a run it has to match the walk in the figure shader, which draws the aliens
 livePose=body=>{
 	const{points,limbs}=body.skeleton,face=turnBy(body.yaw),spots=points.map(({at})=>carry(body,at)),
 		hang=(from,to,angle)=>{spots[to]=add(spots[from],tilt(add(points[to].at,points[from].at,-1),angle),1)};
 	for(const limb of limbs){
-		const{root,middle,tip}=limb,[upper,lower]=limbAngles(body,limb);
+		const{root,middle,tip,gallop}=limb,[upper,lower]=limbAngles(body,limb);
+		if(gallop)spots[root][2]-=gallop.slide*body.run*sin(body.phase-gallop.lag); // forward is -z
 		hang(root,middle,upper);hang(middle,tip,lower)
 	}
 	return spots.map(spot=>add(placeOf(body),face(spot),body.size))
@@ -1580,6 +1600,10 @@ pushApart=(alien,other)=>{
 	if(push>0&&apart)glide(alien,yawTo(other,alien),push)
 },
 
+moveAlien=(alien,yaw,dist,dt)=>{
+	alien.run=mix(alien.run,runShare(alien,dist/dt),runBlend(dt));
+	moveBody(alien,yaw,dist,dt)
+},
 moveHorde=dt=>{
 	const lifeTime=isDead()?0:dt; // so the wait to restart never counts in fitness
 	wait-=lifeTime;
@@ -1589,11 +1613,11 @@ moveHorde=dt=>{
 	}
 	aliens.forEach((alien,idx)=>{
 		alien.recovery-=dt;alien.flash-=dt;alien.frozen-=dt;
-		if(alien.frozen>0)return moveBody(alien,alien.yaw,0,dt); // not aging, so a shock never counts in fitness
+		if(alien.frozen>0)return moveAlien(alien,alien.yaw,0,dt); // not aging, so a shock never counts in fitness
 		alien.age+=lifeTime;
 		const far=gap(alien,me),yaw=yawTo(alien,me),contact=touching(alien,me);
 		alien.yaw=turnTo(alien.yaw,yaw,MOVE.turn*dt);
-		moveBody(alien,yaw,clamp(far-contact,0,alien.speed*dt),dt);
+		moveAlien(alien,yaw,clamp(far-contact,0,alien.speed*dt),dt);
 		const{blockedBy}=alien; // pushing apart below overwrites it
 		pushApart(alien,me);
 		const lower=alien.y<me.y?alien:me; // the higher one is out of reach above the head of the lower one
@@ -1674,10 +1698,10 @@ frame=now=>{
 		pulses=pulses.filter(pulse=>growPulse(pulse,dt));
 		const gunRows=isDead()?[]:[gunRow()]; // after moveHorde, which can kill the player
 		refill(gpu.gunArm,gunRows);
-		for(const[name,bodies]of entries({aliens:aliens.filter(alien=>!alien.ragdoll),bullets,thrown,pulses}))
+		for(const[name,bodies]of entries({bullets,thrown,pulses}))
 			refill(gpu[name],bodies.map(bodyRow));
 		for(const skeleton of values(SKELETONS)){
-			const posed=[...aliens,...corpses,me].filter(body=>(body.ragdoll||body===me)&&body.skeleton===skeleton)
+			const posed=[...aliens,...corpses,me].filter(body=>body.skeleton===skeleton)
 				.map(body=>body.ragdoll?.rows??posedRows(body,body.ragdoll?.spots??livePose(body)));
 			skeleton.pieces.forEach(({name},k)=>refill(gpu[name],posed.map(rows=>rows[k]).filter(Boolean)))
 		}
@@ -1704,7 +1728,7 @@ frame=now=>{
 	if(walk){ // the stencil darkens each pixel once however many parts overlap
 		uni.uShadow=1;
 		gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,1);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);gl.depthMask(false);
-		for(const name of['gunArm',...Object.keys(WEAPONS),'aliens',...pieceNames])draw(name);
+		for(const name of['gunArm',...Object.keys(WEAPONS),...pieceNames])draw(name);
 		gl.depthMask(true);gl.disable(gl.STENCIL_TEST);
 		uni.uShadow=0
 	}
