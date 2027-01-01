@@ -137,12 +137,13 @@ export const MIX_GREEN_KINDS = new Set([
 
 export const WATERWAY_WIDTH = { river: 14, canal: 9, stream: 3, ditch: 1.6, drain: 1.6 };
 
+// Set `built` to true to bring a kind back, both drawn and solid
 export const BARRIER = {
-  wall: { h: 2.0, t: 0.36, color: 0xb5ad9f, blocksSight: true },
-  city_wall: { h: 4.0, t: 0.80, color: 0xb5ad9f, blocksSight: true },
-  retaining_wall: { h: 1.4, t: 0.50, color: 0xb5ad9f, blocksSight: true },
-  fence: { h: 1.7, t: 0.10, color: 0x8a8272, blocksSight: false },
-  hedge: { h: 1.6, t: 0.80, color: 0x44653a, blocksSight: false }
+  wall: { h: 2.0, t: 0.36, color: 0xb5ad9f, blocksSight: true, built: false },
+  city_wall: { h: 4.0, t: 0.80, color: 0xb5ad9f, blocksSight: true, built: false },
+  retaining_wall: { h: 1.4, t: 0.50, color: 0xb5ad9f, blocksSight: true, built: false },
+  fence: { h: 1.7, t: 0.10, color: 0x8a8272, blocksSight: false, built: false },
+  hedge: { h: 1.6, t: 0.80, color: 0x44653a, blocksSight: false, built: false }
 };
 
 export const WALL_MATERIAL_COLOR = {
@@ -251,7 +252,7 @@ export const PERF_PROBE_WINDOW = 300;
 export const DEBUG_COPY_FEEDBACK_MS = 1500;
 
 // One row per sun altitude in degrees, blended between rows. Hexes are display colours and powers are linear,
-// where a white wall square to a power of 1 shows white. Day and night follow GTA V, sunset follows Red Dead 2
+// where a white wall square to a power of 1 shows white. Day is a clear summer sky, night follows GTA V, sunset follows Red Dead 2
 // `high` is overhead, `haze` is the horizon and the fog, `glow` is the sky around the sun
 // `fill` lights shade from above and `bounce` from below
 export const SKY_SCHEMES = [
@@ -264,9 +265,9 @@ export const SKY_SCHEMES = [
   { deg: 3, high: '#a9b4bd', haze: '#d9b48a', glow: '#ffefcc', sun: '#ffac58', sunPower: 1.9,
     fill: '#d2b8a0', bounce: '#a8825c', fillPower: 0.5 },
   // Winter mornings sit near here, so the sunset has to be gone by now
-  { deg: 8, high: '#92adcc', haze: '#d0d2d6', glow: '#f3e8da', sun: '#fff0dc', sunPower: 1.8,
+  { deg: 8, high: '#6492c6', haze: '#ccd4de', glow: '#f3e8da', sun: '#fff0dc', sunPower: 1.8,
     fill: '#b8c6dc', bounce: '#918c84', fillPower: 0.42 },
-  { deg: 32, high: '#8da9ca', haze: '#ced4dc', glow: '#ebeae6', sun: '#fff8ee', sunPower: 1.6,
+  { deg: 32, high: '#4a80c2', haze: '#c6d4e4', glow: '#ebeae6', sun: '#fff8ee', sunPower: 1.6,
     fill: '#b8c8de', bounce: '#94908a', fillPower: 0.42 }
 ];
 export const DAY_SCHEME = SKY_SCHEMES[SKY_SCHEMES.length - 1];
@@ -296,6 +297,7 @@ export const CLOUDS = {
 export const SUN_DISC_WHITE = 0.75;
 // Applied to every lit surface, in linear units. Light above `knee` rolls off toward white instead of clipping
 export const COLOR_GRADE = { saturation: 0.88, knee: 0.45 };
+export const MOON_DISC_COLOR = '#e6e9ee';
 export const MOON_MAX = 0.9;
 export const SHADOW_BOX_HALF = 120;   // ~190 m ahead, ~6 cm per texel at 4096
 export const SHADOW_AHEAD = 70;
@@ -694,10 +696,10 @@ export const QUADRUPED_RECTS = {
 };
 
 export const PLANT_GRID = 3;
-// Arena units, with Tinyverse's shader colours read as sRGB
+// Arena units, with sRGB colours that match the summer lawn
 export const PLANT_LOOK = {
   halfWidth: 4, height: 11,
-  base: [0.20, 0.25, 0.12], top: [0.44, 0.48, 0.24],
+  base: [0.17, 0.27, 0.10], top: [0.38, 0.50, 0.18],
   sway: 1.6, swayRate: 1.5,
   scale: 0.5                    // relative to Tinyverse
 };
@@ -863,10 +865,12 @@ export const WILD_LOOK = {
     pixelFade: [0.15, 0.5]      // a size fades out as a pixel covers this much of it, or it would shimmer
   },
   sunMatchDeg: [10, 8],         // degrees from the sun over which a light's share of the hill shadow fades
+  // Midsummer. City lawns are mostly `grass` too, by MIX_GREEN_PULL
   colors: {
-    grass: [0.35, 0.40, 0.21], dry: [0.49, 0.46, 0.31], forest: [0.17, 0.22, 0.12], sand: [0.64, 0.54, 0.39],
+    grass: [0.30, 0.42, 0.15], dry: [0.43, 0.46, 0.23], forest: [0.15, 0.23, 0.10], sand: [0.64, 0.54, 0.39],
     seabed: [0.34, 0.30, 0.23], rock: [0.38, 0.36, 0.34], snow: [0.86, 0.86, 0.87],
-    trunk: [0.21, 0.15, 0.10], needlesDark: [0.09, 0.15, 0.08], needlesLight: [0.18, 0.24, 0.12]
+    trunk: [0.21, 0.15, 0.10], needlesDark: [0.09, 0.15, 0.08], needlesLight: [0.18, 0.24, 0.12],
+    leavesDark: [0.14, 0.24, 0.07], leavesLight: [0.28, 0.40, 0.13]
   },
   water: {
     shallow: [0.24, 0.38, 0.35], deep: [0.05, 0.12, 0.16], foam: [0.78, 0.77, 0.73],
@@ -1254,7 +1258,7 @@ export const FALLBACK_HOURS = {
   Dawn: 6, Morning: 9, Noon: 12, Afternoon: 15, Sunset: 18.5, Night: 0
 };
 export const GAME_START_HOUR = FALLBACK_HOURS.Morning;
-export const GAME_START_SKY = 'Clear';
+export const GAME_START_SKY = 'Cloudy';
 
 export const SKIES = {
   Game: null,

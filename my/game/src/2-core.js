@@ -578,38 +578,3 @@ export function solarVector(lat, lon, date) {
 
   return { east, north, up, altDeg: Math.asin(up) / R };
 }
-
-// Low-precision lunar series, about 0.3 degree, plus parallax
-export function moonVector(lat, lon, date) {
-  const R = Math.PI / 180;
-  const d = date.getTime() / 86400000 - 10957.5;
-  const T = d / 36525;
-  const S = x => Math.sin(x * R);
-
-  const lam = (218.32 + 481267.881 * T
-    + 6.29 * S(135.0 + 477198.87 * T) - 1.27 * S(259.3 - 413335.36 * T)
-    + 0.66 * S(235.7 + 890534.22 * T) + 0.21 * S(269.9 + 954397.74 * T)
-    - 0.19 * S(357.5 + 35999.05 * T) - 0.11 * S(186.5 + 966404.03 * T)) * R;
-  const bet = (5.13 * S(93.3 + 483202.02 * T) + 0.28 * S(228.2 + 960400.89 * T)
-    - 0.28 * S(318.3 + 6003.15 * T) - 0.17 * S(217.6 - 407332.21 * T)) * R;
-  const eps = (23.439 - 0.013 * T) * R;
-
-  const x = Math.cos(bet) * Math.cos(lam);
-  const y = Math.cos(eps) * Math.cos(bet) * Math.sin(lam) - Math.sin(eps) * Math.sin(bet);
-  const z = Math.sin(eps) * Math.cos(bet) * Math.sin(lam) + Math.cos(eps) * Math.sin(bet);
-  const ra = Math.atan2(y, x), dec = Math.asin(z);
-
-  const gmst = 18.697374558 + 24.06570982441908 * d;
-  const H = (gmst * 15 + lon) * R - ra;
-  const phi = lat * R;
-  let up = Math.sin(dec) * Math.sin(phi) + Math.cos(dec) * Math.cos(H) * Math.cos(phi);
-  let north = Math.sin(dec) * Math.cos(phi) - Math.cos(dec) * Math.cos(H) * Math.sin(phi);
-  let east = -Math.cos(dec) * Math.sin(H);
-
-  // Seen from the surface the moon sits lower by about 0.95 deg * cos(alt)
-  const alt = Math.asin(up) - 0.95 * R * Math.cos(Math.asin(up));
-  const h = Math.hypot(east, north) || 1, ch = Math.cos(alt);
-  east = east / h * ch; north = north / h * ch; up = Math.sin(alt);
-
-  return { east, north, up, altDeg: alt / R };
-}

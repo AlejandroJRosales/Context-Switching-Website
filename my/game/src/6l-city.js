@@ -142,7 +142,7 @@ function buildTrees(trees, at = (x, z) => elevation.at(x, z), add = obj => { sce
   const tints = new THREE.InstancedBufferAttribute(new Float32Array(trees.length), 1);
   treeLook.setAttributes(trunkG, 0, tints, trunkRise);
   treeLook.setAttributes(crownG, 1, tints, crownRise);
-  const material = treeLook.material();
+  const material = treeLook.material('leaves');
   const trunk = new THREE.InstancedMesh(trunkG, material, trees.length);
   const crown = new THREE.InstancedMesh(crownG, material, trees.length);
 
@@ -195,6 +195,7 @@ function buildBarriers(list) {
 
   for (const b of list) {
     const spec = BARRIER[b.kind];
+    if (!spec.built) continue;
     const h = Math.min(Math.max(b.height ?? spec.h, 0.4), 12);
     const c = rgb(spec.color);
 

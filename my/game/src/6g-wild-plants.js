@@ -131,7 +131,8 @@ export const treeLook = {
     geometry.setAttribute('aRise', new THREE.InstancedBufferAttribute(rise, 2));
   },
 
-  material() {
+  // `foliage` is 'needles' or 'leaves', naming its dark and light colours in WILD_LOOK
+  material(foliage) {
     const C = WILD_LOOK.colors, S = WILD_LOOK.treeShade, color = c => groundLook.glsl(c), num = x => x.toFixed(3);
     const mat = groundLook.apply(new THREE.MeshLambertMaterial(), groundLook.TREE);
     const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
@@ -143,12 +144,12 @@ export const treeLook = {
   vTreePart = aPart; vTreeTint = aTint; vTreeRise = aRise.x + aRise.y * position.y;`);
       sh.fragmentShader = varyings + sh.fragmentShader
         .replace('#include <color_fragment>', `#include <color_fragment>
-  diffuseColor.rgb = mix(${color(C.trunk)}, mix(${color(C.needlesDark)}, ${color(C.needlesLight)}, vTreeTint), vTreePart)
+  diffuseColor.rgb = mix(${color(C.trunk)}, mix(${color(C[foliage + 'Dark'])}, ${color(C[foliage + 'Light'])}, vTreeTint), vTreePart)
     * (${num(S.mottle[0])} + ${num(S.mottle[1])} * lookNoise(vLookW.xz * 2.0 + vLookW.y));`)
         .replace('#include <aomap_fragment>', `#include <aomap_fragment>
   reflectedLight.indirectDiffuse *= mix(${num(S.foot)}, 1.0, vTreeRise);`);
     };
-    mat.customProgramCacheKey = () => prevKey.call(mat) + '|tree';
+    mat.customProgramCacheKey = () => prevKey.call(mat) + '|tree' + foliage;
     return mat;
   }
 };
@@ -157,7 +158,7 @@ export function buildPines(list) {
   const g = pineGeometry();
   treeLook.setAttributes(g, g.attributes.aPart.array, new THREE.InstancedBufferAttribute(new Float32Array(list.map(t => t.tint)), 1),
     new Float32Array(list.flatMap(() => [0, 1])));
-  const mesh = new THREE.InstancedMesh(g, treeLook.material(), list.length);
+  const mesh = new THREE.InstancedMesh(g, treeLook.material('needles'), list.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
   // The tint doubles as the turn, so the pines' flat sides never line up
   list.forEach((t, i) => mesh.setMatrixAt(i, m.compose(p.set(t.x, t.y, t.z), q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, t.tint * 2 * Math.PI),
