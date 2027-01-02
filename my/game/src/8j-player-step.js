@@ -470,3 +470,4 @@ ecosystem.fallBox = () => {
   b.sx = Math.cos(car.yaw); b.sz = -Math.sin(car.yaw);
   return b;
 };
+ecosystem.carHull = () => car.placed ? car.hull : null;

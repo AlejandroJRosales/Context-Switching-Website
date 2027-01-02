@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   CAR_LEN, CAR_SCALE, CAR_WID, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, CAR_TOP
 } from './1-config.js';
@@ -181,4 +182,17 @@ export function carWheelGeometry(C, detail) {
   }
   const size = C.wheelR / WHEEL_R;
   return parts.geometry().rotateZ(Math.PI / 2).scale(size, size, size);
+}
+
+// The body is white so the instance colour paints it
+const parkedGeoms = new Map();
+export function parkedCarGeometry(shape) {
+  if (parkedGeoms.has(shape)) return parkedGeoms.get(shape);
+  const wheel = carWheelGeometry(shape, CAR_DETAIL.light);
+  const wheels = [-1, 1].flatMap(side => shape.axles.map(z => wheel.clone().translate(side * shape.track / 2, shape.wheelR, z)));
+  const parts = [carBodyGeometry(shape, 0xffffff, CAR_DETAIL.light), ...wheels];
+  const geom = mergeGeometries(parts, false).scale(CAR_SCALE, CAR_SCALE, CAR_SCALE);
+  for (const g of [wheel, ...parts]) g.dispose();
+  parkedGeoms.set(shape, geom);
+  return geom;
 }

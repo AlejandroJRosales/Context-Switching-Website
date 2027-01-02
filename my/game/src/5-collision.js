@@ -16,7 +16,8 @@ export function pointInShell(s, x, z) {
   return true;
 }
 
-// Solids are pushed against and stood on, while shells are footprints for roofs and floors
+// Solids are pushed against and stood on, while shells are footprints for roofs and floors.
+// A solid with a `hull` stops bullets on that finer shape instead of its box
 
 export const collision = {
   wallGrid: new Map(),
@@ -336,6 +337,13 @@ function firstInside(ts, in0, ay, dy, lo, hi) {
   return Infinity;
 }
 
+function prismHit(w, ax, ay, az, dx, dy, dz) {
+  _ts.length = 0;
+  ringCrossings(w.pts, ax, az, dx, dz, _ts);
+  _ts.sort((p, q) => p - q);
+  return firstInside(_ts, pointInRing(w.pts, ax, az), ay, dy, w.base, w.top);
+}
+
 // Amanatides-Woo. Use cx and cz first, then advance until false
 const CELL_WALK_MAX = 1024;   // so a bad segment cannot loop forever
 class CellWalk {
@@ -387,10 +395,7 @@ export function segmentHit(ax, ay, az, bx, by, bz) {
         collision.solidStamp[idx] = collision.stampNo;
         const w = collision.gridWalls[idx];
         if (Math.max(ax, bx) < w.minX || Math.min(ax, bx) > w.maxX || Math.max(az, bz) < w.minZ || Math.min(az, bz) > w.maxZ) continue;
-        _ts.length = 0;
-        ringCrossings(w.pts, ax, az, dx, dz, _ts);
-        _ts.sort((p, q) => p - q);
-        const t = firstInside(_ts, pointInRing(w.pts, ax, az), ay, dy, w.base, w.top);
+        const t = w.hull ? w.hull.segmentHit(ax, ay, az, dx, dy, dz) : prismHit(w, ax, ay, az, dx, dy, dz);
         if (t < best) best = t;
       }
     }

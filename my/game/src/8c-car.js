@@ -19,6 +19,9 @@ import {
   TRUCK_SHAPE, CAR_PAINT, CAR_DETAIL, carBodyGeometry, carWheelGeometry
 } from './3c-car-model.js';
 import {
+  CarHull
+} from './3i-car-hull.js';
+import {
   groundAt, isWaterAt
 } from './4-provider.js';
 import {
@@ -48,7 +51,8 @@ export const car = {
   gasShare: 0,     // for the engine sound only
   steer: 0,        // radians, + left
   spin: 0,
-  mesh: null, front: [], wheels: []
+  mesh: null, front: [], wheels: [],
+  hull: new CarHull(TRUCK_SHAPE)
 };
 
 {
@@ -93,6 +97,8 @@ function syncCarMesh() {
   const m = car.mesh;
   m.position.set(car.x, car.y, car.z);
   m.rotation.set(car.pitch, car.yaw, car.roll);
+  m.updateMatrix();   // three would only do it at the next draw, after bullets have stepped
+  car.hull.place(m.matrix);
   for (const p of car.front) p.rotation.y = car.steer;
   for (const w of car.wheels) w.rotation.x = -car.spin;
   loop.sceneDirty = true;

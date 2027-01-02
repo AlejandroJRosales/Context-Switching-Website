@@ -1340,22 +1340,6 @@ function animalHit(a, now, ax, ay, az, dx, dy, dz, out = _rigHit) {
   return out;
 }
 
-function boxHit(ax, ay, az, dx, dy, dz, b) {
-  const rx = ax - b.cx, rz = az - b.cz;
-  const slabs = [   // [start, change per t, half size] along the box's front and right axes
-    [rx * b.fx + rz * b.fz, dx * b.fx + dz * b.fz, b.halfLen],
-    [rx * b.sx + rz * b.sz, dx * b.sx + dz * b.sz, b.halfWid]
-  ];
-  let t0 = 0, t1 = 1;
-  for (const [p, d, h] of slabs) {
-    if (d === 0) { if (p < -h || p > h) return Infinity; continue; }
-    const u = (-h - p) / d, v = (h - p) / d;
-    t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
-    if (t0 > t1) return Infinity;
-  }
-  return clipSpanY(t0, t1, ay, dy, b.y, b.y + b.top);
-}
-
 // Stepped after contacts, and the first thing on a tick's segment stops a bullet
 class Projectiles {
   constructor(eco) {
@@ -1403,8 +1387,8 @@ class Projectiles {
       if (h1 < 0) { const th = h0 > 0 ? t0 + (t - t0) * h0 / (h0 - h1) : t0; if (th < best) best = th; break; }
       h0 = h1; t0 = t;
     }
-    const box = eco.fallBox();
-    if (box) best = Math.min(best, boxHit(ax, ay, az, dx, dy, dz, box));
+    const carHull = eco.carHull();
+    if (carHull) best = Math.min(best, carHull.segmentHit(ax, ay, az, dx, dy, dz));
     if (eco.animalGrid) {
       const now = eco.time, r = NPC_RADIUS;
       const reach = Math.hypot(dx, dz) / 2 + hitReachM + Math.sqrt(eco.drift2);   // grid positions can be a few ticks old
@@ -1517,6 +1501,7 @@ export class Ecosystem {
     this.falls = [];
     this.ragdolls = false;      // set from main's applyCollision
     this.fallBox = () => null;  // the car's box this tick, or null, filled by 8j-player-step.js
+    this.carHull = () => null;  // what bullets hit on the car, or null, filled the same way
     this.onCorpse = () => {};   // filled by 8e-survivor.js, where an armed person's gun drops
     this._fallPools = new Map();   // spare bodies by rig, with people under undefined
     this._fallWorld = new THREE.Vector3();

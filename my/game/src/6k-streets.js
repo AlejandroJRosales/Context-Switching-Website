@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   CAR_SCALE, LAYER_BIAS, roadWidth, CURB_PIECE, CURB_KINDS, MARK_KINDS, MARK_MAJOR, MARK_MIN_WIDTH, MARK_W, MARK_DASH,
   MARK_GAP, MARK_Y, MARK_JUNCTION_CLEAR, MARK_WHITE, MARK_YELLOW, LANE_W, PARKING_KINDS, PARK_MIN_HALF, PARK_GAP,
@@ -16,8 +15,11 @@ import {
   paintedMaterial
 } from './3b-painted-parts.js';
 import {
-  CAR_DETAIL, carBodyGeometry, carWheelGeometry, SEDAN_SHAPE, TRUCK_SHAPE
+  parkedCarGeometry, SEDAN_SHAPE, TRUCK_SHAPE
 } from './3c-car-model.js';
+import {
+  CarHull
+} from './3i-car-hull.js';
 import {
   collision, addSolids, cover, shellAt
 } from './5-collision.js';
@@ -45,19 +47,6 @@ import {
 
 function haloTexture() {
   return new THREE.CanvasTexture(radialAlphaCanvas(64, [[0, 1], [0.25, 0.55], [1, 0]]));
-}
-
-// The body is white so the instance colour paints it
-const parkedGeoms = new Map();
-function parkedGeometry(shape) {
-  if (parkedGeoms.has(shape)) return parkedGeoms.get(shape);
-  const wheel = carWheelGeometry(shape, CAR_DETAIL.light);
-  const wheels = [-1, 1].flatMap(side => shape.axles.map(z => wheel.clone().translate(side * shape.track / 2, shape.wheelR, z)));
-  const parts = [carBodyGeometry(shape, 0xffffff, CAR_DETAIL.light), ...wheels];
-  const geom = mergeGeometries(parts, false).scale(CAR_SCALE, CAR_SCALE, CAR_SCALE);
-  for (const g of [wheel, ...parts]) g.dispose();
-  parkedGeoms.set(shape, geom);
-  return geom;
 }
 
 export const streets = {
@@ -228,7 +217,7 @@ export const streets = {
   buildParkedShape(shape, spots, material) {
     const solids = [];
     if (!spots.length) return solids;
-    const mesh = new THREE.InstancedMesh(parkedGeometry(shape), material, spots.length);
+    const mesh = new THREE.InstancedMesh(parkedCarGeometry(shape), material, spots.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ');
     const p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), col = new THREE.Color();
     const len = shape.len * CAR_SCALE, hl = len / 2, hw = shape.wid * CAR_SCALE / 2, roof = shape.roof * CAR_SCALE;
@@ -245,7 +234,7 @@ export const streets = {
         [c.x + fx * hl + rx * hw, c.z + fz * hl + rz * hw], [c.x + fx * hl - rx * hw, c.z + fz * hl - rz * hw],
         [c.x - fx * hl - rx * hw, c.z - fz * hl - rz * hw], [c.x - fx * hl + rx * hw, c.z - fz * hl + rz * hw]
       ];
-      solids.push({ pts, ...bounds(pts), base: Math.min(hf, hr) - 0.05, top: Math.max(hf, hr) + roof, tags: null });
+      solids.push({ pts, ...bounds(pts), base: Math.min(hf, hr) - 0.05, top: Math.max(hf, hr) + roof, tags: null, hull: new CarHull(shape).place(m) });
     }
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
