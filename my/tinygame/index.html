@@ -44,6 +44,7 @@ mapValues=(from,change)=>Object.fromEntries(entries(from).map(([name,item])=>[na
 len=(x,y,z=0)=>sqrt(x*x+y*y+z*z), // far cheaper than Math.hypot
 clamp=(x,a,b)=>x<a?a:x>b?b:x,
 counted=(count,thing)=>`${count} ${thing}${count>1?'s':''}`,
+randomInt=below=>floor(random()*below),
 sigmoid=x=>1/(1+exp(-x)),
 mix=(a,b,t)=>a*(1-t)+b*t,
 ease=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)},
@@ -58,6 +59,7 @@ move=(p,dir,t)=>{p[0]+=dir[0]*t;p[1]+=dir[1]*t;p[2]+=dir[2]*t},
 divide=(v,by)=>[v[0]/by,v[1]/by,v[2]/by],
 unit=v=>divide(v,len(v[0],v[1],v[2])),
 gap=(a,b)=>len(a.x-b.x,a.z-b.z),
+ahead=({x,z},yaw,dist)=>({x:x+sin(yaw)*dist,z:z-cos(yaw)*dist}),
 distance=(p,q)=>len(p[0]-q[0],p[1]-q[1],p[2]-q[2]),
 middleOf=(spots,ids)=>{
 	let x=0,y=0,z=0;
@@ -89,14 +91,13 @@ RUN={speeds:[MOVE.walk,MOVE.run],rock:0, // speeds are where the walk starts and
 	pace:.75, // lower than MOVE.pace, so a sprint takes longer strides instead of only quicker ones
 	blend:10,lean:.3,bounce:.18,kickAt:.5, // kickAt is where in the stride the heel is highest
 	thigh:[.35,.9],knee:[.2,1.75],arm:[0,.9],elbow:[1.5,.3]}, // rest angle, then how far the stride adds to it
-// a dog's gallop, where the hind pair and the front pair take turns and the back stretches between them
+// modeled on a dog, whose hind pair and front pair take turns
 GALLOP={speeds:[2,7],pace:1.3,
 	bounce:-.1, // negative, since the body sinks as the legs spread
 	rock:.09, // nose up as the hind feet push, nose down as the front feet land
 	foldAt:-.4, // where in the stride a paw is tucked the most
 	// lag is for the left and right leg, swing and fold are a rest angle then how far the stride adds to it
-	// slide is in meters, each shoulder and hip moves along with its leg to stand in for a bending spine
-	hind:{lag:[0,.5],swing:[.1,.75],fold:[0,1.1],slide:.1},
+	hind:{lag:[0,.5],swing:[.1,.75],fold:[0,1.1],slide:.1}, // slide is in meters and stands in for a bending spine
 	front:{lag:[PI+.5,PI],swing:[.05,.8],fold:[0,-1.35],slide:.1}},
 ALIEN={every:15,first:3,more:1,max:50,screenEdge:1.375,probe:4,lunge:.2,hitEvery:1,grace:.5,
 	speed:[5,20],burden:.5,mass:[1,3],force:60,health:[1,8],damage:[2,10], // top speed stays under MOVE.run so running escapes
@@ -133,7 +134,8 @@ STYLE={every:1,
 	beside:10,
 	hill:{reach:20,rise:3}},
 GUN={shoulder:[.36,1.34],muzzle:.3,spread:PI/8,speed:120,step:.5,hitDist:1,turn:30,tolerance:.1,hold:.5},
-[SHOULDER_X]=GUN.shoulder,
+SHOULDER=[...GUN.shoulder,0],
+[SHOULDER_X]=SHOULDER,
 PISTOL={pellets:1,damage:2,spray:0,every:.35,range:200},
 WEAPONS={
 	pistol:PISTOL,
@@ -141,7 +143,7 @@ WEAPONS={
 	mac10:{pellets:1,damage:PISTOL.damage/4,spray:.05,every:.06,range:90,auto:true},
 	grenade:{uses:3,every:.8,range:30,blast:6,damage:ALIEN.health[1]+1,flight:.7,tint:[1.5,.6,.15]}, // damage tops the toughest alien
 	shock:{uses:1,every:.8,range:22,freeze:5,tint:[.35,.75,1.5]}},
-CRATE={size:[1.8,.9,1],lid:.15,overhang:.1,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10'], // size is too tall to step onto
+CRATE={size:[1.8,.9,1],lid:.15,overhang:.1,gap:.1,reach:1.8,starter:'pistol',stock:['shotgun','mac10'], // taller than MOVE.step, so nobody walks onto it
 	prize:[SHOULDER_X,.8,-.75]}, // gun model point that rests on the middle of the lid
 CARDS={dropChance:.05,weapons:['shotgun','mac10','shock','grenade'],heals:[.05,.1,.15],boost:2,waves:1,
 	abilities:{speed:'',jump:'',strength:'take half damage '},
@@ -169,7 +171,7 @@ SHADE_SIZE=GRID_SIZE*TREE.shadowRes,SHADE_TEXEL=(GRID_SIZE-1)/SHADE_SIZE, // SHA
 FLOAT_BYTES=Float32Array.BYTES_PER_ELEMENT,
 GOLDEN_ANGLE=2.4, // spreads points evenly without lining them up
 
-// outlines must be convex, fan and escapes rely on it
+// outlines must be convex, since fan and escapes rely on it
 alongZ=(a,b,c)=>[a,b,c],alongX=(a,b,c)=>[c,b,-a],alongY=(a,b,c)=>[a,c+.5,.5-b],
 GABLE=[[0,1],[-.5,0],[.5,0]],SLOPES=[[[0,1],[-.5,.2],[-.5,0],[0,.8]],[[0,1],[0,.8],[.5,0],[.5,.2]]],
 BOX={shape:[[.5,1],[-.5,1],[-.5,0],[.5,0]]},
@@ -231,7 +233,7 @@ DESIGNS=values({
 	return{radius:len(w,d)/2,floor,cratePlace,rooms,parts:[[white,[0,-4,0],[w,4,d]],...parts,...crate(cratePlace)]}
 }),
 
-aimed=parts=>parts.map(part=>[0,part,[...GUN.shoulder,0],true]),
+aimed=parts=>parts.map(part=>[0,part,SHOULDER,true]),
 GUN_ARM=aimed([[orange,[SHOULDER_X,1.24,-.26],[.15,.18,.62]]]),
 GUN_PARTS={
 	pistol:[[metal,[SHOULDER_X,1.27,-.85],[.1,.14,.7]],[slate,[SHOULDER_X,1.06,-.62],[.1,.24,.14]]],
@@ -239,8 +241,7 @@ GUN_PARTS={
 	mac10:[[slate,[SHOULDER_X,1.22,-.74],[.18,.24,.5]],[metal,[SHOULDER_X,1.29,-1.08],[.1,.1,.2]],[metal,[SHOULDER_X,.8,-.7],[.11,.42,.13]]],
 	grenade:[[moss,[SHOULDER_X,1.2,-.7],[.24,.28,.24]],[metal,[SHOULDER_X,1.48,-.7],[.1,.08,.1]]],
 	shock:[[slate,[SHOULDER_X,1.2,-.75],[.2,.22,.5]],[teal,[SHOULDER_X,1.16,-1.08],[.3,.3,.12]],[white,[SHOULDER_X,1.26,-1.2],[.08,.08,.14]]]},
-// a figure is four limbs, back pair first and left before right, then a head and a torso
-// each limb and head lists its joints from the body outward and the parts hung on each bone
+// limbs go back pair first and left before right, since coreFrame reads them in that order
 boxLimb=(leg,swing,joints,[paint,[x,y,z],[w,h,d]],gunArm=false)=>({leg,swing,joints,gunArm,
 	at:[1,.5,0].map(t=>[x,y+h*t,z]),radii:Array(3).fill(RAGDOLL.body.radius),
 	parts:[.5,0].map(t=>[[paint,[x,y+h*t,z],[w,h/2,d]]])}),
@@ -255,7 +256,7 @@ playerFigure=()=>{
 		torso:[[orange,[0,.8,0],[.56,.65,.32]],[teal,[0,.9,.26],[.42,.5,.22]]]
 	}
 },
-// a tube through rings of [x, y, z, half width, half height, own paint], cut to part of them by from and to
+// rings are [x, y, z, half width, half height, own paint]
 tube=(paint,rings,sides=6)=>({paint,rings,sides}),
 onSide=(k,{rings,...part})=>({...part,rings:rings.map(([x,...rest])=>[x*k,...rest])}),
 bothSides=part=>[-1,1].map(k=>onSide(k,part)),
@@ -269,7 +270,18 @@ tubeLimb=(k,swing,gallop,joints,rings,[root,middle])=>{
 },
 alienFigure=()=>{
 	const{neck,shoulder,wrist,hip,hock}=RAGDOLL.joints.alien,stride=.6, // four legs need less swing than two
-		hornAt=t=>[.33+.42*t,1.3+.6*t*(.6+.4*t),-.36+.8*t];
+		hornAt=t=>[.33+.42*t,1.3+.6*t*(.6+.4*t),-.36+.8*t],
+		skull=tube(bone,[[0,1.42,-.12,.11,.05,ash],[0,1.46,-.28,.23,.11,ash],[0,1.42,-.48,.27,.15],[0,1.3,-.68,.22,.15],[0,1.14,-.86,.15,.13],[0,1.03,-.96,.1,.07]],8),
+		mouth=tube(maw,[[0,1.02,-.84,.1,.1],[0,.95,-.97,.08,.06]]),
+		splitJaw=bothSides(tube(bone,[[.13,1.12,-.76,.05,.08],[.14,.95,-.93,.045,.06],[.13,.82,-1.05,.045,.04],[.1,.76,-1.13,.02,.02,flesh]],4)),
+		browStruts=bothSides(tube(bone,[[.2,1.3,-.74,.05,.06],[.3,1.25,-.54,.04,.06],[.33,1.27,-.32,.06,.09,ash]],4)),
+		horns=bothSides(tube(horn,upTo(9).map(ring=>{const t=ring/8,w=mix(.085,.018,t);return[...hornAt(t),w,w,ring%2?ridge:horn]}),4)),
+		ears=bothSides(tube(flesh,[[.21,1.19,-.66,.02,.03],[.28,1.16,-.53,.025,.05],[.33,1.17,-.42,.01,.015]],3)),
+		eyes=bothSides(tube(maw,[[.135,1.12,-.9,.018,.018],[.15,1.11,-.92,.012,.012]],3)),
+		body=tube(hide,[[0,1.02,.82,.08,.1],[0,1,.7,.2,.22],[0,1.01,.48,.25,.27],[0,1.01,.2,.23,.25],[0,1.05,-.08,.29,.32],[0,1.1,-.34,.31,.35],[0,1.15,-.56,.22,.25],[0,1.15,-.72,.13,.15]],8),
+		throatSac=tube(ash,[[0,.82,-.02,.09,.06],[0,.76,-.2,.17,.13],[0,.79,-.42,.18,.15],[0,.95,-.62,.07,.06]]),
+		tail=tube(hide,[[0,1.08,.74,.09,.1],[0,1,.95,.07,.07],[0,.72,1.12,.05,.05],[0,.4,1.2,.035,.035],[0,.2,1.34,.015,.015]],5),
+		spinePlates=[[.62,1.22],[.44,1.27],[.26,1.27],[.08,1.34],[-.1,1.41]].map(([z,y])=>tube(ash,[[0,y-.03,z-.11,.09,.04],[0,y+.03,z+.02,.13,.06],[0,y+.08,z+.11,.1,.045]],4));
 	return{
 		gait:GALLOP,
 		limbs:[
@@ -277,21 +289,8 @@ alienFigure=()=>{
 				[.23,.37,.6,.055,.07,ash],[.23,.16,.55,.045,.05,ash],[.23,.05,.52,.065,.06,bone]],[1,4])),
 			...[-1,1].map(k=>tubeLimb(k,k*stride,GALLOP.front,[shoulder,wrist],[[.14,1.36,-.26,.08,.15],[.25,1.1,-.3,.16,.25],[.29,.78,-.33,.115,.15],[.28,.5,-.3,.075,.085],
 				[.28,.28,-.34,.06,.065,ash],[.28,.12,-.37,.055,.055,bone],[.28,.05,-.39,.075,.06,bone]],[1,3]))],
-		head:{joint:neck,at:[[0,1.2,-.5],[0,.95,-1]],radii:[.2,.12],parts:[
-			tube(bone,[[0,1.42,-.12,.11,.05,ash],[0,1.46,-.28,.23,.11,ash],[0,1.42,-.48,.27,.15],[0,1.3,-.68,.22,.15],[0,1.14,-.86,.15,.13],[0,1.03,-.96,.1,.07]],8),
-			tube(maw,[[0,1.02,-.84,.1,.1],[0,.95,-.97,.08,.06]]),
-			...bothSides(tube(bone,[[.13,1.12,-.76,.05,.08],[.14,.95,-.93,.045,.06],[.13,.82,-1.05,.045,.04],[.1,.76,-1.13,.02,.02,flesh]],4)), // split jaw
-			...bothSides(tube(bone,[[.2,1.3,-.74,.05,.06],[.3,1.25,-.54,.04,.06],[.33,1.27,-.32,.06,.09,ash]],4)), // strut from brow to horn
-			...bothSides(tube(horn,upTo(9).map(ring=>{const t=ring/8,w=mix(.085,.018,t);return[...hornAt(t),w,w,ring%2?ridge:horn]}),4)),
-			...bothSides(tube(flesh,[[.21,1.19,-.66,.02,.03],[.28,1.16,-.53,.025,.05],[.33,1.17,-.42,.01,.015]],3)), // ear
-			...bothSides(tube(maw,[[.135,1.12,-.9,.018,.018],[.15,1.11,-.92,.012,.012]],3)) // eye
-		]},
-		torso:[
-			tube(hide,[[0,1.02,.82,.08,.1],[0,1,.7,.2,.22],[0,1.01,.48,.25,.27],[0,1.01,.2,.23,.25],[0,1.05,-.08,.29,.32],[0,1.1,-.34,.31,.35],[0,1.15,-.56,.22,.25],[0,1.15,-.72,.13,.15]],8),
-			tube(ash,[[0,.82,-.02,.09,.06],[0,.76,-.2,.17,.13],[0,.79,-.42,.18,.15],[0,.95,-.62,.07,.06]]), // throat sac
-			tube(hide,[[0,1.08,.74,.09,.1],[0,1,.95,.07,.07],[0,.72,1.12,.05,.05],[0,.4,1.2,.035,.035],[0,.2,1.34,.015,.015]],5), // tail
-			...[[.62,1.22],[.44,1.27],[.26,1.27],[.08,1.34],[-.1,1.41]].map(([z,y])=>tube(ash,[[0,y-.03,z-.11,.09,.04],[0,y+.03,z+.02,.13,.06],[0,y+.08,z+.11,.1,.045]],4)) // spine plates
-		]
+		head:{joint:neck,at:[[0,1.2,-.5],[0,.95,-1]],radii:[.2,.12],parts:[skull,mouth,...splitJaw,...browStruts,...horns,...ears,...eyes]},
+		torso:[body,throatSac,tail,...spinePlates]
 	}
 },
 FIGURES={player:playerFigure(),aliens:alienFigure()},
@@ -344,7 +343,7 @@ skeletonOf=(name,{gait,limbs:plan,head,torso})=>{
 	});
 	return assign(skeleton,{
 		coreShape:core.map(id=>toFrame(frame,add(rest[id],center,-1))),
-		// one piece for each bone, and one without a bone for the torso
+		// the torso has no bone, so frameOf gives it the core
 		pieces:[[null,core,torso],...[...plan.flatMap(({parts,gunArm})=>parts.map(part=>[part,gunArm])),[head.parts]].map(([parts,gunArm],id)=>[bones[id],bones[id].ends,parts,gunArm])]
 			.map(([bone,pivots,parts,gunArm],k)=>({name:name+k,bone,pivots,parts,gunArm,restFrame:frameOf(rest,frame,bone),restAt:middleOf(rest,pivots)}))
 	})
@@ -511,8 +510,8 @@ bakeDesign=design=>{
 	const ball=upTo(rays).map(k=>{const y=1-(2*k+1)/rays,r=sqrt(1-y*y);return[r*cos(k*GOLDEN_ANGLE),y,r*sin(k*GOLDEN_ANGLE)]});
 	for(const f of faces){
 		// parts behind this face cannot block it
-		const{n,chart:[x,y,w,h]}=f,ahead=solids.filter(part=>part.some(g=>g.st.some(([s,t])=>dot(n,onFace(g,s,t))>f.d))),
-			aims=ball.map(q=>aim(ahead,unit(add(q,n,1))));
+		const{n,chart:[x,y,w,h]}=f,blockers=solids.filter(part=>part.some(g=>g.st.some(([s,t])=>dot(n,onFace(g,s,t))>f.d))),
+			aims=ball.map(q=>aim(blockers,unit(add(q,n,1))));
 		for(let j=0;j<h;j++)for(let i=0;i<w;i++){
 			const p=add(onFace(f,clamp(i/(w-1),.02,.98),clamp(j/(h-1),.02,.98)),n,.02);
 			texels.push({p,n,i:x+i,j:y+j,sky:255*aims.filter(ray=>escapes(p,ray)).length/rays})
@@ -624,10 +623,10 @@ build=seed=>{
 	}
 	const built=bakeSites(sites,lit,shade);
 	// read just sunward of each tree so its own shadow does not darken it
-	const ahead=look(WALK.yaw,WALK.pitch),trees=pines.map(([gx,gz,k,size,tint])=>{
+	const viewDir=look(WALK.yaw,WALK.pitch),trees=pines.map(([gx,gz,k,size,tint])=>{
 		const o=crown(size)+SHADE_TEXEL,light=lit[k*3]*shade[((gz+sdz*o)/SHADE_TEXEL|0)*SHADE_SIZE+((gx+sdx*o)/SHADE_TEXEL|0)]/255;
 		return[meters(gx),sample(Y,gx,gz)-size*TREE.sink,meters(gz),size,light,tint]
-	}).sort((a,b)=>dot(a,ahead)-dot(b,ahead)); // near first, so the depth test skips covered trees
+	}).sort((a,b)=>dot(a,viewDir)-dot(b,viewDir)); // near first, so the depth test skips covered trees
 
 	upload(Y,nrm,lit,shade,trees.flat(),built);
 	return{seed,Y,sites,siteAt,mesh:built.mesh}
@@ -705,7 +704,7 @@ SHADERS={
 	vec3 c=mix(vec3(.25,.17,.1),mix(vec3(.09,.2,.08),vec3(.19,.31,.11),vTint),vPart)*mottle(vnoise(vW.xz*2.+vW.y));
 	finish(c*(sunlight(n)*vSh+AMB*(.6+.4*n.y)*(.45+.55*vY)));`],
 
-	buildings:['varying vec4 vPaint,vWall;', // aPaint is color, height above floor, aWall is window cell, lightmap position
+	buildings:['varying vec4 vPaint,vWall;', // aPaint is color then height above floor, aWall is window cell then lightmap position
 	'place(aPos,aNrm);vPaint=aPaint;vWall=aWall;',
 	`
 	if(vPaint.a>uCut)discard;
@@ -741,7 +740,7 @@ SHADERS={
 	for(float k=.5;k<reads;k++)c+=texture2D(uMap,at+reach*sqrt(k/reads)*vec2(cos(k*${GOLDEN_ANGLE}+uTurn),sin(k*${GOLDEN_ANGLE}+uTurn))).rgb;
 	gl_FragColor=vec4(c/reads,1);`],
 
-	figure:['varying vec3 vColor,vFeet;',` // aInst is feet, heading, aLimb is swing, aims, aAim is yaw, pitch
+	figure:['varying vec3 vColor,vFeet;',` // aInst is feet then heading, aLimb is swing then aims, aAim is yaw then pitch
 	mat2 tilt=turn(aLimb.x*aSwing+aLimb.y*aAim.y),aim=turn(aLimb.y*aAim.x),face=turn(aInst.w);
 	vec3 p=aPos-aPivot,n=aNrm;p.yz=tilt*p.yz;p.xz=aim*p.xz;p.xz=face*(p.xz+aPivot.xz);n.yz=tilt*n.yz;n.xz=face*(aim*n.xz);
 	vec3 w=aInst.xyz+aSize*(p+vec3(0,aPivot.y,0));vColor=aColor*aTint;${FIGURE_END}`,FIGURE_FRAG],
@@ -791,7 +790,7 @@ drawItem=(prog,buffers,idx)=>{
 },
 tintOf=body=>body.flash>0?ALIEN.flash.tint:body.frozen>0?WEAPONS.shock.tint:body.tint,
 bodyRow=body=>[body.x,body.y,body.z,body.yaw,body.size,body.swing,body.gunYaw,body.gunPitch,...plane(body),...tintOf(body)],
-// one row for each piece of the skeleton, in order
+// rows keep the order of skeleton.pieces, since frame matches them by index
 posedRows=(body,spots)=>{
 	const{skeleton,size,ragdoll}=body,core=coreFrame(spots,skeleton),
 		shared=[body.x,body.y,body.z,body.yaw,size,...plane(body),...tintOf(body)];
@@ -1116,7 +1115,7 @@ collide=(body,shape=body.shape,site=siteNear(body))=>{
 },
 roofOver=(body,{height}=body.shape)=>body.ceiling-height-.01, // the gap keeps a roof from counting as a wall
 isAfloat=body=>body.ground===-MOVE.wade,
-// angle of the ground along a heading, positive when it climbs
+// positive when it climbs
 inclineAlong=(body,yaw)=>{
 	const[nx,ny,nz]=plane(body);
 	return atan2(nz*cos(yaw)-nx*sin(yaw),ny)
@@ -1126,8 +1125,8 @@ footing=(body,yaw)=>(isAfloat(body)?MOVE.swim:1)*(1-MOVE.climb*max(0,inclineAlon
 glide=(body,yaw,dist)=>{
 	const steps=ceil(dist/MOVE.stride)||1,stride=dist/steps;
 	for(let k=steps;k--;){ // short strides so running never skips a wall
-		body.x=onMap(body.x+sin(yaw)*stride);
-		body.z=onMap(body.z-cos(yaw)*stride);
+		const{x,z}=ahead(body,yaw,stride);
+		body.x=onMap(x);body.z=onMap(z);
 		collide(body)
 	}
 },
@@ -1145,7 +1144,7 @@ moveBody=(body,yaw,dist,dt)=>{
 	const y=clamp(body.y,body.ground,roofOver(body));
 	if(y!==body.y)assign(body,{y,vy:0})
 },
-// how much of the run shows at a speed, from 0 for the walk to 1 for the full run
+// 0 is the walk and 1 is the full run
 runShare=(body,speed)=>ease(...body.skeleton.gait.speeds,speed),
 poseBlend=dt=>min(1,RUN.blend*dt),
 plane=({x,z,ground})=>{
@@ -1212,7 +1211,7 @@ equip=weapon=>{
 	held=weapon;usesLeft=uses;cooldown=0;queued=false;
 	if(uses===Infinity)gun=weapon
 },
-pick=list=>list[floor(random()*list.length)],
+pick=list=>list[randomInt(list.length)],
 DEAL={
 	health:()=>{
 		const share=pick(CARDS.heals);
@@ -1263,14 +1262,14 @@ beside=(yaw,offset)=>{
 	const[x,y,z]=turnBy(yaw)(offset);
 	return{x:me.x+x,y:me.y+y,z:me.z+z}
 },
-gunAt=()=>beside(me.yaw,[...GUN.shoulder,0]),
+gunAt=()=>beside(me.yaw,SHOULDER),
 // at gun height, so the gun stays level
 mouseAim=()=>{
 	const{clientWidth:w,clientHeight:h}=canvas,{size,pitch}=WALK,gunUp=GUN.shoulder[1],
 		perPixel=size/min(w,h),
 		right=(mouse.x-w/2)*perPixel,up=(h/2-mouse.y)*perPixel,
-		ahead=(up-gunUp*cos(pitch))/sin(-pitch); // undoes the camera's tilt
-	return{...beside(isoYaw,[right,gunUp-MOVE.height/2,-ahead]),shape:MOVE}
+		forward=(up-gunUp*cos(pitch))/sin(-pitch); // undoes the camera's tilt
+	return{...beside(isoYaw,[right,gunUp-MOVE.height/2,-forward]),shape:MOVE}
 },
 aimGun=(target,dt)=>{
 	const from=gunAt(),t=hold>0||queued?1:GUN.turn*dt; // a shot needs the exact angle
@@ -1278,13 +1277,13 @@ aimGun=(target,dt)=>{
 	me.gunPitch=turnTo(me.gunPitch,target?atan2(chest(target)[1]-from.y,gap(from,target)):0,t)
 },
 // allows for the gun being held to the right
-yawToAim=body=>yawTo(me,body)-asin(min(1,GUN.shoulder[0]/gap(me,body))),
+yawToAim=body=>yawTo(me,body)-asin(min(1,SHOULDER_X/gap(me,body))),
 
 clearShot=alien=>!wallBetween(placeOf(gunAt()),chest(alien)),
 // the tilted view shifts anyone uphill or downhill of the gun
 seenAt=body=>{
 	const shift=(chest(body)[1]-gunAt().y)/tan(-WALK.pitch);
-	return{x:body.x+sin(isoYaw)*shift,z:body.z-cos(isoYaw)*shift}
+	return ahead(body,isoYaw,shift)
 },
 findTarget=()=>{
 	const from=gunAt(),way=mouse?yawTo(from,mouseAim()):me.yaw,
@@ -1323,7 +1322,7 @@ shootBullets=({pellets,damage,spray,range},shot)=>{
 throwGrenade=(weapon,shot)=>{
 	const{range,flight}=weapon,from=placeOf(gunAt()),
 		far=target?max(0,gap(me,target)-(target.frozen>0?0:target.speed*flight)):mouse?min(range,gap(me,mouseAim())):range/2,
-		x=me.x+sin(me.yaw)*far,z=me.z-cos(me.yaw)*far,
+		{x,z}=ahead(me,me.yaw,far),
 		goal=[x,target?target.y:groundAt(x,z),z],
 		velocity=divide(add(goal,from,-1),flight);
 	velocity[1]+=MOVE.gravity*flight/2;
@@ -1419,7 +1418,7 @@ hitWorld=(spots,before,site,{skeleton,size,ragdoll:{shape,sunk}},dt)=>spots.forE
 }),
 // a positive angle swings a hanging limb forward
 tilt=([x,y,z],angle)=>{const c=cos(angle),s=sin(angle);return[x,y*c-z*s,y*s+z*c]},
-// where the lean and bounce of the torso take a point of the standing figure
+// at is a point of the standing figure
 carry=({skeleton:{gait,points,limbs:[leg]},lean,run,phase},at)=>{
 	const hip=[0,points[leg.root].at[1],0],pitch=lean+gait.rock*run*cos(phase);
 	return add(add(hip,tilt(add(at,hip,-1),-pitch),1),[0,gait.bounce*run*sin(phase)**2,0],1) // furthest from standing when the legs are spread widest
@@ -1440,7 +1439,7 @@ gallopAngles=({phase},{lag,swing,fold})=>{
 // upper and lower half, both measured from straight down
 limbAngles=(body,limb)=>{
 	const{swing,run,gunPitch}=body;
-	if(limb.gunArm)return[PI/2+gunPitch,PI/2+gunPitch];
+	if(limb.gunArm)return Array(2).fill(PI/2+gunPitch);
 	const walk=limb.swing*swing,[upper,bend]=limb.gallop?gallopAngles(body,limb.gallop):runAngles(body,limb);
 	return[mix(walk,upper,run),mix(walk,upper+bend,run)]
 },
@@ -1457,7 +1456,7 @@ livePose=body=>{
 },
 // keeps the gun and its arm on the shoulder as the torso moves
 gunRow=()=>{
-	const shoulder=[...GUN.shoulder,0],shift=turnBy(me.yaw)(add(carry(me,shoulder),shoulder,-1));
+	const shift=turnBy(me.yaw)(add(carry(me,SHOULDER),SHOULDER,-1));
 	return[...add(placeOf(me),shift,1),...bodyRow(me).slice(3)]
 },
 newRagdoll=body=>({spots:livePose(body),shape:sizedShape(RAGDOLL.body,body.size),speeds:body.skeleton.points.map(()=>[0,0,0]),at:placeOf(body),sunk:[],stillFor:0,fallenFor:0,rows:null}),
@@ -1535,11 +1534,11 @@ flyBullet=(bullet,dt)=>{
 // the walk camera is orthographic, so clip space needs no divide
 onScreen=(x,y,z)=>[0,1].every(row=>abs(clip[row]*x+clip[4+row]*y+clip[8+row]*z+clip[12+row])<ALIEN.screenEdge),
 
-randomGenes=()=>upTo(GENES.codons*3).map(()=>floor(random()*4)),
+randomGenes=()=>upTo(GENES.codons*3).map(()=>randomInt(4)),
 // the earlier of two picks favors the fit, since each share runs fittest first
-pickParent=pool=>pool[min(floor(random()*pool.length),floor(random()*pool.length))],
+pickParent=pool=>pool[min(randomInt(pool.length),randomInt(pool.length))],
 crossover=(a,b)=>a.map((base,k)=>random()<.5?base:b[k]),
-mutate=genes=>genes.map(base=>random()<GENES.mutation?(base+1+floor(random()*3))%4:base),
+mutate=genes=>genes.map(base=>random()<GENES.mutation?(base+1+randomInt(3))%4:base),
 express=genes=>{
 	const codon=k=>genes[3*k]*16+genes[3*k+1]*4+genes[3*k+2],
 		[scale,strength,speed]=[0,2,4].map(k=>(codon(k)+codon(k+1))/126),
@@ -1583,7 +1582,7 @@ spawnWave=()=>{
 
 offScreenSpot=(from,yaw)=>{
 	for(let reach=0;;reach+=ALIEN.probe){
-		const x=from.x+sin(yaw)*reach,z=from.z-cos(yaw)*reach,y=groundAt(x,z);
+		const{x,z}=ahead(from,yaw,reach),y=groundAt(x,z);
 		if(max(abs(x),abs(z))>LIMIT)return null;
 		if(!onScreen(x,y,z))return{x,y,z}
 	}
@@ -1760,7 +1759,7 @@ frame=now=>{
 	uni.uTurn=WALK.blurTurn;drawInto(null);draw('blur',halfBlurred) // twice hides the sample pattern
 };
 
-function randomSeed(){return floor(random()*1e9)}
+function randomSeed(){return randomInt(1e9)}
 
 function readSave(){
 	try{return JSON.parse(localStorage.getItem(SAVE_KEY))}catch{return null} // some browsers block storage
@@ -1806,7 +1805,7 @@ MOMENT={
 	distance:({nearest})=>nearest?distanceName(nearest):'',
 	crowd:({around})=>around?nameFor(around,STYLE.crowd):'',
 	place:()=>me.indoors?'indoors':world.sites.some(isBeside)?'building':isOnHill()?'hill':'open',
-	trigger:({near})=>play.fired?'shooting':!near.length?'': // every weapon reaches medium
+	trigger:({near})=>play.fired?'shooting':!near.length?'': // near is enough, since every weapon reaches medium
 		play.readyFor<STYLE.every*STYLE.ready?'cooling down':
 		near.some(clearShot)?'holding fire':'no clear shot'
 },
@@ -1849,7 +1848,7 @@ watchPlay=dt=>{
 asSentences=parts=>parts.join('. '),
 describePlay=()=>{
 	const{time,start,moments,shots,kills,cratesPassed}=play,
-		cutShort=wait>0, // spawnWave describes a full wave before it resets wait
+		cutShort=wait>0, // moveHorde resets wait only after a full wave is described
 		list=(tallies,show)=>entries(tallies).map(([name,tally])=>`${name} ${show(tally)}`).join(', ')||'none';
 	return asSentences([
 		`played wave ${waves}${cutShort?` for ${time.toFixed(1)}s`:''}, health ${max(0,me.health).toFixed(1)}, moved ${round(me.walked-start.walked)}m, ended ${round(gap(me,start))}m from start${cratesPassed?`, crates passed ${cratesPassed}`:''}`,
