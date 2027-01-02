@@ -118,6 +118,8 @@ RAGDOLL={push:4, // meters per second per point of damage
 		alien:{neck:{pitch:[-.5,.2,.6],side:[-.5,0,.5]},
 			shoulder:{pitch:[-1,-.3,1.1],side:[-.2,.2,.7]},wrist:{pitch:[-1.6,-.5,.1],side:[-.1,0,.1]},
 			hip:{pitch:[-.9,.3,1.1],side:[-.2,.2,.7]},hock:{pitch:[-.3,.3,1.3],side:[-.1,0,.1]}}}},
+// reach is in radians, share is of the way to a joint's limit, rate is noise cells per radian of stride or per second
+WOBBLE={run:{reach:.2,rate:.3},ragdoll:{share:.6,rate:4}},
 GENES={codons:6,mutation:.06,
 	pool:20,allTime:.45,recent:.45,
 	elite:.35,fade:.9,
@@ -929,7 +931,7 @@ upload=(Y,nrm,lit,shade,trees,built)=>{
 
 // step ignores size, or small aliens could not climb onto a building floor
 sizedShape=({radius,height,step},size)=>({radius:radius*size,height:height*size,step}),
-newBody=(x,y,z,yaw,size=1)=>({x,y,z,yaw,size,shape:sizedShape(MOVE,size),vy:0,walked:0,phase:0,swing:0,run:0,lean:0,incline:0,gunYaw:0,gunPitch:0,ground:0,tint:[1,1,1],flash:0}),
+newBody=(x,y,z,yaw,size=1)=>({x,y,z,yaw,size,shape:sizedShape(MOVE,size),vy:0,walked:0,phase:0,noiseRow:random()*256,swing:0,run:0,lean:0,incline:0,gunYaw:0,gunPitch:0,ground:0,tint:[1,1,1],flash:0}),
 keys={},axis=(plus,minus)=>(keys[plus]||0)-(keys[minus]||0);
 
 let playing=false,walk=false,
@@ -1373,6 +1375,15 @@ wallBetween=(from,to)=>world.sites.some(({design,x,y,z,into,solids})=>{
 	})
 }),
 
+bodyNoise=noise(random),
+// each part reads its own row, so no two limbs or bodies drift alike
+wobble=(body,part,at)=>bodyNoise(at,body.noiseRow+part),
+runWobble=(body,part)=>WOBBLE.run.reach*body.run*wobble(body,part,body.phase*WOBBLE.run.rate),
+// a share of the room on either side, so it never passes a limit
+wanderRest=(body,part,[least,relaxed,most])=>{
+	const{share,rate}=WOBBLE.ragdoll,drift=wobble(body,part,body.ragdoll.time*rate);
+	return[least,mix(relaxed,drift>0?most:least,abs(drift)*share),most]
+},
 // mimics muscle, which resists near its limit and drifts back
 softLimit=(angle,before,[least,relaxed,most],dt)=>{
 	const{soft,damp,tension}=RAGDOLL,limit=angle>relaxed?most:least,moved=arc(before,angle),
@@ -1384,11 +1395,11 @@ spin=(spots,ids,turn,center=middleOf(spots,ids))=>{
 	for(const id of ids)move(spots[id],cross(turn,add(spots[id],center,-1)),1)
 },
 inertia=(spots,ids,center=middleOf(spots,ids))=>ids.reduce((sum,id)=>sum+distance(spots[id],center)**2,0),
-bendJoints=(spots,before,skeleton,dt)=>{
-	const posture=postureOf(spots,skeleton);
+bendJoints=(spots,before,body,dt)=>{
+	const{skeleton}=body,posture=postureOf(spots,skeleton);
 	for(const{id,ends,joint,parent,mirror,way}of skeleton.bones){
 		const{along,socket,angles}=posture[id],
-			bend=k=>softLimit(angles[k],before[id].angles[k],joint[k],dt),pitch=bend(0),side=bend(1),spread=cos(side),
+			bend=k=>softLimit(angles[k],before[id].angles[k],wanderRest(body,2*id+k,joint[k]),dt),pitch=bend(0),side=bend(1),spread=cos(side),
 			goal=fromFrame(socket,[mirror*sin(side),way*spread*cos(pitch),-spread*sin(pitch)],[0,0,0]),
 			turn=cross(along,goal),holder=parent?parent.ends:skeleton.core,
 			middle=middleOf(spots,ends),own=inertia(spots,ends,middle),other=inertia(spots,holder),total=own+other;
@@ -1419,8 +1430,9 @@ hitWorld=(spots,before,site,{skeleton,size,ragdoll:{shape,sunk}},dt)=>spots.forE
 // a positive angle swings a hanging limb forward
 tilt=([x,y,z],angle)=>{const c=cos(angle),s=sin(angle);return[x,y*c-z*s,y*s+z*c]},
 // at is a point of the standing figure
-carry=({skeleton:{gait,points,limbs:[leg]},lean,run,phase},at)=>{
-	const hip=[0,points[leg.root].at[1],0],pitch=lean+gait.rock*run*cos(phase);
+carry=(body,at)=>{
+	const{skeleton:{gait,points,limbs:[leg]},lean,run,phase}=body,hip=[0,points[leg.root].at[1],0],
+		pitch=lean+gait.rock*run*cos(phase)+runWobble(body,-1); // limbs use their root ids, which start at 0
 	return add(add(hip,tilt(add(at,hip,-1),-pitch),1),[0,gait.bounce*run*sin(phase)**2,0],1) // furthest from standing when the legs are spread widest
 },
 reachOf=([rest,reach],share)=>rest+reach*share,
@@ -1440,8 +1452,8 @@ gallopAngles=({phase},{lag,swing,fold})=>{
 limbAngles=(body,limb)=>{
 	const{swing,run,gunPitch}=body;
 	if(limb.gunArm)return Array(2).fill(PI/2+gunPitch);
-	const walk=limb.swing*swing,[upper,bend]=limb.gallop?gallopAngles(body,limb.gallop):runAngles(body,limb);
-	return[mix(walk,upper,run),mix(walk,upper+bend,run)]
+	const drift=runWobble(body,limb.root),walk=limb.swing*swing,[upper,bend]=limb.gallop?gallopAngles(body,limb.gallop):runAngles(body,limb);
+	return[mix(walk,upper,run),mix(walk,upper+bend,run)].map(angle=>angle+drift)
 },
 livePose=body=>{
 	const{points,limbs}=body.skeleton,face=turnBy(body.yaw),spots=points.map(({at})=>carry(body,at)),
@@ -1459,7 +1471,7 @@ gunRow=()=>{
 	const shift=turnBy(me.yaw)(add(carry(me,SHOULDER),SHOULDER,-1));
 	return[...add(placeOf(me),shift,1),...bodyRow(me).slice(3)]
 },
-newRagdoll=body=>({spots:livePose(body),shape:sizedShape(RAGDOLL.body,body.size),speeds:body.skeleton.points.map(()=>[0,0,0]),at:placeOf(body),sunk:[],stillFor:0,fallenFor:0,rows:null}),
+newRagdoll=body=>({spots:livePose(body),shape:sizedShape(RAGDOLL.body,body.size),speeds:body.skeleton.points.map(()=>[0,0,0]),at:placeOf(body),sunk:[],time:0,stillFor:0,fallenFor:0,rows:null}),
 shove=(body,dir,damage)=>{
 	const{speeds}=body.ragdoll??=newRagdoll(body),{core,limbs}=body.skeleton,speed=damage*RAGDOLL.push,
 		push=(id,amount)=>move(speeds[id],dir,amount);
@@ -1479,7 +1491,8 @@ tumble=(body,dt,pose)=>{
 		const before=ragdoll.spots,posture=postureOf(before,skeleton),
 			spots=before.map((spot,id)=>add(spot,ragdoll.speeds[id],h));
 		if(!pose)for(const spot of spots)spot[1]-=MOVE.gravity*h*h;
-		bendJoints(spots,posture,skeleton,h);
+		ragdoll.time+=h;
+		bendJoints(spots,posture,body,h);
 		// after the joints, or their soft limits would keep the legs bent
 		if(pose)spots.forEach((spot,id)=>move(spot,add(pose[id],spot,-1),skeleton.points[id].planted?1:grip));
 		for(let k=solves;k--;)keepLengths(spots,body);
