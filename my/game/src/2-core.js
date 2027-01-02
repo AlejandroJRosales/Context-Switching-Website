@@ -236,10 +236,8 @@ export class SpatialGrid {
     // Reused, so searches allocate nothing
     this.ringBuckets = [];
     this.ringKeys = [];
-    this.ringHead = [];
-    this.ringTail = [];
-    this.ringNext = [];
     this.nearD2 = Infinity;
+    this.inserts = 0;
   }
 
   _key(cx, cy) { return cy * this.cols + cx; }
@@ -270,6 +268,7 @@ export class SpatialGrid {
     const block = this.blocks[k >>> GRID_BLOCK_BITS] ??= new Array(GRID_BLOCK).fill(null);
     const bucket = block[k & (GRID_BLOCK - 1)] ??= [];
     bucket.push(entity);
+    this.inserts++;
     this.filled[k >>> 5] |= 1 << (k & 31);
   }
 
@@ -318,37 +317,6 @@ export class SpatialGrid {
     return n;
   }
 
-  // Cheaper than ringInto when most rings get visited. Ring k is chained from ringHead[k] by ringNext until -1
-  gatherRings() {
-    const cols = this.cols, rows = this.rows, filled = this.filled;
-    const { cx0, cx1, cy0, cy1, ccx, ccy, K, W } = this.rb;
-    const buckets = this.ringBuckets, keys = this.ringKeys, head = this.ringHead, tail = this.ringTail, next = this.ringNext;
-    for (let k = 0; k <= K; k++) head[k] = -1;
-    const c0 = ((cx0 % cols) + cols) % cols;
-    let n = 0;
-    for (let j = cy0; j <= cy1; j++) {
-      const row = (((j % rows) + rows) % rows) * cols, dj = Math.abs(j - ccy);
-      let c = c0;
-      for (let i = cx0; i <= cx1;) {
-        const k0 = row + c, run = Math.min(32 - (k0 & 31), cols - c, cx1 - i + 1);
-        let word = filled[k0 >>> 5] >>> (k0 & 31);
-        if (run < 32) word &= (1 << run) - 1;
-        while (word !== 0) {
-          const b = 31 - Math.clz32(word & -word), at = i + b, ring = Math.max(dj, Math.abs(at - ccx));
-          word &= word - 1;
-          buckets[n] = this.bucketAt(k0 + b);
-          keys[n] = ((j - cy0) * W + (at - cx0)) * BUCKET_KEY_SPAN;
-          next[n] = -1;
-          if (head[ring] < 0) head[ring] = n; else next[tail[ring]] = n;
-          tail[ring] = n++;
-        }
-        i += run;
-        c += run;
-        if (c === cols) c = 0;
-      }
-    }
-  }
-
   nearest(x, z, r, maxD2, live, beat = Infinity) {
     this.nearD2 = beat;
     if (this.blocks === null) return null;
@@ -386,6 +354,12 @@ export class SpatialGrid {
       }
     }
     return false;
+  }
+
+  // NaN with anything in or next to the cell, else a number that holds until an insert or a new cell, so a walker passes it back as `known`
+  emptyAround(x, z, known) {
+    const k = this.inserts * CELL_SPAN * CELL_SPAN + cellKey(Math.floor(x / this.cellSize), Math.floor(z / this.cellSize));
+    return k === known || !this.holdsAny(x, z, this.cellSize) ? k : NaN;
   }
 
   queryInto(out, x, z, r) {
@@ -475,6 +449,77 @@ export class ContactGrid {
     if (from === to) return n;
     this.runStart[n] = from; this.runEnd[n] = to;
     return n + 1;
+  }
+}
+
+// Bodies sorted by cell into flat arrays, so a wide search reads memory in order and loads only the bodies it wants
+export class BodyGrid {
+  constructor(bounds, cellSize) {
+    this.cellSize = cellSize;
+    // One spare cell all round, for a body pushed just past the edge
+    this.col0 = Math.floor(bounds.minX / cellSize) - 1; this.cols = Math.floor(bounds.maxX / cellSize) + 2 - this.col0;
+    this.row0 = Math.floor(bounds.minZ / cellSize) - 1; this.rows = Math.floor(bounds.maxZ / cellSize) + 2 - this.row0;
+    this.rowStart = new Int32Array(this.rows + 1);   // row j is entries rowStart[j] to rowStart[j + 1]
+    this.colNext = new Int32Array(this.cols + 1);
+    this.rowNext = new Int32Array(this.rows + 1);
+    this.filings = 0;
+    this.incoming = [];
+    this.body = [];
+    this.makeRoom(1024);
+  }
+
+  makeRoom(size) {
+    // As read from the list, then in cell order
+    this.inX = new Float64Array(size); this.inZ = new Float64Array(size); this.inCell = new Int32Array(size); this.inFiled = new Float64Array(size);
+    this.byCol = new Int32Array(size); this.order = new Int32Array(size);
+    this.x = new Float64Array(size); this.z = new Float64Array(size); this.col = new Int32Array(size); this.kind = new Uint8Array(size);
+  }
+
+  rowOf(z) { return Math.floor(z / this.cellSize) - this.row0; }
+  colOf(x) { return Math.floor(x / this.cellSize) - this.col0; }
+
+  rebuild(list) {
+    if (this.order.length < list.length) this.makeRoom(list.length * 2);
+    const { cols, rows, incoming, inX, inZ, inCell, inFiled, byCol, order, body, colNext, rowNext, rowStart } = this;
+    colNext.fill(0); rowNext.fill(0);
+    let n = 0;
+    for (const a of list) {
+      if (!a.alive) continue;
+      const x = a._fx = a.position.x, z = a._fz = a.position.z;
+      const col = Math.max(0, Math.min(cols - 1, this.colOf(x))), row = Math.max(0, Math.min(rows - 1, this.rowOf(z)));
+      const cell = row * cols + col;
+      if (a._cell !== cell) { a._cell = cell; a._filed = ++this.filings; }
+      incoming[n] = a; inX[n] = x; inZ[n] = z; inCell[n] = cell; inFiled[n++] = a._filed;
+      colNext[col + 1]++; rowNext[row + 1]++;
+    }
+    for (let c = 0; c < cols; c++) colNext[c + 1] += colNext[c];
+    for (let r = 0; r < rows; r++) rowNext[r + 1] += rowNext[r];
+    rowStart.set(rowNext);
+    // By column, then by row, which keeps the columns in order
+    for (let i = 0; i < n; i++) byCol[colNext[inCell[i] % cols]++] = i;
+    for (let k = 0; k < n; k++) { const i = byCol[k]; order[rowNext[Math.floor(inCell[i] / cols)]++] = i; }
+    // Bodies sharing a cell stand in the order they entered it, which settles ties between equals
+    for (let e = 1; e < n; e++) {
+      const i = order[e];
+      let to = e;
+      while (to > 0 && inCell[order[to - 1]] === inCell[i] && inFiled[order[to - 1]] > inFiled[i]) { order[to] = order[to - 1]; to--; }
+      order[to] = i;
+    }
+    for (let e = 0; e < n; e++) {
+      const i = order[e], a = incoming[i];
+      body[e] = a; this.x[e] = inX[i]; this.z[e] = inZ[i]; this.col[e] = inCell[i] % cols; this.kind[e] = a.kindId;
+    }
+    body.length = incoming.length = n;
+  }
+
+  queryInto(out, x, z, r) {
+    const { col, body, rowStart } = this;
+    const c0 = this.colOf(x - r), c1 = this.colOf(x + r);
+    let n = 0;
+    for (let row = Math.max(0, this.rowOf(z - r)), last = Math.min(this.rows - 1, this.rowOf(z + r)); row <= last; row++) {
+      for (let e = rowStart[row], end = rowStart[row + 1]; e < end && col[e] <= c1; e++) if (col[e] >= c0) out[n++] = body[e];
+    }
+    return n;
   }
 }
 

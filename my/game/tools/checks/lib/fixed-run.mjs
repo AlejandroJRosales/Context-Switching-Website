@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 export function fixRandomAndClock() {
   const SEED = 3132024, FIXED_MS = Date.UTC(2026, 11, 22, 18);
   let state = SEED;
-  window.reseed = () => { state = SEED; };
+  window.reseed = (from = SEED) => { state = from; };
   window.randomState = () => state;
   Math.random = () => {
     state = (state + 0x6D2B79F5) | 0;

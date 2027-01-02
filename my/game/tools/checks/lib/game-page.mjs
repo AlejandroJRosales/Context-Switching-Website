@@ -64,7 +64,11 @@ export async function openGame({ rootDir, pagePath = 'index.html', threeDir = nu
   await page.waitForFunction(() => { const c = document.getElementById('choose'); return c && c.offsetParent !== null; }, null, { timeout: 0 });
   const loadText = await page.evaluate(() => document.getElementById('steps').textContent);
   await page.evaluate(() => document.getElementById('chooseGo').click());
-  if (!fixedRun) await page.waitForTimeout(SETTLE_MS);
+  if (fixedRun) {
+    // Go finishes over several tasks that draw random numbers on no fixed schedule, so the seed restarts after them
+    await page.waitForFunction(() => document.getElementById('panel').classList.contains('hidden'));
+    await page.evaluate(() => window.reseed());
+  } else await page.waitForTimeout(SETTLE_MS);
   // Polled from here, since waitForFunction's own timeout missed on the slow page
   const until = async (fn, arg) => {
     const end = Date.now() + WAIT_LIMIT_MS;

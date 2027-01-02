@@ -4,7 +4,7 @@ import {
   COVER_CELL, OCC_TILE_BITS, OCC_TILE_MASK, OCC_TILE_WORDS, SPAWN_CLEAR, STREET_STEP
 } from './1-config.js';
 import {
-  gridOf, fileInGrid, flattenCells, cellKey, bounds, pointInRing, closestOnRing, rowCrossings, shareAlongSegment
+  gridOf, fileInGrid, flattenCells, cellKey, bounds, ringArea, pointInRing, closestOnRing, rowCrossings, shareAlongSegment
 } from './2-core.js';
 import {
   groundAt, isWaterAt, baseAt
@@ -123,16 +123,37 @@ const nearWalls = {
     return (word & bit) === 0 ? -1 : this.rank[k >>> 5] + bitCount(word & (bit - 1));
   },
 
-  touch(x, z, r, solidFrom, headY) {
+  // -1 past the walls' bounds
+  cellAt(x, z) {
     if (this.stale) this.build();
     const cx = Math.floor(x / NEAR_WALL_CELL) - this.x0, cz = Math.floor(z / NEAR_WALL_CELL) - this.z0;
-    if (!(cx >= 0 && cz >= 0 && cx < this.cols && cz < this.rows)) return false;
-    const n = this.listOf(cz * this.cols + cx);
+    return cx >= 0 && cz >= 0 && cx < this.cols && cz < this.rows ? cz * this.cols + cx : -1;
+  },
+
+  // Moves the body out of the first solid past index `tried` that it touches, and gives that solid's index or -1
+  pushFrom(tried, pos, r, solidFrom, headY) {
+    const k = this.cellAt(pos.x, pos.z), n = k < 0 ? -1 : this.listOf(k);
+    if (n < 0) return -1;
+    for (let i = this.start[n], iEnd = this.start[n + 1]; i < iEnd; i++) {
+      const idx = this.walls[i];
+      if (idx > tried && pushOut(idx, pos, r, solidFrom, headY)) return idx;
+    }
+    return -1;
+  },
+
+  touch(x, z, r, solidFrom, headY) {
+    const k = this.cellAt(x, z), n = k < 0 ? -1 : this.listOf(k);
     if (n < 0) return false;
     for (let i = this.start[n], iEnd = this.start[n + 1]; i < iEnd; i++) if (wallContact(this.walls[i], x, z, r, solidFrom, headY) !== null) return true;
     return false;
   }
 };
+
+// The cell at x, z if no wall reaches a body in it, else NaN. A body's last answer as `known` spares the lookup within one cell
+export function wallFreeCell(x, z, known) {
+  const k = nearWalls.cellAt(x, z);
+  return k === known || k < 0 || nearWalls.listOf(k) < 0 ? k : NaN;
+}
 
 // Null without a touch. Below solidFrom a body steps onto the piece instead
 function wallContact(idx, x, z, r, solidFrom, headY) {
@@ -147,6 +168,17 @@ function wallContact(idx, x, z, r, solidFrom, headY) {
   return inside || c.d < r ? c : null;
 }
 
+// Moves the body out of one solid, and gives whether it touched
+function pushOut(idx, pos, r, solidFrom, headY) {
+  const c = wallContact(idx, pos.x, pos.z, r, solidFrom, headY);
+  if (c === null) return false;
+  const dx = c.inside ? c.x - pos.x : pos.x - c.x, dz = c.inside ? c.z - pos.z : pos.z - c.z;
+  const len = Math.hypot(dx, dz) || 1;
+  pos.x = c.x + (dx / len) * r;
+  pos.z = c.z + (dz / len) * r;
+  return true;
+}
+
 // Callers substep so thin walls are not skipped
 export function resolveCollisions(pos, r = PLAYER_RADIUS,
   feetY = pos.y - EYE_HEIGHT, headY = pos.y + HEAD_CLEAR, stepUp = 0) {
@@ -154,31 +186,36 @@ export function resolveCollisions(pos, r = PLAYER_RADIUS,
   let pushed = false;
 
   for (let pass = 0; pass < 4; pass++) {
-    if (r <= NPC_RADIUS && !nearWalls.touch(pos.x, pos.z, r, solidFrom, headY)) break;   // clears most creatures at once
-    let moved = false;
     // Solids are filed under every cell they touch, so only the circle's own cells matter
     const cx0 = Math.floor((pos.x - r) / GRID_CELL), cx1 = Math.floor((pos.x + r) / GRID_CELL);
     const cz0 = Math.floor((pos.z - r) / GRID_CELL), cz1 = Math.floor((pos.z + r) / GRID_CELL);
     const oneCell = cx0 === cx1 && cz0 === cz1;   // true means no solid can come up twice, so none is stamped
-    if (!oneCell && ++collision.stampNo >= 0xffffffff) { collision.solidStamp.fill(0); collision.stampNo = 1; }
+    let moved = false, settled = false, tried = -1;   // solids up to index `tried` are done in this pass
+    if (r <= NPC_RADIUS) {
+      if (!oneCell) { if (!nearWalls.touch(pos.x, pos.z, r, solidFrom, headY)) break; }
+      // The short list runs in the same order as the wide cell's, and holds all a body can touch while it stays in that cell
+      else while (!settled && Math.floor((pos.x - r) / GRID_CELL) === cx0 && Math.floor((pos.x + r) / GRID_CELL) === cx0 &&
+        Math.floor((pos.z - r) / GRID_CELL) === cz0 && Math.floor((pos.z + r) / GRID_CELL) === cz0) {
+        const hit = nearWalls.pushFrom(tried, pos, r, solidFrom, headY);
+        if (hit < 0) settled = true;
+        else { tried = hit; moved = true; }
+      }
+    }
+    if (!settled) {
+      if (!oneCell && ++collision.stampNo >= 0xffffffff) { collision.solidStamp.fill(0); collision.stampNo = 1; }
+      for (let gx = cx0; gx <= cx1; gx++) {
+        for (let gz = cz0; gz <= cz1; gz++) {
+          const bucket = collision.wallGrid.get(cellKey(gx, gz));
+          if (!bucket) continue;
 
-    for (let gx = cx0; gx <= cx1; gx++) {
-      for (let gz = cz0; gz <= cz1; gz++) {
-        const bucket = collision.wallGrid.get(cellKey(gx, gz));
-        if (!bucket) continue;
-
-        for (const idx of bucket) {
-          if (!oneCell) {
-            if (collision.solidStamp[idx] === collision.stampNo) continue;
-            collision.solidStamp[idx] = collision.stampNo;
+          for (const idx of bucket) {
+            if (idx <= tried) continue;
+            if (!oneCell) {
+              if (collision.solidStamp[idx] === collision.stampNo) continue;
+              collision.solidStamp[idx] = collision.stampNo;
+            }
+            if (pushOut(idx, pos, r, solidFrom, headY)) moved = true;
           }
-          const c = wallContact(idx, pos.x, pos.z, r, solidFrom, headY);
-          if (c === null) continue;
-          const dx = c.inside ? c.x - pos.x : pos.x - c.x, dz = c.inside ? c.z - pos.z : pos.z - c.z;
-          const len = Math.hypot(dx, dz) || 1;
-          pos.x = c.x + (dx / len) * r;
-          pos.z = c.z + (dz / len) * r;
-          moved = true;
         }
       }
     }
@@ -387,9 +424,12 @@ export const cover = {
   pieceStart: new Int32Array(1),   // piece k is pieces[pieceStart[k]] to pieces[pieceStart[k + 1]]
   // Flat, so blocks() indexes an array instead of hashing a key per cell
   flat: [], fx0: 0, fz0: 0, fw: 0, fh: 0,
+  filled: new Int32Array(0),   // one bit per cell of flat, so a line over open ground reads almost no memory
+  // Per piece its circle's x, z and radius, which clear most pieces a line only passes near
+  circles: new Float64Array(0),
 
   reset() { this.clear(); },
-  clear() { this.items = []; this.grid = new Map(); this.stamp = new Uint32Array(0); this.no = 0; this.flat = []; this.fw = this.fh = 0; this.pieces = new Float64Array(0); this.pieceStart = new Int32Array(1); },
+  clear() { this.items = []; this.grid = new Map(); this.stamp = new Uint32Array(0); this.no = 0; this.filled = new Int32Array(0); this.circles = new Float64Array(0); this.flat = []; this.fw = this.fh = 0; this.pieces = new Float64Array(0); this.pieceStart = new Int32Array(1); },
 
   add(list) {
     if (!list.length) return;
@@ -422,6 +462,22 @@ export const cover = {
 
   index() {
     ({ x0: this.fx0, z0: this.fz0, cols: this.fw, rows: this.fh, cells: this.flat } = flattenCells(this.grid));
+    this.filled = new Int32Array((this.flat.length + 31) >>> 5);
+    this.flat.forEach((bucket, k) => { if (bucket !== null) this.filled[k >>> 5] |= 1 << (k & 31); });
+    this.circles = new Float64Array(3 * this.items.length);
+    this.items.forEach(({ pts, minX, maxX, minZ, maxZ }, i) => {
+      // The sides of a piece that is not convex can close off ground outside it, so a circle would miss some
+      const radius = this.isConvex(i, pts) ? Math.hypot(maxX - minX, maxZ - minZ) / 2 + LAND_EPS : Infinity;
+      this.circles.set([(minX + maxX) / 2, (minZ + maxZ) / 2, radius], 3 * i);
+    });
+  },
+
+  // True when every corner lies inside every side and the piece has some area
+  isConvex(i, pts) {
+    for (let e = this.pieceStart[i] + 2; e < this.pieceStart[i + 1]; e += 3) {
+      for (const [x, z] of pts) if (this.pieces[e] * x + this.pieces[e + 1] * z > this.pieces[e + 2] + 1e-6) return false;
+    }
+    return Math.abs(ringArea(pts)) > 1e-4;
   },
 
   // Cyrus-Beck clip against each piece on the line's cells
@@ -430,13 +486,16 @@ export const cover = {
     const dx = bx - ax, dz = bz - az, dy = by - ay;
     if (++this.no >= 0xffffffff) { this.stamp.fill(0); this.no = 1; }
     const flat = this.flat, fx0 = this.fx0, fz0 = this.fz0, fw = this.fw, fh = this.fh, pieces = this.pieces, pieceStart = this.pieceStart;
+    const filled = this.filled, circles = this.circles, length = Math.sqrt(dx * dx + dz * dz);
     const walk = _coverWalk;
     walk.start(ax, az, bx, bz, COVER_CELL);
     do {
       const fc = walk.cx - fx0, fr = walk.cz - fz0;
-      const bucket = fc >= 0 && fr >= 0 && fc < fw && fr < fh ? flat[fr * fw + fc] : null;
-      if (bucket) {
-        for (const k of bucket) {
+      const cell = fr * fw + fc;
+      if (fc >= 0 && fr >= 0 && fc < fw && fr < fh && (filled[cell >>> 5] & (1 << (cell & 31))) !== 0) {
+        for (const k of flat[cell]) {
+          const c = 3 * k;
+          if (Math.abs((circles[c] - ax) * dz - (circles[c + 1] - az) * dx) > circles[c + 2] * length) continue;
           if (this.stamp[k] === this.no) continue;
           this.stamp[k] = this.no;
           const first = pieceStart[k], end = pieceStart[k + 1];
@@ -620,6 +679,16 @@ export function shellAt(x, z) {
     return v === SHELL_AMBIG ? shellAtExact(x, z) : v;
   }
   return -1;
+}
+
+// True where no footprint can touch the box
+export function shellFree(x0, z0, x1, z1) {
+  const R = shellRas;
+  if (R.cells === null) return collision.shells.length === 0;
+  const c0 = Math.max(0, Math.floor((x0 - R.x0) * R.inv)), c1 = Math.min(R.cols - 1, Math.floor((x1 - R.x0) * R.inv));
+  const r0 = Math.max(0, Math.floor((z0 - R.z0) * R.inv)), r1 = Math.min(R.rows - 1, Math.floor((z1 - R.z0) * R.inv));
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (R.cells[r * R.cols + c] !== SHELL_OUT) return false;
+  return true;
 }
 
 // Once edge cells are marked AMBIG, one centre test per run of cells is enough

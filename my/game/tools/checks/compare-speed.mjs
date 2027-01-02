@@ -13,6 +13,8 @@ const BLOCK_TICKS = 20, WARM_BLOCKS = 12;   // the first blocks run while the br
 async function runBlock({ ticks, stepsOnly }) {
   const [{ ecosystem }, { perfProbe }, { NPC_TICK_S }] = await Promise.all(['7f-sim', '2-core', '1-config'].map(name => import(`/src/${name}.js`)));
   window.gameNow ??= 1000;
+  // Ground pictures finishing between blocks draw random numbers too, so each block goes on from its last one's end
+  window.reseed(window.blockEndState);
   perfProbe.setOn(true);
   perfProbe.rows.length = 0;
   const t0 = performance.now();
@@ -22,7 +24,10 @@ async function runBlock({ ticks, stepsOnly }) {
   }
   const sums = { wall: (performance.now() - t0) / ticks };
   for (const row of perfProbe.rows) for (const name in row) sums[name] = (sums[name] || 0) + row[name] / ticks;
-  return { sums, tick: ecosystem.ticks };
+  window.blockEndState = window.randomState();
+  let positions = 0, health = 0;
+  for (const a of ecosystem.animals) { positions += a.position.x * 3 + a.position.z; health += a.health; }
+  return { sums, state: [ecosystem.ticks, window.blockEndState, ecosystem.animals.length, ecosystem.plants.length, positions, health].join() };
 }
 
 // A busy moment on the machine lands on one block and not its partner, so medians ignore it
@@ -36,12 +41,14 @@ for (let load = 1; load <= loads; load++) {
   for (const rootDir of [oldRoot, newRoot]) games.push(await openGame({ rootDir, threeDir, mode, city, size: 'medium', fixedRun: true }));
   const runs = [[], []];
   for (let block = -WARM_BLOCKS; block < blocks; block++) {
+    const states = [];
     for (const which of block % 2 === 0 ? [0, 1] : [1, 0]) {
-      const { sums, tick } = await games[which].page.evaluate(runBlock, { ticks: BLOCK_TICKS, stepsOnly });
-      if (block >= 0) runs[which].push({ ...sums, tick });
+      const { sums, state } = await games[which].page.evaluate(runBlock, { ticks: BLOCK_TICKS, stepsOnly });
+      states.push(state);
+      if (block >= 0) runs[which].push(sums);
     }
+    if (states[0] !== states[1]) throw new Error('The two versions did different work, so their times cannot be compared');
   }
-  if (runs[0].at(-1).tick !== runs[1].at(-1).tick) throw new Error('The two runs did not advance together');
   for (const game of games) { for (const e of game.errors) console.log('  ' + e); await game.close(); }
   const line = [];
   for (const name of ['wall', 'step', 'animals', 'collisions', 'drawEcosystem', 'render', 'frame']) {

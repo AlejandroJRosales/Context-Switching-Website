@@ -188,6 +188,14 @@ export const cityWater = {
     return this.mask[r * this.cols + c] === 1;
   },
 
+  // True where no cell the box touches is wet
+  dryOver(x0, z0, x1, z1) {
+    const c0 = Math.max(0, Math.floor((x0 - this.x0) / WATER_CELL)), c1 = Math.min(this.cols - 1, Math.floor((x1 - this.x0) / WATER_CELL));
+    const r0 = Math.max(0, Math.floor((z0 - this.z0) / WATER_CELL)), r1 = Math.min(this.rows - 1, Math.floor((z1 - this.z0) / WATER_CELL));
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (this.mask[r * this.cols + c] === 1) return false;
+    return true;
+  },
+
   cellDepth(c, r) {
     if (c < 0 || r < 0 || c >= this.cols || r >= this.rows) return 0;
     const v = this.dist[r * this.cols + c];
@@ -477,6 +485,15 @@ export const paving = {
   cellLift(column, row) {
     const inside = column >= 0 && row >= 0 && column < this.size && row < this.size;
     return inside ? this.LIFTS[this.cells[row * this.size + column]] : 0;
+  },
+
+  // True where liftAt is 0 all over the box
+  bareOver(x0, z0, x1, z1) {
+    const first = metres => Math.floor((metres + this.half) / PAVING_CELL - 0.5);
+    for (let row = first(z0), lastRow = first(z1) + 1; row <= lastRow; row++) {
+      for (let column = first(x0), lastColumn = first(x1) + 1; column <= lastColumn; column++) if (this.cellLift(column, row) !== 0) return false;
+    }
+    return true;
   },
 
   // Blended between cells, so walking onto a path is a short ramp and the view does not jump

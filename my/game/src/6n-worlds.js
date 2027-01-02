@@ -3,7 +3,7 @@ import {
   roadWidth, PATH_KINDS, NPC_DEER_POPULATION, NPC_PLANT_POPULATION, PLANT_REGROW_P, PLANT_SPOT_TRIES, DEER_GREEN_SHARE,
   DEER_AREAS, WILD_FLOAT_DEPTH, NPC_CITY_PEOPLE_WEIGHT, NPC_WILD_PEOPLE_WEIGHT, NPC_UNIT, CONFIG, CABIN_SIDE_REACH,
   CABIN_SCALE, CABIN_M, WILD_LOOK, MIX_BLEND, MIX_RING_MIN, MIX_RING_MAX, MIX_PARK_SHARE, MIX_SINK, CAR_WID,
-  APOCALYPSE, TREE_MODELS
+  APOCALYPSE, TREE_MODELS, GROUND_PATCH, GROUND_PATCH_MARGIN
 } from './1-config.js';
 import {
   ringArea, bounds, pointInRing, invalidate, smoothstep, wrapAngle
@@ -15,7 +15,7 @@ import {
   providers
 } from './4-provider.js';
 import {
-  collision, cover, shellAt, isOpen, addSolids, resetObstacles
+  collision, cover, shellAt, shellFree, isOpen, addSolids, resetObstacles
 } from './5-collision.js';
 import {
   elevation
@@ -51,6 +51,8 @@ import {
   places, placeFoodBoxes, clearFoodBoxes
 } from './6m-places.js';
 
+const PATCH = { other: 0, bare: 1, paved: 2 };   // other has a building or water, so it needs the full test
+
 export class CityWorld {
   constructor(features, radius, opts, habitat = null) {
     this.kind = 'city';
@@ -69,6 +71,7 @@ export class CityWorld {
     this.roadIdx = null;
     this.segs = [];
     this.segTotal = 0;
+    this.patches = new Uint8Array(0); this.patchCols = 0; this.patchHalf = 0;
   }
 
   build() {
@@ -85,6 +88,26 @@ export class CityWorld {
     streets.build(f, h, f.props);
     buildProps(f.props, f.roads);
     placeFoodBoxes(this);
+    this.markPatches(h);
+  }
+
+  // One small map of what each patch of ground holds, so a step over open ground reads it instead of the building, water and paving maps
+  markPatches(h) {
+    const n = this.patchCols = Math.ceil(2 * h / GROUND_PATCH);
+    this.patchHalf = h;
+    this.patches = new Uint8Array(n * n);
+    for (let row = 0, k = 0; row < n; row++) {
+      for (let column = 0; column < n; column++, k++) {
+        const x = column * GROUND_PATCH - h, z = row * GROUND_PATCH - h, e = GROUND_PATCH_MARGIN;
+        const box = [x - e, z - e, x + GROUND_PATCH + e, z + GROUND_PATCH + e];
+        this.patches[k] = !shellFree(...box) || !cityWater.dryOver(...box) ? PATCH.other : paving.bareOver(...box) ? PATCH.bare : PATCH.paved;
+      }
+    }
+  }
+
+  patchAt(x, z) {
+    const column = Math.floor((x + this.patchHalf) / GROUND_PATCH), row = Math.floor((z + this.patchHalf) / GROUND_PATCH);
+    return column >= 0 && row >= 0 && column < this.patchCols && row < this.patchCols ? this.patches[row * this.patchCols + column] : PATCH.other;
   }
 
   teardown() {
@@ -114,6 +137,13 @@ export class CityWorld {
 
   // Water reports its surface with the bed as `dip`, so everyone swims alike
   surface(x, z, out) {
+    const patch = this.patchAt(x, z);
+    if (patch !== PATCH.other) {
+      out.base = elevation.at(x, z) + (patch === PATCH.bare ? 0 : paving.liftAt(x, z));
+      out.dip = 0;
+      out.float = WILD_FLOAT_DEPTH;
+      return;
+    }
     const i = shellAt(x, z);
     out.base = i >= 0 && !collision.shells[i].raised ? collision.shells[i].floor : this.surfaceAt(x, z);
     out.dip = i >= 0 ? 0 : -cityWater.depthAt(x, z);

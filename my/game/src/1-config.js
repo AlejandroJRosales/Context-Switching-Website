@@ -388,6 +388,7 @@ export const PLANT_SPOT_TRIES = 30;
 export const PLANT_SIGHT_CELL = 15;
 export const NPC_CONTACT_CELL = 1.5;
 export const RULE_THINK_TICKS = 20;
+export const SCAN_SLACK_M = 2;   // more than any shove, fall or car moves a body in one tick, past the drift already counted
 // The flee can start up to RULE_THINK_TICKS later, on the next think
 export const NPC_REACT_S = 0.5;
 export const RULE_SPRINT_DIST = 10;
@@ -636,6 +637,8 @@ export const NPC_BODY_R = 1.2;     // metres
 export const NPC_STATS_R = 0.7;
 export const NPC_STATS_UP = 0.55;
 export const WATER_CELL = 1;
+export const GROUND_PATCH = 4;   // metres
+export const GROUND_PATCH_MARGIN = 0.01;   // so rounding at a patch's edge never reaches an unchecked cell
 export const PAVING_CELL = 0.5;   // small enough that a narrow path keeps a full-height middle
 export const OCC_CELL = 0.25;
 export const OCC_INV = 1 / OCC_CELL;
