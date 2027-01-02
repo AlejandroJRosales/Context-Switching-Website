@@ -3,8 +3,7 @@ import {
   EMOJI_FONT, BAR_TEXT_WIDTHS_MAX, NPC_RIG_TOP, NPC_UNIT, NPC_STATS_R, NPC_STATS_UP, BAR_STEPS, BAR_RELEASE_TICKS,
   ARROW_STEPS, BAR_W_M, BAR_ABOVE, BAR_COLORS, BAR_ICONS, FAR_STAT_MAX, FAR_PANEL_SCALE, FAR_PAGE_PX, FAR_CELL_GUTTER,
   FAR_REDRAW_MAX, BAR_CANVAS_W, BAR_CANVAS_H, BAR_ROW_H, BAR_TEXT_FONT, BAR_ROW_GAP, BAR_SPRITE_CANVAS_H, BAR_H_M,
-  LOBE_RADIUS, LOBE_COLS, BRAIN_SCALE, BRAIN_HALF_H, BRAIN_ABOVE, VITALS_MODES, VITALS_CYCLES, BRAIN_DIM,
-  BRAIN_BUILDS_PER_TICK, NEED_FULL
+  VITALS_MODES, VITALS_CYCLES, BRAIN_BUILDS_PER_TICK, NEED_FULL
 } from './1-config.js';
 import {
   fmt
@@ -28,11 +27,14 @@ import {
   ecosystem, Animal
 } from './7f-sim.js';
 import {
-  BrainView, LOBE_CENTERS
+  BrainView
 } from './7g-brain-view.js';
 import {
   updateNpcFrustum, npcOnScreen
 } from './7h-view-frustum.js';
+import {
+  animalRenderer
+} from './7n-animal-renderer.js';
 
 const STAT_LABEL_MAX = 100;
 const BAR_PAD = 4;            // px
@@ -61,20 +63,8 @@ class HealthBars {
     this.freeCells = [];
     this.addPage();              // made at load so compileAsync builds its shader
 
-    const c = new THREE.Color();
-
-    const lobeGeo = new THREE.IcosahedronGeometry(LOBE_RADIUS * BRAIN_SCALE, 0);
-    this.farLobes = new THREE.InstancedMesh(lobeGeo, new THREE.MeshBasicMaterial({ toneMapped: false }), FAR_STAT_MAX * 2);
-    this.farLobes.setColorAt(0, c.set(0));
-    this.farLobes.frustumCulled = false;
-    this.farLobes.count = 0;
-    this.farLobes.visible = false;
-    scene.add(this.farLobes);
-    this.lobeBase = LOBE_COLS.map(h => new THREE.Color(h));
-
     this._right = new THREE.Vector3();
     this._up = new THREE.Vector3();
-    this._c = new THREE.Color();
     this._lists = [null, null];
     this.tick = 0;
     this.mode = VITALS_CYCLES.observer.start;   // a VITALS_MODES key
@@ -104,13 +94,6 @@ class HealthBars {
       if (bar.brain) bar.brain.hide();
     }
     for (const page of this.pages) perf.instances(page.mesh, 0);
-    perf.instances(this.farLobes, 0);
-  }
-
-  firing(act) {
-    let n = 0;
-    for (let i = 0; i < act.length; i++) if (act[i] >= 1.0) n++;
-    return n / act.length;
   }
 
   addPage() {
@@ -215,15 +198,6 @@ class HealthBars {
     ctx.beginPath(); ctx.moveTo(0, -6 * u); ctx.lineTo(-2.5 * u, -2 * u); ctx.lineTo(2.5 * u, -2 * u);
     ctx.closePath(); ctx.fill();
     ctx.restore();
-  }
-
-  // An animal with no brain has its panel where the brain would be
-  brainY(barY) {
-    return barY + BRAIN_ABOVE + BRAIN_HALF_H * BRAIN_SCALE;
-  }
-
-  panelY(barY, hasBrain) {
-    return hasBrain ? barY + 2 * BRAIN_ABOVE + 2 * BRAIN_HALF_H * BRAIN_SCALE : barY;
   }
 
   // A corpse has no headings, since it senses nothing
@@ -369,7 +343,7 @@ class HealthBars {
     const tick = ++this.tick;
     const now = ecosystem.time;
     const vals = [0, 0, 0, 0], arrows = [-1, -1, -1, -1];
-    const showPanel = this.view.panel;   // true means stats panels draw over the brains
+    const showPanel = this.view.panel;   // true means stats panels draw over the heads
     const seen = this.seen;
     seen.clear();
 
@@ -381,7 +355,6 @@ class HealthBars {
     BrainView.syncViewport();
     let builds = 0;
     let nf = 0;
-    let nl = 0;
     let redraws = 0;
     for (const page of this.pages) page.n = 0;
 
@@ -392,7 +365,6 @@ class HealthBars {
     const r0 = 1 - (yy + zz), r1 = xy + wz, r2 = xz - wy;
     const r4 = xy - wz, r5 = 1 - (xx + zz), r6 = yz + wx;
     const r8 = xz + wy, r9 = yz - wx, r10 = 1 - (xx + yy);
-    const lobeArr = this.farLobes.instanceMatrix.array;
 
     const lists = this._lists;
     lists[0] = animals; lists[1] = corpses;
@@ -407,45 +379,27 @@ class HealthBars {
       const d2 = ex * ex + ey * ey + ez * ez;
       if (d2 > farMax2) continue;
       const barY = this.headTop(a) + BAR_ABOVE;
-      if (!npcOnScreen(px, barY + NPC_STATS_UP, pz, NPC_STATS_R)) continue;
-      const nn = a.brain;
-      const statY = this.panelY(barY, nn !== null);
-      if (d2 > lod2) {
-        if (nf >= FAR_STAT_MAX) continue;
-
-        if (showPanel) {
-          let cell = this.farCells.get(a);
-          if (!cell) { cell = this.takeCell(); this.farCells.set(a, cell); }
-          cell.tick = tick;
-          this.readStats(a, now, vals, arrows);
-          if (redraws < FAR_REDRAW_MAX && this.draw(cell, vals, arrows, a)) redraws++;
-          if (cell.key !== -1) {   // an unpainted cell waits for spare redraws
-            const page = cell.page, k = page.n++, o = k * 16, arr = page.mesh.instanceMatrix.array;
-            // Faces the viewer like the near sprite
-            arr[o] = r0; arr[o + 1] = r1; arr[o + 2] = r2; arr[o + 3] = 0;
-            arr[o + 4] = r4; arr[o + 5] = r5; arr[o + 6] = r6; arr[o + 7] = 0;
-            arr[o + 8] = r8; arr[o + 9] = r9; arr[o + 10] = r10; arr[o + 11] = 0;
-            arr[o + 12] = px; arr[o + 13] = statY; arr[o + 14] = pz; arr[o + 15] = 1;
-            page.cellUv.array[k * 2] = cell.u;
-            page.cellUv.array[k * 2 + 1] = cell.v;
-          }
-        }
-
-        if (nn) {
-          const by = this.brainY(barY);
-          const fireA = a.alive ? this.firing(nn.actA) : 0, fireB = a.alive ? this.firing(nn.actB) : 0;   // a corpse's brain is still
-          const sin = Math.sin(a.facingAngle), cos = Math.cos(a.facingAngle);
-          for (let l = 0; l < 2; l++) {
-            const o = (nl * 2 + l) * 16, ahead = LOBE_CENTERS[l].z * BRAIN_SCALE;   // where the near brain has this lobe
-            lobeArr[o + 12] = px + sin * ahead;
-            lobeArr[o + 13] = by + LOBE_CENTERS[l].y * BRAIN_SCALE;
-            lobeArr[o + 14] = pz + cos * ahead;
-            const k = BRAIN_DIM + (1 - BRAIN_DIM) * (l === 0 ? fireA : fireB);
-            this.farLobes.setColorAt(nl * 2 + l, this._c.copy(this.lobeBase[l]).multiplyScalar(k));
-          }
-          nl++;
-        }
+      const nn = a.brain, far = d2 > lod2;   // far people are flat pictures with closed heads, so only near ones show a brain
+      const panelSeen = npcOnScreen(px, barY + NPC_STATS_UP, pz, NPC_STATS_R);
+      const headSeen = nn !== null && !far && !animalRenderer.isCulled(a);   // a close or fallen body can be in view while its panel is not
+      if (!panelSeen && !headSeen) continue;
+      if (far) {
+        if (!showPanel || nf >= FAR_STAT_MAX) continue;
         nf++;
+        let cell = this.farCells.get(a);
+        if (!cell) { cell = this.takeCell(); this.farCells.set(a, cell); }
+        cell.tick = tick;
+        this.readStats(a, now, vals, arrows);
+        if (redraws < FAR_REDRAW_MAX && this.draw(cell, vals, arrows, a)) redraws++;
+        if (cell.key === -1) continue;   // an unpainted cell waits for spare redraws
+        const page = cell.page, k = page.n++, o = k * 16, arr = page.mesh.instanceMatrix.array;
+        // Faces the viewer like the near sprite
+        arr[o] = r0; arr[o + 1] = r1; arr[o + 2] = r2; arr[o + 3] = 0;
+        arr[o + 4] = r4; arr[o + 5] = r5; arr[o + 6] = r6; arr[o + 7] = 0;
+        arr[o + 8] = r8; arr[o + 9] = r9; arr[o + 10] = r10; arr[o + 11] = 0;
+        arr[o + 12] = px; arr[o + 13] = barY; arr[o + 14] = pz; arr[o + 15] = 1;
+        page.cellUv.array[k * 2] = cell.u;
+        page.cellUv.array[k * 2 + 1] = cell.v;
         continue;
       }
 
@@ -461,7 +415,7 @@ class HealthBars {
       if (showPanel) {
         this.readStats(a, now, vals, arrows);
         this.draw(bar, vals, arrows, a);
-        bar.sprite.position.set(px, statY, pz);
+        bar.sprite.position.set(px, barY, pz);
       }
       bar.sprite.visible = showPanel;
 
@@ -474,7 +428,7 @@ class HealthBars {
         builds++;
       }
       bar.brain.update(a.alive, now);
-      bar.brain.place(px, this.brainY(barY), pz, a.facingAngle);
+      bar.brain.place(animalRenderer.headPose(a));
     }
     for (const [a, bar] of this.bars) {
       const listed = seen.has(a);
@@ -496,8 +450,6 @@ class HealthBars {
       perf.instances(page.mesh, page.n);
       if (page.n) page.cellUv.needsUpdate = true;
     }
-    perf.instances(this.farLobes, nl * 2);
-    perf.instanceColors(this.farLobes, nl * 2);
   }
 }
 

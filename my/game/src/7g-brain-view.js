@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  BRAIN_SCALE, BRAIN_IN_GROUPS, BRAIN_GROUP_COLS, LOBE_COLS, BRAIN_OUT_COL, BRAIN_AXON_COLS, BRAIN_LAYOUT, BRAIN_CELL,
+  BRAIN_IN_HEAD, BRAIN_IN_GROUPS, BRAIN_GROUP_COLS, LOBE_COLS, BRAIN_OUT_COL, BRAIN_AXON_COLS, BRAIN_LAYOUT, BRAIN_CELL,
   BRAIN_DENDRITE, BRAIN_AXON, BRAIN_SPIKE, BRAIN_LIGHT
 } from './1-config.js';
 import { seededRandom, TWO_PI } from './2-core.js';
@@ -28,7 +28,6 @@ function toShares(p) {
   const z = p.z / BRAIN_LAYOUT.halfLength, taper = taperAt(z), y = p.y + BRAIN_LAYOUT.centerY;
   return new THREE.Vector3(p.x / (BRAIN_LAYOUT.halfWidth * taper), y / (heightOf(y) * taper), z);
 }
-export const LOBE_CENTERS = BRAIN_LAYOUT.lobes.map(({ anchor }) => toBrainSpace(new THREE.Vector3(...anchor)));
 const CORE = toBrainSpace(new THREE.Vector3()), STEM_TOP = toBrainSpace(new THREE.Vector3(...BRAIN_LAYOUT.stem.top));
 
 const f = n => n.toFixed(4);
@@ -72,7 +71,7 @@ const FIBER_VERTEX = `
     vSide  = normalize(cross(tangent, normalize(-mvPosition.xyz)) + vec3(1e-5));
     vFront = cross(vSide, tangent);
     // A fiber thinner than a pixel is widened to one and faded instead, so it does not shimmer
-    float radius    = ribbon.y * ${f(BRAIN_SCALE)};
+    float radius    = ribbon.y * length(modelMatrix[0].xyz);   // in metres, by the brain's own scale
     float minRadius = -mvPosition.z / (projectionMatrix[1][1] * uViewHeight);
     float drawn     = max(radius, minRadius);
     vCoverage = max(radius / drawn, ${f(BRAIN_LIGHT.minCoverage)});
@@ -351,6 +350,10 @@ function cellGeometry(neurons, random) {
   return geo;
 }
 
+// The renderer opens only these people's heads, so no head is open and empty
+const shownBrains = new WeakSet();
+export const brainShown = nn => nn !== null && shownBrains.has(nn);
+
 export class BrainView {
   constructor(nn) {
     this.nn = nn;
@@ -371,7 +374,6 @@ export class BrainView {
     fibers.frustumCulled = cells.frustumCulled = false;   // HealthBars culls the whole brain
     this.group = new THREE.Group();
     this.group.add(cells, fibers);
-    this.group.scale.setScalar(BRAIN_SCALE);
     this.group.visible = false;
     scene.add(this.group);
   }
@@ -411,15 +413,22 @@ export class BrainView {
     }
   }
 
-  place(x, y, z, facing) {
-    this.group.position.set(x, y, z);
-    this.group.rotation.y = facing;
+  // `head` comes from animalRenderer.headPose
+  place(head) {
+    this.group.position.copy(head.position);
+    this.group.quaternion.copy(head.turn);
+    this.group.scale.setScalar(head.rigScale * BRAIN_IN_HEAD.rigPerBrainUnit);
     this.group.visible = true;
+    shownBrains.add(this.nn);
   }
 
-  hide() { this.group.visible = false; }
+  hide() {
+    this.group.visible = false;
+    shownBrains.delete(this.nn);
+  }
 
   dispose() {
+    this.hide();
     scene.remove(this.group);
     for (const mesh of this.group.children) { mesh.geometry.dispose(); mesh.material.dispose(); }
   }

@@ -1,7 +1,7 @@
 // Photographed with the intro scene's renderer, so the cards show the game's own people
 import * as THREE from 'three';
 import {
-  MODE_PORTRAIT, PLAYER_FIGURE, BRAIN_SCALE, BRAIN_HALF_H, BRAIN_ABOVE, NPC_UNIT, RULE_PEOPLE, WEAPONS
+  MODE_PORTRAIT, PLAYER_FIGURE, NPC_UNIT, RULE_PEOPLE, WEAPONS
 } from './1-config.js';
 import {
   invalidate
@@ -41,7 +41,7 @@ const DRESS = {
     }
     view.decisionsSeen = nn.decisions;   // already recorded, so update adds none
     view.update(true, 0);
-    view.place(P.x, person.bodyHeightM() + BRAIN_ABOVE + BRAIN_HALF_H * BRAIN_SCALE, P.z, P.brainFacing);
+    view.place(animalRenderer.headPose(person));
     return view;
   },
   apocalypse(person) {
@@ -52,8 +52,9 @@ const DRESS = {
   }
 };
 
-function personAt(facing) {
-  const P = MODE_PORTRAIT, person = new Animal([P.x, 0, P.z], 'human');
+function personAt(facing, body) {
+  const P = MODE_PORTRAIT, person = Object.assign(new Animal([P.x, 0, P.z], 'human'), body);
+  person.position.y = person.footLift() * NPC_UNIT;
   person.heading = person.targetHeading = person.facingAngle = facing;
   return person;
 }
@@ -85,7 +86,6 @@ function photograph(canvas, person, viewM, aimY, beforeDraw = () => {}) {
   camera.updateMatrixWorld();
   camera.getWorldPosition(viewPos);
 
-  person.position.y = person.footLift() * NPC_UNIT;
   const cast = [person];
   animalRenderer.update(cast, 0, []);
   blobShadows.update(cast);
@@ -97,9 +97,9 @@ function photograph(canvas, person, viewM, aimY, beforeDraw = () => {}) {
   canvas.getContext('2d').drawImage(source, (source.width - cropW) / 2, (source.height - cropH) / 2, cropW, cropH, 0, 0, canvas.width, canvas.height);
 }
 
-function photographMode(canvas) {
+function photographMode(canvas, body) {
   const mode = canvas.dataset.portrait, { viewM, aboveHeadM, facing } = MODE_PORTRAIT.shots[mode];
-  const person = personAt(facing), prop = DRESS[mode](person);
+  const person = personAt(facing, body), prop = DRESS[mode](person);
   photograph(canvas, person, viewM, person.bodyHeightM() + aboveHeadM - viewM / 2, () => {
     graphics.force = true;   // the shadow map redraws with only this person in it
     graphics.update(performance.now());
@@ -112,7 +112,7 @@ const figureCanvas = body => document.querySelector(`#playercards [data-player="
 const backdrop = new THREE.Color(PLAYER_FIGURE.backdrop);
 // With the lights out the person is a black silhouette
 function photographFigure(canvas, body, silhouette) {
-  const F = PLAYER_FIGURE, person = Object.assign(personAt(F.facing), body);
+  const F = PLAYER_FIGURE, person = personAt(F.facing, body);
   const hidden = scene.children.filter(o => o.visible && !o.isLight && o !== rig && o !== animalRenderer.human.mesh);
   const { background } = scene, powers = LIGHTS.map(light => light.intensity), haze = hazeOff.value;
   for (const o of hidden) o.visible = false;
@@ -130,8 +130,9 @@ function photographFigure(canvas, body, silhouette) {
 
 // Needs the intro scene loaded
 export function drawCardPictures() {
+  const modePerson = playerBodyOf(null);   // one random person, so every mode card shows the same one
   withPhotoCamera(() => {
-    for (const canvas of document.querySelectorAll('#modecards [data-portrait]')) photographMode(canvas);
+    for (const canvas of document.querySelectorAll('#modecards [data-portrait]')) photographMode(canvas, modePerson);
     photographFigure(figureCanvas('random'), playerBodyOf(null), true);
     photographFigure(figureCanvas('custom'), playerBodyOf(customBody()), false);
   });

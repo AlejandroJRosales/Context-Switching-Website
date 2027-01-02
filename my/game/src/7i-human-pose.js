@@ -70,6 +70,39 @@ export function humanGaitTerms(gait, act, out) {
   out.drop = HUMAN_LEG * (1 - Math.cos(sw * Math.sin(gait[1]))) * HUMAN_BOB + HUMAN_CROUCH_DROP * crouch;
   return out;
 }
+// Must match the shader's head, in rig units. Moves `position` from its rest place and sets `turn`
+// `bones` holds the head bone's rotation then translation from `o`, and is read only in a ragdoll
+const _headGait = [0, 0, 0, 0], _headAct = [0], _headTerms = {};
+const _tip = new THREE.Quaternion(), _pushed = new THREE.Quaternion(), _boneTurn = new THREE.Quaternion(), _boneAt = new THREE.Vector3();
+const _yAxis = new THREE.Vector3(0, 1, 0);
+export function humanHeadPose(gait, act, down, bones, o, position, turn) {
+  const R = HUMAN_RIG, [lying, pushAngle, lift, ragdollRow] = down, upright = 1 - lying;
+  _boneAt.copy(position);
+  _headGait[1] = gait[1]; _headGait[2] = gait[2] * upright;
+  _headGait[3] = gait[3] > 0 ? gait[3] * upright : gait[3];
+  _headAct[0] = act[0] * upright;
+  const { upperLean, drop } = humanGaitTerms(_headGait, _headAct, _headTerms);
+  turn.setFromAxisAngle(_xAxis, upperLean);
+  position.y -= R.hip;
+  position.applyQuaternion(turn);
+  position.y += R.hip - drop;
+  if (lying > 0) {
+    _pushed.setFromAxisAngle(_yAxis, pushAngle);
+    _tip.setFromAxisAngle(_xAxis, lying * Math.PI / 2).premultiply(_pushed).multiply(_pushed.invert());
+    position.y -= R.foot;
+    position.applyQuaternion(_tip);
+    position.y += R.foot + lift;
+    turn.premultiply(_tip);
+  }
+  if (ragdollRow > 0) {
+    const rise = lift;   // the ragdoll keeps its rise share where a lying pose keeps its lift
+    _boneTurn.fromArray(bones, o);
+    _boneAt.applyQuaternion(_boneTurn);
+    _boneAt.x += bones[o + 4]; _boneAt.y += bones[o + 5]; _boneAt.z += bones[o + 6];
+    position.lerp(_boneAt, 1 - rise);
+    turn.slerp(_boneTurn, 1 - rise);
+  }
+}
 const gunAimShoulder = (pitch, lean) => -Math.PI / 2 - pitch - lean;
 // Must match the shader's gun block
 const gunArm = (aim, pitch, lean, ready) => [ready[0] + (gunAimShoulder(pitch, lean) - ready[0]) * aim, ready[1] * (1 - aim)];

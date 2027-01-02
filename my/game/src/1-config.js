@@ -1135,26 +1135,22 @@ export const BAR_ROW_GAP = 8;
 export const BAR_SPRITE_CANVAS_H = BAR_CANVAS_H + BAR_ROW_H;
 export const BAR_W_M = BAR_CANVAS_W * BAR_PX;
 export const BAR_H_M = BAR_SPRITE_CANVAS_H * BAR_PX;
-export const LOBE_RADIUS = 0.35;   // brain units
 export const LOBE_COLS = [0x00e5ff, 0xaaff00];
 
-// Metres per brain unit
-export const BRAIN_SCALE = 0.165;
-export const BRAIN_HALF_H = 1.45;
-export const BRAIN_ABOVE = 0.06;
-export const BRAIN_DIM = 0.3;   // brightness of a still lobe ball
+// In rig units, so the brain grows with its head. `at` is its middle, and a head with its brain showing is open on
+// both sides past `openFromX`, which leaves the eyes and brows on the strip between
+export const BRAIN_IN_HEAD = { at: [0, HUMAN_RIG.crown - 2, -0.15], rigPerBrainUnit: 1.1, openFromX: 1.05 };
 export const BRAIN_IN_GROUPS = [4, 4, 4, 4, 3];
 
 // Taken on the intro's near sidewalk, in metres and radians
 export const MODE_PORTRAIT = {
   x: 0, z: -5.6,
   fov: 30,              // degrees, narrow so the face is not stretched
-  brainFacing: 0.9,     // turned so both lobes and the stem show
   decisions: 2,         // just before the photo, so enough neurons are lit to see at card size
   spikeAgeS: 0.12,      // since the last decision
   // `viewM` is the height the photo spans, and `aboveHeadM` the room over the head inside it
   shots: {
-    observer: { viewM: 1.35, aboveHeadM: 0.57, facing: 0.35 },
+    observer: { viewM: 0.7, aboveHeadM: 0.1, facing: 1.1 },   // close and turned, so the brain shows in the side of the head
     apocalypse: { viewM: 1.4, aboveHeadM: 0.16, facing: 0.4 }
   }
 };
@@ -1191,7 +1187,7 @@ export const BRAIN_LAYOUT = {
   stem: { top: [0, -1.25, -0.18], bottom: [0, -1.90, -0.30], ring: 0.17, levels: 2 },   // outputs, in rings
   tries: 12                          // spots per neuron, keeping the roomiest
 };
-// About 4 times MAT's thickness, since a whole brain is under a metre long
+// About 4 times MAT's thickness, since a whole brain fits in a head
 export const BRAIN_CELL = { radius: [0.07, 0.10], stretch: [0.1, 0.55], detail: 1 };   // detail 1 is 80 triangles
 export const BRAIN_DENDRITE = { inputsPerTrunk: 3, trunk: 0.20, twig: 0.16, trunkRadius: 0.032, twigRadius: 0.018, spread: 0.3 };
 // `wrap` lifts an axon's middle toward `depth`, so it arches along the brain's outline

@@ -4,7 +4,7 @@ import {
   NPC_TORSO_REGIONS, NPC_BUILD_BASE_MEAN, HUMAN_RIG, HUMAN_LEG, HUMAN_NECK, HUMAN_CROUCH, HUMAN_FIGHT,
   HUMAN_CROUCH_DROP, HUMAN_ARM_FLARE, HUMAN_PET, PET_BEND_LEVELS, NPC_WIDTH_LIMITS, NPC_GIRTH_STEPS, HUMAN_RAG_ROWS,
   HUMAN_LEAN, HUMAN_BOB, GUN_POSE, GUN_DRAW, GUN_RELOAD, HUMAN_ATLAS, HUMAN_FACE_TILE, HUMAN_BODY_TILE, BB_DIRS,
-  BB_PHASES, BB_POSES, BB_BLOCK, BB_MIP_BIAS
+  BB_PHASES, BB_POSES, BB_BLOCK, BB_MIP_BIAS, BRAIN_IN_HEAD
 } from './1-config.js';
 import {
   downShare
@@ -14,7 +14,7 @@ import {
 } from './7i-human-pose.js';
 
 // Every rig geometry must carry all of them
-export const HUMAN_INSTANCE_ATTRS = ['iPose', 'iGait', 'iLook', 'iAct', 'iShape', 'iDown'];
+export const HUMAN_INSTANCE_ATTRS = ['iPose', 'iGait', 'iLook', 'iAct', 'iShape', 'iDown', 'iBrain'];
 // [down share, push angle, ground lift]
 export function writeHumanDown(a, now, half, out, o) {
   const share = downShare(a, now), angle = a.downYaw - a.facingAngle;
@@ -45,6 +45,7 @@ const HUMAN_TORSO_WIDTH = NPC_TORSO_REGIONS.slice(1).reduce((expr, k, i) => {
 
 // Declared here because the shader reads their count
 export const HUMAN_RAG_BONES = [[0, 1], [1, 2], [3, 5], [4, 6], [5, 7], [6, 8], [9, 11], [10, 12], [11, 13], [12, 14]];
+export const HUMAN_RAG_HEAD = 1;   // the head's place in that list
 export const HUMAN_RAG_TEXELS = HUMAN_RAG_BONES.length * 2;   // rotation then translation per bone
 
 export const HUMAN_VERTEX_PARS = /* glsl */`
@@ -234,6 +235,8 @@ export const HUMAN_VERTEX_PARS = /* glsl */`
         n = vec3(n.x * cy + n.z * sy, n.y, n.z * cy - n.x * sy);
       }
       #ifndef HUMAN_DEPTH
+      attribute float iBrain;   // 1 opens the sides of the head to show the brain, 0 leaves it whole
+      varying float vHeadOpenX; // how far to the side on an open head, 0 everywhere else
       varying vec2 vHumanUv;
       varying vec3 vHumanSkin, vHumanShirt, vHumanPants;
       vec3 humanColor(float c) { vec3 v = floor(c / vec3(65536.0, 256.0, 1.0)); v.yz -= v.xy * 256.0; return pow(v / 255.0, vec3(2.2)); }
@@ -242,6 +245,7 @@ export const HUMAN_VERTEX_PARS = /* glsl */`
 export const HUMAN_VERTEX_MAIN = /* glsl */`
       vec3 objectNormal = vec3(normal);
       vec3 humanPos = vec3(position);
+      vHeadOpenX = rig.x < 0.5 ? position.x * iBrain : 0.0;
       humanPose(humanPos, objectNormal);
       float hLimb = floor(iLook.w / 64.0), hRest = iLook.w - hLimb * 64.0, hOutfit = floor(hRest / 8.0), hFace = hRest - hOutfit * 8.0;
       vec2 hTile = rig.x < 1.5 ? vec2(mod(hFace, 2.0) * ${HUMAN_FACE_TILE[0]}.0, floor(hFace / 2.0) * ${HUMAN_FACE_TILE[1]}.0)
@@ -265,9 +269,11 @@ export function humanMaterials(paint, mask, ragdoll) {
       .replace('#include <beginnormal_vertex>', HUMAN_VERTEX_MAIN)
       .replace('#include <begin_vertex>', 'vec3 transformed = humanPos;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `uniform sampler2D humanPaint, humanMask;
+          varying float vHeadOpenX;
           varying vec2 vHumanUv;
           varying vec3 vHumanSkin, vHumanShirt, vHumanPants;
 #include <common>`).replace('#include <map_fragment>', `
+          if (abs(vHeadOpenX) > ${BRAIN_IN_HEAD.openFromX.toFixed(3)}) discard;
           vec3 hMask = texture2D(humanMask, vHumanUv).rgb;
           diffuseColor.rgb *= texture2D(humanPaint, vHumanUv).rgb * (vHumanSkin * hMask.r + vHumanShirt * hMask.g + vHumanPants * hMask.b
             + max(0.0, 1.0 - hMask.r - hMask.g - hMask.b));`);
