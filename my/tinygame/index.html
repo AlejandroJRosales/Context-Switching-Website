@@ -34,7 +34,7 @@ svg{display:block;width:23px}
 <div id=cards hidden></div>
 <div id=bar><button id=pause hidden aria-label=Pause aria-pressed=false><svg viewBox="0 0 24 24" fill=currentColor><path class=bars d="M5 3h5v18H5zM14 3h5v18h-5z"/><path class=play d="M6 3v18l15-9z"/></svg></button><button id=fullscreen aria-label="Toggle fullscreen"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3m7 0h3a2 2 0 0 1 2 2v3m0 7v3a2 2 0 0 1-2 2h-3m-7 0h-3a2 2 0 0 1-2-2v-3"/></svg></button></div>
 <div id=menu><button>New</button><button>Load</button><button>Save</button><button>Style</button><div id=style hidden><div><button>Copy</button><button>Download</button></div><textarea readonly aria-label="Style log"></textarea></div></div>
-<div id=version>0.0.5</div>
+<div id=version>0.0.5-opt</div>
 <div id=load>Generating world...</div>
 <script type="module">
 
@@ -99,7 +99,7 @@ GALLOP={speeds:[2,7],pace:1.3,
 	hind:{lag:[0,.5],swing:[.1,.75],fold:[0,1.1],slide:.1},
 	front:{lag:[PI+.5,PI],swing:[.05,.8],fold:[0,-1.35],slide:.1}},
 ALIEN={every:15,first:3,more:1,max:50,screenEdge:1.375,probe:4,lunge:.2,hitEvery:1,grace:.5,
-	speed:[5,20],burden:.5,health:[1,8],damage:[2,10], // top speed stays under MOVE.run so running escapes
+	speed:[5,20],burden:.5,mass:[1,3],force:60,health:[1,8],damage:[2,10], // top speed stays under MOVE.run so running escapes
 	size:{range:[.75,1.25],steepness:12},
 	flash:{time:.1,tint:[.7,0,0]}},
 RAGDOLL={push:4, // meters per second per point of damage
@@ -1355,6 +1355,7 @@ wound=(alien,dir,damage,shot)=>{
 	shot.landed=true;
 	if(alien.health>0)return;
 	alien.frozen=0; // or the body would stay blue
+	for(const speed of alien.ragdoll.speeds)move(speed,velocityOf(alien),1); // so a charging body tumbles onward
 	aliens.splice(aliens.indexOf(alien),1);corpses.push(alien);noteKill(alien,shot);
 	if(random()<CARDS.dropChance&&!isDead())dealCards() // a bullet can land after death, when a heal would revive
 },
@@ -1542,9 +1543,9 @@ mutate=genes=>genes.map(base=>random()<GENES.mutation?(base+1+floor(random()*3))
 express=genes=>{
 	const codon=k=>genes[3*k]*16+genes[3*k+1]*4+genes[3*k+2],
 		[scale,strength,speed]=[0,2,4].map(k=>(codon(k)+codon(k+1))/126),
-		{health,damage,burden,size}=ALIEN;
+		{health,damage,burden,mass,size}=ALIEN;
 	return{build:[strength,speed],speed:mix(...ALIEN.speed,speed)*(1-burden*strength),
-		health:round(mix(...health,strength)),damage:mix(...damage,strength),
+		health:round(mix(...health,strength)),damage:mix(...damage,strength),mass:mix(...mass,strength),
 		size:mix(...size.range,sigmoid(size.steepness*(scale-.5)))}
 },
 // the extra second avoids dividing by zero at age zero
@@ -1592,7 +1593,7 @@ spawn=genes=>{
 	for(let tries=50;tries--;){
 		const angle=random()*2*PI,spot=offScreenSpot(me,angle);
 		// random phase keeps their legs out of step
-		if(spot)return aliens.push({...newBody(spot.x,spot.y,spot.z,angle+PI,traits.size),skeleton:SKELETONS.aliens,phase:random()*2*PI,genes,age:0,damageDealt:0,born:generation,recovery:0,frozen:0,...traits})
+		if(spot)return aliens.push({...newBody(spot.x,spot.y,spot.z,angle+PI,traits.size),skeleton:SKELETONS.aliens,phase:random()*2*PI,genes,age:0,damageDealt:0,born:generation,recovery:0,frozen:0,momentum:[0,0,0],...traits})
 	}
 },
 
@@ -1604,10 +1605,17 @@ pushApart=(alien,other)=>{
 	if(push>0&&apart)glide(alien,yawTo(other,alien),push)
 },
 
-moveAlien=(alien,yaw,dist,dt)=>{
-	const blend=poseBlend(dt);
-	alien.run=mix(alien.run,runShare(alien,dist/dt),blend);
-	moveBody(alien,yaw,dist,dt);
+velocityOf=({momentum,mass})=>divide(momentum,mass),
+// the same force moves every alien, so heavy ones are slower to speed up, turn and stop
+steer=(alien,yaw,speed,dt)=>{
+	const change=add(scale(look(yaw,0),speed*alien.mass),alien.momentum,-1);
+	move(alien.momentum,change,min(1,ALIEN.force*dt/len(...change)))
+},
+moveAlien=(alien,dt)=>{
+	const{x,z,mass}=alien,[vx,,vz]=velocityOf(alien),speed=len(vx,vz),blend=poseBlend(dt);
+	alien.run=mix(alien.run,runShare(alien,speed),blend);
+	moveBody(alien,speed?atan2(vx,-vz):alien.yaw,speed*dt,dt);
+	if(alien.blockedBy)alien.momentum=scale([alien.x-x,0,alien.z-z],mass/dt); // a wall takes the momentum going into it
 	alien.incline=mix(alien.incline,inclineAlong(alien,alien.yaw),blend) // eased, since the slope jumps between terrain cells
 },
 moveHorde=dt=>{
@@ -1619,11 +1627,15 @@ moveHorde=dt=>{
 	}
 	aliens.forEach((alien,idx)=>{
 		alien.recovery-=dt;alien.flash-=dt;alien.frozen-=dt;
-		if(alien.frozen>0)return moveAlien(alien,alien.yaw,0,dt); // not aging, so a shock never counts in fitness
+		if(alien.frozen>0){ // not aging, so a shock never counts in fitness
+			alien.momentum=[0,0,0];
+			return moveAlien(alien,dt)
+		}
 		alien.age+=lifeTime;
 		const far=gap(alien,me),yaw=yawTo(alien,me),contact=touching(alien,me);
 		alien.yaw=turnTo(alien.yaw,yaw,MOVE.turn*dt);
-		moveAlien(alien,yaw,clamp(far-contact,0,alien.speed*dt),dt);
+		steer(alien,yaw,far>contact?alien.speed:0,dt);
+		moveAlien(alien,dt);
 		const{blockedBy}=alien; // pushing apart below overwrites it
 		pushApart(alien,me);
 		const lower=alien.y<me.y?alien:me; // the higher one is out of reach above the head of the lower one
