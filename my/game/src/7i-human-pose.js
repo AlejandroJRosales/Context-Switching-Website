@@ -2,11 +2,15 @@
 import * as THREE from 'three';
 import {
   HUMAN_PET, PET_BEND_LEVELS, HUMAN_RIG, HUMAN_CROUCH, HUMAN_CROUCH_DROP, HUMAN_ARM_FLARE, GUN_RELOAD, GUN_DRAW,
-  HUMAN_LEG, HUMAN_FIGHT, HUMAN_LEAN, HUMAN_BOB, GUN_POSE, GUN_WAIST, HUMAN_STRIDE_BASE, HUMAN_STRIDE_PER_V,
-  HUMAN_STRIDE_MAX, HUMAN_CADENCE_MAX, HUMAN_RUN_FROM, HUMAN_SWING_MAX, HUMAN_IDLE_SPEED, HUMAN_GAIT_JUMP
+  HUMAN_LEG, HUMAN_LEAN, HUMAN_BOB, GUN_POSE, GUN_WAIST, HUMAN_STRIDE_BASE, HUMAN_STRIDE_PER_V,
+  HUMAN_STRIDE_MAX, HUMAN_CADENCE_MAX, HUMAN_RUN_FROM, HUMAN_SWING_MAX, HUMAN_IDLE_SPEED, HUMAN_GAIT_JUMP,
+  NPC_FIGHT_MOVES
 } from './1-config.js';
 import {
-  clamp01, smoothstep, smooth01, TWO_PI
+  FIST_STANCE, FIST_BODY, FIST_PUNCHES, FIST_HITS, FIST_REACH, FIST_CLOSED
+} from './1h-fist-fight.js';
+import {
+  clamp01, smoothstep, smooth01, shortestTurn, TWO_PI
 } from './2-core.js';
 
 export const petBendAt = level => HUMAN_PET.bend[0] + (HUMAN_PET.bend[1] - HUMAN_PET.bend[0]) * level / (PET_BEND_LEVELS - 1);
@@ -61,31 +65,60 @@ export function gunDrawShares(p, out) {
   out.inHand = p >= g;   // before the grab the gun is still in the waistband
   return out;
 }
-// Must match the shader's gait terms, in rig units
-export function humanGaitTerms(gait, act, out) {
+// Must match the shader's gait terms, in rig units. `fight` and `step` are read only while act[0] says there is one
+const NO_FIGHT = [0, 0, 0, 0];
+export function humanGaitTerms(gait, act, fight, step, out) {
+  const [twist, lean, roll, sink] = act[0] > 0 ? fight : NO_FIGHT;
   const crouch = Math.max(-gait[3], 0), run = Math.max(gait[3], 0);
   const sw = gait[2] * (1 - (1 - HUMAN_CROUCH.swingKept) * crouch);
   out.bendLean = HUMAN_CROUCH.lean * crouch;
-  out.upperLean = sw * HUMAN_LEAN.swing + run * HUMAN_LEAN.run + out.bendLean + HUMAN_FIGHT.punchLean * act[0];
+  out.upperLean = sw * HUMAN_LEAN.swing + run * HUMAN_LEAN.run + out.bendLean + lean;
   out.drop = HUMAN_LEG * (1 - Math.cos(sw * Math.sin(gait[1]))) * HUMAN_BOB + HUMAN_CROUCH_DROP * crouch;
+  const planted = Math.max(0, 1 - sw / FIST_BODY.stillSwing) * (1 - crouch);   // 1 stands in the stance, 0 walks
+  out.drop += sink * planted;
+  out.shift = (lean * FIST_BODY.shiftPerLean + (act[0] > 0 ? step : 0)) * planted;
+  out.roll = roll; out.twist = twist; out.hipTwist = twist * FIST_BODY.hipShare;
   return out;
 }
+// Everything over the waist moves about the hips, in the shader's order
+export function toUpperBody(p, terms) {
+  const R = HUMAN_RIG;
+  [p.y, p.z] = rigTurnYZ(p.y, p.z, R.hip, terms.upperLean);
+  const r = terms.roll, t = terms.twist, v = p.y - R.hip;
+  [p.x, p.y] = [p.x * Math.cos(r) - v * Math.sin(r), R.hip + p.x * Math.sin(r) + v * Math.cos(r)];
+  [p.x, p.z] = [p.x * Math.cos(t) - p.z * Math.sin(t), p.x * Math.sin(t) + p.z * Math.cos(t)];
+  p.y -= terms.drop; p.z += terms.shift;
+  return p;
+}
+export function fromUpperBody(p, terms) {
+  const R = HUMAN_RIG, r = -terms.roll, t = -terms.twist;
+  p.y += terms.drop; p.z -= terms.shift;
+  [p.x, p.z] = [p.x * Math.cos(t) - p.z * Math.sin(t), p.x * Math.sin(t) + p.z * Math.cos(t)];
+  const v = p.y - R.hip;
+  [p.x, p.y] = [p.x * Math.cos(r) - v * Math.sin(r), R.hip + p.x * Math.sin(r) + v * Math.cos(r)];
+  [p.y, p.z] = rigTurnYZ(p.y, p.z, R.hip, -terms.upperLean);
+  return p;
+}
+
 // Must match the shader's head, in rig units. Moves `position` from its rest place and sets `turn`
 // `bones` holds the head bone's rotation then translation from `o`, and is read only in a ragdoll
-const _headGait = [0, 0, 0, 0], _headAct = [0], _headTerms = {};
+const _headGait = [0, 0, 0, 0], _headTerms = {}, _partTurn = new THREE.Quaternion();
 const _tip = new THREE.Quaternion(), _pushed = new THREE.Quaternion(), _boneTurn = new THREE.Quaternion(), _boneAt = new THREE.Vector3();
-const _yAxis = new THREE.Vector3(0, 1, 0);
-export function humanHeadPose(gait, act, down, bones, o, position, turn) {
+const _yAxis = new THREE.Vector3(0, 1, 0), _zAxis = new THREE.Vector3(0, 0, 1);
+export function humanHeadPose(gait, act, fight, step, down, bones, o, position, turn) {
   const R = HUMAN_RIG, [lying, pushAngle, lift, ragdollRow] = down, upright = 1 - lying;
   _boneAt.copy(position);
   _headGait[1] = gait[1]; _headGait[2] = gait[2] * upright;
   _headGait[3] = gait[3] > 0 ? gait[3] * upright : gait[3];
-  _headAct[0] = act[0] * upright;
-  const { upperLean, drop } = humanGaitTerms(_headGait, _headAct, _headTerms);
-  turn.setFromAxisAngle(_xAxis, upperLean);
-  position.y -= R.hip;
+  const terms = humanGaitTerms(_headGait, act, fight, step, _headTerms), nod = act[0] > 0 ? act[2] : 0, look = act[0] > 0 ? act[1] : 0;
+  // A turn about y is the other way round from the shader's xz turn
+  turn.setFromAxisAngle(_xAxis, nod).premultiply(_partTurn.setFromAxisAngle(_yAxis, -look));
+  position.y -= R.at(R.neck.pivot); position.z -= R.neck.z;
   position.applyQuaternion(turn);
-  position.y += R.hip - drop;
+  position.y += R.at(R.neck.pivot); position.z += R.neck.z;
+  toUpperBody(position, terms);
+  turn.premultiply(_partTurn.setFromAxisAngle(_xAxis, terms.upperLean)).premultiply(_partTurn.setFromAxisAngle(_zAxis, terms.roll))
+    .premultiply(_partTurn.setFromAxisAngle(_yAxis, -terms.twist));
   if (lying > 0) {
     _pushed.setFromAxisAngle(_yAxis, pushAngle);
     _tip.setFromAxisAngle(_xAxis, lying * Math.PI / 2).premultiply(_pushed).multiply(_pushed.invert());
@@ -124,10 +157,8 @@ function armPoint(s, y0, inward, a1, a2, abduct, turn, terms, shoulderW, out) {
   const ca = Math.cos(abduct), sa = Math.sin(abduct), v = y - R.shoulder;
   [x0, y] = [x0 * ca - v * sa, R.shoulder + x0 * sa + v * ca];
   const c = Math.cos(turn), sn = Math.sin(turn);
-  out.x = px + x0 * c - z * sn; z = x0 * sn + z * c;
-  [y, z] = rigTurnYZ(y, z, R.hip, terms.upperLean);
-  out.y = y - terms.drop; out.z = z;
-  return out;
+  out.x = px + x0 * c - z * sn; out.y = y; out.z = x0 * sn + z * c;
+  return toUpperBody(out, terms);
 }
 const _reloadPose = {};
 // The arm turns in for two hands, and the wrist keeps the barrel along the view
@@ -154,9 +185,155 @@ const _waistLean = new THREE.Quaternion(), _xAxis = new THREE.Vector3(1, 0, 0);
 export function humanGunWaist(terms, waistW, out) {
   const R = HUMAN_RIG, W = GUN_WAIST;
   const [y, z] = rigTurnYZ(R.widthAt.waist + W.up, -W.back * waistW, R.hip, terms.bendLean);
-  out.x = GUN_POSE.arm * W.side * waistW; out.y = y - terms.drop; out.z = z;
-  (out.q ??= new THREE.Quaternion()).copy(_waistTurn).premultiply(_waistLean.setFromAxisAngle(_xAxis, terms.bendLean));
+  const x = GUN_POSE.arm * W.side * waistW, c = Math.cos(terms.hipTwist), s = Math.sin(terms.hipTwist);
+  out.x = x * c - z * s; out.y = y - terms.drop; out.z = x * s + z * c + terms.shift;
+  (out.q ??= new THREE.Quaternion()).copy(_waistTurn).premultiply(_waistLean.setFromAxisAngle(_xAxis, terms.bendLean))
+    .premultiply(_waistLean.setFromAxisAngle(_yAxis, -terms.hipTwist));
   return out;
+}
+
+// A fist fight, from the fight state in 7c into the body and arm angles the shader draws
+const UPPER_ARM = HUMAN_RIG.shoulder - HUMAN_RIG.elbow, FOREARM = HUMAN_RIG.elbow - HUMAN_RIG.at(FIST_CLOSED.centre);
+const BODY_FIELDS = ['twist', 'lean', 'roll', 'sink'];
+const SIDES = [1, -1];   // left then right, as rig.z has them
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const guardOf = side => side > 0 ? FIST_STANCE.lead : FIST_STANCE.rear;
+
+// Where a punch is at share u of its move, starting and ending in the guard
+const _key = { twist: 0, lean: 0, roll: 0, sink: 0, elbow: 0, aim: 0, hand: [0, 0, 0], past: [0, 0, 0] };
+function samplePunch(keys, guard, u, out) {
+  const rest = { t: u < keys[0].t ? 0 : 1, twist: 0, lean: 0, roll: 0, sink: 0, aim: 0, hand: guard.hand, elbow: guard.elbow };
+  let i = 0;
+  while (i < keys.length && u >= keys[i].t) i++;
+  const from = keys[i - 1] ?? rest, to = keys[i] ?? rest, share = clamp01((u - from.t) / (to.t - from.t));
+  const k = to.snap ? share * share : smooth01(share);
+  for (const f of BODY_FIELDS) out[f] = lerp(from[f], to[f], k);
+  out.elbow = lerp(from.elbow, to.elbow, k);
+  out.aim = lerp(from.aim, to.aim, k);
+  for (let c = 0; c < 3; c++) {
+    out.hand[c] = lerp(from.hand[c], to.hand[c], k);
+    out.past[c] = lerp((from.past ?? to.past)[c], (to.past ?? from.past)[c], k);
+  }
+  return out;
+}
+
+// 0 before a blow lands, 1 just after, then back to 0
+function hitShare(f, now) {
+  const s = now - f.fist.struckAt, H = FIST_HITS;
+  if (!(s > 0 && s < H.inS + H.outS)) return 0;
+  return s < H.inS ? s / H.inS : 1 - smooth01((s - H.inS) / H.outS);
+}
+
+const _body = { twist: 0, lean: 0, roll: 0, sink: 0, headYaw: 0, headPitch: 0 };
+function addHit(f, share, body) {
+  const { struckFrom, struckSide, struckBy } = f.fist, H = FIST_HITS.byPunch[struckBy], off = struckFrom - f.facingAngle;
+  const ahead = Math.cos(off), aside = Math.sin(off);      // the blow's direction as the person hit sees it
+  const swing = -struckSide * ahead;                       // which way its swing carries them, + to their left
+  body.lean += share * (H.back * ahead + H.fold);
+  body.roll -= share * (H.back * aside + H.across * swing);
+  body.twist -= share * H.spin * swing;
+  body.sink += share * H.sink;
+  body.headYaw -= share * H.headAcross * swing;
+  body.headPitch += share * (H.headBack * ahead + H.headDown);
+}
+
+// Backward when crowded, and forward with the blow when the other person is far off. `lunge` is 1 as it lands
+function drawnStep(f, kp, lunge) {
+  const R = FIST_REACH, over = f.fist.spaceM / kp - R.apart;
+  if (!Number.isFinite(over)) return 0;
+  return over < 0 ? over / 2 : Math.min(over, R.stepIn) * lunge;
+}
+
+const _target = new THREE.Vector3();
+// The middle of the closed hand as the blow lands, in rig space
+function punchTarget(f, kp, side, { height, out, short }, past) {
+  const R = FIST_REACH, { reachM, heightM, bearing } = f.fist, aimed = reachM > 0;   // true means someone is there
+  const gap = aimed ? Math.max(R.apart, reachM / kp - R.stepIn) + drawnStep(f, kp, 1) : R.emptyAir;   // from where the sim has them
+  const aside = aimed ? clamp(shortestTurn(bearing - f.facingAngle), -R.aside, R.aside) : 0;
+  const c = Math.cos(aside), s = Math.sin(aside), ahead = gap - short + past[2], across = side * (out + past[0]);
+  const tall = aimed ? heightM / kp : HUMAN_RIG.crown - HUMAN_RIG.foot;
+  return _target.set(s * ahead + c * across, HUMAN_RIG.foot + height * tall + past[1], c * ahead - s * across);
+}
+
+// Two bones to a point. `pole` is the way the elbow goes, and the angles are the shader's, in its order
+const _v = new THREE.Vector3(), _n = new THREE.Vector3(), _upper = new THREE.Vector3(), _fore = new THREE.Vector3();
+const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
+export function solveArm(hand, pole, out, o) {
+  const reach = clamp(hand.length(), Math.abs(UPPER_ARM - FOREARM) + 0.5, UPPER_ARM + FOREARM - 0.05);
+  _n.copy(hand).normalize();
+  _v.copy(pole).addScaledVector(_n, -pole.dot(_n)).normalize();
+  const cos = clamp((UPPER_ARM * UPPER_ARM + reach * reach - FOREARM * FOREARM) / (2 * UPPER_ARM * reach), -1, 1);
+  _upper.copy(_n).multiplyScalar(cos).addScaledVector(_v, Math.sqrt(1 - cos * cos));
+  _fore.copy(_n).multiplyScalar(reach).addScaledVector(_upper, -UPPER_ARM).normalize();
+  // At rest the arm hangs down -y and the forearm folds toward +z
+  _y.copy(_upper).negate();
+  _z.copy(_fore).addScaledVector(_upper, -_fore.dot(_upper)).normalize();
+  _x.crossVectors(_y, _z);
+  out[o] = Math.atan2(-_z.y, _y.y);                            // shoulder
+  out[o + 1] = -Math.acos(clamp(_upper.dot(_fore), -1, 1));    // elbow
+  out[o + 2] = Math.atan2(_x.z, _x.x);                         // turn
+  out[o + 3] = Math.asin(clamp(_x.y, -1, 1));                  // raise
+}
+
+// The walk's own hand, so the guard comes up from wherever the arm was. Must match the shader's walk arms
+function walkHand(gait, side, out) {
+  const run = Math.max(gait[3], 0), crouch = Math.max(-gait[3], 0), s = Math.sin(gait[1]) * side;
+  const sw = gait[2] * (1 - (1 - HUMAN_CROUCH.swingKept) * crouch);
+  const a1 = sw * (0.85 + 0.5 * run) * s + HUMAN_CROUCH.arm * crouch;
+  const a2 = a1 - (0.14 + sw * (0.3 + 0.35 * Math.max(-s, 0)) + 1.15 * run) + HUMAN_CROUCH.elbow * crouch;
+  return out.set(0, -UPPER_ARM * Math.cos(a1) - FOREARM * Math.cos(a2), -UPPER_ARM * Math.sin(a1) - FOREARM * Math.sin(a2));
+}
+
+const _gait = new Float32Array(4), _act = [0, 0, 0], _fight = [0, 0, 0, 0], _terms = {};
+const _hand = new THREE.Vector3(), _walk = new THREE.Vector3(), _pole = new THREE.Vector3();
+// `to` holds the person's pose arrays with gait and down already written. Returns whether there is a fight to draw
+// Someone holding a gun only reacts to blows, and without twisting, so the gun stays in their hand
+export function writeFistFight(f, now, holdsGun, to, o) {
+  const M = NPC_FIGHT_MOVES.human, S = FIST_STANCE, upright = 1 - to.down[o];
+  to.act[o] = to.act[o + 1] = to.act[o + 2] = 0;
+  const guard = smooth01(clamp01((f.fightUntil - now) / M.guardEaseS) * clamp01((now - f.fightFrom) / M.guardEaseS));
+  const struck = hitShare(f, now), up = Math.max(holdsGun ? 0 : guard, struck * FIST_HITS.guard) * upright;
+  if (!(up > 0.001)) return false;
+  for (let c = 0; c < 4; c++) _gait[c] = to.gait[o + c];
+  const kp = _gait[0], u = (now - f.moveAt) / M.moveS, side = f.moveSide;
+  const punching = !holdsGun && guard > 0 && u >= 0 && u < 1;
+  const punch = FIST_PUNCHES[f.fist.punch], key = punching ? samplePunch(punch.keys, guardOf(side), u, _key) : null;
+
+  const B = _body, beat = now * S.sway.perS + f.fist.count, sway = Math.sin(beat);
+  B.twist = S.twist * up; B.lean = S.lean * up; B.headYaw = B.headPitch = 0;
+  B.roll = S.sway.roll * Math.sin(beat / 2) * up;
+  B.sink = (S.sink + S.sway.sink * sway) * up;
+  if (key) {
+    B.twist += side * key.twist * up; B.roll += side * key.roll * up;
+    B.lean += key.lean * up; B.sink += key.sink * up;
+  }
+  if (struck > 0) addHit(f, struck * upright, B);
+  if (holdsGun) B.twist = B.roll = 0;
+  B.headYaw -= B.twist * FIST_BODY.headKeeps;
+  B.headPitch += S.chinDown * up - B.lean * FIST_BODY.headKeeps * (1 - struck);
+  _act[0] = to.act[o] = up; to.act[o + 1] = B.headYaw; to.act[o + 2] = B.headPitch;
+  const step = to.headStep[o + 1] = drawnStep(f, kp, key ? key.aim : 0) * up;
+  BODY_FIELDS.forEach((name, i) => { _fight[i] = to.fight[o + i] = B[name]; });
+  if (holdsGun) return true;
+
+  const terms = humanGaitTerms(_gait, _act, _fight, step, _terms), shoulderX = HUMAN_RIG.shoulderX * f.look.shape.shoulder;
+  for (const s of SIDES) {
+    const own = key && s === side ? key : null, rest = guardOf(s), [inward, rise, ahead] = own ? own.hand : rest.hand;
+    _hand.set(-s * inward, rise, ahead);
+    if (own && own.aim > 0) {
+      const at = fromUpperBody(punchTarget(f, kp, s, punch.target, own.past), terms);
+      at.x -= s * shoulderX; at.y -= HUMAN_RIG.shoulder;
+      _hand.lerp(at, own.aim);
+    }
+    const drop = FIST_HITS.handsDrop;
+    _hand.x += drop[0] * struck; _hand.y += drop[1] * struck; _hand.z += drop[2] * struck;
+    _hand.lerpVectors(walkHand(_gait, s, _walk), _hand, up);
+    const raise = (own ? own.elbow : rest.elbow) * Math.PI / 2 * up;
+    _pole.set(s * Math.sin(raise), -Math.cos(raise) * up, -1 + 0.7 * up);
+    solveArm(_hand, _pole, s > 0 ? to.armL : to.armR, o);
+  }
+  return true;
 }
 
 // stepS 0 only records the place

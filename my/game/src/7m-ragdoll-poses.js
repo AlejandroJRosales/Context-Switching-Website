@@ -3,6 +3,9 @@ import {
   NPC_GETUP_S
 } from './1-config.js';
 import {
+  FIST_FALL_BLEND_S
+} from './1h-fist-fight.js';
+import {
   clamp01, smooth01
 } from './2-core.js';
 import {
@@ -11,6 +14,12 @@ import {
 
 // Over the hold's last NPC_GETUP_S
 export const ragdollRise = (a, now) => smooth01(clamp01(1 - (a.downUntil - now) / NPC_GETUP_S));
+
+// A person also eases out of the pose they were hit in, from when the fist arrives if it was a punch
+export function humanRagdollStand(a, now) {
+  const from = Math.max(a.downAt, a.fist.struckAt);
+  return Math.max(ragdollRise(a, now), 1 - smooth01(clamp01((now - from) / FIST_FALL_BLEND_S)));
+}
 
 export class BoxRagdollPose {
   constructor() {

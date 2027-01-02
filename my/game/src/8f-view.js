@@ -19,14 +19,11 @@ import {
   supportAt, shellAt, collision, solidOverlap
 } from './5-collision.js';
 import {
-  humanFightAct
-} from './7c-body-poses.js';
-import {
   ecosystem
 } from './7f-sim.js';
 import {
   stepGait, humanGunPack, gunDrawShares, GUN_PACK, humanGaitTerms, humanGunWaist, humanGunHand, gunMagShown,
-  humanSupportHand, keyAt
+  humanSupportHand, keyAt, writeFistFight
 } from './7i-human-pose.js';
 import {
   HUMAN_INSTANCE_ATTRS, writeHumanLook
@@ -180,15 +177,16 @@ export const pov = {
     const crouchShare = player.crouchY / CROUCH_DROP;
     gait.array[0] = kp; gait.array[1] = G.phase; gait.array[2] = G.swing; gait.array[3] = crouchShare > 0 ? -crouchShare : G.run;
     gait.needsUpdate = true;
-    const act = b.geometry.attributes.iAct;
-    humanFightAct(game.avatar, ecosystem.time, act.array, 0);
-    act.array[3] = gunView.inHand ? humanGunPack(gunView.aim, player.pitch, gunView.shares.reach, gunView.shares.hold, gunView.reload) : petting.act();
-    act.needsUpdate = true;
     // Airborne it falls to the surface under the body, so a mid-jump fall reaches the floor
     const downGround = game.avatar.braced() ? feet : supportAt(player.pos.x, player.pos.z, feet, -Infinity);
     const down = b.geometry.attributes.iDown;
     animalRenderer.bodyDown(game.avatar, ecosystem.time, kp, b.position.x, b.position.y, b.position.z, b.rotation.y, downGround, down.array);
     down.needsUpdate = true;
+    const act = b.geometry.attributes.iAct, { iFight: fight, iArmL: armL, iArmR: armR, iHeadStep: headStep } = b.geometry.attributes;
+    const pose = { gait: gait.array, down: down.array, act: act.array, fight: fight.array, armL: armL.array, armR: armR.array, headStep: headStep.array };
+    act.array[3] = gunView.inHand ? humanGunPack(gunView.aim, player.pitch, gunView.shares.reach, gunView.shares.hold, gunView.reload) : petting.act();
+    writeFistFight(game.avatar, ecosystem.time, gunView.inHand, pose, 0);
+    for (const attribute of [act, fight, armL, armR, headStep]) attribute.needsUpdate = true;
 
     const pitch = Math.max(-Math.PI / 3, Math.min(Math.PI / 6, player.pitch));
     const bx = Math.sin(player.yaw), bz = Math.cos(player.yaw);
@@ -412,7 +410,8 @@ export const gunView = {
     if (!physique.mesh) return;
     if (!this.hand) this.build();
     const b = physique.mesh, kp = NPC_UNIT * physique.heightScale, down = game.avatar.isDown(ecosystem.time), S = this.shares;
-    const terms = humanGaitTerms(b.geometry.attributes.iGait.array, b.geometry.attributes.iAct.array, this._terms);
+    const { iGait, iAct, iFight, iHeadStep } = b.geometry.attributes;
+    const terms = humanGaitTerms(iGait.array, iAct.array, iFight.array, iHeadStep.array[1], this._terms);
     const handShown = this.inHand && S.inHand && !down;
     this.hand.visible = handShown;
     this.waist.visible = !handShown && !down && (game.weapon !== null || this.carriedTucked());

@@ -33,7 +33,7 @@ import {
   shelters
 } from './6f-cabins.js';
 import {
-  startFightMove
+  startFightMove, newFist, aimFist
 } from './7c-body-poses.js';
 import {
   conditionShare, regenStep
@@ -183,7 +183,7 @@ export const game = {
     strength: NPC_GENE_START.strength,   // the player has no genes, so a founder's
     startHealth: SURVIVOR_CONFIG.maxHealth, maxHealth: SURVIVOR_CONFIG.maxHealth,   // a bullet's damage is a share of startHealth
     ...AVATAR_CLOCKS,
-    playing: null, moveSide: 1,
+    playing: null, moveSide: 1, fist: newFist(),
     // As an animal's, so the same knockdown code runs on it
     downYaw: 0, downDV: 0,
     isDown(now) { return now < this.downUntil; },
@@ -194,7 +194,10 @@ export const game = {
     get facingAngle() { return bodyYaw(); },
     get health() { return game.health; },
     get look() { return physique.look; },
-    strike() { startFightMove(this, NPC_FIGHT_MOVES.human, ecosystem.time); },
+    strike(target = null) {
+      startFightMove(this, NPC_FIGHT_MOVES.human, ecosystem.time);
+      if (target) aimFist(this, target);
+    },
     bodyHeightM() { return physique.heightM(); },
     bodyMassKg() { return physique.massKg(); },
     fightMassKg() { return physique.fightMassKg(); },
@@ -235,7 +238,7 @@ export const game = {
     this.run = { hours: 0, eaten: {}, cause: null };
     this._lastHour = null;
     Object.assign(this, GAME_CLOCKS);
-    Object.assign(this.avatar, AVATAR_CLOCKS);
+    Object.assign(this.avatar, AVATAR_CLOCKS, { fist: newFist() });
     gamePorts.hud.showPanel();
     gamePorts.hud.draw();
   },
@@ -556,7 +559,7 @@ export const game = {
   punch() {
     const av = this.avatar, now = ecosystem.time;
     av.strike();
-    if (!play.active || this.dead || !this.playerHurtsAnimals() || this.sheltered || av.nextAttackAt > now) return;
+    if (!play.active || this.dead || !this.playerHurtsAnimals() || this.sheltered) return;
     const P = SURVIVOR_CONFIG.punch, R = SURVIVOR_CONFIG.reach;
     const px = player.pos.x, pz = player.pos.z;
     const fx = -Math.sin(player.heading), fz = -Math.cos(player.heading);
@@ -571,6 +574,8 @@ export const game = {
       target = d;
     }
     if (!target) return;
+    aimFist(av, target);   // before the cooldown, since a held button can start a punch just ahead of its hit
+    if (av.nextAttackAt > now) return;
     av.nextAttackAt = now + NPC_ATTACK_COOLDOWN_S;
     ecosystem.fightHit(av, target);   // every animal alike, by the player's strength
   },

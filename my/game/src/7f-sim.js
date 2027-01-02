@@ -18,6 +18,9 @@ import {
   FALL_SETTLE_S, STAGGER_STOP_MS2, CARRION_MASK, NPC_TYPE_COUNT, HUMAN_TYPE_ID, HUNTS_BY_DAY
 } from './1-config.js';
 import {
+  FIST_TURN_RATE
+} from './1h-fist-fight.js';
+import {
   TWO_PI, wrapAngle, shortestTurn, turnToward, tools, sound, cellKey, SpatialGrid, ContactGrid, BodyGrid, perfProbe
 } from './2-core.js';
 import {
@@ -39,7 +42,7 @@ import {
   sphereHit, fallRigOf, hitReachM, BoxFall, HumanFall
 } from './7b-ragdoll.js';
 import {
-  startFightMove, boxRigPose, downShare
+  startFightMove, boxRigPose, downShare, newFist, aimFist, landFist
 } from './7c-body-poses.js';
 import {
   conditionShare, regenStep, humanMassKg, humanFightMassKg, humanLook, inheritHumanLook
@@ -183,6 +186,7 @@ export class Animal extends Entity {
     this.noEatUntil = 0;
     // No steps while ecosystem.time < fightUntil
     this.moveAt = -Infinity; this.playing = null; this.moveSide = 1; this.fightFrom = 0; this.fightUntil = 0;
+    this.fist = type === 'human' ? newFist() : null;
     // downYaw and downDV are drawing only
     this.downAt = -Infinity; this.downUntil = 0; this.downYaw = 0; this.downDV = 0;
     this.contactTick = -Infinity;   // last tick the player or the car touched it
@@ -881,7 +885,10 @@ export class Animal extends Entity {
     if (free && this.heading !== this.targetHeading) {
       this.heading = turnToward(this.heading, this.targetHeading, this.turnRate * NPC_TICK_S);
     }
-    if (free) this.facingAngle = this.heading;
+    // A person trading blows turns to face the other one, though the fight holds their feet
+    const squaresUp = this.fist !== null && this.fist.reachM > 0 && ecosystem.time < this.fightUntil && !this.isDown(ecosystem.time);
+    if (squaresUp) this.heading = turnToward(this.heading, this.fist.bearing, FIST_TURN_RATE * NPC_TICK_S);
+    if (free || squaresUp) this.facingAngle = this.heading;
     if (this.moving && free) {
       const step = this.stepLength();
       this.headingDir();
@@ -1025,6 +1032,7 @@ export class Animal extends Entity {
   strike(target) {
     this.headToward(target.position.x, target.position.z, 1);
     startFightMove(this, NPC_FIGHT_MOVES[this.type], ecosystem.time);
+    if (this.fist) aimFist(this, target);
   }
 
   answerHit(attacker) {
@@ -1796,6 +1804,7 @@ export class Ecosystem {
 
   // Nothing about b changes the damage
   fightHit(a, b) {
+    if (a.typeId === HUMAN_TYPE_ID && b.typeId === HUMAN_TYPE_ID) landFist(a, b, this.time);
     // Health enters as its share of max times the base, so toughness alone adds no damage
     const strength = a.fightMassKg() * Math.max(0, a.health) / a.maxHealth * a.startHealth * a.strength;
     this.applyHit(b, a, NPC_FIGHT_DAMAGE_PER_S * NPC_ATTACK_COOLDOWN_S * strength / NPC_FIGHT_REF_STRENGTH);

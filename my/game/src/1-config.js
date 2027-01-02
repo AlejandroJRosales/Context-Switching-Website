@@ -435,7 +435,7 @@ export const NPC_GETUP_S = 0.6;
 export const NPC_FIGHT_HOLD_PAD_S = 0.1;
 // Key `t` is a share of moveS, and `anchor` is the leg joint a box rig tips about
 export const NPC_FIGHT_MOVES = {
-  human: { moveS: 0.4, peak: 0.35, guardEaseS: 0.12, guardShoulder: -0.4, guardElbow: -2.35, punchShoulder: -1.55, punchElbow: -0.05, punchLean: 0.18 },
+  human: { moveS: 0.49, guardEaseS: 0.14, fists: true },   // just under NPC_ATTACK_COOLDOWN_S, so each attack starts a new punch. Their poses are in 1h
   coyote: {
     moveS: 0.8, anchor: null, keys: [
       { t: 0, rise: 0, lunge: 0, pitch: 0, head: 0, front: 0, back: 0 },
@@ -712,7 +712,7 @@ export const HUMAN_RIG = (() => {
   return {
     at, foot, crown: at(1), hip: at(0.53), knee: at(0.285), ankle: at(0.045), shoulder: at(0.795), elbow: at(0.625), shoulderX: 4.25,
     legX: 1.85, legSplay: 0.02,
-    neck: { top: 0.885, collar: 0.842, mid: 0.855, base: 0.825 },   // shares of the height
+    neck: { top: 0.885, pivot: 0.872, collar: 0.842, mid: 0.855, base: 0.825, z: -0.25 },   // shares of the height, and `z` in rig units
     widthAt: { shoulder: at(0.814), chest: at(0.725), waist: at(0.6), hip: at(0.545) }
   };
 })();
@@ -723,7 +723,6 @@ export const HUMAN_LEG = HUMAN_RIG.hip - HUMAN_RIG.foot;
 export const HUMAN_CROUCH = { hip: -1.0, knee: 1.9, lean: 0.35, arm: -0.4, elbow: -0.5, swingKept: 0.6 };
 export const HUMAN_LEAN = { swing: 0.12, run: 0.16 };
 export const HUMAN_BOB = 0.85;
-export const HUMAN_FIGHT = NPC_FIGHT_MOVES.human;
 export const HUMAN_CROUCH_DROP = (HUMAN_RIG.hip - HUMAN_RIG.knee) * (1 - Math.cos(HUMAN_CROUCH.hip)) +
   (HUMAN_RIG.knee - HUMAN_RIG.foot) * (1 - Math.cos(HUMAN_CROUCH.knee + HUMAN_CROUCH.hip));
 export const CROUCH_DROP = HUMAN_CROUCH_DROP * NPC_UNIT * PLAYER_HS;

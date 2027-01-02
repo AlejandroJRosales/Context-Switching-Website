@@ -1,11 +1,14 @@
 // The shaders that pose people and billboards, and what each instance feeds them
 import * as THREE from 'three';
 import {
-  NPC_TORSO_REGIONS, NPC_BUILD_BASE_MEAN, HUMAN_RIG, HUMAN_LEG, HUMAN_NECK, HUMAN_CROUCH, HUMAN_FIGHT,
+  NPC_TORSO_REGIONS, NPC_BUILD_BASE_MEAN, HUMAN_RIG, HUMAN_LEG, HUMAN_NECK, HUMAN_CROUCH,
   HUMAN_CROUCH_DROP, HUMAN_ARM_FLARE, HUMAN_PET, PET_BEND_LEVELS, NPC_WIDTH_LIMITS, NPC_GIRTH_STEPS, HUMAN_RAG_ROWS,
   HUMAN_LEAN, HUMAN_BOB, GUN_POSE, GUN_DRAW, GUN_RELOAD, HUMAN_ATLAS, HUMAN_FACE_TILE, HUMAN_BODY_TILE, BB_DIRS,
   BB_PHASES, BB_POSES, BB_BLOCK, BB_MIP_BIAS, BRAIN_IN_HEAD
 } from './1-config.js';
+import {
+  FIST_STANCE, FIST_BODY, FIST_CLOSED
+} from './1h-fist-fight.js';
 import {
   downShare
 } from './7c-body-poses.js';
@@ -14,7 +17,7 @@ import {
 } from './7i-human-pose.js';
 
 // Every rig geometry must carry all of them
-export const HUMAN_INSTANCE_ATTRS = ['iPose', 'iGait', 'iLook', 'iAct', 'iShape', 'iDown', 'iBrain'];
+export const HUMAN_INSTANCE_ATTRS = ['iPose', 'iGait', 'iLook', 'iAct', 'iShape', 'iDown', 'iHeadStep', 'iFight', 'iArmL', 'iArmR'];
 // [down share, push angle, ground lift]
 export function writeHumanDown(a, now, half, out, o) {
   const share = downShare(a, now), angle = a.downYaw - a.facingAngle;
@@ -54,7 +57,10 @@ export const HUMAN_VERTEX_PARS = /* glsl */`
       attribute vec4 iPose;
       attribute vec4 iGait;
       attribute vec4 iLook;
-      attribute vec4 iAct;   // a fight (punch reach, arm +1 left or -1 right, guard share), and w a pet or gun pose
+      attribute vec4 iAct;   // a fist fight's stance share (0 for none), head turn and head nod, and w a pet or gun pose
+      attribute vec4 iFight; // twist, lean, roll and sink, read only while iAct.x is over 0, as are the arms
+      attribute vec4 iArmL, iArmR;   // shoulder, elbow, turn and raise
+      attribute vec2 iHeadStep;      // x 1 opens the sides of the head to show the brain, and y is a fighter's step forward or back
       attribute vec4 iShape; // NPC_TORSO_REGIONS order, with limb girth in iLook.w
       attribute vec4 iDown;  // w 0 is the lying pose (down share, push angle, lift), w > 0 a ragdoll in row w - 1 with z its rise share
       uniform sampler2D humanRagdoll;   // each bone's rotation then translation per row
@@ -120,6 +126,12 @@ export const HUMAN_VERTEX_PARS = /* glsl */`
           float neckW = humanNeckWidth(), w = p.y > ${HUMAN_RIG.at(HUMAN_RIG.neck.mid).toFixed(3)} ? min(neckW, ${HUMAN_NECK.topMax.toFixed(3)}) : neckW * ${HUMAN_NECK.baseFlare.toFixed(3)};
           p.xz *= w; n.xz /= w;
         }
+        bool fighting = iAct.x > 0.0, fists = fighting && iAct.w > -0.5;   // someone holding a gun takes blows but makes no fists
+        if (fists && rig.x > 11.5 && rig.x < 13.5) {
+          float knuckles = ${HUMAN_RIG.at(FIST_CLOSED.knuckles).toFixed(3)}, handX = rig.z * (${HUMAN_RIG.shoulderX.toFixed(3)} + (${HUMAN_RIG.shoulder.toFixed(3)} - knuckles) * ${HUMAN_ARM_FLARE.toFixed(3)}) * iShape.x;
+          if (p.y < knuckles) p.y = mix(p.y, knuckles + (p.y - knuckles) * ${FIST_CLOSED.fingers.toFixed(3)}, iAct.x);
+          p.x = handX + (p.x - handX) * mix(1.0, ${FIST_CLOSED.width.toFixed(3)}, iAct.x);
+        }
         vec3 restP = p, restN = n;   // what a ragdoll's bones move
         // Walk, run and fight arms fade out as the body goes down
         float upright = 1.0 - iDown.x;
@@ -131,7 +143,12 @@ export const HUMAN_VERTEX_PARS = /* glsl */`
         float petBend = ${HUMAN_PET.bend[0].toFixed(3)} + ${((HUMAN_PET.bend[1] - HUMAN_PET.bend[0]) / (PET_BEND_LEVELS - 1)).toFixed(4)} * mod(floor(petW / 64.0), ${PET_BEND_LEVELS.toFixed(1)});
         // The pelvis tilts too in a crouch, so its open top stays inside the torso
         float bendLean = ${HUMAN_CROUCH.lean.toFixed(3)} * crouch + petBend * petReach;
-        float upperLean = sw * ${HUMAN_LEAN.swing.toFixed(3)} + run * ${HUMAN_LEAN.run.toFixed(3)} + bendLean + ${HUMAN_FIGHT.punchLean.toFixed(3)} * iAct.x * upright;
+        float upperLean = sw * ${HUMAN_LEAN.swing.toFixed(3)} + run * ${HUMAN_LEAN.run.toFixed(3)} + bendLean;
+        vec4 fight = fighting ? iFight : vec4(0.0);
+        float planted = max(0.0, 1.0 - sw / ${FIST_BODY.stillSwing.toFixed(3)}) * (1.0 - crouch);   // 1 stands in the stance, 0 walks
+        float sink = fight.w * planted, leanShift = fight.y * ${FIST_BODY.shiftPerLean.toFixed(3)} * planted;
+        float shift = fighting ? leanShift + iHeadStep.y * planted : 0.0;   // the feet take the step, but don't follow the lean
+        upperLean += fight.y;
         float a1 = 0.0, a2 = 0.0, a3 = 0.0, armTurn = 0.0, armOut = 0.0;
         if (rig.y > 1.5) {
           a1 = -sw * s;
@@ -140,16 +157,26 @@ export const HUMAN_VERTEX_PARS = /* glsl */`
           a1 += ${HUMAN_CROUCH.hip.toFixed(3)} * crouch;
           a2 += ${HUMAN_CROUCH.knee.toFixed(3)} * crouch;
           a3 -= ${(HUMAN_CROUCH.hip + HUMAN_CROUCH.knee).toFixed(3)} * crouch;
+          if (fighting) {
+            // Two bones from the hip to a foot that stays put while the body moves over it
+            float thigh = ${(HUMAN_RIG.hip - HUMAN_RIG.knee).toFixed(3)}, shin = ${(HUMAN_RIG.knee - HUMAN_RIG.ankle).toFixed(3)};
+            float footZ = rig.z * ${FIST_STANCE.feetApart.toFixed(3)} * iAct.x * planted - leanShift, down = thigh + shin - sink;
+            float d = min(length(vec2(footZ, down)), thigh + shin - 0.001);
+            float hipA = -atan(footZ, down) - acos(clamp((thigh * thigh + d * d - shin * shin) / (2.0 * thigh * d), -1.0, 1.0));
+            float kneeA = ${Math.PI.toFixed(5)} - acos(clamp((thigh * thigh + shin * shin - d * d) / (2.0 * thigh * shin), -1.0, 1.0));
+            a1 = mix(a1, hipA, planted); a2 = mix(a2, kneeA, planted); a3 = mix(a3, -hipA - kneeA, planted);
+          }
         } else if (rig.y > 0.5) {
           a1 = sw * (0.85 + 0.5 * run) * s + ${HUMAN_CROUCH.arm.toFixed(3)} * crouch;
           a2 = -(0.14 + sw * (0.3 + 0.35 * max(-s, 0.0)) + 1.15 * run) + ${HUMAN_CROUCH.elbow.toFixed(3)} * crouch;
-          float reach = iAct.x * upright * step(0.5, iAct.y * rig.z), fight = max(iAct.z * upright, reach);
-          a1 = mix(a1, mix(${HUMAN_FIGHT.guardShoulder.toFixed(3)}, ${HUMAN_FIGHT.punchShoulder.toFixed(3)}, reach), fight);
-          a2 = mix(a2, mix(${HUMAN_FIGHT.guardElbow.toFixed(3)}, ${HUMAN_FIGHT.punchElbow.toFixed(3)}, reach), fight);
+          if (fists) {
+            vec4 arm = rig.z > 0.0 ? iArmL : iArmR;
+            a1 = arm.x; a2 = arm.y; armTurn = arm.z; armOut = arm.w;
+          }
           float pet = petReach * step(0.5, ${HUMAN_PET.arm.toFixed(1)} * rig.z);
           a1 = mix(a1, ${HUMAN_PET.shoulder[0].toFixed(3)} + ${(HUMAN_PET.shoulder[1] - HUMAN_PET.shoulder[0]).toFixed(3)} * mod(floor(petW / 256.0), 256.0) / 255.0, pet);
           a2 = mix(a2, ${HUMAN_PET.elbow.toFixed(3)}, pet);
-          armTurn = pet * (floor(petW / 65536.0) / 255.0 * ${(2 * HUMAN_PET.turnMax).toFixed(3)} - ${HUMAN_PET.turnMax.toFixed(3)});
+          armTurn = mix(armTurn, floor(petW / 65536.0) / 255.0 * ${(2 * HUMAN_PET.turnMax).toFixed(3)} - ${HUMAN_PET.turnMax.toFixed(3)}, pet);
           // Both arms turn in so the hands meet, as in humanGunHand
           float gunHeld = step(iAct.w, -0.5) * upright;
           if (gunHeld > 0.0) {
@@ -206,16 +233,38 @@ export const HUMAN_VERTEX_PARS = /* glsl */`
           p.xz = sh + humanTurn(p.xz - sh, armTurn);
           q = p.yz;
         }
+        float headShare = rig.x < 0.5 ? 1.0 : rig.x < 1.5 ? 0.4 : 0.0, nod = fighting ? iAct.z * headShare : 0.0, look = fighting ? iAct.y * headShare : 0.0;
+        if (fighting && headShare > 0.0) {
+          vec3 neck = vec3(0.0, ${HUMAN_RIG.at(HUMAN_RIG.neck.pivot).toFixed(3)}, ${HUMAN_RIG.neck.z.toFixed(3)});
+          p.yz = neck.yz + humanTurn(p.yz - neck.yz, nod);
+          p.xz = neck.xz + humanTurn(p.xz - neck.xz, look);
+          q = p.yz;
+        }
         float lean = (rig.x < 2.5 || abs(rig.y - 1.0) < 0.5) ? upperLean : (abs(rig.x - 3.0) < 0.5 ? bendLean : 0.0);
         // The waist seam goes part way, so it stays closed when the torso leans over a still pelvis
         if (rig.w > 0.5 && rig.x > 1.5 && rig.x < 3.5) lean = mix(bendLean, upperLean, seamShare);
         q = vec2(${HUMAN_RIG.hip.toFixed(3)}, 0.0) + humanTurn(q - vec2(${HUMAN_RIG.hip.toFixed(3)}, 0.0), lean);
         p.yz = q;
-        p.y -= ${HUMAN_LEG.toFixed(3)} * (1.0 - cos(sw * sin(t))) * ${HUMAN_BOB.toFixed(3)} + ${HUMAN_CROUCH_DROP.toFixed(3)} * crouch;   // as in humanGaitTerms
+        // The hips take part of the twist, which fades down the legs to feet that stay put
+        float upperShare = abs(rig.x - 3.0) < 0.5 ? 0.0 : rig.x < 2.5 || abs(rig.y - 1.0) < 0.5 ? 1.0 : 0.0;
+        if (rig.w > 0.5 && rig.x > 1.5 && rig.x < 3.5) upperShare = seamShare;
+        float legShare = rig.y > 1.5 ? smoothstep(${HUMAN_RIG.ankle.toFixed(3)}, ${HUMAN_RIG.hip.toFixed(3)}, restP.y) : 1.0;
+        float roll = fight.z * upperShare, twist = fight.x * mix(${FIST_BODY.hipShare.toFixed(3)} * legShare, 1.0, upperShare);
+        if (fighting) {
+          vec2 hipXY = vec2(0.0, ${HUMAN_RIG.hip.toFixed(3)});
+          p.xy = hipXY + humanTurn(p.xy - hipXY, roll);
+          p.xz = humanTurn(p.xz, twist);
+          p.z += shift;
+        }
+        p.y -= sink + ${HUMAN_LEG.toFixed(3)} * (1.0 - cos(sw * sin(t))) * ${HUMAN_BOB.toFixed(3)} + ${HUMAN_CROUCH_DROP.toFixed(3)} * crouch;   // as in humanGaitTerms
         n.yz = humanTurn(n.yz, a1 + a2 + a3);
         n.xy = humanTurn(n.xy, armOut);
         n.xz = humanTurn(n.xz, armTurn);
+        n.yz = humanTurn(n.yz, nod);
+        n.xz = humanTurn(n.xz, look);
         n.yz = humanTurn(n.yz, lean);
+        n.xy = humanTurn(n.xy, roll);
+        n.xz = humanTurn(n.xz, twist);
         // iDown.z raises the lying body so it is not halfway through the ground
         if (iDown.x > 0.0) {
           float tip = iDown.x * ${(Math.PI / 2).toFixed(4)};
@@ -235,7 +284,6 @@ export const HUMAN_VERTEX_PARS = /* glsl */`
         n = vec3(n.x * cy + n.z * sy, n.y, n.z * cy - n.x * sy);
       }
       #ifndef HUMAN_DEPTH
-      attribute float iBrain;   // 1 opens the sides of the head to show the brain, 0 leaves it whole
       varying float vHeadOpenX; // how far to the side on an open head, 0 everywhere else
       varying vec2 vHumanUv;
       varying vec3 vHumanSkin, vHumanShirt, vHumanPants;
@@ -245,7 +293,7 @@ export const HUMAN_VERTEX_PARS = /* glsl */`
 export const HUMAN_VERTEX_MAIN = /* glsl */`
       vec3 objectNormal = vec3(normal);
       vec3 humanPos = vec3(position);
-      vHeadOpenX = rig.x < 0.5 ? position.x * iBrain : 0.0;
+      vHeadOpenX = rig.x < 0.5 ? position.x * iHeadStep.x : 0.0;
       humanPose(humanPos, objectNormal);
       float hLimb = floor(iLook.w / 64.0), hRest = iLook.w - hLimb * 64.0, hOutfit = floor(hRest / 8.0), hFace = hRest - hOutfit * 8.0;
       vec2 hTile = rig.x < 1.5 ? vec2(mod(hFace, 2.0) * ${HUMAN_FACE_TILE[0]}.0, floor(hFace / 2.0) * ${HUMAN_FACE_TILE[1]}.0)

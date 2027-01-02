@@ -4,23 +4,50 @@ import {
   GAIT_GALLOP_SWING
 } from './1-config.js';
 import {
-  smooth01, clamp01
+  FIST_PUNCHES, FIST_LAND_AT
+} from './1h-fist-fight.js';
+import {
+  smooth01, clamp01, hash01
 } from './2-core.js';
 
+// A person's punches and the blows they take. Drawing only, but for `bearing`, which a fighter turns to
+export const newFist = () => ({
+  punch: 0, count: 0,                       // a place in FIST_PUNCHES, and how many thrown
+  reachM: 0, heightM: 0, bearing: 0,        // to the person it is thrown at, with reach 0 for nobody
+  spaceM: Infinity,                         // to the other person in the fight, whoever threw last
+  struckAt: -Infinity, struckBy: 0, struckFrom: 0, struckSide: 1   // when a blow lands, its punch, direction and arm
+});
+// Never the same punch twice running. Hashed, since a Math.random call here would change what the sim draws next
+function nextPunch(f) {
+  const S = f.fist, others = FIST_PUNCHES.length - 1;
+  S.count++;
+  S.reachM = 0; S.spaceM = Infinity;
+  S.punch = (S.punch + 1 + Math.floor(hash01(Math.floor(f.position.x * 997) + S.count) * others)) % FIST_PUNCHES.length;
+}
+export function aimFist(f, target) {
+  const dx = target.position.x - f.position.x, dz = target.position.z - f.position.z, S = f.fist;
+  S.reachM = S.spaceM = Math.hypot(dx, dz); S.heightM = target.bodyHeightM();
+  if (S.reachM > 0) S.bearing = Math.atan2(dx, dz);
+}
+// The blow shows when the fist arrives, a moment after the sim counts it
+export function landFist(f, target, now) {
+  const S = target.fist, { moveS } = NPC_FIGHT_MOVES.human;
+  if (target.isDown(now)) return;
+  S.struckAt = Math.max(now, f.moveAt + FIST_LAND_AT * moveS);
+  S.spaceM = f.fist.reachM;
+  S.struckBy = f.fist.punch; S.struckFrom = f.fist.bearing; S.struckSide = f.moveSide;
+}
+
 export function startFightMove(f, move, now) {
-  if (now - f.moveAt >= (f.playing ?? move).moveS) { f.moveAt = now; f.playing = move; f.moveSide = -f.moveSide; }
+  if (now - f.moveAt >= (f.playing ?? move).moveS) {
+    f.moveAt = now; f.playing = move; f.moveSide = -f.moveSide;
+    if (move.fists) nextPunch(f);
+  }
   if (now >= f.fightUntil) f.fightFrom = now;
   const holdS = move.flees ? move.moveS : Math.max(move.moveS, NPC_ATTACK_COOLDOWN_S + NPC_FIGHT_HOLD_PAD_S);
   f.fightUntil = Math.max(f.fightUntil, now + holdS);
 }
 
-export function humanFightAct(f, now, out, o) {
-  const m = NPC_FIGHT_MOVES.human, u = (now - f.moveAt) / m.moveS;
-  out[o] = u >= 0 && u < 1 ? (u < m.peak ? smooth01(u / m.peak) : 1 - smooth01((u - m.peak) / (1 - m.peak))) : 0;
-  out[o + 1] = f.moveSide;
-  out[o + 2] = clamp01((f.fightUntil - now) / m.guardEaseS) * clamp01((now - f.fightFrom) / m.guardEaseS);
-  out[o + 3] = 0;
-}
 // 0 standing to 1 lying
 export function downShare(a, now) {
   if (now >= a.downUntil) return 0;

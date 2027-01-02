@@ -23,7 +23,7 @@ import {
   HumanFall, registerRigs
 } from './7b-ragdoll.js';
 import {
-  humanFightAct, downShare, boxRigPose, legSwingOf
+  downShare, boxRigPose, legSwingOf
 } from './7c-body-poses.js';
 import {
   averageHumanLook
@@ -38,7 +38,8 @@ import {
   npcFrustum, updateNpcFrustum, geometryView
 } from './7h-view-frustum.js';
 import {
-  humanGunPack, humanGaitTerms, humanGunHand, humanHeadPose, stepGait
+  humanGunPack, humanGaitTerms, humanGunHand, humanHeadPose, stepGait,
+  writeFistFight
 } from './7i-human-pose.js';
 import {
   buildHumanGeometry, buildQuadrupedPart
@@ -51,7 +52,7 @@ import {
   HUMAN_VERTEX_PARS, HUMAN_VERTEX_MAIN, humanMaterials, BB_BAKE_OUT, billboardMaterials
 } from './7l-figure-materials.js';
 import {
-  ragdollRise, BoxRagdollPose, HumanRagdollPose
+  ragdollRise, humanRagdollStand, BoxRagdollPose, HumanRagdollPose
 } from './7m-ragdoll-poses.js';
 
 class AnimalRenderer {
@@ -117,7 +118,8 @@ class AnimalRenderer {
       planes: new Float64Array(24),   // x, y, z and constant for each of six planes
       people: 0, guns: 0, cards: 0,
       looksFrom: 0, cardsFrom: 0,     // the first slot whose looks or card colours changed
-      ragdollBones: false
+      ragdollBones: false,
+      fistFights: false
     };
 
     this.passById = NPC_TYPES.map(type => ({
@@ -164,7 +166,10 @@ class AnimalRenderer {
       act: perInstance('iAct'),
       shape: perInstance('iShape'), // girth is in iLook
       down: perInstance('iDown'),   // knockdown pose, or ragdoll row and rise
-      brain: perInstance('iBrain', 1),
+      headStep: perInstance('iHeadStep'),
+      fight: perInstance('iFight'), // a fist fight's body, then each arm, read only while iAct.x is over 0
+      armL: perInstance('iArmL'),
+      armR: perInstance('iArmR'),
       ragdoll,
       // So a lying body rests on the ground
       lieHalf: (() => {
@@ -175,9 +180,10 @@ class AnimalRenderer {
       lookOwner: new Array(this.MAX_INSTANCES).fill(null)
     };
 
-    this._bodyPose = { gait: this.human.gait.array, act: this.human.act.array, down: this.human.down.array };
+    const POSE_PARTS = ['gait', 'act', 'down', 'headStep', 'fight', 'armL', 'armR'];
+    this._bodyPose = Object.fromEntries(POSE_PARTS.map(k => [k, this.human[k].array]));
     this._head = {
-      pose: { gait: new Float32Array(4), act: new Float32Array(4), down: new Float32Array(4) },
+      pose: Object.fromEntries(POSE_PARTS.map(k => [k, new Float32Array(4)])),
       facing: new THREE.Quaternion(),
       out: { position: new THREE.Vector3(), turn: new THREE.Quaternion(), rigScale: 1 }
     };
@@ -189,7 +195,7 @@ class AnimalRenderer {
     this.npcGuns.frustumCulled = false;
     this.npcGuns.count = 0;
     this._gun = {
-      gait: new Float32Array(4), act: new Float32Array(4), terms: {}, hand: {},
+      gait: new Float32Array(4), act: new Float32Array(4), fight: new Float32Array(4), terms: {}, hand: {},
       m: new THREE.Matrix4(), q: new THREE.Quaternion(), barrel: new THREE.Quaternion(),
       p: new THREE.Vector3(), one: new THREE.Vector3(1, 1, 1)
     };
@@ -494,10 +500,10 @@ class AnimalRenderer {
   }
 
   // Must place the gun as the shader places the rig
-  placeNpcGun(a, n, aim, kp, originY, gait, act, o) {
+  placeNpcGun(a, n, aim, kp, originY, { gait, act, fight, headStep }, o) {
     const S = this._gun;
-    for (let i = 0; i < 4; i++) { S.gait[i] = gait[o + i]; S.act[i] = act[o + i]; }
-    const h = humanGunHand(aim, 0, 0, -1, humanGaitTerms(S.gait, S.act, S.terms), a.look.shape.shoulder, S.hand);
+    for (let i = 0; i < 4; i++) { S.gait[i] = gait[o + i]; S.act[i] = act[o + i]; S.fight[i] = fight[o + i]; }
+    const h = humanGunHand(aim, 0, 0, -1, humanGaitTerms(S.gait, S.act, S.fight, headStep[o + 1], S.terms), a.look.shape.shoulder, S.hand);
     S.barrel.setFromAxisAngle(this._xAxis, Math.atan2(Math.cos(h.angle), -Math.sin(h.angle)));
     S.q.setFromAxisAngle(this._yAxis, a.facingAngle).multiply(S.barrel);
     S.p.set(h.x * kp, h.y * kp, h.z * kp).applyAxisAngle(this._yAxis, a.facingAngle);
@@ -615,7 +621,7 @@ class AnimalRenderer {
       const reach = f.lieReach * Math.sin(downShare(a, now) * Math.PI / 2);
       f.body.pullToward(a.position.x + Math.sin(a.downYaw) * reach, a.position.z + Math.cos(a.downYaw) * reach, PLAYER_RAGDOLL_ANCHOR_PER_S);
     }
-    out[0] = 0; out[1] = 0; out[2] = ragdollRise(a, now); out[3] = row + 1;
+    out[0] = 0; out[1] = 0; out[2] = humanRagdollStand(a, now); out[3] = row + 1;
     this._humanPose.pose(f, row, this.human.ragdoll.image.data, x, y, z, facing);
     this.human.ragdoll.needsUpdate = true;
   }
@@ -660,7 +666,7 @@ class AnimalRenderer {
     d.people = d.guns = d.cards = 0;
     d.looksFrom = this.MAX_INSTANCES;
     d.cardsFrom = this.billboards.max;
-    d.ragdollBones = false;
+    d.ragdollBones = d.fistFights = false;
     for (let i = 0; i < 6; i++) {
       const plane = planes[i], o = i * 4;
       d.planes[o] = plane.normal.x; d.planes[o + 1] = plane.normal.y; d.planes[o + 2] = plane.normal.z; d.planes[o + 3] = plane.constant;
@@ -733,12 +739,14 @@ class AnimalRenderer {
   }
 
   // A `row` of -1 means no fall, or every ragdoll row taken
-  writeBodyPose(a, kp, row, { gait, act, down }, o) {
-    const now = ecosystem.time;
+  // Returns whether it drew a fist fight
+  writeBodyPose(a, kp, row, pose, o) {
+    const now = ecosystem.time, { gait, act, down } = pose;
     gait[o] = kp; gait[o + 1] = a.gait.phase; gait[o + 2] = a.gait.swing; gait[o + 3] = a.gait.run;
-    humanFightAct(a, now, act, o);
-    if (row >= 0) { down[o] = 0; down[o + 1] = 0; down[o + 2] = ragdollRise(a, now); down[o + 3] = row + 1; }
+    if (row >= 0) { down[o] = 0; down[o + 1] = 0; down[o + 2] = humanRagdollStand(a, now); down[o + 3] = row + 1; }
     else writeHumanDown(a, now, this.human.lieHalf, down, o);
+    act[o + 3] = 0;
+    return writeFistFight(a, now, a.gun !== null, pose, o);
   }
 
   // Where the brain goes in a person drawn this pass, in world space. The result is reused by the next call
@@ -748,7 +756,7 @@ class AnimalRenderer {
     this.writeBodyPose(a, out.rigScale, row, pose, 0);
     const bone = (row * HUMAN_RAG_TEXELS + HUMAN_RAG_HEAD * 2) * 4;   // two texels a bone, four numbers a texel
     out.position.fromArray(BRAIN_IN_HEAD.at);
-    humanHeadPose(pose.gait, pose.act, pose.down, this.human.ragdoll.image.data, bone, out.position, out.turn);
+    humanHeadPose(pose.gait, pose.act, pose.fight, pose.headStep[1], pose.down, this.human.ragdoll.image.data, bone, out.position, out.turn);
     facing.setFromAxisAngle(this._yAxis, a.facingAngle);
     out.position.multiplyScalar(out.rigScale).applyQuaternion(facing);
     out.position.x += a.position.x; out.position.y += a.originY(); out.position.z += a.position.z;
@@ -758,16 +766,16 @@ class AnimalRenderer {
 
   writePerson(a, corpse, kp, originY) {
     const H = this.human, d = this._draw, now = d.now, n = d.people++, o = n * 4;
-    const pose = H.pose.array, gait = H.gait.array, act = H.act.array;
+    const pose = H.pose.array, act = H.act.array;
     const row = a.fall ? this.rowFor(a) : -1;
     pose[o] = a.position.x; pose[o + 1] = originY; pose[o + 2] = a.position.z; pose[o + 3] = a.facingAngle;
-    this.writeBodyPose(a, kp, row, this._bodyPose, o);
-    H.brain.array[n] = brainShown(a.brain) ? 1 : 0;
+    if (this.writeBodyPose(a, kp, row, this._bodyPose, o)) d.fistFights = true;
+    H.headStep.array[o] = brainShown(a.brain) ? 1 : 0;
     // A knocked-down body's arms leave the gun pose, so its gun is not drawn
     if (a.gun !== null && !corpse) {
       const aim = now - a.lastShotAt < RULE_PEOPLE.aimHoldS ? 1 : 0;
       act[o + 3] = humanGunPack(aim, 0, 0, 1, -1);
-      if (a.fall === null && downShare(a, now) === 0) d.guns = this.placeNpcGun(a, d.guns, aim, kp, originY, gait, act, o);
+      if (a.fall === null && downShare(a, now) === 0) d.guns = this.placeNpcGun(a, d.guns, aim, kp, originY, this._bodyPose, o);
     }
     if (row >= 0) {
       this._humanPose.pose(a.fall, row, H.ragdoll.image.data, a.position.x, originY, a.position.z, a.facingAngle);
@@ -814,7 +822,8 @@ class AnimalRenderer {
     this.npcGuns.count = d.guns;
     if (d.guns > 0) AnimalRenderer.queueUpload(this.npcGuns.instanceMatrix, 0, d.guns);
     if (n === 0) return;
-    for (const attribute of [H.pose, H.gait, H.act, H.down, H.brain]) AnimalRenderer.queueUpload(attribute, 0, n);
+    for (const attribute of [H.pose, H.gait, H.act, H.down, H.headStep]) AnimalRenderer.queueUpload(attribute, 0, n);
+    if (d.fistFights) for (const attribute of [H.fight, H.armL, H.armR]) AnimalRenderer.queueUpload(attribute, 0, n);
     if (d.ragdollBones) H.ragdoll.needsUpdate = true;
     if (d.looksFrom < n) for (const attribute of [H.look, H.shape]) AnimalRenderer.queueUpload(attribute, d.looksFrom, n);
   }
