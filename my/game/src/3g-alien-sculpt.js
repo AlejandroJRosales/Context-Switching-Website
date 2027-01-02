@@ -1,7 +1,7 @@
 // Sculpts the alien's skin once per world load, as a distance field of its muscles turned into one skinned mesh
 import * as THREE from 'three';
 import {
-  ALIEN_SKIN
+  ALIEN_SKIN, ALIEN_STAND
 } from './1-config.js';
 import {
   ALIEN_JOINTS, ALIEN_PARENTS, ALIEN_PAIRED, ALIEN_FLESH, ALIEN_LINES, ALIEN_HORN, ALIEN_TEETH, ALIEN_WARTS, ALIEN_COLORS,
@@ -156,8 +156,8 @@ class MeshParts {
     return this.count - 1;
   }
   geometry() {
-    const g = new THREE.BufferGeometry(), perM = 1 / ALIEN_SKIN.unitM;
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.position.map((v, i) => (i % 3 === 1 ? v - ALIEN_SKIN.centreM : v) * perM), 3));
+    const g = new THREE.BufferGeometry(), perM = 1 / ALIEN_SKIN.unitM, centre = [0, ALIEN_STAND.centreM, ALIEN_STAND.centreZ];
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.position.map((v, i) => (v - centre[i % 3]) * perM), 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.normal, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.color, 3));
     g.setAttribute('gloss', new THREE.Float32BufferAttribute(this.gloss, 1));

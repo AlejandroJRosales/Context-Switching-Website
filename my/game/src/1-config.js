@@ -499,7 +499,9 @@ export const DEER_AREAS = new Set([
 ]);
 export const NPC_UNIT = 0.045;    // metres per Arena unit
 // The alien as sculpted, in metres over its feet, where the crown is the top of the skull without the horns
-export const ALIEN_STAND = { crownM: 3.61, centreM: 2.2 };
+// The trunk is drawn out by addM between these two places along it
+export const ALIEN_TORSO = { fromZ: 0.05, toZ: -0.45, addM: 0.75 };
+export const ALIEN_STAND = { crownM: 3.61, centreM: 2.2, centreZ: -ALIEN_TORSO.addM / 2 };
 export const NPC_RIG_TOP = { human: 38.55, deer: 34.5, coyote: 23, alien: ALIEN_STAND.crownM / NPC_UNIT };
 
 export const NPC_VISION_M = [22.5, 90].map(m => m * 1.5);   // how far a founder sees, drawn evenly from this range
@@ -596,7 +598,7 @@ const ALIEN_GENES = { strength: ALIEN_PER_HUMAN, toughness: ALIEN_PER_HUMAN ** 2
 const ALIEN_BULK = {
   bodyR: 0.7,                              // too wide for a doorway
   clearH: 3,                               // headroom it needs
-  strike: { aheadM: 1.7, radiusM: 1.1 },   // where its jaws land and how far around that they reach
+  strike: { aheadM: 1.7 + ALIEN_TORSO.addM / 2, radiusM: 1.1 },   // where its jaws land and how far around that they reach
   attackS: 1,                              // between attacks
   mercyS: 1.5                              // the player's time to move after getting up, before the next attack
 };
@@ -744,12 +746,11 @@ export const BB_MIP_BIAS = -1.5;
 
 export const ALIEN_SKIN = {
   unitM: NPC_UNIT,
-  centreM: ALIEN_STAND.centreM,
   // Metres a cell, as [from, to, cell], finer at the feet and the head. Smaller cells mean finer folds and a slower load
   cells: {
     x: [[0, 0.66, 0.0165], [0.66, 1, 0.024]],
     y: [[-0.03, 0.3, 0.0125], [0.3, 1.5, 0.021], [1.5, 2.3, 0.0175], [2.3, 3.75, 0.0145]],
-    z: [[-2.82, -1.45, 0.03], [-1.45, 0.75, 0.0185], [0.75, 2.5, 0.0135]]
+    z: [[-2.82 - ALIEN_TORSO.addM, -1.45 - ALIEN_TORSO.addM, 0.03], [-1.45 - ALIEN_TORSO.addM, 0.75, 0.0185], [0.75, 2.5, 0.0135]]
   },
   scaleByLevel: { low: 1.6, high: 1, ultra: 1 },   // times those cells
   slopeM: 0.005,                     // span the normals are read over
@@ -770,10 +771,10 @@ export const ALIEN_HIDE = {
 
 // The alien's body for bullets and falls, in metres as sculpted. Limbs follow ALIEN_JOINTS
 export const ALIEN_BODY = {
-  half: [0.45, 0.5, 1],              // half width, height and length
+  half: [0.45, 0.5, 1 + ALIEN_TORSO.addM / 2],              // half width, height and length
   skullR: 0.28, footR: 0.13,
   walkSwing: 0.35, runSwing: 0.45,   // radians at the hip, for bullets, near what the drawn legs do
-  shadow: [[-0.55, -1.3], [0.55, 1.5]]   // [x, z] corners of the blob on the ground
+  shadow: [[-0.55, -1.3 - ALIEN_TORSO.addM / 2], [0.55, 1.5 + ALIEN_TORSO.addM / 2]]   // [x, z] corners of the blob on the ground
 };
 // How the alien moves, in metres, seconds and radians as sculpted
 export const ALIEN_GAIT = {

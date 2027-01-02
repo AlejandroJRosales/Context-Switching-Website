@@ -38,7 +38,7 @@ import {
 } from './7u-graphics.js';
 
 // From metres as sculpted to rig units round the body's centre
-const toRig = ([x, y, z]) => new THREE.Vector3(x, y - ALIEN_STAND.centreM, z).divideScalar(ALIEN_SKIN.unitM);
+const toRig = ([x, y, z]) => new THREE.Vector3(x, y - ALIEN_STAND.centreM, z - ALIEN_STAND.centreZ).divideScalar(ALIEN_SKIN.unitM);
 // In the order the falls keep their hips and feet, where `bend` is the way the middle joint points, 1 forward and -1 back
 const LEGS = [
   ['frontL', 'L', ['shoulder', 'elbow', 'wrist', 'frontToes'], -1], ['frontR', 'R', ['shoulder', 'elbow', 'wrist', 'frontToes'], -1],
@@ -54,7 +54,7 @@ function simRig() {
   const capsule = (from, to, r, joint, zone) => ({ from: toRig(from).toArray(), to: toRig(to).toArray(), r: r * perM, joint, zone });
   const neck = toRig(J.head), nod = { y: neck.y, z: neck.z, sign: 0, front: false };   // a sign of 0 marks the head
   const hits = [
-    capsule([0, 2.25, 0.6], [0, 2.3, -0.95], 0.48, null, 'body'), capsule([0, 1.9, 0.6], [0, 2.05, -0.2], 0.34, null, 'body'),
+    capsule([0, 2.25, 0.6], [0, 2.3, J.hip[2]], 0.48, null, 'body'), capsule([0, 1.9, 0.6], [0, 2.05, J.hips[2] + 0.25], 0.34, null, 'body'),
     capsule([0, 2.6, 0.6], [0, 2.7, 1.1], 0.34, null, 'body'),
     capsule(headPoint([0, 0.08, -0.1]), headPoint([0, 0.05, 0.5]), 0.33, nod, 'head'), capsule(headPoint([0, 0.05, 0.5]), headPoint([0, -0.03, 1.12]), 0.23, nod, 'head'),
     ...LEGS.flatMap(({ at, front }, l) => {

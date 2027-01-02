@@ -1,7 +1,35 @@
 // The alien's anatomy, in metres standing on y 0 and facing +z. Only the left half (x at or above 0) is listed, and the sculptor mirrors it
+import {
+  ALIEN_TORSO
+} from './1-config.js';
+
+// Listed with a short trunk, which is then drawn out by ALIEN_TORSO.addM between the shoulders and the hips
+const longer = z => {
+  const { fromZ, toZ, addM } = ALIEN_TORSO;
+  return z - addM * Math.max(0, Math.min(1, (fromZ - z) / (fromZ - toZ)));
+};
+const shorter = z => {   // undoes `longer`
+  const { fromZ, toZ, addM } = ALIEN_TORSO;
+  return z > fromZ ? z : z < toZ - addM ? z + addM : fromZ - (fromZ - z) * (fromZ - toZ) / (fromZ - toZ + addM);
+};
+const along = ([x, y, z]) => [x, y, longer(z)];
+// For a centre and its reach, so a piece across the trunk grows with it
+const spanning = ([x, y, z], reach) => {
+  const front = longer(z + reach[2]), back = longer(z - reach[2]);
+  return { at: [x, y, (front + back) / 2], reach: [reach[0], reach[1], (front - back) / 2] };
+};
+const behind = ([x, y, z]) => [x, y, z - ALIEN_TORSO.addM];
+// Hind feet reach forward under the trunk, so they move back whole
+const placed = (bone, point) => bone === 'hindToes' ? behind(point) : along(point);
+const longerPiece = piece => {
+  if (piece.kind !== 'ball') return { ...piece, from: placed(piece.bone, piece.from), to: placed(piece.bone, piece.to) };
+  if (piece.bone === 'hindToes') return { ...piece, at: behind(piece.at) };
+  const { at, reach } = spanning(piece.at, piece.r);
+  return { ...piece, at, r: reach };
+};
 
 // Where each bone turns. Limb bones run to the next one down
-export const ALIEN_JOINTS = {
+const SHORT_JOINTS = {
   body: [0, 2.2, -0.2],
   chest: [0, 2.4, -0.05],
   hips: [0, 2.4, -0.45],
@@ -12,6 +40,7 @@ export const ALIEN_JOINTS = {
   shoulder: [0.4, 2.2, 0.55], elbow: [0.47, 1.6, 0.36], wrist: [0.46, 0.72, 0.5], frontToes: [0.47, 0.13, 0.54],
   hip: [0.28, 2.15, -0.92], knee: [0.42, 1.42, -0.6], hock: [0.42, 0.78, -1.18], hindToes: [0.43, 0.13, -1.0]
 };
+export const ALIEN_JOINTS = Object.fromEntries(Object.entries(SHORT_JOINTS).map(([name, at]) => [name, along(at)]));
 // Each bone's parent. Names in ALIEN_PAIRED exist once per side, with L on the left and R on the right
 export const ALIEN_PARENTS = {
   body: null, chest: 'body', hips: 'body', neck: 'chest', head: 'neck', jaw: 'head',
@@ -39,7 +68,7 @@ const limb = (bone, blend, from, to, fromR, toR) => ({ kind: 'limb', bone, blend
 const muscle = (bone, blend, from, to, wide, thick, facing = [1, 0, 0]) => ({ kind: 'muscle', bone, blend, from, to, wide, thick, facing });
 const cut = piece => ({ ...piece, cut: true });
 const chain = (bone, blend, points) => points.slice(1).map((p, i) => limb(bone, blend, points[i].slice(0, 3), p.slice(0, 3), points[i][3], p[3]));
-const J = ALIEN_JOINTS;
+const J = SHORT_JOINTS;
 
 const TORSO = [
   ball('chest', 0, [0, 2.24, 0.22], [0.42, 0.6, 0.78], -8),
@@ -58,8 +87,6 @@ const TORSO_MUSCLES = [
   muscle('chest', 0.022, [0.08, 3.0, 0.62], [0.44, 2.36, 0.4], 0.2, 0.14, [1, 0.8, 0]),
   muscle('chest', 0.022, [0.03, 1.7, 0.92], [0.46, 2.14, 0.66], 0.18, 0.18, [0.3, 0, 1]),
   muscle('chest', 0.02, [0.03, 1.54, 0.72], [0.42, 1.9, 0.5], 0.16, 0.15, [0.4, -0.6, 0.6]),
-  // Serratus fingers along the ribs
-  ...[0, 1, 2, 3, 4].map(i => muscle('chest', 0.014, [0.46, 2.14 - 0.03 * i, 0.04 - 0.125 * i], [0.33, 1.74 + 0.04 * i, 0.17 - 0.125 * i], 0.055, 0.08)),
   muscle('body', 0.024, [0.38, 2.26, -0.1], [0.27, 2.04, -0.85], 0.17, 0.12, [1, -0.2, 0]),
   muscle('body', 0.024, [0.1, 1.66, 0.05], [0.1, 1.95, -0.85], 0.1, 0.12, [0, -1, 0]),
   // Loose skin from the thigh to the belly
@@ -124,10 +151,11 @@ const toeOf = ([x, , z], [turnDeg, length, r]) => {
   return { root: along(0, 0.115), knuckle: along(0.55, r * 1.55), tip: along(1, r * 0.86), claw: [along(1.02, r * 0.95), along(1.34, r * 1.0), along(1.62, 0.008)], r };
 };
 const FEET = [['frontToes', J.frontToes], ['hindToes', J.hindToes]];
-export const ALIEN_TOES = FEET.flatMap(([bone, at]) => TOES.map(toe => ({ bone, ...toeOf(at, toe) })));
+const SHORT_TOES = FEET.flatMap(([bone, at]) => TOES.map(toe => ({ bone, ...toeOf(at, toe) })));
+export const ALIEN_TOES = SHORT_TOES.map(toe => ({ ...toe, claw: toe.claw.map(point => placed(toe.bone, point)) }));
 const FEET_FLESH = [
   ...FEET.map(([bone, [x, , z]]) => ball(bone, 0.05, [x, 0.125, z + 0.02], [0.12, 0.1, 0.14], 12)),
-  ...ALIEN_TOES.flatMap(({ bone, root, knuckle, tip, r }) => [
+  ...SHORT_TOES.flatMap(({ bone, root, knuckle, tip, r }) => [
     limb(bone, 0.03, root, knuckle, r * 1.1, r), limb(bone, 0.022, knuckle, tip, r * 0.95, r * 0.76),
     ball(bone, 0.018, knuckle, [r * 1.12, r * 1.08, r * 1.12]), ball(bone, 0.016, tip, [r * 0.95, r * 0.86, r * 1.0])
   ])
@@ -145,10 +173,19 @@ const TAIL = [
   ...TAIL_RUNS.slice(2, 9).map(([, y, z, r, bone]) => ball(bone, 0.03, [0, y + r * 0.45, z - r * 0.85], [r * 0.32, r * 0.42, r * 0.3], -30))
 ];
 
-// Rolled plates down the back, as [height, z, size]
-const ALIEN_PLATES = [[2.95, 0.19, 1.45], [2.89, -0.07, 1.48], [2.81, -0.33, 1.4], [2.72, -0.58, 1.3], [2.64, -0.82, 1.18], [2.55, -1.05, 1.02]];
+// Evenly spaced from `first` to `last` along the drawn out trunk
+const spread = (count, first, last) => Array.from({ length: count }, (_, i) => longer(first) + (longer(last) - longer(first)) * i / (count - 1));
+// Serratus fingers along the ribs
+const RIB_MUSCLES = spread(7, 0.04, -0.4).map((z, i) => muscle(i < 4 ? 'chest' : 'body', 0.02, [0.45, 2.14 - 0.015 * i, z], [0.33, 1.76 + 0.025 * i, z + 0.13], 0.055, 0.075));
+
+// Rolled plates down the back, sized and set by points along the spine, as [height, z, size]
+const SPINE = [[2.95, 0.19, 1.45], [2.89, -0.07, 1.48], [2.81, -0.33, 1.4], [2.72, -0.58, 1.3], [2.64, -0.82, 1.18], [2.55, -1.05, 1.02]];
+const ALIEN_PLATES = spread(8, SPINE[0][1], SPINE[SPINE.length - 1][1]).map(z => {
+  const at = shorter(z), i = Math.max(1, SPINE.findIndex(point => point[1] <= at + 1e-6)), [a, b] = [SPINE[i - 1], SPINE[i]], share = (a[1] - at) / (a[1] - b[1]);
+  return [a[0] + (b[0] - a[0]) * share, z, a[2] + (b[2] - a[2]) * share];
+});
 const PLATES = ALIEN_PLATES.flatMap(([y, z, k]) => {
-  const bone = z > -0.2 ? 'chest' : 'hips';
+  const bone = z > longer(-0.2) ? 'chest' : 'hips';
   return [
     limb(bone, 0.022, [0, y, z], [0.13 * k, y - 0.045 * k, z], 0.07 * k, 0.06 * k),
     muscle(bone, 0.01, [0, y + 0.045 * k, z + 0.08 * k], [0, y + 0.05 * k, z - 0.15 * k], 0.15 * k, 0.03 * k, [0, 1, 0]),
@@ -203,8 +240,8 @@ const JAW = [
 ];
 
 export const ALIEN_FLESH = [
-  ...TORSO, ...TORSO_MUSCLES, ...FRONT_LEG, ...HIND_LEG, ...FEET_FLESH, ...TAIL, ...PLATES, ...NECK_MUSCLES, ...[...HEAD, ...JAW].map(piece => head(piece))
-];
+  ...TORSO, ...TORSO_MUSCLES, ...FRONT_LEG, ...HIND_LEG, ...FEET_FLESH, ...TAIL
+].map(longerPiece).concat(RIB_MUSCLES, PLATES, NECK_MUSCLES, [...HEAD, ...JAW].map(piece => head(piece)));
 
 // Skin relief. `lines` rise by `depth` metres every `period` along `across`, fading out over `reach` from `at`
 // `folds` are round with sharp creases between them, and `waves` are smooth
@@ -231,7 +268,7 @@ export const ALIEN_LINES = [
   inHead(folds(0.007, 0.05, [0.1, 0.2, 0.55], [0.2, 0.16, 0.34], [0.5, 0, 1], 0.5)),
   inHead(folds(0.011, 0.04, [0.42, 0.06, 0.1], [0.19, 0.16, 0.42], [-0.35, 0, 1], 0.08)),
   inHead(folds(0.008, 0.034, [0.16, -0.06, 0.82], [0.12, 0.14, 0.2], [0, 0.6, 1], 0.35))
-];
+].map(line => ({ ...line, ...spanning(line.at, line.reach) }));
 
 // Horns curve back from their sockets, as [side, up, forward] in the head's frame
 export const ALIEN_HORN = {
@@ -256,4 +293,4 @@ export const ALIEN_COLORS = {
 export const ALIEN_PALE = [
   [[0.46, 0.05, 0.7], [0.5, 0.75, 0.62], 0.9],
   [[0.43, 0.05, -0.85], [0.5, 0.72, 0.62], 0.9]
-];
+].map(([at, reach, strength]) => [along(at), reach, strength]);
