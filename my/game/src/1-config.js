@@ -1216,9 +1216,9 @@ export const BRAIN_BUILDS_PER_TICK = 1;   // so meeting a crowd does not stall a
 export const STICK_RADIUS = 55;
 export const FLICK_RADIUS = 10;
 export const TAP_GAP_MS = 300;
-// The movement stick fights while a person the player has punched is in range. In shares of its reach, a push past `throwAt` throws that hand once,
-// and it is ready again inside `centre`. `leaveM` is how far past the punch's reach they get before it walks again
-export const FIST_STICK = { throwAt: 0.45, centre: 0.25, leaveM: 0.15 };
+// The movement stick picks which hand the attack button throws. In shares of its reach, a push past `pickAt` picks a side, which holds until it is
+// back inside `centre`. `leaveM` is how far past the punch's reach a person the player is fighting gets before left and right walk again
+export const FIST_STICK = { pickAt: 0.45, centre: 0.25, leaveM: 0.15 };
 
 // A tap during another touch sends no click, so buttons act on their own pointerup
 export const TAP_SLOP = 12;

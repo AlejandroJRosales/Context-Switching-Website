@@ -262,14 +262,17 @@ function moveInput(out) {
   if (renderer.xr.isPresenting) { out.right += vr.moveX; out.ahead -= vr.moveY; }
 }
 
-// The movement stick as a pair of fists, while a person the player has punched is in range and the hands are empty. The attack button starts the fight
-// Left and right throw that hand, the centre keeps the hands up, and ahead and back still walk, so the player can step away
+// The movement stick picks the hand and only the attack button throws it
+// While a person the player has punched is in range and the hands are empty, left and right stop walking, and ahead and back still do, so the player can step away
 const boxing = {
   target: null,   // the person it is squared up to, or null while the stick walks
   pushed: 0,      // the side the stick is pushed to, 1 right, -1 left, 0 neither
-  queued: 0,      // the hand to throw next, by the same sides
 
-  stop() { this.target = null; this.queued = 0; },
+  stop() { this.target = null; },
+
+  // The opposite hand to the push, as a `side` of startFightMove. That counts left as 1, so the signs already cross
+  // Undefined with the stick centred, which alternates the hands
+  pickedHand() { return this.pushed === 0 ? undefined : this.pushed; },
 
   inRange(person) {
     const reach = SURVIVOR_CONFIG.punch.reachM + FIST_STICK.leaveM, { x, y, z } = person.position, at = game.avatar.position;
@@ -279,7 +282,7 @@ const boxing = {
   step(m, canBox) {
     const { x, z } = touchMove, off = Math.abs(x), pushedBefore = this.pushed;
     if (controls.stickId === null || off < FIST_STICK.centre) this.pushed = 0;
-    else if (off >= FIST_STICK.throwAt && off >= Math.abs(z)) this.pushed = Math.sign(x);
+    else if (off >= FIST_STICK.pickAt && off >= Math.abs(z)) this.pushed = Math.sign(x);
     if (!canBox || controls.stickId === null || !game.punchesLand()) { this.stop(); return; }
     if (this.target !== null && !this.inRange(this.target)) this.stop();
 
@@ -287,7 +290,6 @@ const boxing = {
     // Only a new push or a centred stick squares up, so running past someone neither stops nor hits them
     if (this.target === null && (newPush || centred)) this.target = game.punchTarget(true);
     if (this.target === null) return;
-    if (newPush) this.queued = this.pushed;
     m.right = 0;
     if (centred || Math.abs(z) <= off) m.ahead = 0;
   }
@@ -328,17 +330,14 @@ function turnBody(dx, dz, knockedDown, dt) {
   }
 }
 
-// A gun fires once per tap while aiming. The attack button keeps punching on a hold, hands alternating, and the stick picks its hand
+// A gun fires once per tap while aiming. The attack button keeps punching on a hold, with the hand the stick picks
 function attackStep(knockedDown) {
   const av = game.avatar;
   if (play.active && !knockedDown) {
     if (game.weapon) { if (controls.attackQueued && gunView.aiming) game.fire(); }
     else {
       if (boxing.target !== null) av.holdGuard();
-      if (av.punchReady()) {
-        if (boxing.queued !== 0) { game.punch(-boxing.queued); boxing.queued = 0; }   // the body's left is side 1
-        else if (controls.attackQueued || pedal.attack) game.punch();
-      }
+      if ((controls.attackQueued || pedal.attack) && av.punchReady()) game.punch(boxing.pickedHand());
     }
   }
   controls.attackQueued = false;
