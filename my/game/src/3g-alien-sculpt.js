@@ -10,6 +10,9 @@ import {
 import {
   clamp01, smooth01
 } from './2-core.js';
+import {
+  simplifyFaces
+} from './2c-mesh-simplify.js';
 
 // One entry per drawn bone, with paired ones split into L and R
 export const ALIEN_BONES = Object.keys(ALIEN_JOINTS).flatMap(name => {
@@ -193,8 +196,8 @@ function hideColor(p, n, open, raised) {
   return { rgb: rgb.map(c => Math.min(1, c * worn)), gloss: 0.75 * inside };
 }
 
-function sculptSkin(parts, scale) {
-  const flesh = new Flesh(), S = ALIEN_SKIN, X = axisNodes(S.cells.x, scale), Y = axisNodes(S.cells.y, scale), Z = axisNodes(S.cells.z, scale);
+function sculptSkin(parts, { cellScale, keepShare }) {
+  const flesh = new Flesh(), S = ALIEN_SKIN, [X, Y, Z] = [S.cells.x, S.cells.y, S.cells.z].map(spans => axisNodes(spans, cellScale));
   const nx = X.length, ny = Y.length, nz = Z.length, field = new Float32Array(nx * ny * nz).fill(FAR);
   const bx = Math.ceil(nx / BLOCK), by = Math.ceil(ny / BLOCK), bz = Math.ceil(nz / BLOCK), blocks = new Array(bx * by * bz).fill(null);
   for (let k = 0; k < bz; k++) for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++) {
@@ -259,8 +262,8 @@ function sculptSkin(parts, scale) {
   }
   const middleFaces = middle.map(([y, z, axis, out]) => axis === 1 ? [vertexAt(0, y, z - 1), vertexAt(0, y, z), out] : [vertexAt(0, y, z), vertexAt(0, y - 1, z), out]);
 
-  const leftOf = [], rightOf = [], n = [0, 0, 0];
-  for (const { p, near } of vertices) {
+  const n = [0, 0, 0];
+  const spots = vertices.map(({ p, near }) => {
     p[0] = Math.max(p[0], 1e-4);
     flesh.slope(near, p[0], p[1], p[2], S.slopeM, n);
     // 1 is open skin and less is a crease, where going out from the skin soon nears another part of it
@@ -279,22 +282,39 @@ function sculptSkin(parts, scale) {
       pulls.set(s.bone, Math.max(pulls.get(s.bone) ?? 0, pull));
     }
     const best = [...pulls].sort((a, b) => b[1] - a[1]).slice(0, 4), total = best.reduce((sum, e) => sum + e[1], 0);
-    const skinOn = side => best.map(([bone, w]) => [boneOn(bone, side), w / total]);
-    leftOf.push(parts.vertex(p, n, rgb, gloss, skinOn(1)));
-    rightOf.push(parts.vertex([-p[0], p[1], p[2]], [-n[0], n[1], n[2]], rgb, gloss, skinOn(-1)));
+    return { p, n: [...n], rgb, gloss, pulls: best.map(([bone, w]) => [bone, w / total]) };
+  });
+  const seam = middleFaces.filter(([a, b]) => a >= 0 && b >= 0), onSeam = new Uint8Array(spots.length);
+  for (const [a, b] of seam) onSeam[a] = onSeam[b] = 1;   // these stay, so the halves still meet
+  const spared = simplifyFaces({
+    position: Float64Array.from(spots.flatMap(spot => spot.p)), faces, fixed: onSeam, keepShare,
+    attributes: Float64Array.from(spots.flatMap(looksOf)), width: looksOf(spots[0]).length
+  });
+  // Each spot kept becomes a vertex on both sides
+  const sides = new Map();
+  const on = (i, side) => {
+    if (!sides.has(i)) sides.set(i, [addSpot(parts, spots[i], 1), addSpot(parts, spots[i], -1)]);
+    return sides.get(i)[side];
+  };
+  for (let i = 0; i < spared.length; i += 3) {
+    const [a, b, c] = [spared[i], spared[i + 1], spared[i + 2]];
+    parts.index.push(on(a, 0), on(b, 0), on(c, 0), on(a, 1), on(c, 1), on(b, 1));
   }
-  for (let i = 0; i < faces.length; i += 3) {
-    parts.index.push(leftOf[faces[i]], leftOf[faces[i + 1]], leftOf[faces[i + 2]]);
-    parts.index.push(rightOf[faces[i]], rightOf[faces[i + 2]], rightOf[faces[i + 1]]);
-  }
-  for (const [a, b, out] of middleFaces) {
-    if (a < 0 || b < 0) continue;
-    const ring = [rightOf[a], rightOf[b], leftOf[b], leftOf[a]];
+  for (const [a, b, out] of seam) {
+    const ring = [on(a, 1), on(b, 1), on(b, 0), on(a, 0)];
     parts.index.push(...(out ? [ring[0], ring[1], ring[2], ring[0], ring[2], ring[3]] : [ring[0], ring[2], ring[1], ring[0], ring[3], ring[2]]));
   }
-  // Spots on the left side, each with its vertex and that vertex's mirror image
-  return vertices.map(({ p }, i) => ({ p, left: leftOf[i], right: rightOf[i] }));
+  return spots;
 }
+// What shows on a spot besides its place, weighed for the simplifier
+function looksOf({ n, rgb, gloss }) {
+  const { normal, color, gloss: wet } = ALIEN_SKIN.looksWeight;
+  return [...n.map(v => v * normal), ...rgb.map(v => Math.sqrt(v) * color), gloss * wet];
+}
+// `side` is 1 for the left and -1 for its mirror image
+const addSpot = (parts, { p, n, rgb, gloss, pulls }, side) =>
+  parts.vertex(mirrored(p, side), mirrored(n, side), rgb, gloss, skinOn(pulls, side));
+const skinOn = (pulls, side) => pulls.map(([bone, weight]) => [boneOn(bone, side), weight]);
 
 // A tube along points, where `radiusAt`, `colorAt` and `glossAt` take the share of its length
 function tube(parts, points, steps, sides, radiusAt, colorAt, gloss, bone) {
@@ -319,13 +339,21 @@ function tube(parts, points, steps, sides, radiusAt, colorAt, gloss, bone) {
   for (let k = 0; k < sides; k++) parts.index.push(base + steps * sides + k, base + steps * sides + (k + 1) % sides, tip);
 }
 
-const _ball = new THREE.IcosahedronGeometry(1, 1);
-function pebble(parts, at, r, rgb, gloss, skin, geo = _ball) {
-  const p = geo.attributes.position;
+// A ball's corners, each listed once, and its faces. Corners double as normals
+function ballOf(detail) {
+  const p = new THREE.IcosahedronGeometry(1, detail).attributes.position, corners = [], faces = [], seen = new Map();
   for (let i = 0; i < p.count; i++) {
-    const n = [p.getX(i), p.getY(i), p.getZ(i)];
-    parts.index.push(parts.vertex(n.map((v, k) => at[k] + v * r), n, rgb, gloss, skin));
+    const n = [p.getX(i), p.getY(i), p.getZ(i)], key = n.map(v => v.toFixed(4)).join();
+    if (!seen.has(key)) seen.set(key, corners.push(n) - 1);
+    faces.push(seen.get(key));
   }
+  return { corners, faces };
+}
+const WART = ballOf(0);   // too small to show its edges
+function pebble(parts, at, r, rgb, gloss, skin, { corners, faces } = WART) {
+  const base = parts.count;
+  for (const n of corners) parts.vertex(n.map((v, k) => at[k] + v * r), n, rgb, gloss, skin);
+  for (const corner of faces) parts.index.push(base + corner);
 }
 
 const mirrored = ([x, y, z], side) => [side * x, y, z];
@@ -371,23 +399,20 @@ function addWarts(parts, spots) {
     const centre = headPoint(patch.at), near = spots.filter(({ p }) => Math.hypot(...p.map((c, k) => (c - centre[k]) / patch.reach[k])) < 1);
     for (let i = 0; i < patch.count && near.length; i++) {
       const spot = near[Math.floor(random() * near.length)], size = patch.size[0] + (patch.size[1] - patch.size[0]) * random() ** 2;
-      if (parts.gloss[spot.left] > 0.3) continue;   // none inside the mouth
-      for (const v of [spot.left, spot.right]) {
-        const of = (list, n) => list.slice(n * v, n * v + n), normal = of(parts.normal, 3), weights = of(parts.weights, 4);
-        pebble(parts, of(parts.position, 3).map((c, k) => c - 0.35 * size * normal[k]), size, mixed(of(parts.color, 3), paint.rose, 0.35), 0.2,
-          of(parts.bones, 4).map((bone, k) => [bone, weights[k]]));
-      }
+      if (spot.gloss > 0.3) continue;   // none inside the mouth
+      const sunk = spot.p.map((c, k) => c - 0.35 * size * spot.n[k]), rgb = mixed(spot.rgb, paint.rose, 0.35);
+      for (const side of [1, -1]) pebble(parts, mirrored(sunk, side), size, rgb, 0.2, skinOn(spot.pulls, side));
     }
   }
 }
 function addEyes(parts) {
-  const eye = new THREE.IcosahedronGeometry(1, 3);
+  const eye = ballOf(2);
   for (const side of [1, -1]) pebble(parts, mirrored(headPoint(ALIEN_EYE.at), side), ALIEN_EYE.r, paint.eye, 1, [[BONE_INDEX.get('head'), 1]], eye);
 }
 
-// `scale` widens the cells for a lighter mesh
-export function sculptAlien(scale = 1) {
-  const parts = new MeshParts(), skin = sculptSkin(parts, scale);
+// `detail` is a row of ALIEN_SKIN.detailByLevel
+export function sculptAlien(detail) {
+  const parts = new MeshParts(), skin = sculptSkin(parts, detail);
   addWarts(parts, skin);
   addHorns(parts);
   addClaws(parts);

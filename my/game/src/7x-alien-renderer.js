@@ -118,7 +118,7 @@ class AlienRenderer {
   // Called while a world loads, since it takes a second or more
   sculpt() {
     this.material ??= alienHide();
-    this.geometry = sculptAlien(ALIEN_SKIN.scaleByLevel[graphics.level]);
+    this.geometry = sculptAlien(ALIEN_SKIN.detailByLevel[graphics.level]);
     this.update(0);   // so the shader warm-up sees the meshes
   }
 
@@ -153,8 +153,10 @@ class AlienRenderer {
     body.yawRate += ((still ? 0 : turned / elapsed) - body.yawRate) * ease;
     body.x = x; body.z = z; body.facing = a.facingAngle;
     body.ease = ease;
-    body.gallop = smooth01(clamp01((body.speed - G.gallopFrom) / (G.gallopAt - G.gallopFrom)));
-    body.stride = Math.min(G.strideMax, G.strideBase + G.stridePerV * body.speed) * a.growthScale();
+    // A smaller body strides as a large one does at a speed greater by the root of the size between them (Froude)
+    const grown = a.rigScale() / ALIEN_SKIN.unitM, sculptedSpeed = body.speed / Math.sqrt(grown);
+    body.gallop = smooth01(clamp01((sculptedSpeed - G.gallopFrom) / (G.gallopAt - G.gallopFrom)));
+    body.stride = Math.min(G.strideMax, G.strideBase + G.stridePerV * sculptedSpeed) * grown;
     body.cycle = (body.cycle + body.speed * elapsed / body.stride) % 1;
     a.animTime = body.cycle * TWO_PI;   // so the legs bullets test swing with the drawn ones
   }
@@ -194,16 +196,17 @@ class AlienRenderer {
 
   // Each foot's spot in the world, on the ground through its stance and arcing forward between steps
   placeFeet(a, body, kp, planted) {
-    const G = ALIEN_GAIT, grown = kp / ALIEN_SKIN.unitM, { gallop } = body, duty = mix(G.duty[0], G.duty[1], gallop);
+    const G = ALIEN_GAIT, grown = kp / ALIEN_SKIN.unitM, { gallop } = body;
+    const longest = G.reachMaxM * grown, duty = Math.min(mix(G.duty[0], G.duty[1], gallop), longest / body.stride);   // a planted foot never slides
     const c = Math.cos(a.facingAngle), s = Math.sin(a.facingAngle), feetY = a.position.y - a.footLift() * ALIEN_SKIN.unitM;
-    const going = clamp01(body.speed / 0.8), reach = Math.min(G.reachMaxM * grown, duty * body.stride) * going, lift = mix(G.liftM[0], G.liftM[1], gallop) * going * grown;
+    const dropMax = G.footDropM * grown, going = clamp01(body.speed / 0.8), reach = duty * body.stride * going, lift = mix(G.liftM[0], G.liftM[1], gallop) * going * grown;
     LEGS.forEach((leg, l) => {
       const at = (body.cycle + mix(leg.offset[0], leg.offset[1], gallop)) % 1, rest = leg.at[3];
       const stance = at / duty, swing = (at - duty) / (1 - duty);   // under 1 the foot is down, and past that swing runs 0 to 1
       const down = stance < 1;
       const along = reach * (down ? 0.5 - stance : smooth01(swing) - 0.5), up = down ? 0 : lift * Math.sin(Math.PI * swing);
       const x = a.position.x + rest.x * kp * c + (rest.z * kp + along) * s, z = a.position.z - rest.x * kp * s + (rest.z * kp + along) * c;
-      const ground = a.floating ? 0 : Math.max(-G.footDropM, Math.min(G.footDropM, surfaceY(x, z) - feetY));
+      const ground = a.floating ? 0 : Math.max(-dropMax, Math.min(dropMax, surfaceY(x, z) - feetY));
       body.drop[l] += (ground - body.drop[l]) * Math.max(body.ease, body.ease === 0 ? 1 : 0);
       body.foot[l].set(x, a.originY() + rest.y * kp + up + body.drop[l], z);
       // The heel peels up late in the stance, folds through the swing and straightens to land

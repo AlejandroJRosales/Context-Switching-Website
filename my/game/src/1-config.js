@@ -21,7 +21,7 @@ const REAL_GAIT_MS = {
   deer: { walk: 1.3, jog: 4.5, run: 15.6 },
   coyote: { walk: 1.3, jog: 3.5, run: 17.9 },
   cat: { walk: 0.7, jog: 2.2, run: 13.4 },
-  alien: { walk: 2, jog: 4.5, run: 9 }   // made up, with the run a little under the player's sprint so it can be outrun
+  alien: { walk: 2, jog: 4.5, run: 9 }   // made up
 };
 // Tune speeds here, where 1 is the real speed. The human row moves the player too
 const GAIT_SCALE = {
@@ -29,7 +29,7 @@ const GAIT_SCALE = {
   deer: { walk: 1, jog: 1, run: 1 },
   coyote: { walk: 1, jog: 1, run: 1 },
   cat: { walk: 1, jog: 1, run: 1 },
-  alien: { walk: 1, jog: 1, run: 1 }
+  alien: { walk: 2, jog: 2, run: 2 }
 };
 export const GAIT_MS = Object.fromEntries(Object.entries(REAL_GAIT_MS).map(([kind, real]) =>
   [kind, Object.fromEntries(Object.entries(real).map(([gait, ms]) => [gait, ms * GAIT_SCALE[kind][gait]]))]));
@@ -509,8 +509,9 @@ export const NPC_RADIUS = 0.3;      // under PLAYER_RADIUS so every doorway fits
 export const NPC_COLLIDE_H = 1.35;     // under the lowest lintel
 export const NPC_SPAWN_GAP = 8;
 export const PLAYER_HS = PLAYER_HEIGHT / (NPC_RIG_TOP.human * NPC_UNIT);
-const ALIEN_PER_HUMAN = 2;   // times the 5'9" man's height, with the rest in proportion
+const ALIEN_PER_HUMAN = 1;   // times the 5'9" man's height, with the rest in proportion
 const ALIEN_HEIGHT_M = ALIEN_PER_HUMAN * PLAYER_HEIGHT;
+const ALIEN_SCALE = ALIEN_HEIGHT_M / ALIEN_STAND.crownM;   // from metres as sculpted to metres in the world
 export const NPC_SIZE = {
   human: { rig: NPC_RIG_TOP.human, male: [1.753, 0.0762], female: [1.613, 0.0711] },
   deer: { rig: 20, male: [0.97, 0.05], female: [0.86, 0.045] },
@@ -592,13 +593,13 @@ const DEER_WANDER = {
   clearM: 3,                     // open ground a new direction needs ahead
   fleeKeepRad: 1.75              // a fleeing one holds its heading until it is this far off straight away from the threat
 };
-// Muscle and bone strength grow by the square of height
-const ALIEN_GENES = { strength: ALIEN_PER_HUMAN, toughness: ALIEN_PER_HUMAN ** 2 };
+// Times a founder's, where toughness 4 takes 12 body shots
+const ALIEN_GENES = { strength: 2, toughness: 4 };
 // How a body bigger than NPC_RADIUS fights and fits, in metres and seconds
 const ALIEN_BULK = {
-  bodyR: 0.7,                              // too wide for a doorway
-  clearH: 3,                               // headroom it needs
-  strike: { aheadM: 1.7 + ALIEN_TORSO.addM / 2, radiusM: 1.1 },   // where its jaws land and how far around that they reach
+  bodyR: 0.72 * ALIEN_SCALE,
+  clearH: 3.1 * ALIEN_SCALE,                               // headroom it needs
+  strike: { aheadM: (1.75 + ALIEN_TORSO.addM / 2) * ALIEN_SCALE, radiusM: 1.13 * ALIEN_SCALE },   // where its jaws land and how far around that they reach
   attackS: 1,                              // between attacks
   mercyS: 1.5                              // the player's time to move after getting up, before the next attack
 };
@@ -638,8 +639,8 @@ export const RULE_PEOPLE = {
   lootRounds: { max: 30, nextShare: 0.95 }
 };
 export const APOCALYPSE = {
-  peopleCountScale: 2.5,   // times the world size's people
-  aliens: 2,
+  peopleCountScale: 1.25,   // times the world size's people
+  aliens: 5,
   alienSpawnM: [70, 140]   // from the player's start
 };
 
@@ -752,7 +753,10 @@ export const ALIEN_SKIN = {
     y: [[-0.03, 0.3, 0.0125], [0.3, 1.5, 0.021], [1.5, 2.3, 0.0175], [2.3, 3.75, 0.0145]],
     z: [[-2.82 - ALIEN_TORSO.addM, -1.45 - ALIEN_TORSO.addM, 0.03], [-1.45 - ALIEN_TORSO.addM, 0.75, 0.0185], [0.75, 2.5, 0.0135]]
   },
-  scaleByLevel: { low: 1.6, high: 1, ultra: 1 },   // times those cells
+  // `cellScale` is times those cells, and `keepShare` the share of the skin's triangles kept after the ones that don't show go
+  detailByLevel: { low: { cellScale: 1.6, keepShare: 0.6 }, high: { cellScale: 1, keepShare: 0.4 }, ultra: { cellScale: 1, keepShare: 0.4 } },
+  // What a change in looks costs the simplifier, as metres out of place for a change of 1
+  looksWeight: { normal: 0.005, color: 0.012, gloss: 0.01 },
   slopeM: 0.005,                     // span the normals are read over
   reliefBandM: 0.045,
   lumpM: 0.003,                      // height of the skin's lumps
@@ -780,9 +784,9 @@ export const ALIEN_BODY = {
 export const ALIEN_GAIT = {
   // Each foot's place in the cycle, as [walking, galloping]
   offsets: { frontL: [0.25, 0.5], frontR: [0.75, 0.6], hindL: [0, 0], hindR: [0.5, 0.1] },
-  gallopFrom: 3.5, gallopAt: 6.5,    // m/s
+  gallopFrom: 3.5, gallopAt: 6.5,    // m/s as sculpted
   duty: [0.64, 0.34],                // share of the cycle a foot is down, as [walking, galloping]
-  strideBase: 1.5, stridePerV: 0.38, strideMax: 5,
+  strideBase: 1.5, stridePerV: 0.38, strideMax: 12,
   liftM: [0.2, 0.42], reachMaxM: 1.5,
   bobM: [0.025, 0.11], spineFlex: 0.17, sway: 0.05,
   easeS: 0.18,                       // how fast speed, slope and turning settle
