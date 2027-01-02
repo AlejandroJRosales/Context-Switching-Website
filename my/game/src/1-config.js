@@ -753,8 +753,10 @@ export const ALIEN_SKIN = {
     y: [[-0.03, 0.3, 0.0125], [0.3, 1.5, 0.021], [1.5, 2.3, 0.0175], [2.3, 3.75, 0.0145]],
     z: [[-2.82 - ALIEN_TORSO.addM, -1.45 - ALIEN_TORSO.addM, 0.03], [-1.45 - ALIEN_TORSO.addM, 0.75, 0.0185], [0.75, 2.5, 0.0135]]
   },
-  // `cellScale` is times those cells, and `keepShare` the share of the skin's triangles kept after the ones that don't show go
-  detailByLevel: { low: { cellScale: 1.6, keepShare: 0.6 }, high: { cellScale: 1, keepShare: 0.4 }, ultra: { cellScale: 1, keepShare: 0.4 } },
+  // `cellScale` is times those cells, and the triangles that show least go until `maxTriangles` are left
+  detailByLevel: {
+    low: { cellScale: 1.6, maxTriangles: 100000 }, high: { cellScale: 1, maxTriangles: 100000 }, ultra: { cellScale: 1, maxTriangles: 100000 }
+  },
   // What a change in looks costs the simplifier, as metres out of place for a change of 1
   looksWeight: { normal: 0.005, color: 0.012, gloss: 0.01 },
   slopeM: 0.005,                     // span the normals are read over

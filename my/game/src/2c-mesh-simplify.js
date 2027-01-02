@@ -6,13 +6,12 @@ const KEEPS_FACING = 0.3;   // least cosine between a triangle before and after,
 
 // Vertices only ever move onto a neighbour, so those left keep their exact position, normal and colour
 // `attributes` holds `width` numbers a vertex, scaled so that 1 counts as much as 1 metre out of place
-// `fixed` is 1 for a vertex that must stay. Gives the faces left, about `keepShare` of them
-export function simplifyFaces({ position, attributes, width, faces, fixed, keepShare }) {
+// `fixed` is 1 for a vertex that must stay. Gives the faces left, `most` of them or a few fewer
+export function simplifyFaces({ position, attributes, width, faces, fixed, most }) {
   const stride = FIRST_ATTRIBUTE + 4 * width, count = position.length / 3, errors = errorSums(position, attributes, width, faces, count);
-  const target = Math.round(faces.length / 3 * keepShare);
   let left = Uint32Array.from(faces);
   for (;;) {
-    const spare = left.length / 3 - target;
+    const spare = left.length / 3 - most;
     if (spare <= 0) return left;
     const around = facesAround(left, count), onto = Int32Array.from({ length: count }, (_, i) => i);
     if (collapsePass(left, around, spare) === 0) return left;
@@ -24,9 +23,9 @@ export function simplifyFaces({ position, attributes, width, faces, fixed, keepS
       for (let t = 0; t < tris.length; t += 3) for (let k = 0; k < 3; k++) offer(tris[t + k], tris[t + (k + 1) % 3]);
       const costs = Float64Array.from(cost), order = Uint32Array.from(costs, (_, i) => i).sort((a, b) => costs[a] - costs[b]);
       // Each collapse takes two triangles. The dearer half waits for later passes, where better ones may come up
-      const busy = new Uint8Array(count), most = order.length >> 1;
+      const busy = new Uint8Array(count), cheapHalf = order.length >> 1;
       let removed = 0;
-      for (let q = 0; q < most && removed < wanted; q++) {
+      for (let q = 0; q < cheapHalf && removed < wanted; q++) {
         const a = from[order[q]], b = to[order[q]];
         if (busy[a] || busy[b] || !mayCollapse(tris, start, list, a, b)) continue;
         for (let e = start[a]; e < start[a + 1]; e++) for (let k = 0; k < 3; k++) busy[tris[3 * list[e] + k]] = 1;
@@ -38,7 +37,7 @@ export function simplifyFaces({ position, attributes, width, faces, fixed, keepS
     }
   }
 
-  // The mean squared error over the area a vertex stands for, were it moved onto b
+  // The squared error were vertex a moved onto b. Between its mean and its total over the area, which looked closest to the original
   function errorAt(a, b) {
     const o = a * stride, x = position[3 * b], y = position[3 * b + 1], z = position[3 * b + 2], E = errors;
     let sum = E[o] * x * x + E[o + 1] * y * y + E[o + 2] * z * z + 2 * (E[o + 3] * x * y + E[o + 4] * x * z + E[o + 5] * y * z
@@ -47,7 +46,7 @@ export function simplifyFaces({ position, attributes, width, faces, fixed, keepS
       const value = attributes[width * b + k];
       sum += value * (value * E[o + AREA] - 2 * (E[g] * x + E[g + 1] * y + E[g + 2] * z + E[g + 3]));
     }
-    return Math.abs(sum) / E[o + AREA];
+    return Math.abs(sum) / Math.sqrt(E[o + AREA]);
   }
 
   function mayCollapse(tris, start, list, a, b) {

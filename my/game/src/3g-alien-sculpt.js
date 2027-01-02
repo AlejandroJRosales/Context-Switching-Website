@@ -196,7 +196,8 @@ function hideColor(p, n, open, raised) {
   return { rgb: rgb.map(c => Math.min(1, c * worn)), gloss: 0.75 * inside };
 }
 
-function sculptSkin(parts, { cellScale, keepShare }) {
+// The left half of the skin in full detail, as spots, faces between them and the seam that joins the right half
+function sculptSkin(cellScale) {
   const flesh = new Flesh(), S = ALIEN_SKIN, [X, Y, Z] = [S.cells.x, S.cells.y, S.cells.z].map(spans => axisNodes(spans, cellScale));
   const nx = X.length, ny = Y.length, nz = Z.length, field = new Float32Array(nx * ny * nz).fill(FAR);
   const bx = Math.ceil(nx / BLOCK), by = Math.ceil(ny / BLOCK), bz = Math.ceil(nz / BLOCK), blocks = new Array(bx * by * bz).fill(null);
@@ -285,9 +286,14 @@ function sculptSkin(parts, { cellScale, keepShare }) {
     return { p, n: [...n], rgb, gloss, pulls: best.map(([bone, w]) => [bone, w / total]) };
   });
   const seam = middleFaces.filter(([a, b]) => a >= 0 && b >= 0), onSeam = new Uint8Array(spots.length);
-  for (const [a, b] of seam) onSeam[a] = onSeam[b] = 1;   // these stay, so the halves still meet
+  for (const [a, b] of seam) onSeam[a] = onSeam[b] = 1;
+  return { spots, faces, seam, onSeam };
+}
+// Adds both halves with the triangles that don't show left out, so the whole mesh has `maxTriangles` at most
+function addSkin(parts, { spots, faces, seam, onSeam }, maxTriangles) {
   const spared = simplifyFaces({
-    position: Float64Array.from(spots.flatMap(spot => spot.p)), faces, fixed: onSeam, keepShare,
+    position: Float64Array.from(spots.flatMap(spot => spot.p)), faces, fixed: onSeam,   // so the halves still meet
+    most: Math.floor((maxTriangles - parts.index.length / 3) / 2) - seam.length,
     attributes: Float64Array.from(spots.flatMap(looksOf)), width: looksOf(spots[0]).length
   });
   // Each spot kept becomes a vertex on both sides
@@ -304,7 +310,6 @@ function sculptSkin(parts, { cellScale, keepShare }) {
     const ring = [on(a, 1), on(b, 1), on(b, 0), on(a, 0)];
     parts.index.push(...(out ? [ring[0], ring[1], ring[2], ring[0], ring[2], ring[3]] : [ring[0], ring[2], ring[1], ring[0], ring[3], ring[2]]));
   }
-  return spots;
 }
 // What shows on a spot besides its place, weighed for the simplifier
 function looksOf({ n, rgb, gloss }) {
@@ -365,16 +370,16 @@ function addHorns(parts) {
     return plain * (1 + H.ringDepth * (ring < 0.7 ? ring / 0.7 : (1 - ring) / 0.3) * (1 - smooth01(clamp01((t - 0.7) / 0.25))));
   };
   const colorAt = t => mixed(mixed(paint.horn, paint.hornTip, smooth01(clamp01(t * 1.3))), paint.crease, 0.6 * (1 - clamp01(t * H.rings % 1 * 3)));
-  for (const side of [1, -1]) tube(parts, path.map(p => mirrored(p, side)), H.rings * 4, H.sides, radiusAt, colorAt, 0.45, BONE_INDEX.get('head'));
+  for (const side of [1, -1]) tube(parts, path.map(p => mirrored(p, side)), H.rings * H.stepsPerRing, H.sides, radiusAt, colorAt, 0.45, BONE_INDEX.get('head'));
 }
 function addClaws(parts) {
   for (const { bone, claw, r } of ALIEN_TOES) for (const side of [1, -1]) {
-    tube(parts, claw.map(p => mirrored(p, side)), 12, 10, t => r * 0.78 * Math.pow(1 - 0.97 * t, 0.8), t => mixed(paint.claw, paint.clawTip, t * t), 0.45, boneOn(bone, side));
+    tube(parts, claw.map(p => mirrored(p, side)), 6, 8, t => r * 0.78 * Math.pow(1 - 0.97 * t, 0.8), t => mixed(paint.claw, paint.clawTip, t * t), 0.45, boneOn(bone, side));
   }
 }
 function addTeeth(parts) {
   const T = ALIEN_TEETH, head = BONE_INDEX.get('head');
-  const cone = (at, way, length, r) => tube(parts, [at, at.map((v, k) => v + way[k] * length * 0.55), at.map((v, k) => v + way[k] * length)], 4, 6,
+  const cone = (at, way, length, r) => tube(parts, [at, at.map((v, k) => v + way[k] * length * 0.55), at.map((v, k) => v + way[k] * length)], 2, 5,
     t => r * (1 - 0.9 * t), t => mixed(paint.tooth, paint.hornTip, 0.5 * (1 - t)), 0.4, head);
   const origin = headPoint([0, 0, 0]), toWorld = v => unit(headPoint(v).map((c, k) => c - origin[k]));
   const strut = new THREE.CatmullRomCurve3(ALIEN_STRUT.map(([x, up, forward]) => new THREE.Vector3(x, up, forward)));
@@ -412,11 +417,12 @@ function addEyes(parts) {
 
 // `detail` is a row of ALIEN_SKIN.detailByLevel
 export function sculptAlien(detail) {
-  const parts = new MeshParts(), skin = sculptSkin(parts, detail);
-  addWarts(parts, skin);
+  const parts = new MeshParts(), skin = sculptSkin(detail.cellScale);
+  addWarts(parts, skin.spots);
   addHorns(parts);
   addClaws(parts);
   addTeeth(parts);
   addEyes(parts);
+  addSkin(parts, skin, detail.maxTriangles);   // last, with what the small parts leave of the budget
   return parts.geometry();
 }

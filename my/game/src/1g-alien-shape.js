@@ -273,7 +273,7 @@ export const ALIEN_LINES = [
 // Horns curve back from their sockets, as [side, up, forward] in the head's frame
 export const ALIEN_HORN = {
   path: [[0.57, 0.11, -0.34], [0.66, 0.05, -0.68], [0.76, 0.03, -1.06], [0.86, 0.1, -1.46], [0.9, 0.16, -1.68]],
-  baseR: 0.112, tipR: 0.012, rings: 44, ringDepth: 0.16, sides: 20
+  baseR: 0.112, tipR: 0.012, rings: 44, ringDepth: 0.16, stepsPerRing: 3, sides: 12
 };
 // Cone teeth under the strut and around the mouth, as shares of each run
 export const ALIEN_TEETH = { strut: 17, strutLength: 0.045, mouth: 9, mouthLength: 0.05 };
