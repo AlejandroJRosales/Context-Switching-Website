@@ -4,7 +4,7 @@ import {
   MIX_GREEN_PULL, MIX_EDGE_FADE, WILD_LOOK, DEFAULT_SEED, TERRAIN_CELL_M, NPC_UNIT, COAST_SEA, COAST_LAND, COAST_WOBBLE, ISLAND_SHARE
 } from './1-config.js';
 import {
-  clamp01, smooth01, smoothstep, wrapAngle, solarVector, invalidate
+  clamp01, smooth01, smoothstep, wrapAngle, solarVector, invalidate, mulberry32
 } from './2-core.js';
 import {
   renderer, sunShade, cellCull, groundDetail, SURFACE
@@ -56,20 +56,8 @@ class WildTerrain {
     return h >>> 0;
   }
 
-  // mulberry32
-  makeRNG(seedInt) {
-    let a = seedInt >>> 0;
-    return function () {
-      a = (a + 0x6D2B79F5) >>> 0;
-      let t = a;
-      t = Math.imul(t ^ (t >>> 15), t | 1);
-      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-
   initSeed(seedText) {
-    const rnd = this.makeRNG(this.seedToInt(seedText || DEFAULT_SEED));
+    const rnd = mulberry32(this.seedToInt(seedText || DEFAULT_SEED));
     this.hashSeed = (rnd() * 0x7fffffff) | 0;
     this.rnd = rnd;
     this.noise = { warp: this.perlin(rnd), coast: this.perlin(rnd), range: this.perlin(rnd), forest: this.perlin(rnd) };
@@ -375,7 +363,7 @@ function sunBins(lat, count) {
   for (let i = 0; i < span && k < count; i++) {
     const w = weight[(first + i) % BUCKETS];
     while (k < count && (below + w >= k * share * total || i === span - 1)) {
-      const frac = w > 0 ? Math.min(1, Math.max(0, (k * share * total - below) / w)) : 1;
+      const frac = w > 0 ? clamp01((k * share * total - below) / w) : 1;
       offsets[k++] = (i + frac) / BUCKETS * 2 * Math.PI;
     }
     below += w;

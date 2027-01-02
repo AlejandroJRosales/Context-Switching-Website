@@ -10,6 +10,9 @@ import {
   smoothstep
 } from './2-core.js';
 import {
+  smoothTexture
+} from './2d-data-textures.js';
+import {
   ringMarks
 } from './7j-figure-geometry.js';
 
@@ -211,12 +214,8 @@ function atlasPainter(size, scale = 1, alphaOf = () => 1) {
     }
   };
   const texture = (data, srgb) => {
-    const t = new THREE.DataTexture(new Uint8Array(data.buffer), S, S, THREE.RGBAFormat);
+    const t = smoothTexture(new Uint8Array(data.buffer), S, S);
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    t.magFilter = THREE.LinearFilter;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.generateMipmaps = true;
-    t.needsUpdate = true;
     return t;
   };
   return { region, paint: () => texture(paint, true), mask: () => texture(mask, false) };

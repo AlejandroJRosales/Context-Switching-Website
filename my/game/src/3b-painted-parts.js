@@ -5,6 +5,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const _color = new THREE.Color(), _p = new THREE.Vector3(), _n = new THREE.Vector3(), _q = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0), _mid = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
 
+function indexedGeometry(pos, nrm, idx) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setIndex(idx);
+  return g;
+}
+
 // `hidden` is [axis, side 1 or -1] of a face against something else, left out along with its edges
 export function softBox(w, h, d, bevel, hidden = null) {
   const half = [w / 2, h / 2, d / 2], cut = Math.min(bevel, ...half), pos = [], nrm = [], idx = [];
@@ -29,11 +37,7 @@ export function softBox(w, h, d, bevel, hidden = null) {
     for (const c of [0, u, v, u | v]) quad(at(a, c), at(a, c | far), at(b, c | far), at(b, c));
   }
   for (let c = 0; c < 8; c++) tri(at(0, c), at(1, c), at(2, c));
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-  g.setIndex(idx);
-  return g;
+  return indexedGeometry(pos, nrm, idx);
 }
 
 // The 12-triangle version is for small or many parts
@@ -54,11 +58,7 @@ export function shingle(w, h, d, bevel) {
     for (const [px, py] of [[-x, -y], [-x, y - bevel], [-x + bevel, y], [x, y]]) point(px, py, s * z, 0, 0, s);
     for (const k of [1, 2]) idx.push(a, a + (s < 0 ? k : k + 1), a + (s < 0 ? k + 1 : k));
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-  g.setIndex(idx);
-  return g;
+  return indexedGeometry(pos, nrm, idx);
 }
 
 export function between(from, to) {

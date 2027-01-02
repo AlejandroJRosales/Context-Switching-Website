@@ -4,7 +4,9 @@ import {
   SOUND
 } from './1-config.js';
 import { SOUND_MODELS } from './1b-sound-models.js';
-import { seededRandom } from './2-core.js';
+import {
+  seededRandom, tools, clamp01
+} from './2-core.js';
 
 const _fwd = new THREE.Vector3(), _up = new THREE.Vector3();
 // The sim draws from Math.random, so audio drawing there too would shift every creature's draws
@@ -13,7 +15,7 @@ const rand = seededRandom(SOUND.randomSeed);
 // The PannerNode's own law, so voices are ranked by what the panner will actually play
 function distanceGain(dist, refM = SOUND.distance.refM) {
   const D = SOUND.distance;
-  const d = Math.min(Math.max(dist, refM), D.maxM);
+  const d = tools.clamp(dist, refM, D.maxM);
   if (D.model === 'linear') return 1 - D.rolloff * (d - refM) / (D.maxM - refM);
   if (D.model === 'exponential') return Math.pow(d / refM, -D.rolloff);
   return refM / (refM + D.rolloff * (d - refM));
@@ -32,19 +34,29 @@ function curvesOf(model) {
       const t = endMs * i / (n - 1);
       while (k < bp.length - 2 && bp[k + 1] < t) k++;
       const s = (t - bp[k]) / (bp[k + 1] - bp[k]);
-      c[i] = row[k] + (row[k + 1] - row[k]) * Math.min(1, Math.max(0, s));
+      c[i] = row[k] + (row[k + 1] - row[k]) * clamp01(s);
     }
     return c;
   });
   return { model, curves, durS: endMs / 1000, versions: [], nextVersion: 0 };   // empty until renderVersions finishes
 }
 
+function bandpass(ctx, hz, q) {
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass'; filter.frequency.value = hz; filter.Q.value = q;
+  return filter;
+}
+// The deprecated setter is for older Safari
+function movePanner(panner, x, y, z) {
+  if (panner.positionX) { panner.positionX.value = x; panner.positionY.value = y; panner.positionZ.value = z; }
+  else panner.setPosition(x, y, z);
+}
+
 // One bandpass and one loudness curve per band
 function connectBands(ctx, source, played, into, at) {
   const M = played.model;
   for (let i = 0; i < M.bandHz.length; i++) {
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass'; bp.frequency.value = M.bandHz[i]; bp.Q.value = M.bandQ;
+    const bp = bandpass(ctx, M.bandHz[i], M.bandQ);
     const env = ctx.createGain();
     env.gain.setValueCurveAtTime(played.curves[i], at, played.durS);   // holds its last value after the curve ends
     source.connect(bp); bp.connect(env); env.connect(into);
@@ -183,7 +195,7 @@ export const audio = {
   footstep(x, y, z, body) {
     const F = SOUND.footstep, reach = this.reachAt(x, y, z);
     if (reach * F.outputGain * Math.max(F.gainAtMinMass, F.gainAtMaxMass) < SOUND.cullGain) return;
-    const m = F.massRangeKg, share = Math.min(1, Math.max(0, (body.bodyMassKg() - m[0]) / (m[1] - m[0])));
+    const m = F.massRangeKg, share = clamp01((body.bodyMassKg() - m[0]) / (m[1] - m[0]));
     const gain = F.outputGain * (F.gainAtMinMass + (F.gainAtMaxMass - F.gainAtMinMass) * share);
     if (reach * gain < SOUND.cullGain) return;
     this.playBandModel(this.played[F.model], x, y, z, gain, reach * gain, F.releaseS);
@@ -246,8 +258,7 @@ export const audio = {
     const D = SOUND.distance, p = this.ctx.createPanner();
     p.panningModel = this.high ? SOUND.panning.high : SOUND.panning.low;
     p.distanceModel = D.model; p.refDistance = refM; p.rolloffFactor = D.rolloff; p.maxDistance = D.maxM;
-    if (p.positionX) { p.positionX.value = x; p.positionY.value = y; p.positionZ.value = z; }
-    else p.setPosition(x, y, z);
+    movePanner(p, x, y, z);
     p.connect(this.master);
     return p;
   },
@@ -305,8 +316,7 @@ export const audio = {
     src.buffer = this.noise; src.loop = true;
     const noiseSum = ctx.createGain();
     for (let i = 0; i < m.bandHz.length; i++) {
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass'; bp.frequency.value = m.bandHz[i]; bp.Q.value = m.bandQ;
+      const bp = bandpass(ctx, m.bandHz[i], m.bandQ);
       const g = ctx.createGain();
       g.gain.value = m.noiseGains[i];
       src.connect(bp); bp.connect(g); g.connect(noiseSum);
@@ -335,8 +345,7 @@ export const audio = {
 
     return {
       follow(x, y, z, gasShare, at) {
-        if (pan.positionX) { pan.positionX.value = x; pan.positionY.value = y; pan.positionZ.value = z; }
-        else pan.setPosition(x, y, z);
+        movePanner(pan, x, y, z);
         const ratio = 1 + (m.revMaxRatio - 1) * gasShare;
         if (Math.abs(ratio - ratioSet) < 1e-3) return;
         ratioSet = ratio;

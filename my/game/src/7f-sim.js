@@ -212,7 +212,7 @@ export class Animal extends Entity {
     this.turnRate = TURN_RATES[type] ?? (this.brain ? HUMAN_TURN_RATE : Infinity);
     // Radians each way, half the group size
     const [hunterMOA, averageMOA] = RULE_PEOPLE.groupMOA;
-    this.aimErrorRad = armed ? (hunterMOA + Math.random() * (averageMOA - hunterMOA)) / 2 * Math.PI / (180 * 60) : 0;
+    this.aimErrorRad = armed ? (tools.random(hunterMOA, averageMOA)) / 2 * Math.PI / (180 * 60) : 0;
     this.looter = armed && Math.random() < RULE_PEOPLE.looterShare;   // true means it shoots a Survivor player, then stands over the body
     this.lootMark = null;                               // the player it has shot at, whose body it then loots
     this.killsToLoot = [];                              // in Apocalypse, oldest first
@@ -247,7 +247,7 @@ export class Animal extends Entity {
     this.isAdult = true;
     this.birthTick = 0;
     this.ageBaseTick = ecosystem.ticks;
-    this.ageBase = NPC_START_AGE[0] + Math.random() * (NPC_START_AGE[1] - NPC_START_AGE[0]);
+    this.ageBase = tools.random(NPC_START_AGE[0], NPC_START_AGE[1]);
 
     this.animTime = Math.random() * Math.PI * 2;
     // Drawing only
@@ -676,7 +676,7 @@ export class Animal extends Entity {
     if (q === null) return flight;   // the hunt ended mid-air, but the leap carries on
     this.headingDir();
     const along = (q.position.x - this.position.x) * this._dirSin + (q.position.z - this.position.z) * this._dirCos;
-    return Math.max(0, Math.min(flight, along - Ecosystem.CONTACT_DIST * POUNCE_LAND_SHORT));
+    return tools.clamp(along - Ecosystem.CONTACT_DIST * POUNCE_LAND_SHORT, 0, flight);
   }
 
   searchByRules(grid) {
@@ -903,7 +903,7 @@ export class Animal extends Entity {
     const { turnRad, legM: [shortest, longest], clearM } = this.spec.wander, tries = 12;
     for (let k = 0; k < tries; k++) {
       const spread = turnRad + (Math.PI - turnRad) * k / (tries - 1);
-      const angle = this.heading + (Math.random() * 2 - 1) * spread, leg = shortest + Math.random() * (longest - shortest);
+      const angle = this.heading + (Math.random() * 2 - 1) * spread, leg = tools.random(shortest, longest);
       const dx = Math.sin(angle), dz = Math.cos(angle), { x, z } = this.position;
       if (!isOpen(x + dx * clearM, z + dz * clearM) || !isOpen(x + dx * leg, z + dz * leg)) continue;
       this.focusX = x + dx * leg; this.focusZ = z + dz * leg;
@@ -917,7 +917,7 @@ export class Animal extends Entity {
     if (Math.random() >= share) return false;
     const { x, z } = ecosystem.avatar.position;
     for (let k = 0; k < 10; k++) {
-      const angle = Math.random() * Animal.TWO_PI, far = nearest + Math.random() * (farthest - nearest);
+      const angle = Math.random() * Animal.TWO_PI, far = tools.random(nearest, farthest);
       const toX = x + Math.sin(angle) * far, toZ = z + Math.cos(angle) * far;
       if (toX < ecosystem.minX || toX > ecosystem.maxX || toZ < ecosystem.minZ || toZ > ecosystem.maxZ || !isOpen(toX, toZ)) continue;
       this.focusX = toX; this.focusZ = toZ;
@@ -930,8 +930,8 @@ export class Animal extends Entity {
     if (this.spec.wander && this.aheadCoords()) return;
     if (this.spec.roamsByPlayer && this.coordsByPlayer(this.spec.roamsByPlayer)) return;
     for (let k = 0; k < 10; k++) {
-      this.focusX = ecosystem.minX + Math.random() * (ecosystem.maxX - ecosystem.minX);
-      this.focusZ = ecosystem.minZ + Math.random() * (ecosystem.maxZ - ecosystem.minZ);
+      this.focusX = tools.random(ecosystem.minX, ecosystem.maxX);
+      this.focusZ = tools.random(ecosystem.minZ, ecosystem.maxZ);
       if (isOpen(this.focusX, this.focusZ)) return;
     }
   }
@@ -1080,7 +1080,7 @@ export class Animal extends Entity {
       + (this.prevFoodNeed - this.foodNeed)
       + (this.prevWaterNeed - this.waterNeed);
     const reward = gained / (3 * this.startHealth * 0.05);
-    this.brain.adjustWeights(Math.max(-1, Math.min(1, reward)));
+    this.brain.adjustWeights(tools.clamp(reward, -1, 1));
     this.prevHealth = this.health;
     this.prevWaterNeed = this.waterNeed;
     this.prevFoodNeed = this.foodNeed;
@@ -1238,7 +1238,7 @@ export class Animal extends Entity {
   adultHeightM() { return this.heightScale * NPC_SIZE[this.type].rig * NPC_UNIT; }
 
   setSizeZ(z) {
-    this.sizeZ = Math.max(-NPC_SIZE_Z_MAX, Math.min(NPC_SIZE_Z_MAX, z));
+    this.sizeZ = tools.clamp(z, -NPC_SIZE_Z_MAX, NPC_SIZE_Z_MAX);
     const sz = NPC_SIZE[this.type], [mean, std] = sz[this.sex];
     this.heightScale = (mean + std * this.sizeZ) / (sz.rig * NPC_UNIT);
   }
@@ -1254,7 +1254,7 @@ export class Animal extends Entity {
     const mm = this.mutationMulti;
     const lo = Math.max(0.1, 1 - mm);
     const hi = Math.min(1.1, 1 + mm);
-    const rand = () => lo + Math.random() * (hi - lo);
+    const rand = () => tools.random(lo, hi);
 
     const mother = this.sex === 'female' ? this : partner;
     const child = new Animal(

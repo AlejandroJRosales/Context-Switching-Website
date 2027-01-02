@@ -1,5 +1,5 @@
 // Never calls the sim or render. Animal (7f-sim) feeds it inputs and rewards
-import { tools } from './2-core.js';
+import { tools, TWO_PI } from './2-core.js';
 
 // Two-lobe spiking network. Input feeds A and B, A and B feed each other, and both feed Output.
 // A reads B's spikes from the previous step.
@@ -56,7 +56,7 @@ class BrainFactory {
     const resize = n => {
       if (Math.random() >= resizeP) return n;
       const d = Math.random() < 0.5 ? -1 : 1;
-      return Math.max(this.LOBE_SIZE_MIN, Math.min(this.LOBE_SIZE_MAX, n + d));
+      return tools.clamp(n + d, this.LOBE_SIZE_MIN, this.LOBE_SIZE_MAX);
     };
     const NA = m.lobeSizeA, NB = m.lobeSizeB, nA = resize(NA), nB = resize(NB);
     const c = {
@@ -134,7 +134,6 @@ export class SpikingNetwork {
     this.learningRate = learningRate;
     this.weightDecay = weightDecay;
     this.output = null;
-    this.turnAngle = 0;
     this.decisions = 0;   // moves when the brain view should start its pulses
     this.input = new Float32Array(inputDims);   // kept for the brain view
 
@@ -283,9 +282,7 @@ export class SpikingNetwork {
     let turn = Math.atan2(vx, 1 + vz);
     // The tags credit the turn taken and not the one chosen, so exploring can be learned from
     turn += (Math.random() * 2 - 1) * HEADING_JITTER;
-    const TWO_PI = Math.PI * 2;
     turn = ((turn % TWO_PI) + TWO_PI) % TWO_PI;
-    this.turnAngle = turn;
     this.output = Math.round(turn / TWO_PI * O) % O;
     this.tagSynapses(inputs, turn);
     return turn;

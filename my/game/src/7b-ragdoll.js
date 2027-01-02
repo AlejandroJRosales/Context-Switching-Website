@@ -4,7 +4,7 @@ import {
   RAGDOLL_SOFT_DEG, NPC_TICK_S, RAGDOLL_G, RAGDOLL_DAMP, RAGDOLL_ITERS, RAGDOLL_FRICTION, RAGDOLL_STATIC_MS,
   RAGDOLL_NEUTRAL_K, RAGDOLL_NEUTRAL_DAMPING, RAGDOLL_MAX_DV, NPC_RADIUS, NPC_SIZE, NPC_SIZE_Z_MAX, RAGDOLL_TOP_SHARE,
   RAGDOLL_BASE_SHARE, BOX_RAGDOLL, RAGDOLL_MASS_SHARES, RAGDOLL_ARM_SWING, RAGDOLL_LEG_SWING, RAGDOLL_SWING_SPREAD,
-  HUMAN_RIG, HUMAN_ARM_FLARE
+  HUMAN_RIG, HIT_POSE_ROOM
 } from './1-config.js';
 
 const RAGDOLL_SOFT_RAD = RAGDOLL_SOFT_DEG * Math.PI / 180;
@@ -384,6 +384,8 @@ function placeFromRest(body, rest, shares, world, quat, a, v) {
 const fallRigs = {};
 export const fallRigOf = a => fallRigs[a.type]?.[a.sex];
 export let hitReachM = NPC_RADIUS;
+// Rig units round the middle that hold every hit shape of a rig in any pose
+export const hitReachOf = hits => HIT_POSE_ROOM + Math.max(...hits.flatMap(h => [h.from, h.to].map(p => Math.hypot(...p) + h.r)));
 export function registerRigs(type, rigs) {
   fallRigs[type] = rigs;
   const S = NPC_SIZE[type], tallest = Math.max(...[S.male, S.female].map(([mean, sd]) => mean + NPC_SIZE_Z_MAX * sd));
@@ -525,8 +527,8 @@ function humanLaunchShares(out) {
 }
 function humanRagRest(shape) {
   const R = HUMAN_RIG, at = R.at;
-  const arm = (s, y) => new THREE.Vector3(s * (R.shoulderX + (R.shoulder - y) * HUMAN_ARM_FLARE) * shape.shoulder, y, 0);
-  const leg = (s, y) => new THREE.Vector3(s * (R.legX - (R.hip - y) * R.legSplay) * shape.hip, y, 0);
+  const arm = (s, y) => new THREE.Vector3(s * R.armXAt(y) * shape.shoulder, y, 0);
+  const leg = (s, y) => new THREE.Vector3(s * R.legXAt(y) * shape.hip, y, 0);
   return [new THREE.Vector3(0, R.hip, 0), new THREE.Vector3(0, at(0.84), 0), new THREE.Vector3(0, at(0.94), 0),
     arm(1, R.shoulder), arm(-1, R.shoulder), arm(1, R.elbow), arm(-1, R.elbow), arm(1, at(0.44)), arm(-1, at(0.44)),
     leg(1, R.hip), leg(-1, R.hip), leg(1, R.knee), leg(-1, R.knee), leg(1, R.ankle), leg(-1, R.ankle)];

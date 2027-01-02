@@ -6,7 +6,7 @@ import {
   TREES_BY_LEVEL
 } from './1-config.js';
 import {
-  loop, sound, invalidate, wake, perfProbe, fmt
+  loop, sound, invalidate, wake, perfProbe, fmt, tools
 } from './2-core.js';
 import {
   renderer, camera, perf, msaa, scene, viewPos, viewQuat
@@ -330,7 +330,7 @@ function stepEcosystem(dt) {
     }
   }
   // Bank at most one tick, so there is no burst to catch up
-  npcAcc = Math.max(-NPC_TICK_SLACK, Math.min(npcAcc - NPC_TICK_S, NPC_TICK_S));
+  npcAcc = tools.clamp(npcAcc - NPC_TICK_S, -NPC_TICK_SLACK, NPC_TICK_S);
   npcElapsed = 0;
   return ticked;
 }
@@ -386,7 +386,7 @@ function frame(now) {
   const resumed = loop.last < 0;
   // Unclamped, unlike dt, for avgFps and the perf probe
   const sinceLastMs = resumed ? 0 : now - loop.last;
-  const dt = resumed ? 0 : Math.min(Math.max(sinceLastMs / 1000, 0), 0.05);
+  const dt = resumed ? 0 : tools.clamp(sinceLastMs / 1000, 0, 0.05);
   // A fresh window, so the time asleep is not counted as slow frames
   if (resumed) { fpsFrames = 0; fpsAt = now; }
   else avgFps.ms += sinceLastMs;

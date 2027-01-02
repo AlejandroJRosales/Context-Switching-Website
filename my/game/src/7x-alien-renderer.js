@@ -1,13 +1,13 @@
 // Poses and draws the aliens, each as one skinned mesh whose feet reach for the ground under them
 import * as THREE from 'three';
 import {
-  ALIEN_BODY, ALIEN_GAIT, ALIEN_SKIN, ALIEN_STAND, HIT_POSE_ROOM, NPC_TICK_S, NPC_TYPE_IDS
+  ALIEN_BODY, ALIEN_GAIT, ALIEN_SKIN, ALIEN_STAND, NPC_TICK_S, NPC_TYPE_IDS
 } from './1-config.js';
 import {
   ALIEN_JOINTS, headPoint
 } from './1g-alien-shape.js';
 import {
-  clamp01, smooth01, shortestTurn, sound, TWO_PI
+  clamp01, smooth01, shortestTurn, sound, TWO_PI, tools
 } from './2-core.js';
 import {
   scene
@@ -22,7 +22,7 @@ import {
   surfaceY
 } from './4-provider.js';
 import {
-  registerRigs
+  registerRigs, hitReachOf
 } from './7b-ragdoll.js';
 import {
   boxRigPose
@@ -67,7 +67,7 @@ function simRig() {
       ...LEGS.map(leg => leg.at[0]), ...LEGS.map(leg => leg.at[3]), neck, toRig(headPoint([0, 0.05, 0.5]))],
     skullR: B.skullR * perM, bodyR: Math.min(halfX, halfY), footR: B.footR * perM, walkSwing: B.walkSwing, runSwing: B.runSwing, fightAnchor: null,
     lieDrop: ALIEN_STAND.centreM * perM - halfX,
-    hits, hitR: HIT_POSE_ROOM + Math.max(...hits.flatMap(h => [h.from, h.to].map(p => Math.hypot(...p) + h.r)))
+    hits, hitR: hitReachOf(hits)
   };
 }
 const RIG = simRig();
@@ -206,7 +206,7 @@ class AlienRenderer {
       const down = stance < 1;
       const along = reach * (down ? 0.5 - stance : smooth01(swing) - 0.5), up = down ? 0 : lift * Math.sin(Math.PI * swing);
       const x = a.position.x + rest.x * kp * c + (rest.z * kp + along) * s, z = a.position.z - rest.x * kp * s + (rest.z * kp + along) * c;
-      const ground = a.floating ? 0 : Math.max(-dropMax, Math.min(dropMax, surfaceY(x, z) - feetY));
+      const ground = a.floating ? 0 : tools.clamp(surfaceY(x, z) - feetY, -dropMax, dropMax);
       body.drop[l] += (ground - body.drop[l]) * Math.max(body.ease, body.ease === 0 ? 1 : 0);
       body.foot[l].set(x, a.originY() + rest.y * kp + up + body.drop[l], z);
       // The heel peels up late in the stance, folds through the swing and straightens to land
@@ -236,7 +236,7 @@ class AlienRenderer {
   poseTrunk(a, body, attack, now, perM, planted, dt) {
     const G = ALIEN_GAIT, { bone, gallop } = body, wave = k => Math.sin(TWO_PI * (body.cycle + k)), going = clamp01(body.speed / 1.5) * planted;
     const breath = Math.sin(now / G.breathS * TWO_PI) * planted, bob = mix(wave(0) * wave(0) * 2 - 1, wave(0.3), gallop) * mix(G.bobM[0], G.bobM[1], gallop) * going;
-    const flex = G.spineFlex * gallop * planted * wave(0.05), sway = G.sway * (1 - gallop) * going, turn = Math.max(-0.5, Math.min(0.5, body.yawRate * 0.22)) * planted;
+    const flex = G.spineFlex * gallop * planted * wave(0.05), sway = G.sway * (1 - gallop) * going, turn = tools.clamp(body.yawRate * 0.22, -0.5, 0.5) * planted;
     const root = bone.body, lunge = attack ? attack.forward : 0, rise = attack ? attack.up : 0;
     root.position.copy(body.rootRest).add(_v.set(sway * wave(0.1) * perM, (bob + body.sink * planted) * perM + rise, lunge));
     const tip = body.pitch * planted + (attack ? attack.pitch : 0);

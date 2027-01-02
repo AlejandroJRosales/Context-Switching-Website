@@ -3,7 +3,7 @@ import {
   PLANT_LOOK, NPC_UNIT, PLANT_GRID, PLANT_DRAW_MAX, FOOD_BOX_SIZE
 } from './1-config.js';
 import {
-  invalidate
+  invalidate, tools
 } from './2-core.js';
 import {
   scene
@@ -101,8 +101,8 @@ class PlantRenderer {
 
   cellAt(x, z) {
     const g = this.grid, n = g.n;
-    const i = Math.min(n - 1, Math.max(0, Math.floor((x - g.x0) / g.w)));
-    const j = Math.min(n - 1, Math.max(0, Math.floor((z - g.z0) / g.d)));
+    const i = tools.clamp(Math.floor((x - g.x0) / g.w), 0, n - 1);
+    const j = tools.clamp(Math.floor((z - g.z0) / g.d), 0, n - 1);
     return this.cells[j * n + i];
   }
 

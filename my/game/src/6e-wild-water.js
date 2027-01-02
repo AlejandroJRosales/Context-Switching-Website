@@ -8,6 +8,9 @@ import {
   invalidate, smooth01
 } from './2-core.js';
 import {
+  smoothTexture
+} from './2d-data-textures.js';
+import {
   renderer, scene
 } from './3-gfx.js';
 import {
@@ -71,14 +74,7 @@ class WildWater {
         data[o + 3] = 255;
       }
     }
-    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.generateMipmaps = true;
-    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    tex.needsUpdate = true;
-    return tex;
+    return smoothTexture(data, size, size, { tiles: true, anisotropy: renderer.capabilities.getMaxAnisotropy() });
   }
 
   getEnvMap() {

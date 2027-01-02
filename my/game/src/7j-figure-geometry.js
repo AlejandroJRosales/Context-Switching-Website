@@ -1,7 +1,7 @@
 // Lofted meshes for people, deer and coyotes
 import * as THREE from 'three';
 import {
-  HUMAN_FACE_TILE, HUMAN_BODY_TILE, HUMAN_RIG, HUMAN_JOINT_BLEND, HUMAN_ARM_FLARE, QUADRUPED_TILE
+  HUMAN_FACE_TILE, HUMAN_BODY_TILE, HUMAN_RIG, HUMAN_JOINT_BLEND, QUADRUPED_TILE
 } from './1-config.js';
 
 // `detail` adds sides without changing parts or uvs
@@ -123,7 +123,7 @@ export function buildHumanGeometry(rings = 1) {
   part({ rings: [waistRing, boxy(W.hip, 0, 3.3, 2.15), boxy(at(0.475), 0, 2.1, 1.35)],
     vs: [0, 0.45, 1], rect: [0, 60, 128, 28], tile: B, id: 3, ringDepth: { 0: seamDepth }, capEnd: [0, at(0.468), 0, 1] });
   for (const s of [1, -1]) {
-    const L = s > 0 ? 0 : 1, ax = y => s * (R.shoulderX + (R.shoulder - y) * HUMAN_ARM_FLARE), lx = y => s * (R.legX - (R.hip - y) * R.legSplay);
+    const L = s > 0 ? 0 : 1, ax = y => s * R.armXAt(y), lx = y => s * R.legXAt(y);
     // `inward` shifts the ring toward the body, for the hand's curl
     const armRingAt = (y, r, rz, inward = 0) => oval(6, ax(y) - s * inward, y, 0, r, rz);
     const armRing = (f, r, rz = r * 1.05, inward = 0) => armRingAt(at(f), r, rz, inward);

@@ -10,7 +10,7 @@ import {
   FIST_STANCE, FIST_BODY, FIST_PUNCHES, FIST_HITS, FIST_REACH, FIST_CLOSED
 } from './1h-fist-fight.js';
 import {
-  clamp01, smoothstep, smooth01, shortestTurn, TWO_PI
+  clamp01, smoothstep, smooth01, shortestTurn, TWO_PI, tools
 } from './2-core.js';
 
 export const petBendAt = level => HUMAN_PET.bend[0] + (HUMAN_PET.bend[1] - HUMAN_PET.bend[0]) * level / (PET_BEND_LEVELS - 1);
@@ -25,7 +25,7 @@ export function humanPetHand(bend, a1, turn, shoulderW) {
   const R = HUMAN_RIG, P = HUMAN_PET, y0 = R.at(P.handAt), turnYZ = rigTurnYZ;
   let [y, z] = turnYZ(y0, 0, R.elbow, P.elbow);
   [y, z] = turnYZ(y, z, R.shoulder, a1);
-  const x0 = P.arm * R.shoulderX * shoulderW, dx = P.arm * (R.shoulderX + (R.shoulder - y0) * HUMAN_ARM_FLARE) * shoulderW - x0;
+  const x0 = P.arm * R.shoulderX * shoulderW, dx = P.arm * R.armXAt(y0) * shoulderW - x0;
   const c = Math.cos(turn), s = Math.sin(turn);
   const x = x0 + dx * c - z * s;
   z = dx * s + z * c;
@@ -81,7 +81,7 @@ export function humanGaitTerms(gait, act, fight, step, out) {
   return out;
 }
 // Everything over the waist moves about the hips, in the shader's order
-export function toUpperBody(p, terms) {
+function toUpperBody(p, terms) {
   const R = HUMAN_RIG;
   [p.y, p.z] = rigTurnYZ(p.y, p.z, R.hip, terms.upperLean);
   const r = terms.roll, t = terms.twist, v = p.y - R.hip;
@@ -90,7 +90,7 @@ export function toUpperBody(p, terms) {
   p.y -= terms.drop; p.z += terms.shift;
   return p;
 }
-export function fromUpperBody(p, terms) {
+function fromUpperBody(p, terms) {
   const R = HUMAN_RIG, r = -terms.roll, t = -terms.twist;
   p.y += terms.drop; p.z -= terms.shift;
   [p.x, p.z] = [p.x * Math.cos(t) - p.z * Math.sin(t), p.x * Math.sin(t) + p.z * Math.cos(t)];
@@ -153,7 +153,7 @@ function armPoint(s, y0, inward, a1, a2, abduct, turn, terms, shoulderW, out) {
   let [y, z] = rigTurnYZ(y0, 0, R.elbow, a2);
   [y, z] = rigTurnYZ(y, z, R.shoulder, a1);
   const px = s * R.shoulderX * shoulderW;
-  let x0 = s * ((R.shoulderX + (R.shoulder - y0) * HUMAN_ARM_FLARE) * shoulderW - inward) - px;
+  let x0 = s * (R.armXAt(y0) * shoulderW - inward) - px;
   const ca = Math.cos(abduct), sa = Math.sin(abduct), v = y - R.shoulder;
   [x0, y] = [x0 * ca - v * sa, R.shoulder + x0 * sa + v * ca];
   const c = Math.cos(turn), sn = Math.sin(turn);
@@ -196,7 +196,6 @@ export function humanGunWaist(terms, waistW, out) {
 const UPPER_ARM = HUMAN_RIG.shoulder - HUMAN_RIG.elbow, FOREARM = HUMAN_RIG.elbow - HUMAN_RIG.at(FIST_CLOSED.centre);
 const BODY_FIELDS = ['twist', 'lean', 'roll', 'sink'];
 const SIDES = [1, -1];   // left then right, as rig.z has them
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerp = (a, b, k) => a + (b - a) * k;
 const guardOf = side => side > 0 ? FIST_STANCE.lead : FIST_STANCE.rear;
 
@@ -250,7 +249,7 @@ const _target = new THREE.Vector3();
 function punchTarget(f, kp, side, { height, out, short }, past) {
   const R = FIST_REACH, { reachM, heightM, bearing } = f.fist, aimed = reachM > 0;   // true means someone is there
   const gap = aimed ? Math.max(R.apart, reachM / kp - R.stepIn) + drawnStep(f, kp, 1) : R.emptyAir;   // from where the sim has them
-  const aside = aimed ? clamp(shortestTurn(bearing - f.facingAngle), -R.aside, R.aside) : 0;
+  const aside = aimed ? tools.clamp(shortestTurn(bearing - f.facingAngle), -R.aside, R.aside) : 0;
   const c = Math.cos(aside), s = Math.sin(aside), ahead = gap - short + past[2], across = side * (out + past[0]);
   const tall = aimed ? heightM / kp : HUMAN_RIG.crown - HUMAN_RIG.foot;
   return _target.set(s * ahead + c * across, HUMAN_RIG.foot + height * tall + past[1], c * ahead - s * across);
@@ -259,21 +258,21 @@ function punchTarget(f, kp, side, { height, out, short }, past) {
 // Two bones to a point. `pole` is the way the elbow goes, and the angles are the shader's, in its order
 const _v = new THREE.Vector3(), _n = new THREE.Vector3(), _upper = new THREE.Vector3(), _fore = new THREE.Vector3();
 const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
-export function solveArm(hand, pole, out, o) {
-  const reach = clamp(hand.length(), Math.abs(UPPER_ARM - FOREARM) + 0.5, UPPER_ARM + FOREARM - 0.05);
+function solveArm(hand, pole, out, o) {
+  const reach = tools.clamp(hand.length(), Math.abs(UPPER_ARM - FOREARM) + 0.5, UPPER_ARM + FOREARM - 0.05);
   _n.copy(hand).normalize();
   _v.copy(pole).addScaledVector(_n, -pole.dot(_n)).normalize();
-  const cos = clamp((UPPER_ARM * UPPER_ARM + reach * reach - FOREARM * FOREARM) / (2 * UPPER_ARM * reach), -1, 1);
+  const cos = tools.clamp((UPPER_ARM * UPPER_ARM + reach * reach - FOREARM * FOREARM) / (2 * UPPER_ARM * reach), -1, 1);
   _upper.copy(_n).multiplyScalar(cos).addScaledVector(_v, Math.sqrt(1 - cos * cos));
   _fore.copy(_n).multiplyScalar(reach).addScaledVector(_upper, -UPPER_ARM).normalize();
   // At rest the arm hangs down -y and the forearm folds toward +z
   _y.copy(_upper).negate();
   _z.copy(_fore).addScaledVector(_upper, -_fore.dot(_upper)).normalize();
   _x.crossVectors(_y, _z);
-  out[o] = Math.atan2(-_z.y, _y.y);                            // shoulder
-  out[o + 1] = -Math.acos(clamp(_upper.dot(_fore), -1, 1));    // elbow
-  out[o + 2] = Math.atan2(_x.z, _x.x);                         // turn
-  out[o + 3] = Math.asin(clamp(_x.y, -1, 1));                  // raise
+  out[o] = Math.atan2(-_z.y, _y.y);                       // shoulder
+  out[o + 1] = -Math.acos(tools.clamp(_upper.dot(_fore), -1, 1));   // elbow
+  out[o + 2] = Math.atan2(_x.z, _x.x);                    // turn
+  out[o + 3] = Math.asin(tools.clamp(_x.y, -1, 1));             // raise
 }
 
 // The walk's own hand, so the guard comes up from wherever the arm was. Must match the shader's walk arms
@@ -350,5 +349,5 @@ export function stepGait(gait, x, z, stepS, legM, ease) {
   const phase = gait.phase + TWO_PI * Math.min(moved / (stride * legM), HUMAN_CADENCE_MAX * stepS);
   gait.phase = phase >= TWO_PI ? phase - TWO_PI : phase;
   gait.swing = Math.min(HUMAN_SWING_MAX, Math.asin(Math.min(1, stride / 4))) * Math.min(1, gait.speed / HUMAN_IDLE_SPEED);
-  gait.run = Math.max(0, Math.min(1, (legsPerS - HUMAN_RUN_FROM) / HUMAN_RUN_FROM));
+  gait.run = clamp01((legsPerS - HUMAN_RUN_FROM) / HUMAN_RUN_FROM);
 }

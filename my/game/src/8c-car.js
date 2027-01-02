@@ -7,7 +7,7 @@ import {
   CAR_GLANCE, CAR_ALIGN, EYE_HEIGHT, CAR_REACH, LAND_EPS, HEAD_CLEAR, PLAYER_RADIUS
 } from './1-config.js';
 import {
-  loop, invalidate, shortestTurn
+  loop, invalidate, shortestTurn, tools, aheadOf, rightOf
 } from './2-core.js';
 import {
   scene
@@ -47,7 +47,7 @@ export const car = {
   wrecked() { return this.health <= 0; },   // no throttle or steering, so it coasts to a stop
   x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0,
   speed: 0,        // m/s, negative in reverse
-  slip: 0,         // m/s along carRight, bleeding to 0 at the tyres' grip
+  slip: 0,         // m/s to the car's right, bleeding to 0 at the tyres' grip
   gasShare: 0,     // for the engine sound only
   steer: 0,        // radians, + left
   spin: 0,
@@ -81,8 +81,7 @@ export const car = {
 }
 
 function settleCar() {
-  const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw);
-  const rx = Math.cos(car.yaw), rz = -Math.sin(car.yaw);
+  const [fx, fz] = aheadOf(car.yaw), [rx, rz] = rightOf(car.yaw);
   const hb = CAR_WHEELBASE / 2, ht = CAR_TRACK / 2;
   const hf = groundAt(car.x + fx * hb, car.z + fz * hb);
   const hr = groundAt(car.x - fx * hb, car.z - fz * hb);
@@ -105,7 +104,7 @@ function syncCarMesh() {
 }
 
 function carFits(x, z, yaw, margin = 0.2) {
-  const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  const [fx, fz] = aheadOf(yaw);
   for (const o of CAR_CIRCLES) {
     const cx = x + fx * o, cz = z + fz * o, g = groundAt(cx, cz);
     if (shellAt(cx, cz) >= 0 || isWaterAt(cx, cz)) return false;
@@ -162,7 +161,7 @@ function setCar(spot) {
 }
 export function parkBesideCabin(c, yaw) {
   const s = CABIN_SCALE * CABIN_M;
-  const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+  const [fx, fz] = aheadOf(yaw), [rx, rz] = rightOf(yaw);
   const halfDoor = CABIN.doorW / 2 * s;
   const floorFront = CABIN_FRONT_REACH * s;
   const carBack = -CAR_CIRCLES[0] + CAR_R;
@@ -190,7 +189,7 @@ function moveCar(dx, dz) {
   _push.x = _push.z = 0;
   for (let pass = 0; pass < 3; pass++) {
     let moved = false;
-    const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw);
+    const [fx, fz] = aheadOf(car.yaw);
     for (const o of CAR_CIRCLES) {
       const cx = car.x + fx * o, cz = car.z + fz * o, g = groundAt(cx, cz);
       _carPos.set(cx, g, cz);
@@ -207,7 +206,6 @@ function moveCar(dx, dz) {
 }
 
 export function carMassKg() { return CAR_MASS_KG + (player.inCar ? physique.massKg() : 0); }
-export function carRight(yaw) { return [Math.cos(yaw), -Math.sin(yaw)]; }
 
 // Throttle and steer are in [-1, 1], + left
 export function carPhysics(dt, throttle, steer, handbrake) {
@@ -218,7 +216,7 @@ export function carPhysics(dt, throttle, steer, handbrake) {
   const lock = CAR_STEER_MAX / (1 + Math.abs(v) / CAR_STEER_FALL);
   const target = steer * lock;
   const ds = target - car.steer, maxDs = CAR_STEER_RATE * dt;
-  car.steer += Math.max(-maxDs, Math.min(maxDs, ds));
+  car.steer += tools.clamp(ds, -maxDs, maxDs);
 
   let a = 0;
   if (throttle > 0) {
@@ -246,26 +244,26 @@ export function carPhysics(dt, throttle, steer, handbrake) {
   const s = Math.abs(car.speed);
   if (s > 0.5) {
     const cap = (drifting ? CAR_DRIFT.yawGrip : CAR_GRIP) / s;
-    yawRate = Math.max(-cap, Math.min(cap, yawRate));
+    yawRate = tools.clamp(yawRate, -cap, cap);
   }
   // In a drift the velocity keeps its world direction through the turn
-  const [rx0, rz0] = carRight(car.yaw);
+  const [rx0, rz0] = rightOf(car.yaw);
   const wx = -Math.sin(car.yaw) * car.speed + rx0 * car.slip, wz = -Math.cos(car.yaw) * car.speed + rz0 * car.slip;
   car.yaw += yawRate * dt;
   if (drifting) {
-    const [rx1, rz1] = carRight(car.yaw);
+    const [rx1, rz1] = rightOf(car.yaw);
     car.speed = -wx * Math.sin(car.yaw) - wz * Math.cos(car.yaw);
     car.slip = wx * rx1 + wz * rz1;
   }
   const grip = (drifting ? (handbrake ? CAR_DRIFT.handbrakeGrip : CAR_DRIFT.grip) : CAR_GRIP) * dt;
   car.slip = car.slip > 0 ? Math.max(0, car.slip - grip) : Math.min(0, car.slip + grip);
   const slipMax = Math.abs(car.speed) * Math.tan(CAR_DRIFT.maxSlideDeg * Math.PI / 180);
-  car.slip = Math.max(-slipMax, Math.min(slipMax, car.slip));
+  car.slip = tools.clamp(car.slip, -slipMax, slipMax);
 
   const along = car.speed * dt, side = car.slip * dt;
   const n = Math.max(1, Math.ceil(Math.hypot(along, side) / CAR_SUBSTEP));
   for (let k = 0; k < n; k++) {
-    const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw), [rx, rz] = carRight(car.yaw);
+    const [fx, fz] = aheadOf(car.yaw), [rx, rz] = rightOf(car.yaw);
     const hit = moveCar((fx * along + rx * side) / n, (fz * along + rz * side) / n);
     if (hit) {
       const len = Math.hypot(hit.x, hit.z);
@@ -303,7 +301,7 @@ export function pushPlayerFromCar() {
   const feet = player.pos.y - EYE_HEIGHT;
   if (feet >= car.y + CAR_TOP - LAND_EPS || player.pos.y + HEAD_CLEAR <= car.y) return false;
   let pushed = false;
-  const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw), min = CAR_R + PLAYER_RADIUS;
+  const [fx, fz] = aheadOf(car.yaw), min = CAR_R + PLAYER_RADIUS;
   for (const o of CAR_CIRCLES) {
     const cx = car.x + fx * o, cz = car.z + fz * o;
     let dx = player.pos.x - cx, dz = player.pos.z - cz;

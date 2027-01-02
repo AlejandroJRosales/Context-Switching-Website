@@ -10,6 +10,9 @@ import {
   groundAt, isWaterAt, baseAt
 } from './4-provider.js';
 
+// A quick no for anything with bounds, before the exact ring test
+export function outsideBounds(box, x, z) { return x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ; }
+
 export function pointInShell(s, x, z) {
   if (!pointInRing(s.pts, x, z)) return false;
   for (const h of s.holes) if (pointInRing(h, x, z)) return false;
@@ -68,6 +71,11 @@ export function addSolids(list) {
   collision.solidStamp = new Uint32Array(collision.gridWalls.length);
   collision.stampNo = 0;
   fileWallBoxes();
+}
+
+// A new number marks every solid as not yet visited. At the largest the array holds, the marks are wiped to start over
+function newSolidStamp() {
+  if (++collision.stampNo >= 0xffffffff) { collision.solidStamp.fill(0); collision.stampNo = 1; }
 }
 
 const bitCount = v => {
@@ -203,7 +211,7 @@ export function resolveCollisions(pos, r = PLAYER_RADIUS,
       }
     }
     if (!settled) {
-      if (!oneCell && ++collision.stampNo >= 0xffffffff) { collision.solidStamp.fill(0); collision.stampNo = 1; }
+      if (!oneCell) newSolidStamp();
       for (let gx = cx0; gx <= cx1; gx++) {
         for (let gz = cz0; gz <= cz1; gz++) {
           const bucket = collision.wallGrid.get(cellKey(gx, gz));
@@ -250,7 +258,7 @@ export function supportAt(x, z, fromFeet, toFeet, stepUp = 0) {
         for (const idx of bucket) {
           const w = collision.gridWalls[idx];
           if (!ok(w.top)) continue;
-          if (x < w.minX || x > w.maxX || z < w.minZ || z > w.maxZ) continue;
+          if (outsideBounds(w, x, z)) continue;
           if (pointInRing(w.pts, x, z)) best = w.top;
         }
       }
@@ -261,7 +269,7 @@ export function supportAt(x, z, fromFeet, toFeet, stepUp = 0) {
           const w = collision.shells[idx];
           const roof = ok(w.top), floor = ok(w.floor);
           if (!roof && !floor) continue;
-          if (x < w.minX || x > w.maxX || z < w.minZ || z > w.maxZ) continue;
+          if (outsideBounds(w, x, z)) continue;
           if (!pointInShell(w, x, z)) continue;
           if (roof) best = w.top;
           else best = w.floor;
@@ -287,7 +295,7 @@ export function ceilingAt(x, z, fromHead, toHead) {
         for (const idx of bucket) {
           const w = collision.gridWalls[idx];
           if (w.base <= g + 0.05 || !ok(w.base)) continue;
-          if (x < w.minX || x > w.maxX || z < w.minZ || z > w.maxZ) continue;
+          if (outsideBounds(w, x, z)) continue;
           if (pointInRing(w.pts, x, z)) best = w.base;
         }
       }
@@ -298,7 +306,7 @@ export function ceilingAt(x, z, fromHead, toHead) {
           const w = collision.shells[idx];
           const ceil = ok(w.ceil), under = w.raised && ok(w.base);
           if (!ceil && !under) continue;
-          if (x < w.minX || x > w.maxX || z < w.minZ || z > w.maxZ) continue;
+          if (outsideBounds(w, x, z)) continue;
           if (!pointInShell(w, x, z)) continue;
           if (under) best = w.base;
           else best = w.ceil;
@@ -381,7 +389,7 @@ let _shellStamp = new Uint32Array(0), _shellStampNo = 0;
 export function segmentHit(ax, ay, az, bx, by, bz) {
   const dx = bx - ax, dy = by - ay, dz = bz - az;
   if (_shellStamp.length !== collision.shells.length) { _shellStamp = new Uint32Array(collision.shells.length); _shellStampNo = 0; }
-  if (++collision.stampNo >= 0xffffffff) { collision.solidStamp.fill(0); collision.stampNo = 1; }
+  newSolidStamp();
   if (++_shellStampNo >= 0xffffffff) { _shellStamp.fill(0); _shellStampNo = 1; }
   const walk = _solidWalk;
   walk.start(ax, az, bx, bz, GRID_CELL);
@@ -522,6 +530,10 @@ export const cover = {
     return false;
   }
 };
+// Where a cell's tile is filed, and its bit within that tile
+const occTileKey = (c, r) => cellKey(c >> OCC_TILE_BITS, r >> OCC_TILE_BITS);
+const occBit = (c, r) => ((r & OCC_TILE_MASK) << OCC_TILE_BITS) | (c & OCC_TILE_MASK);
+
 export const occ = {
   tiles: new Map(),
   _lk: NaN, _lt: null,
@@ -539,10 +551,10 @@ export const occ = {
       t = this.flat[tr * this.fw + tc];
       if (t === null) return false;
     } else {
-      t = this.tiles.get(cellKey(c >> OCC_TILE_BITS, r >> OCC_TILE_BITS));
+      t = this.tiles.get(occTileKey(c, r));
       if (t === undefined) return false;
     }
-    const i = ((r & OCC_TILE_MASK) << OCC_TILE_BITS) | (c & OCC_TILE_MASK);
+    const i = occBit(c, r);
     return ((t[i >>> 5] >>> (i & 31)) & 1) === 1;
   },
 
@@ -583,7 +595,7 @@ export const occ = {
   },
 
   set(c, r) {
-    const k = cellKey(c >> OCC_TILE_BITS, r >> OCC_TILE_BITS);
+    const k = occTileKey(c, r);
     let t;
     if (k === this._lk) t = this._lt;
     else {
@@ -591,7 +603,7 @@ export const occ = {
       if (t === undefined) { this.tiles.set(k, t = new Uint32Array(OCC_TILE_WORDS)); this.flat = null; }
       this._lk = k; this._lt = t;
     }
-    const i = ((r & OCC_TILE_MASK) << OCC_TILE_BITS) | (c & OCC_TILE_MASK);
+    const i = occBit(c, r);
     t[i >>> 5] |= 1 << (i & 31);
   },
 
@@ -644,12 +656,12 @@ export const occ = {
   },
 
   unblock(c, r) {
-    const t = this.tiles.get(cellKey(c >> OCC_TILE_BITS, r >> OCC_TILE_BITS));
+    const t = this.tiles.get(occTileKey(c, r));
     if (t === undefined) return;
     const x = (c + 0.5) * OCC_CELL, z = (r + 0.5) * OCC_CELL;
     const f = baseAt(x, z) + STEP_UP;
     if (solidOverlap(x, z, OCC_CARVE_KEEP, f, f + NPC_COLLIDE_H)) return;
-    const i = ((r & OCC_TILE_MASK) << OCC_TILE_BITS) | (c & OCC_TILE_MASK);
+    const i = occBit(c, r);
     t[i >>> 5] &= ~(1 << (i & 31));
   }
 };
@@ -770,7 +782,7 @@ function shellAtExact(x, z) {
   if (!bucket) return -1;
   for (const idx of bucket) {
     const s = collision.shells[idx];
-    if (x < s.minX || x > s.maxX || z < s.minZ || z > s.maxZ) continue;
+    if (outsideBounds(s, x, z)) continue;
     if (pointInShell(s, x, z)) return idx;
   }
   return -1;

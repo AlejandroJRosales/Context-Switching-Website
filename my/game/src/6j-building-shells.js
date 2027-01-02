@@ -10,16 +10,16 @@ import {
   SMALL_BUILDINGS
 } from './1c-small-buildings.js';
 import {
-  offsetRing, bounds, cellKey, ringArea, seededRandom, dedupeRing, orientRing, hash01
+  offsetRing, bounds, cellKey, ringArea, seededRandom, dedupeRing, orientRing, hash01, tools
 } from './2-core.js';
 import {
   cssColor, pushTri, pushQuad, detailOn, surfaceNoise, rgb, newBuf, bufGeom, castStaticShadow
 } from './3-gfx.js';
 import {
-  minHeightOf, mappedHeightOf, parseLength, heightOf
+  minHeightOf, mappedHeightOf, heightOf, mappedRoofHeightOf
 } from './3e-map-data.js';
 import {
-  pointInShell, collision
+  pointInShell, collision, outsideBounds
 } from './5-collision.js';
 import {
   elevation
@@ -164,7 +164,7 @@ function blockedAt(self, x, z) {
   for (const idx of bucket) {
     if (idx === self.index) continue;
     const s = collision.shells[idx];
-    if (x < s.minX || x > s.maxX || z < s.minZ || z > s.maxZ) continue;
+    if (outsideBounds(s, x, z)) continue;
     if (pointInShell(s, x, z)) return true;
   }
   return false;
@@ -708,9 +708,8 @@ function pitchedRoofOf(outer, foot, tags, base, top) {
     if (!obb || foot / obb.area < 0.72) roofShape = null;
   }
   if (roofShape) {
-    let rh = parseLength(tags['roof:height'])
-      ?? (parseLength(tags['roof:levels']) ?? 0) * METERS_PER_LVL;
-    if (!rh) rh = Math.min(Math.max(obb.hv * 0.55, 1.2), 7);
+    let rh = mappedRoofHeightOf(tags);
+    if (!rh) rh = tools.clamp(obb.hv * 0.55, 1.2, 7);
     rh = Math.min(rh, (top - base) - 1.0);
     if (rh >= 0.6) wallTop = top - rh; else roofShape = null;
   }

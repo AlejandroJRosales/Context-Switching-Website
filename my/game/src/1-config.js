@@ -40,6 +40,7 @@ export const JUMP_SPEED = 7.0;
 export const CROUCH_SPEED = 0.7;
 export const FOOT_TURN_RATE = 10;    // rad/s
 export const LOOK_PITCH_MAX = Math.PI / 2 - 0.01;
+export const MOUSE_LOOK_RATE = 0.0022, TOUCH_LOOK_RATE = 0.005;   // radians a pixel
 export const FLY_SPEED = 20;
 export const CROUCH_RATE = 3.0;     // m/s
 export const DOWN_VIEW = { eyeM: 0.3, rate: 3.0 };   // metres above the feet, and m/s
@@ -305,18 +306,18 @@ export const SUN_DISC_WHITE = 0.75;
 export const COLOR_GRADE = { saturation: 0.88, knee: 0.45 };
 export const MOON_DISC_COLOR = '#e6e9ee';
 export const MOON_MAX = 0.9;
-export const SHADOW_BOX_HALF = 120;   // ~190 m ahead, ~6 cm per texel at 4096
+const SHADOW_BOX_HALF = 120;   // ~190 m ahead, ~6 cm per texel at 4096
 export const SHADOW_AHEAD = 70;
 // Metres from the box's centre. Trees past it cast no shadow, or pines on far ridges drop lone sharp shadows on flat ground
 export const TREE_SHADOW_DIST = 2 * SHADOW_BOX_HALF;
 export const SHADOW_EDGE_FADE = 0.15;
-export const SHADOW_MAP_MAX = 4096;
+const SHADOW_MAP_MAX = 4096;
 export const SHADOW_DEPTH = 800;             // metres along the light
 export const SHADOW_BIAS_M = 0.25;           // metres
 export const BUILDING_CHUNK_M = 150;
 export const GROUND_CELL_M = 150;
 export const TERRAIN_CELL_M = 300;
-export const SHADOW_SOFTNESS = 2.5;   // texels
+const SHADOW_SOFTNESS = 2.5;   // texels
 export const MOON_BLEND_DEG = 5;
 
 export const CITY_FILE_DIR = 'maps/';
@@ -388,7 +389,7 @@ export const NPC_CITY_PEOPLE_WEIGHT = 3000;
 export const NPC_WILD_PEOPLE_WEIGHT = 900;
 export const NPC_DEER_POPULATION = 250;
 // Scales starting plants and regrowth together, so regrowth does not refill a thinned world
-export const PLANT_SCALE = 0.5;
+const PLANT_SCALE = 0.5;
 export const NPC_PLANT_POPULATION = Math.round(NPC_DEER_POPULATION * 30 * PLANT_SCALE);
 export const DIET_WATER_SHARE = 0.3;
 export const PLANT_REGROW_P = 0.06 * PLANT_SCALE;
@@ -726,7 +727,10 @@ export const HUMAN_RIG = (() => {
     at, foot, crown: at(1), hip: at(0.53), knee: at(0.285), ankle: at(0.045), shoulder: at(0.795), elbow: at(0.625), shoulderX: 4.25,
     legX: 1.85, legSplay: 0.02,
     neck: { top: 0.885, pivot: 0.872, collar: 0.842, mid: 0.855, base: 0.825, z: -0.25 },   // shares of the height, and `z` in rig units
-    widthAt: { shoulder: at(0.814), chest: at(0.725), waist: at(0.6), hip: at(0.545) }
+    widthAt: { shoulder: at(0.814), chest: at(0.725), waist: at(0.6), hip: at(0.545) },
+    // How far out the middle of a resting arm or leg is at a height, before the person's own widths
+    armXAt(y) { return this.shoulderX + (this.shoulder - y) * HUMAN_ARM_FLARE; },
+    legXAt(y) { return this.legX - (this.hip - y) * this.legSplay; }
   };
 })();
 export const HUMAN_JOINT_BLEND = 0.5;
@@ -903,7 +907,6 @@ class WorldConfig {
     this.initialCoyotes = Math.round(this.initialDeer * YELLOWSTONE_COYOTES / YELLOWSTONE_DEER);
     this.initialPlants = Math.round(54000 * PLANT_SCALE);
     this.probSpawnPlant = 0.06 * PLANT_SCALE;
-    this.groundY = 5;
     this.applySize(scale, 3000);
   }
 
@@ -1139,7 +1142,7 @@ export const FAR_PAGE_PX = 512;
 export const FAR_CELL_GUTTER = 2;
 export const BAR_TEXT_WIDTHS_MAX = 4096;
 export const FAR_REDRAW_MAX = 48;
-export const BAR_PX = 0.8 / 192;
+const BAR_PX = 0.8 / 192;
 export const BAR_CANVAS_W = 272, BAR_CANVAS_H = 96;
 export const BAR_ROW_H = 20;
 export const BAR_TEXT_FONT = 15;

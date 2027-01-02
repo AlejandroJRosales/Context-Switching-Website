@@ -6,18 +6,21 @@ import {
   WILD_LOOK, STATIC_SHADOW_LAYER, GRAPHICS_LEVELS, MIN_WAY_WIDTH
 } from './1-config.js';
 import {
-  wrapAngle, smooth01
+  wrapAngle, smooth01, tools
 } from './2-core.js';
 import {
   treeOcclusion, SHADE_TREES_GLSL, fullScreenPass, FULL_SCREEN_VERTEX
 } from './2b-tree-occlusion.js';
+import {
+  smoothTexture
+} from './2d-data-textures.js';
 
 export function savedGraphics() {
   try { const v = localStorage.getItem(GRAPHICS_KEY); return GRAPHICS_LEVELS.includes(v) ? v : null; }
   catch (e) { return null; }
 }
 const startGraphics = savedGraphics();
-export const startLowPower = startGraphics === 'low';
+const startLowPower = startGraphics === 'low';
 export const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: POWER_PREFERENCE });
 renderer.setPixelRatio(Math.min(devicePixelRatio, startLowPower ? LOW_PIXEL_RATIO : 2));
 renderer.setSize(innerWidth, innerHeight);
@@ -32,31 +35,34 @@ export const MSAA_SAMPLES = Math.min(MSAA_SAMPLES_WANTED, renderer.capabilities.
 // Three divides a surface's light by pi, so a power of 1 here shows a white wall as white
 export const LIGHT_UNIT = Math.PI;
 
+// Each edit is [chunk, marker, replacement] in three's own shader text. All are made, or none when three has changed and
+// a marker no longer appears exactly once. Runs before any material compiles
+function patchShaderChunks(warning, edits) {
+  const chunks = THREE.ShaderChunk;
+  if (!edits.every(([chunk, marker]) => chunks[chunk].split(marker).length === 2)) { console.warn(warning); return false; }
+  for (const [chunk, marker, replacement] of edits) chunks[chunk] = chunks[chunk].replace(marker, replacement);
+  return true;
+}
+
 // Off is 1 rather than on is 1, so a material that missed the uniform keeps the haze
 export const hazeOff = { value: 0 };
-{
-  const chunk = THREE.ShaderChunk.fog_fragment, at = 'float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );';
-  const pars = THREE.ShaderChunk.fog_pars_fragment, atPars = 'uniform vec3 fogColor;';
-  if (chunk.split(at).length === 2 && pars.split(atPars).length === 2) {
-    THREE.ShaderChunk.fog_pars_fragment = pars.replace(atPars, `${atPars}\n\tuniform float uHazeOff;`);
-    THREE.ShaderChunk.fog_fragment = chunk.replace(at,
-      `float fogFactor = ( 1.0 - uHazeOff ) * max( 1.0 - exp( - ${FOG_DENSITY.toFixed(6)} * vFogDepth ), smoothstep( fogNear, fogFar, vFogDepth ) );`);
-  } else console.warn('Tinyworld fog not applied: three\'s fog chunk changed');
-}
+patchShaderChunks('Tinyworld fog not applied: three\'s fog chunk changed', [
+  ['fog_pars_fragment', 'uniform vec3 fogColor;', 'uniform vec3 fogColor;\n\tuniform float uHazeOff;'],
+  ['fog_fragment', 'float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );',
+    `float fogFactor = ( 1.0 - uHazeOff ) * max( 1.0 - exp( - ${FOG_DENSITY.toFixed(6)} * vFogDepth ), smoothstep( fogNear, fogFar, vFogDepth ) );`]
+]);
 
 // Graded in each lit material rather than after the frame, so Low, which has no final pass, matches High.
 // The sky, haze and labels are authored in their final colours and skip it
 {
-  const chunk = THREE.ShaderChunk.opaque_fragment, at = 'gl_FragColor = vec4( outgoingLight, diffuseColor.a );';
+  const at = 'gl_FragColor = vec4( outgoingLight, diffuseColor.a );';
   const saturation = COLOR_GRADE.saturation.toFixed(4), knee = COLOR_GRADE.knee.toFixed(4);
-  if (chunk.split(at).length === 2) {
-    THREE.ShaderChunk.opaque_fragment = chunk.replace(at, `#if defined( LAMBERT ) || defined( STANDARD )
+  patchShaderChunks('Colour grade not applied: three\'s output chunk changed', [['opaque_fragment', at, `#if defined( LAMBERT ) || defined( STANDARD )
   outgoingLight = max( mix( vec3( dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) ) ), outgoingLight, ${saturation} ), 0.0 );
   vec3 overKnee = max( outgoingLight - ${knee}, 0.0 );
   outgoingLight = min( outgoingLight, ${knee} ) + ( 1.0 - ${knee} ) * ( 1.0 - exp( - overKnee / ( 1.0 - ${knee} ) ) );
 #endif
-${at}`);
-  } else console.warn('Colour grade not applied: three\'s output chunk changed');
+${at}`]]);
 }
 
 export const scene = new THREE.Scene();
@@ -85,17 +91,11 @@ sun.shadow.autoUpdate = false;
 function shadowBias(depthM) {
   return -SHADOW_BIAS_M / depthM;
 }
-// Patched before any material compiles
-{
-  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
-  const at = 'return shadow;';
-  if (chunk.split(at).length === 2) {
-    THREE.ShaderChunk.shadowmap_pars_fragment = chunk.replace(at,
-      `vec2 shadowEdge = min( shadowCoord.xy, 1.0 - shadowCoord.xy );
+patchShaderChunks('Shadow edge fade not applied: three\'s shadow chunk changed', [
+  ['shadowmap_pars_fragment', 'return shadow;', `vec2 shadowEdge = min( shadowCoord.xy, 1.0 - shadowCoord.xy );
           shadow = mix( 1.0, shadow, smoothstep( 0.0, ${SHADOW_EDGE_FADE.toFixed(4)}, min( shadowEdge.x, shadowEdge.y ) ) );
-          ${at}`);
-  } else console.warn('Shadow edge fade not applied: three\'s shadow chunk changed');
-}
+          return shadow;`]
+]);
 // Combined with the movers' map by min, so overlaps are never darker than the darkest layer
 const staticNear = {
   target: null, camera: null,
@@ -226,13 +226,26 @@ THREE.Material.prototype.onBuild = function (object, sh) {
 // Hills shade only the light that is the sun
 {
   const [m0, m1] = WILD_LOOK.sunMatchDeg.map(d => Math.cos(d * Math.PI / 180).toFixed(5));
-  const pars = THREE.ShaderChunk.lights_pars_begin;
-  const chunk = THREE.ShaderChunk.lights_fragment_begin;
   const atStart = 'vec3 geometryPosition = - vViewPosition;';
   const atShadow = `directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
 		#endif`;
-  if (chunk.split(atStart).length === 2 && chunk.split(atShadow).length === 2) {
-    THREE.ShaderChunk.lights_pars_begin = pars + `
+  const applied = patchShaderChunks('Sun shade not applied: three\'s lights chunk changed', [
+    ['lights_fragment_begin', atStart, `${atStart}
+vec3 sunShadeW = ( geometryPosition - viewMatrix[ 3 ].xyz ) * mat3( viewMatrix );
+vec3 sunShadeView = normalize( ( viewMatrix * vec4( uSunShadeSun, 0.0 ) ).xyz );
+float sunShadeTerrain = receiveShadow ? sunShadeHills( sunShadeW ) : 1.0;
+float sunShade;   // declared out here since three unrolls the loop without a scope per light`],
+    ['lights_fragment_begin', atShadow, `#endif
+		sunShade = mix( 1.0, sunShadeTerrain, smoothstep( ${m0}, ${m1}, dot( directLight.direction, sunShadeView ) ) );
+		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+		if ( directLight.visible && receiveShadow ) {
+			sunShade = min( sunShade, getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) );
+			if ( uStaticNearOn > 0.5 ) sunShade = min( sunShade, getShadow( uStaticNearMap, uStaticNearParams.xx, uStaticNearParams.y, uStaticNearParams.z, uStaticNearMatrix * vec4( sunShadeW, 1.0 ) ) );
+		}
+		#endif
+		directLight.color *= sunShade;`]
+  ]);
+  if (applied) THREE.ShaderChunk.lights_pars_begin += `
 uniform vec3 uSunShadeSun;
 uniform float uHorizonOn, uHorizonSoft, uStaticNearOn;
 uniform sampler2D uHorizonMap, uStaticNearMap;
@@ -249,20 +262,6 @@ float sunShadeHills( vec3 w ) {
 	return r * r * ( 3.0 - 2.0 * r );
 }
 `;
-    THREE.ShaderChunk.lights_fragment_begin = chunk.replace(atStart, `${atStart}
-vec3 sunShadeW = ( geometryPosition - viewMatrix[ 3 ].xyz ) * mat3( viewMatrix );
-vec3 sunShadeView = normalize( ( viewMatrix * vec4( uSunShadeSun, 0.0 ) ).xyz );
-float sunShadeTerrain = receiveShadow ? sunShadeHills( sunShadeW ) : 1.0;
-float sunShade;   // declared out here since three unrolls the loop without a scope per light`).replace(atShadow, `#endif
-		sunShade = mix( 1.0, sunShadeTerrain, smoothstep( ${m0}, ${m1}, dot( directLight.direction, sunShadeView ) ) );
-		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
-		if ( directLight.visible && receiveShadow ) {
-			sunShade = min( sunShade, getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) );
-			if ( uStaticNearOn > 0.5 ) sunShade = min( sunShade, getShadow( uStaticNearMap, uStaticNearParams.xx, uStaticNearParams.y, uStaticNearParams.z, uStaticNearMatrix * vec4( sunShadeW, 1.0 ) ) );
-		}
-		#endif
-		directLight.color *= sunShade;`);
-  } else console.warn('Sun shade not applied: three\'s lights chunk changed');
 }
 // Always present, at 0 by day, so shaders never recompile
 export const MOON_FALLBACK = new THREE.Vector3(Math.sin(0.35), Math.tan(35 * Math.PI / 180), -Math.cos(0.35)).normalize();
@@ -391,7 +390,7 @@ function surfaceNoiseMap() {
       crack[i] = 1;
     }
   }
-  const to8 = v => Math.max(0, Math.min(255, Math.round((0.5 + v) * 255)));
+  const to8 = v => tools.clamp(Math.round((0.5 + v) * 255), 0, 255);
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const i = (y * S + x) * 4, grain = hash(x, y, 1) - 0.5;
     const grass = 0.55 * grain + 0.5 * fbm(x, y, 32, 10) + 0.3 * (noise(x, y, 4, 20) - 0.5);
@@ -401,14 +400,7 @@ function surfaceNoiseMap() {
     const patches = fbm(x, y, 64, 60);   // no grain, since it is drawn large
     data[i] = to8(grass); data[i + 1] = to8(asphalt); data[i + 2] = to8(concrete); data[i + 3] = to8(patches);
   }
-  const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.magFilter = THREE.LinearFilter;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.generateMipmaps = true;
-  t.anisotropy = 4;
-  t.needsUpdate = true;
-  return t;
+  return smoothTexture(data, S, S, { tiles: true, anisotropy: 4 });
 }
 
 export const surfaceNoise = { value: surfaceNoiseMap() };
@@ -462,7 +454,7 @@ export function rgb(hex) {
 export function newBuf() { return { pos: [], col: [] }; }
 const NO_WIN = [0, 0, 0];
 // Metres, far enough to mean no inside corner
-export const NO_CORNER = 1e4;
+const NO_CORNER = 1e4;
 function cornerOf(b, p, out, o) {
   const e = b.edge;
   if (!e) { out[o] = out[o + 1] = NO_CORNER; return; }
@@ -574,6 +566,8 @@ export function areaGeom(pts, y, c) {
   return tint(nonIndexed(g), c);
 }
 
+// The cells' indices row by row, so neighbours are drawn together
+const rowOrder = (cellX, cellZ) => cellX.map((_, i) => i).sort((a, b) => cellZ[a] - cellZ[b] || cellX[a] - cellX[b]);
 // `clip` cuts triangles at the cell lines, else each goes by its centre
 function cellSplitFlat(g, clip, S) {
   const names = Object.keys(g.attributes);
@@ -648,7 +642,7 @@ function cellSplitFlat(g, clip, S) {
     }
     pieces.push(list);
   }
-  const n = cellN.length, order = cellN.map((_, i) => i).sort((a, b) => cellZ[a] - cellZ[b] || cellX[a] - cellX[b]);
+  const n = cellN.length, order = rowOrder(cellX, cellZ);
   const cur = new Int32Array(n), cells = new Float64Array(n * 8);
   let total = 0;
   order.forEach((ci, k) => { cur[ci] = total; cells[k * 8] = total; cells[k * 8 + 1] = cellN[ci]; total += cellN[ci]; });
@@ -700,7 +694,7 @@ function cellSplitIndexed(g, S) {
     triCell[t] = i;
     cellN[i] += 3;
   }
-  const n = cellN.length, order = cellN.map((_, i) => i).sort((a, b) => cellZ[a] - cellZ[b] || cellX[a] - cellX[b]);
+  const n = cellN.length, order = rowOrder(cellX, cellZ);
   const cur = new Int32Array(n), slot = new Int32Array(n), cells = new Float64Array(n * 8);
   let total = 0;
   order.forEach((ci, k) => {

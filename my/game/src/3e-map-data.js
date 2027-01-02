@@ -7,7 +7,7 @@ import {
   TERRAIN_URL, ELEV_MARGIN, ELEV_STEP, SPIKE_HALF_WIDTH_M, SPIKE_SLOPE, SPIKE_FILL_M, SPIKE_FILL_SWEEPS
 } from './1-config.js';
 import {
-  ringArea, pointInRing
+  ringArea, pointInRing, tools
 } from './2-core.js';
 
 const M_PER_DEG_LAT = 110540;
@@ -53,7 +53,7 @@ async function overpassTry(url, query, cancel) {
     return await res.json();
   } catch (err) {
     if (err.name === 'AbortError') {
-      if (cancel && cancel.aborted) throw Object.assign(new Error(`${host} cancelled`), { cancelled: true });
+      if (cancel && cancel.aborted) throw new Error(`${host} cancelled`);
       throw new Error(`${host} timed out`);
     }
     if (err instanceof TypeError) throw new Error(`${host} unreachable`);
@@ -201,6 +201,10 @@ export function parseLength(raw) {
   return Number.isFinite(v) && v > 0 ? v : null;
 }
 
+// The roof alone, or 0 where neither its height nor its levels are mapped
+export function mappedRoofHeightOf(tags) {
+  return parseLength(tags['roof:height']) ?? (parseLength(tags['roof:levels']) ?? 0) * METERS_PER_LVL;
+}
 export function mappedHeightOf(tags) {
   // Ground to top already, so they win, and est_height beats a levels guess
   const direct = parseLength(tags.height)
@@ -210,9 +214,7 @@ export function mappedHeightOf(tags) {
   const lv = parseLength(tags['building:levels']);
   if (lv) {
     // OSM roof height and levels cover the roof alone, so they stack on the walls
-    const roof = parseLength(tags['roof:height'])
-      ?? (parseLength(tags['roof:levels']) ?? 0) * METERS_PER_LVL;
-    return lv * METERS_PER_LVL + roof;
+    return lv * METERS_PER_LVL + mappedRoofHeightOf(tags);
   }
   return null;
 }
@@ -459,8 +461,8 @@ async function downloadHeights({ z, x0, y0, cols, rows }, onNote) {
 
 // Sea level is the floor, so harbours stay at the waterline
 function heightAtPixel(heights, width, height, fx, fy) {
-  fx = Math.min(Math.max(fx, 0), width - 1.001);
-  fy = Math.min(Math.max(fy, 0), height - 1.001);
+  fx = tools.clamp(fx, 0, width - 1.001);
+  fy = tools.clamp(fy, 0, height - 1.001);
   const i = Math.floor(fx), j = Math.floor(fy), tx = fx - i, ty = fy - j, k = j * width + i;
   const a = heights[k] + (heights[k + 1] - heights[k]) * tx;
   const b = heights[k + width] + (heights[k + width + 1] - heights[k + width]) * tx;

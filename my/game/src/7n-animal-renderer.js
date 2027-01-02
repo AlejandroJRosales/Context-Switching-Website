@@ -1,11 +1,10 @@
 import * as THREE from 'three';
 import {
-  NPC_TICK_S, GAIT_MAX_HZ, GAIT_CADENCE_SCALE, NPC_FIGHT_MOVES, NPC_TYPES, NPC_TYPE_IDS, NPC_TYPE_COUNT, HUMAN_TYPE_ID,
-  NPC_BODY_R, HUMAN_OUTFITS, HUMAN_GAIT_EASE, HUMAN_LEG, HUMAN_HAIR, BB_CELL, BB_DIRS, BB_BAKED_DIRS, BB_PHASES,
-  BB_POSES, BB_BLOCK, BB_FRAME, BB_FACE_VARIANT, BB_HUMAN_SWING, BB_STAND_SWING, BB_PHASE_K, DETAIL, SPECIES,
-  NPC_FALL_S, NPC_GETUP_S, HUMAN_RAG_DRAWN, PLAYER_RAGDOLL_ANCHOR_PER_S, HUMAN_RAG_ROWS, RULE_PEOPLE,
-  QUADRUPED_BODY_HALF, QUADRUPED_FOOT_R, QUADRUPED_RECTS, HIT_ZONES, HIT_POSE_ROOM, NPC_SIZE, ALIEN_BODY, NPC_UNIT,
-  BRAIN_IN_HEAD
+  NPC_TICK_S, GAIT_MAX_HZ, GAIT_CADENCE_SCALE, NPC_FIGHT_MOVES, NPC_TYPES, NPC_TYPE_IDS, NPC_TYPE_COUNT,
+  HUMAN_TYPE_ID, NPC_BODY_R, HUMAN_OUTFITS, HUMAN_GAIT_EASE, HUMAN_LEG, HUMAN_HAIR, BB_CELL, BB_DIRS, BB_BAKED_DIRS,
+  BB_PHASES, BB_POSES, BB_BLOCK, BB_FRAME, BB_FACE_VARIANT, BB_HUMAN_SWING, BB_STAND_SWING, BB_PHASE_K, DETAIL,
+  SPECIES, NPC_FALL_S, NPC_GETUP_S, HUMAN_RAG_DRAWN, PLAYER_RAGDOLL_ANCHOR_PER_S, HUMAN_RAG_ROWS, RULE_PEOPLE,
+  QUADRUPED_BODY_HALF, QUADRUPED_FOOT_R, QUADRUPED_RECTS, HIT_ZONES, NPC_SIZE, ALIEN_BODY, NPC_UNIT, BRAIN_IN_HEAD
 } from './1-config.js';
 import {
   QUADRUPED_SHAPE
@@ -20,7 +19,7 @@ import {
   buildGunMesh
 } from './3d-gun-model.js';
 import {
-  HumanFall, registerRigs
+  HumanFall, registerRigs, hitReachOf
 } from './7b-ragdoll.js';
 import {
   downShare, boxRigPose, legSwingOf
@@ -564,7 +563,7 @@ class AnimalRenderer {
       bodyR: Math.min(halfX, halfY), footR: QUADRUPED_FOOT_R[type],
       walkSwing: this.WALK[type], fightAnchor: anchor ? pivots[anchor] : null,
       lieDrop: SPECIES[type].lift - Math.max(box.max.x, -box.min.x),
-      hits, hitR: HIT_POSE_ROOM + Math.max(...hits.flatMap(h => [h.from, h.to].map(p => Math.hypot(...p) + h.r)))
+      hits, hitR: hitReachOf(hits)
     };
   }
 

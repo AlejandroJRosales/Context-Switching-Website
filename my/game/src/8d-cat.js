@@ -5,7 +5,7 @@ import {
   CAT_PET_TURN_RATE, HUMAN_PET, CAT_HEAD_TOP, SPECIES, PET_BEND_LEVELS, CAT_HEAD_FWD
 } from './1-config.js';
 import {
-  loop, smooth01, clamp01, shortestTurn
+  loop, smooth01, clamp01, shortestTurn, tools, aheadOf, rightOf
 } from './2-core.js';
 import {
   scene
@@ -91,31 +91,21 @@ class CatCompanion {
     group.add(head);
 
     const earGeo = new THREE.ConeGeometry(1.5, 3.5, 4);
-    const earL = new THREE.Mesh(earGeo, blackMat);
-    earL.position.set(-2.5, 11.5, 9);
-    earL.rotation.z = 0.25;
-    group.add(earL);
-    const earR = new THREE.Mesh(earGeo, blackMat);
-    earR.position.set(2.5, 11.5, 9);
-    earR.rotation.z = -0.25;
-    group.add(earR);
+    for (const side of [-1, 1]) {
+      const ear = new THREE.Mesh(earGeo, blackMat);
+      ear.position.set(side * 2.5, 11.5, 9);
+      ear.rotation.z = side * -0.25;
+      group.add(ear);
+    }
 
     const irisGeo = new THREE.SphereGeometry(1.1, 8, 8);
     const pupilGeo = new THREE.SphereGeometry(0.55, 6, 6);
-
-    const eyeL = new THREE.Mesh(irisGeo, eyeMat);
-    eyeL.position.set(-1.7, 8.6, 13.2);
-    group.add(eyeL);
-    const pupilL = new THREE.Mesh(pupilGeo, pupilMat);
-    pupilL.position.set(-1.7, 8.6, 13.7);
-    group.add(pupilL);
-
-    const eyeR = new THREE.Mesh(irisGeo, eyeMat);
-    eyeR.position.set(1.7, 8.6, 13.2);
-    group.add(eyeR);
-    const pupilR = new THREE.Mesh(pupilGeo, pupilMat);
-    pupilR.position.set(1.7, 8.6, 13.7);
-    group.add(pupilR);
+    for (const side of [-1, 1]) {
+      const iris = new THREE.Mesh(irisGeo, eyeMat), pupil = new THREE.Mesh(pupilGeo, pupilMat);
+      iris.position.set(side * 1.7, 8.6, 13.2);
+      pupil.position.set(side * 1.7, 8.6, 13.7);
+      group.add(iris, pupil);
+    }
 
     const nose = new THREE.Mesh(new THREE.SphereGeometry(0.5, 6, 6), noseMat);
     nose.position.set(0, 7.5, 13.5);
@@ -138,7 +128,6 @@ class CatCompanion {
     }
 
     const tailSegGeo = new THREE.SphereGeometry(1.0, 6, 6);
-    group.userData.tailSegments = [];
     const tailCount = 7;
     for (let i = 0; i < tailCount; i++) {
       const t = i / (tailCount - 1);
@@ -147,7 +136,6 @@ class CatCompanion {
       seg.scale.setScalar(radius);
       seg.position.set(0, 5 + t * 11, -9 - t * t * 6);
       group.add(seg);
-      group.userData.tailSegments.push(seg);
     }
 
     const eyeGlow = new THREE.PointLight(0x88ee00, CAT_EYE_GLOW, 30);
@@ -282,7 +270,7 @@ class CatCompanion {
     this.inCar = false;
     scene.add(this.mesh);
     this.setCastShadow(true);
-    const rx = Math.cos(car.yaw), rz = -Math.sin(car.yaw);
+    const [rx, rz] = rightOf(car.yaw);
     let x = car.x + rx * CAT_DOOR, z = car.z + rz * CAT_DOOR;
     const g = this.groundAt(x, z, car.y);
     if (shellAt(x, z) >= 0 || solidOverlap(x, z, 0.2, g, g + 0.35)) { x = player.pos.x; z = player.pos.z; }
@@ -304,8 +292,7 @@ class CatCompanion {
     this.mesh.visible = show;
     if (!show) return;
     const feet = player.pos.y - EYE_HEIGHT;
-    const fx = -Math.sin(player.heading), fz = -Math.cos(player.heading);
-    const rx = Math.cos(player.heading), rz = -Math.sin(player.heading);
+    const [fx, fz] = aheadOf(player.heading), [rx, rz] = rightOf(player.heading);
     const ahead = 28 * NPC_UNIT, side = 10 * NPC_UNIT;
     this.position.set(player.pos.x + fx * ahead + rx * side, feet,
       player.pos.z + fz * ahead + rz * side);
@@ -392,13 +379,9 @@ class CatCompanion {
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
 
-    const legs = this.mesh.userData.legs;
     const walkFreq = speed > 50 * NPC_UNIT ? 12 : 7;
     const walkAmp = speed > 0 ? 0.35 : 0;
-    legs[0].rotation.x = Math.sin(this.animTime * walkFreq) * walkAmp;
-    legs[1].rotation.x = -Math.sin(this.animTime * walkFreq) * walkAmp;
-    legs[2].rotation.x = -Math.sin(this.animTime * walkFreq) * walkAmp;
-    legs[3].rotation.x = Math.sin(this.animTime * walkFreq) * walkAmp;
+    this.legs(Math.sin(this.animTime * walkFreq) * walkAmp, 0);
     loop.sceneDirty = true;
   }
 }
@@ -473,7 +456,7 @@ export const petting = {
     if (!this.on) return 0;
     const P = HUMAN_PET, t = this.t;
     const share = smooth01(clamp01(Math.min(t, this.duration - t) / P.reachS));
-    const strokes = Math.max(0, Math.min(P.strokes, (t - P.reachS) / P.strokeS));
+    const strokes = tools.clamp((t - P.reachS) / P.strokeS, 0, P.strokes);
     return humanPetPack(share, this.bendLevel, this.a1, -this.turnAmp * Math.cos(2 * Math.PI * strokes));
   }
 };

@@ -6,7 +6,7 @@ import {
   LAMP_NEAR, LAMP_DOOR_CLEAR, LAMP_POLE_R, LAMP_ROAD_REACH
 } from './1-config.js';
 import {
-  bounds, cellKey, invalidate
+  bounds, NearPoints, invalidate, aheadOf, rightOf
 } from './2-core.js';
 import {
   radialAlphaCanvas, scene, rgb, newBuf, pushQuad, bufGeom, UP, box, cyl, castStaticShadow
@@ -78,43 +78,17 @@ export const streets = {
     const roads = features.roads;
     this.half = h;
     const vidx = vehicleRoadIndex(roads);
+    const lamps = this.mappedLamps(props, vidx), parked = [];   // parked holds { x, z, yaw, shape }
+    this.lineCurbs(roads, vidx, lamps, parked);
+    this.buildMarkings(roads, vidx);
+    const solids = this.buildParked(parked).concat(this.buildLamps(lamps, h));
+    addSolids(solids);
+    cover.add(solids);
+  },
 
-    const doors = new Map();
-    const doorKey = (x, z) => cellKey(Math.floor(x / LAMP_DOOR_CLEAR), Math.floor(z / LAMP_DOOR_CLEAR));
-    for (const s of collision.shells) for (const t of s.throats) {
-      const k = doorKey(t[0], t[1]);
-      let b = doors.get(k);
-      if (!b) doors.set(k, b = []);
-      b.push(t[0], t[1]);
-    }
-    const nearDoor = (x, z) => {
-      const cx = Math.floor(x / LAMP_DOOR_CLEAR), cz = Math.floor(z / LAMP_DOOR_CLEAR);
-      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-        const b = doors.get(cellKey(cx + i, cz + j));
-        if (b) for (let k = 0; k < b.length; k += 2) if (Math.hypot(b[k] - x, b[k + 1] - z) < LAMP_DOOR_CLEAR) return true;
-      }
-      return false;
-    };
-
-    // Mapped lamps go first, so generated ones keep LAMP_NEAR from them
-    const lamps = [];   // { x, z, ax, az, arm }
-    const lampCells = new Map();
-    const lampKey = (x, z) => cellKey(Math.floor(x / LAMP_NEAR), Math.floor(z / LAMP_NEAR));
-    const nearLamp = (x, z) => {
-      const cx = Math.floor(x / LAMP_NEAR), cz = Math.floor(z / LAMP_NEAR);
-      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-        const b = lampCells.get(cellKey(cx + i, cz + j));
-        if (b) for (const l of b) if (Math.hypot(l.x - x, l.z - z) < LAMP_NEAR) return true;
-      }
-      return false;
-    };
-    const addLamp = l => {
-      lamps.push(l);
-      const k = lampKey(l.x, l.z);
-      let b = lampCells.get(k);
-      if (!b) lampCells.set(k, b = []);
-      b.push(l);
-    };
+  // { x, z, ax, az, arm } each, with the arm reaching over the nearest road
+  mappedLamps(props, vidx) {
+    const lamps = [];
     for (const p of props) {
       if (p.kind !== 'lamp' || !this.inSquare(p.x, p.z, 1)) continue;
       const gap = roadGap(vidx, p.x, p.z, LAMP_ROAD_REACH);
@@ -123,13 +97,21 @@ export const streets = {
         const dx = roadGapAt.x - p.x, dz = roadGapAt.z - p.z, d = Math.hypot(dx, dz);
         if (d > 1e-6) { ax = dx / d; az = dz / d; arm = LAMP_ARM; }
       }
-      addLamp({ x: p.x, z: p.z, ax, az, arm });
+      lamps.push({ x: p.x, z: p.z, ax, az, arm });
     }
+    return lamps;
+  },
+
+  // Walks both curbs of each street, adding lamps to `lamps` and vehicles to `parked` where the curb is clear
+  lineCurbs(roads, vidx, lamps, parked) {
+    const nearDoors = new NearPoints(LAMP_DOOR_CLEAR);
+    for (const s of collision.shells) for (const [x, z] of s.throats) nearDoors.add(x, z);
+    // The mapped lamps are in it from the start, so the ones added here keep LAMP_NEAR from them
+    const nearLamps = new NearPoints(LAMP_NEAR);
+    for (const l of lamps) nearLamps.add(l.x, l.z);
 
     const open = (x, z) => this.inSquare(x, z, 1) && roadGap(vidx, x, z, 0) >= 0 && shellAt(x, z) < 0 && !smallBuildings.covers(x, z) &&
       !cityWater.wetAt(x, z);
-
-    const parked = [];   // { x, z, yaw, shape }
 
     for (let id = 0; id < roads.length; id++) {
       const r = roads[id];
@@ -147,11 +129,11 @@ export const streets = {
           const ux = (x1 - x0) / len, uz = (z1 - z0) / len;
           const nx = -uz * s, nz = ux * s;
           const n = Math.ceil(len / CURB_PIECE), step = len / n;
+          const stretch = { road: r, id, s, x0, z0, ux, uz, nx, nz, half };
           const edge = half + 0.03;
           let runStart = -1;
           const endRun = k => {
-            if (parks && runStart >= 0) this.parkRun(parked, vidx, id, r, s, x0, z0, ux, uz, nx, nz, half,
-              runStart * step, k * step);
+            if (parks && runStart >= 0) this.parkRun(parked, vidx, stretch, runStart * step, k * step);
             runStart = -1;
           };
 
@@ -170,7 +152,10 @@ export const streets = {
               const t = ta + step / 2, off = half + LAMP_CURB_IN;
               const px = x0 + ux * t + nx * off, pz = z0 + uz * t + nz * off;
               const room = open(px, pz) && open(px + nx * LAMP_CURB_IN, pz + nz * LAMP_CURB_IN);
-              if (room && !nearLamp(px, pz) && !nearDoor(px, pz)) addLamp({ x: px, z: pz, ax: -nx, az: -nz, arm: LAMP_ARM });
+              if (room && !nearLamps.has(px, pz) && !nearDoors.has(px, pz)) {
+                lamps.push({ x: px, z: pz, ax: -nx, az: -nz, arm: LAMP_ARM });
+                nearLamps.add(px, pz);
+              }
               while (lampNext <= dist + step) lampNext += LAMP_SPACING;
             }
             dist += step;
@@ -179,23 +164,17 @@ export const streets = {
         }
       }
     }
-
-    this.buildMarkings(roads, vidx);
-    const parkedSolids = this.buildParked(parked);
-    const lampSolids = this.buildLamps(lamps, h);
-    const solids = parkedSolids.concat(lampSolids);
-    addSolids(solids);
-    cover.add(solids);
-    return { parked: parked.length, lamps: lamps.length };
   },
 
-  parkRun(parked, vidx, id, r, s, x0, z0, ux, uz, nx, nz, half, tA, tB) {
+  // Parks vehicles in the clear run from tA to tB metres along a stretch of curb. Its s is 1 on the road's right and -1 on its left,
+  // (ux, uz) points along the road and (nx, nz) out across this curb
+  parkRun(parked, vidx, { road, id, s, x0, z0, ux, uz, nx, nz, half }, tA, tB) {
     const L = SEDAN_SHAPE.len * CAR_SCALE + PARK_GAP;
     const slots = Math.floor((tB - tA) / L);
     if (slots < 1) return;
     const pad = ((tB - tA) - slots * L) / 2;
     // Right-side vehicles face the way the road runs, left-side ones back unless it is one-way
-    const fx = s > 0 || r.oneway ? ux : -ux, fz = s > 0 || r.oneway ? uz : -uz;
+    const fx = s > 0 || road.oneway ? ux : -ux, fz = s > 0 || road.oneway ? uz : -uz;
     const yaw = Math.atan2(-fx, -fz);
     for (let j = 0; j < slots; j++) {
       if (Math.random() >= PARK_P) continue;
@@ -223,7 +202,7 @@ export const streets = {
     const len = shape.len * CAR_SCALE, hl = len / 2, hw = shape.wid * CAR_SCALE / 2, roof = shape.roof * CAR_SCALE;
     for (let i = 0; i < spots.length; i++) {
       const c = spots[i];
-      const fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw), rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw);
+      const [fx, fz] = aheadOf(c.yaw), [rx, rz] = rightOf(c.yaw);
       const hf = paving.topAt(c.x + fx * hl, c.z + fz * hl), hr = paving.topAt(c.x - fx * hl, c.z - fz * hl);
       const y = (hf + hr) / 2;
       e.set(Math.atan2(hf - hr, len), c.yaw, 0);

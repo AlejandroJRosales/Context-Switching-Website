@@ -5,7 +5,7 @@ import {
   PAVING_REACH_M, CURB_RAMP_M, CURB_TOLERANCE_M, ELEV_STEP, LAMP_REACH, LAMP_MAP_CELL, LAMP_GAIN
 } from './1-config.js';
 import {
-  bounds, rowCrossings, shareAlongSegment
+  bounds, rowCrossings, shareAlongSegment, tools, clamp01
 } from './2-core.js';
 import {
   renderer
@@ -164,6 +164,48 @@ class IndoorClip extends GroundMask {
 }
 export const indoorClip = new IndoorClip();
 
+// Calls visit(node, stepLength) for the up to 8 nodes around node k on an n by n grid, with the length in grid steps
+const NEIGHBOURS = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]].map(([i, j]) => [i, j, i && j ? Math.SQRT2 : 1]);
+function eachNeighbour(k, n, visit) {
+  const i = k % n, j = (k - i) / n;
+  for (const [di, dj, stepLength] of NEIGHBOURS) {
+    const a = i + di, b = j + dj;
+    if (a >= 0 && b >= 0 && a < n && b < n) visit(b * n + a, stepLength);
+  }
+}
+// Puts each body of water's nodes, joined by neighbours, at the middle of its lowest and highest. Gives all the nodes, body by body
+function levelBodies(data, wet) {
+  const n = elevation.n, seen = new Uint8Array(wet.length), levelled = [];
+  for (let first = 0; first < wet.length; first++) {
+    if (!wet[first] || seen[first]) continue;
+    const body = [first];
+    seen[first] = 1;
+    let low = data[first], high = data[first];
+    for (const k of body) {   // it grows as the loop runs
+      if (data[k] < low) low = data[k];
+      if (data[k] > high) high = data[k];
+      eachNeighbour(k, n, m => { if (wet[m] && !seen[m]) { seen[m] = 1; body.push(m); } });
+    }
+    const level = (low + high) / 2;
+    for (const k of body) { data[k] = level; levelled.push(k); }
+  }
+  return levelled;
+}
+// Spreads out from the water, first cutting dry ground that rises faster than `slope`, then filling ground that falls faster
+function easeBanks(data, wet, levelled, slope) {
+  const { n, step } = elevation;
+  for (const sign of [1, -1]) {
+    const work = levelled.slice();
+    for (const k of work) {   // it grows as the loop runs
+      eachNeighbour(k, n, (m, stepLength) => {
+        if (wet[m]) return;
+        const limit = data[k] + sign * step * stepLength * slope;
+        if ((data[m] - limit) * sign > 1e-4) { data[m] = limit; work.push(m); }
+      });
+    }
+  }
+}
+
 // Roads are stamped dry, which makes them bridges
 export const cityWater = {
   MAX_DEPTH: 4,
@@ -277,7 +319,18 @@ export const cityWater = {
   BANK_SLOPE: 0.5,
   LEVEL_MARGIN: 1.5,             // metres past a wet cell's centre
   levelGround(features, h) {
-    if (!elevation.active || !elevation.data) return 0;
+    if (!elevation.active || !elevation.data) return;
+    const wet = this.wetNodes(features, h);
+    if (!wet.includes(1)) return;
+    const data = elevation.data = elevation.data.slice();
+    easeBanks(data, wet, levelBodies(data, wet), this.BANK_SLOPE);
+    let min = Infinity, max = -Infinity;
+    for (let k = 0; k < data.length; k++) { if (data[k] < min) min = data[k]; if (data[k] > max) max = data[k]; }
+    elevation.min = min; elevation.max = max;
+  },
+
+  // 1 for each measured node within LEVEL_MARGIN of an area of water
+  wetNodes(features, h) {
     const wm = Object.create(this);
     wm.x0 = -h; wm.z0 = -h;
     wm.cols = wm.rows = Math.ceil(2 * h / WATER_CELL);
@@ -287,9 +340,8 @@ export const cityWater = {
     }
 
     const n = elevation.n, st = elevation.step, half = elevation.half, last = n - 1, M = this.LEVEL_MARGIN;
-    const flat = new Uint8Array(n * n);
+    const wet = new Uint8Array(n * n);
     const node = v => { const i = Math.floor((v + half) / st); return i < 0 ? 0 : i > last ? last : i; };
-    let any = false;
     for (let r = 0; r < wm.rows; r++) {
       const row = r * wm.cols, z = wm.z0 + (r + 0.5) * WATER_CELL;
       const j0 = node(z - M), j1 = Math.min(last, node(z + M) + 1);
@@ -297,56 +349,10 @@ export const cityWater = {
         if (!wm.mask[row + c]) continue;
         const x = wm.x0 + (c + 0.5) * WATER_CELL;
         const i0 = node(x - M), i1 = Math.min(last, node(x + M) + 1);
-        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) flat[j * n + i] = 1;
-        any = true;
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) wet[j * n + i] = 1;
       }
     }
-    if (!any) return 0;
-
-    const data = elevation.data = elevation.data.slice();
-    const NX = [-1, 1, 0, 0, -1, 1, -1, 1], NZ = [0, 0, -1, 1, -1, -1, 1, 1];
-    const queue = [];
-    let bodies = 0;
-    for (let k0 = 0; k0 < flat.length; k0++) {
-      if (flat[k0] !== 1) continue;
-      const members = [k0];
-      flat[k0] = 2;
-      let low = data[k0], high = data[k0];
-      for (let q = 0; q < members.length; q++) {
-        const k = members[q], i = k % n, j = (k - i) / n;
-        if (data[k] < low) low = data[k];
-        if (data[k] > high) high = data[k];
-        for (let d = 0; d < 8; d++) {
-          const a = i + NX[d], b = j + NZ[d];
-          if (a < 0 || b < 0 || a > last || b > last) continue;
-          const m = b * n + a;
-          if (flat[m] === 1) { flat[m] = 2; members.push(m); }
-        }
-      }
-      const level = (low + high) / 2;
-      for (const k of members) { data[k] = level; queue.push(k); }
-      bodies++;
-    }
-
-    for (const sign of [1, -1]) {
-      const work = queue.slice();
-      for (let q = 0; q < work.length; q++) {
-        const k = work[q], i = k % n, j = (k - i) / n;
-        for (let d = 0; d < 8; d++) {
-          const a = i + NX[d], b = j + NZ[d];
-          if (a < 0 || b < 0 || a > last || b > last) continue;
-          const m = b * n + a;
-          if (flat[m]) continue;
-          const lim = data[k] + sign * st * (d < 4 ? 1 : Math.SQRT2) * this.BANK_SLOPE;
-          if ((data[m] - lim) * sign > 1e-4) { data[m] = lim; work.push(m); }
-        }
-      }
-    }
-
-    let min = Infinity, max = -Infinity;
-    for (let k = 0; k < data.length; k++) { if (data[k] < min) min = data[k]; if (data[k] > max) max = data[k]; }
-    elevation.min = min; elevation.max = max;
-    return bodies;
+    return wet;
   },
 
   bedGeometry() {
@@ -443,7 +449,7 @@ export const cityWater = {
   }
 };
 
-const pavingByte = metres => Math.round((Math.max(-1, Math.min(1, metres / PAVING_REACH_M)) + 1) * 127.5);
+const pavingByte = metres => Math.round((tools.clamp(metres / PAVING_REACH_M, -1, 1) + 1) * 127.5);
 
 // How far inside the nearest road and the nearest path each spot is, negative outside. The grass, the paved surfaces,
 // the curbs and feet all read this one map, so their edges agree
@@ -505,7 +511,7 @@ class Paving extends GroundMask {
 
   stamp({ pts, channel, half, roundStart, roundEnd }) {
     const { cell, size, data } = this, reach = half + PAVING_REACH_M, CHUNK_M = 8;   // short boxes, so a diagonal wastes little
-    const toIndex = metres => Math.max(0, Math.min(size - 1, Math.round((metres + this.half) / cell - 0.5)));
+    const toIndex = metres => tools.clamp(Math.round((metres + this.half) / cell - 0.5), 0, size - 1);
     for (let i = 0; i < pts.length - 1; i++) {
       const [x0, z0] = pts[i], [x1, z1] = pts[i + 1], length = Math.hypot(x1 - x0, z1 - z0);
       const ux = (x1 - x0) / length, uz = (z1 - z0) / length;
@@ -539,7 +545,7 @@ class Paving extends GroundMask {
   buildRise() {
     if (!elevation.active || !cityWater.dist.length) return;
     const { n, step, half } = elevation, rise = new Float32Array(n * n);
-    const node = metres => Math.max(0, Math.min(n - 1, Math.floor((metres + half) / step)));
+    const node = metres => tools.clamp(Math.floor((metres + half) / step), 0, n - 1);
     let any = false;
     for (let row = 0, k = 0; row < cityWater.rows; row++) {
       for (let column = 0; column < cityWater.cols; column++, k++) {
@@ -576,7 +582,7 @@ class Paving extends GroundMask {
 
   // Each climb is on its lower side, so nothing sinks into a curb
   liftAt(x, z) {
-    const onto = metres => Math.max(0, Math.min(1, metres / CURB_RAMP_M));
+    const onto = metres => clamp01(metres / CURB_RAMP_M);
     const beside = LAYER_Y.path * onto(this.insideBy(x, z, this.PATH) + CURB_RAMP_M);
     const intoRoad = onto(this.insideBy(x, z, this.ROAD));
     return intoRoad === 0 ? beside : beside + (LAYER_Y.road + this.riseAt(x, z) - beside) * intoRoad;
@@ -615,7 +621,7 @@ class Paving extends GroundMask {
   sheet(shows, y, color, rises) {
     const grid = elevation.active ? elevation : { half: this.half, step: ELEV_STEP };
     const squares = Math.ceil(2 * grid.half / grid.step - 1e-9), used = new Uint8Array(squares * squares);
-    const square = metres => Math.max(0, Math.min(squares - 1, Math.floor((metres + grid.half) / grid.step)));
+    const square = metres => tools.clamp(Math.floor((metres + grid.half) / grid.step), 0, squares - 1);
     for (let row = 0; row < this.size; row++) {
       const z = (row + 0.5) * this.cell - this.half;
       for (let column = 0; column < this.size; column++) {

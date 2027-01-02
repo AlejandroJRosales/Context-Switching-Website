@@ -6,7 +6,7 @@ import {
   VITALS_MODES, VITALS_CYCLES, BRAIN_BUILDS_PER_TICK, NEED_FULL
 } from './1-config.js';
 import {
-  fmt
+  fmt, clamp01
 } from './2-core.js';
 import {
   scene, viewPos, viewQuat, perf
@@ -202,7 +202,7 @@ class HealthBars {
 
   // A corpse has no headings, since it senses nothing
   readStats(a, now, vals, arrows) {
-    const q = v => Math.floor(Math.max(0, Math.min(1, v)) * BAR_STEPS);
+    const q = v => Math.floor(clamp01(v) * BAR_STEPS);
     const alive = a.alive;
     vals[0] = alive ? q(a.health / a.maxHealth) : 0;
     vals[1] = q(1 - Math.min(a.foodNeed, NEED_FULL) / NEED_FULL);

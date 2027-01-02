@@ -4,7 +4,7 @@ import {
   RAIN_TIME_WRAP, ROOF_MAP_SNAP
 } from './1-config.js';
 import {
-  invalidate, cellKey
+  invalidate, cellKey, tools
 } from './2-core.js';
 import {
   scene
@@ -38,7 +38,7 @@ function rainState() {
   if (!c || (c.kind !== 'rain' && c.kind !== 'storm')) return null;
   const code = c.code ?? (c.kind === 'storm' ? 95 : 63);
   let i = RAIN_BY_CODE[code] ?? 0.6;
-  if (c.precip > 0) i = Math.min(Math.max(c.precip / 0.3, 0.12), 1);
+  if (c.precip > 0) i = tools.clamp(c.precip / 0.3, 0.12, 1);
   const drizzle = code >= 51 && code <= 57;
   return { intensity: i, drizzle, storm: c.kind === 'storm' };
 }
@@ -240,7 +240,7 @@ function rasterRoofs(cx, cz) {
 export function rainTick(dt, now) {
   if (!rain) return false;
   // Rain fades on the frame clock, not the physics step
-  const since = rain.fadeAt ? Math.min(Math.max(now - rain.fadeAt, 0), 1000) / 1000 : 0;
+  const since = rain.fadeAt ? tools.clamp(now - rain.fadeAt, 0, 1000) / 1000 : 0;
   rain.fadeAt = now;
   if (rain.fade !== rain.target) {
     const step = since / RAIN_FADE_S;

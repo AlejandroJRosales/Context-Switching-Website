@@ -20,7 +20,7 @@ export function playerBodyOf(custom) {
   const look = custom ? structuredClone(custom.look) : humanLook(sex);
   if (custom) customizeHumanLook(look, custom);
   const sizes = NPC_SIZE.human, [mean, std] = sizes[sex];
-  const heightM = custom ? custom.heightM : mean + std * Math.max(-NPC_SIZE_Z_MAX, Math.min(NPC_SIZE_Z_MAX, tools.gauss()));
+  const heightM = custom ? custom.heightM : mean + std * tools.clamp(tools.gauss(), -NPC_SIZE_Z_MAX, NPC_SIZE_Z_MAX);
   return { sex, look, heightScale: heightM / (sizes.rig * NPC_UNIT) };
 }
 
@@ -34,7 +34,7 @@ export const physique = {
 
   draw(custom) {
     Object.assign(this, playerBodyOf(custom));
-    this.ageBase = custom ? custom.age : NPC_START_AGE[0] + Math.random() * (NPC_START_AGE[1] - NPC_START_AGE[0]);
+    this.ageBase = custom ? custom.age : tools.random(NPC_START_AGE[0], NPC_START_AGE[1]);
   },
 
   ageYears() { return this.ageBase + ecosystem.ticks / NPC_TICKS_PER_YEAR; },
@@ -153,7 +153,7 @@ export const chaseCam = {
       if (Math.abs(this.lookYaw) < 1e-4) this.lookYaw = 0;
       if (Math.abs(this.lookPitch) < 1e-4) this.lookPitch = 0;
     }
-    this.lookPitch = Math.max(minPitch - basePitch, Math.min(maxPitch - basePitch, this.lookPitch));
+    this.lookPitch = tools.clamp(this.lookPitch, minPitch - basePitch, maxPitch - basePitch);
     player.yaw = this.shownYaw = this.camYaw + this.lookYaw;
     player.pitch = this.shownPitch = basePitch + this.lookPitch;
     this.settling = Math.abs(dy) > 1e-4 || this.lookYaw !== 0 || this.lookPitch !== 0;

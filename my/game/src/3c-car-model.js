@@ -4,6 +4,9 @@ import {
   CAR_LEN, CAR_SCALE, CAR_WID, CAR_WHEELBASE, CAR_TRACK, CAR_WHEEL_R, CAR_TOP
 } from './1-config.js';
 import {
+  clamp01
+} from './2-core.js';
+import {
   PaintedParts, softBox, between
 } from './3b-painted-parts.js';
 
@@ -73,7 +76,7 @@ function keyed(keys, x) {
   let i = 0;
   while (i < keys.length - 2 && x > keys[i + 1][0]) i++;
   const [x0, a] = keys[i], [x1, b] = keys[i + 1];
-  return a + (b - a) * Math.min(1, Math.max(0, (x - x0) / (x1 - x0)));
+  return a + (b - a) * clamp01((x - x0) / (x1 - x0));
 }
 
 // `ends` are optional middle points that close each end
@@ -135,7 +138,7 @@ export function carBodyGeometry(C, paint, detail) {
   ];
   const onBedFloor = p => C.bed !== null && p.y === Math.fround(C.bed.floor) && p.z >= Math.fround(C.bed.front) && p.z <= Math.fround(C.bed.back);
   parts.add(sheet(sections.map(section), [[0, C.endY, -L - 0.02], [0, C.endY, L + 0.02]]), paint,
-    { ...metal, shade: p => onBedFloor(p) ? BED_FLOOR_SHADE : 0.72 + 0.28 * Math.min(1, Math.max(0, (p.y - C.sill) / 0.3)) });
+    { ...metal, shade: p => onBedFloor(p) ? BED_FLOOR_SHADE : 0.72 + 0.28 * clamp01((p.y - C.sill) / 0.3) });
   for (const s of [-1, 1]) {
     const across = stations.map(z => { const y = edgeAt(z); return [[s * 0.98 * keyed(C.plan, z), y, z], [s * C.core, y, z], [s * C.core, C.sill, z]]; });
     parts.add(sheet(s > 0 ? across.reverse() : across), K.dark, plain);   // reversed on the right, so both face outward

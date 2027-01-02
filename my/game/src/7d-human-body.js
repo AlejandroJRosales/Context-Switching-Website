@@ -77,7 +77,7 @@ export function humanLook(sex) {
   return look;
 }
 
-const clampTo = (v, [lo, hi]) => Math.max(lo, Math.min(hi, v));
+const clampTo = (v, [lo, hi]) => tools.clamp(v, lo, hi);
 const PURE_TYPE = { ecto: 'ectomorph', meso: 'mesomorph', endo: 'endomorph' };
 
 export function customizeHumanLook(L, { bodyType, bodyFat, bmi }) {
@@ -161,7 +161,7 @@ function packHumanLook(L) {
 }
 
 export function inheritHumanLook(L, a, b) {
-  L.tone = Math.max(0, Math.min(1, (a.tone + b.tone) / 2 + (Math.random() - 0.5) * 0.12));
+  L.tone = clamp01((a.tone + b.tone) / 2 + (Math.random() - 0.5) * 0.12);
   L.variant = (Math.random() < 0.5 ? a : b).variant;
   L.bodyType = Math.random() < NPC_BODY_TYPE_HERITABILITY ? (Math.random() < 0.5 ? a : b).bodyType : pickBodyType();
   const zOf = (P, k) => { const [mean, sd] = typeCurve(P.bodyType, k, P.female); return (P[k] - mean) / sd; };

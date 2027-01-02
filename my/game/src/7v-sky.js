@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import {
   SKY_SCHEMES, DAY_SCHEME, WEATHER_SCHEMES, WEATHER_BLEND, SKY_GRADIENT, CLOUDS, SKY_DIST, SKY_BODY_DEG, SKY_TEX,
-  SUN_DISC_WHITE, SKY_FAR_FRACTION, SKY_FADE_S, FACADE_LIGHTS_DEG, MOON_MAX, MOON_BLEND_DEG
+  SUN_DISC_WHITE, SKY_FAR_FRACTION, SKY_FADE_S, FACADE_LIGHTS_DEG, MOON_MAX, MOON_BLEND_DEG, MOON_DISC_COLOR
 } from './1-config.js';
 import {
-  invalidate, solarVector, moonVector
+  invalidate, solarVector, moonVector, clamp01
 } from './2-core.js';
 import {
   scene, radialAlphaCanvas, surfaceNoise, camera, LIGHT_UNIT, hemi, sun, MOON_FALLBACK, moon
@@ -45,7 +45,7 @@ const veil = { high: new THREE.Color(), haze: new THREE.Color() };
 function sampleScheme(rows, deg, out) {
   let i = 0;
   while (i < rows.length - 2 && deg > rows[i + 1].deg) i++;
-  const a = rows[i], b = rows[i + 1], t = Math.min(Math.max((deg - a.deg) / (b.deg - a.deg), 0), 1);
+  const a = rows[i], b = rows[i + 1], t = clamp01((deg - a.deg) / (b.deg - a.deg));
   for (const name of SCHEME_COLORS) if (a[name]) out[name].lerpColors(a[name], b[name], t);
   for (const name of SCHEME_POWERS) if (name in a) out[name] = a[name] + (b[name] - a[name]) * t;
   return out;
@@ -181,7 +181,7 @@ function drawMoon(e) {
     g.lineTo(c + e * Math.sqrt(Math.max(r * r - y * y, 0)), c + y);
   }
   g.closePath();
-  g.fillStyle = '#e6e9ee';
+  g.fillStyle = MOON_DISC_COLOR;
   g.fill();
   moonDisc.material.map.needsUpdate = true;
   moonShape = e;
@@ -262,7 +262,7 @@ export function updateSky() {
   simSky.sunAltDeg = s.altDeg;
   sampleScheme(schemes, s.altDeg, shown);
 
-  const day = Math.min(Math.max((s.altDeg + 6) / 12, 0), 1);
+  const day = clamp01((s.altDeg + 6) / 12);
   daylight.share = day;
   const c = conditions();
   skyFade.aim(c ? c.cloud / 100 : 0, c && c.kind === 'fog' ? 1 : 0);
@@ -282,7 +282,7 @@ export function updateSky() {
   // Not dimmed by cloud, so facades stay readable
   moon.intensity = MOON_MAX * (1 - day);
   // On at dusk and under heavy cloud
-  streets.setGlow(Math.min(Math.max(((1 - day) + 0.35 * cloud - 0.3) / 0.45, 0), 1));
+  streets.setGlow(clamp01(((1 - day) + 0.35 * cloud - 0.3) / 0.45));
   hemi.color.copy(shown.fill);
   hemi.groundColor.copy(shown.bounce);
   hemi.intensity = shown.fillPower * LIGHT_UNIT;
@@ -297,7 +297,7 @@ export function updateSky() {
   const m = moonVector(simSky.site.lat, simSky.site.lon, inst);
   sunDir.set(s.east, s.up, -s.north).normalize();
   moonDir.set(m.east, m.up, -m.north).normalize();
-  const tm = Math.min(Math.max(m.altDeg / MOON_BLEND_DEG, 0), 1);
+  const tm = clamp01(m.altDeg / MOON_BLEND_DEG);
   moon.position.copy(MOON_FALLBACK).lerp(moonDir, tm).normalize().multiplyScalar(100);
   updateSkyBodies(day, cloud);
 

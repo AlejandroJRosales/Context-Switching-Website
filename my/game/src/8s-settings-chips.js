@@ -132,7 +132,8 @@ export function showMoreInfo(on) {
 }
 
 // The Vitals chip still cycles with the HUD off, and the HUD on restores the vitals it turned off
-export let hudOn = true, raysBeforeHud = 'off', vitalsBeforeHud = VITALS_CYCLES.observer.start;
+export let hudOn = true;
+let raysBeforeHud = 'off', vitalsBeforeHud = VITALS_CYCLES.observer.start;
 export function setWorldRays(mode) {
   rayTargets.setRayVis(hudOn ? mode : 'off');
   raysBeforeHud = mode;

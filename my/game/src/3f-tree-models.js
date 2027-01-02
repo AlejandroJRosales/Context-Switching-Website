@@ -1,22 +1,18 @@
 // Tree shapes and their textures. All of it is plain arrays, so it runs without a GPU
+// Every random number here is seeded, so trees never draw from the sim's Math.random
 import * as THREE from 'three';
 import {
   TREE_MODELS, TREE_TEXTURES
 } from './1-config.js';
+import {
+  clamp01, mulberry32
+} from './2-core.js';
+import {
+  smoothTexture
+} from './2d-data-textures.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
-
-// Its own random numbers, so trees never draw from the sim's Math.random
-function seededRandom(seed) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 // `part` is 0 for wood and 1 for leaves, and `shade` darkens what sits deep in the crown
 class TreeMesh {
@@ -154,7 +150,7 @@ function pineMesh(rnd) {
 
 // What casts a tree's shadow. Loose diamonds let light through as a leafy crown does, for about the triangles of a solid ball
 function broadleafShadow() {
-  const M = TREE_MODELS.broadleaf, mesh = new TreeMesh(), rnd = seededRandom(M.seeds[0]);
+  const M = TREE_MODELS.broadleaf, mesh = new TreeMesh(), rnd = mulberry32(M.seeds[0]);
   mesh.limb(V(0, 0, 0), V(0, M.crown.y, 0), M.trunkR, M.trunkTopR, 5);
   for (let i = 0; i < M.shadowCards; i++) {
     const d = ballDirection(i, M.shadowCards, 0), k = 0.5 + 0.35 * rnd(), at = V(d.x * k, M.crown.y + d.y * k * M.crown.halfH, d.z * k);
@@ -188,7 +184,7 @@ class LeafPainter {
       const dx = (i + 0.5) / n - x, dy = (j + 0.5) / n - y, along = (dx * c + dy * s) / length, off = Math.abs(dy * c - dx * s);
       if (along < 0 || along > 1) continue;
       const k = along < widestAt ? along / widestAt : (1 - along) / (1 - widestAt), w = width * Math.sqrt(Math.max(0, k * (2 - k)));
-      const cover = Math.min(1, Math.max(0, (w - off) * n + 0.5)), at = j * n + i;
+      const cover = clamp01((w - off) * n + 0.5), at = j * n + i;
       if (cover <= 0) continue;
       this.shade[at] += (shade * (off < vein ? 0.8 : 1) * (0.9 + 0.1 * along) - this.shade[at]) * cover;
       this.cover[at] = Math.max(this.cover[at], cover);
@@ -206,7 +202,7 @@ class LeafPainter {
 }
 
 function paintLeaves(size) {
-  const p = new LeafPainter(size), rnd = seededRandom(5);
+  const p = new LeafPainter(size), rnd = mulberry32(5);
   const twigs = Array.from({ length: 6 }, (_, k) => k / 6 * 2 * Math.PI + (rnd() - 0.5) * 0.6);
   for (const a of twigs) p.blade(0.5, 0.5, a, 0.36, 0.007, 0.4, 0.1);
   // Leaves sit in pairs along each twig, the darker inner ones first so the bright ones lie on top
@@ -219,7 +215,7 @@ function paintLeaves(size) {
 
 // The stem runs up the middle, from the trunk at v 0 to the tip at v 1
 function paintNeedles(size) {
-  const p = new LeafPainter(size), rnd = seededRandom(9);
+  const p = new LeafPainter(size), rnd = mulberry32(9);
   const needles = (x, y, a, length, shade) => {
     const steps = Math.round(length * 85);
     for (let i = 0; i < steps; i++) for (const s of [-1, 1]) {
@@ -236,15 +232,6 @@ function paintNeedles(size) {
   p.blade(0.5, 0, Math.PI / 2, 0.93, 0.009, 0.35, 0.05);
   needles(0.5, 0.55, Math.PI / 2, 0.38, 1);
   return p.bytes();
-}
-
-function byteTexture(bytes, width, height) {
-  const t = new THREE.DataTexture(bytes, width, height, THREE.RGBAFormat);
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.magFilter = THREE.LinearFilter;
-  t.generateMipmaps = true;
-  t.needsUpdate = true;
-  return t;
 }
 
 // Draws one model into one tile of the far picture, looking down from `elevation` radians.
@@ -302,7 +289,7 @@ const made = {};
 export function treeModel(kind) {
   if (made[kind]) return made[kind];
   const K = KINDS[kind], { leafTexels, farTexels, farViews } = TREE_TEXTURES, { radius, height } = K;
-  const geometries = TREE_MODELS[kind].seeds.map(seed => K.mesh(seededRandom(seed)).geometry(radius, height));
+  const geometries = TREE_MODELS[kind].seeds.map(seed => K.mesh(mulberry32(seed)).geometry(radius, height));
   let wide = 1;
   for (const g of geometries) for (let i = 0, p = g.attributes.position; i < p.count; i++) wide = Math.max(wide, Math.hypot(p.getX(i), p.getZ(i)));
   // Half a tile's width, which holds the model from every view
@@ -317,6 +304,6 @@ export function treeModel(kind) {
   });
   return made[kind] = {
     geometries, box, shadow: K.shadow(),
-    leaves: byteTexture(leaves, leafTexels, leafTexels), far: byteTexture(far, width, tall)
+    leaves: smoothTexture(leaves, leafTexels, leafTexels), far: smoothTexture(far, width, tall)
   };
 }

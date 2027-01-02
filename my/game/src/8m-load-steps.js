@@ -1,6 +1,9 @@
 import {
   LOAD_STEPS_SHOWN
 } from './1-config.js';
+import {
+  tools
+} from './2-core.js';
 
 // Parallel fetches can be active together, so a step has its own state
 export const cardEl = document.getElementById('card');
@@ -85,7 +88,7 @@ export const steps = {
     for (const id of this.started) if (this.rows[id].className === 'active') focus = id;
     const ids = Object.keys(this.rows);
     focus = ids.find(id => this.rows[id].className === 'error') ?? focus ?? this.lastChanged;
-    const first = Math.max(0, Math.min(ids.indexOf(focus) - 1, ids.length - LOAD_STEPS_SHOWN));
+    const first = tools.clamp(ids.indexOf(focus) - 1, 0, ids.length - LOAD_STEPS_SHOWN);
     ids.forEach((id, i) => { this.rows[id].hidden = i < first || i >= first + LOAD_STEPS_SHOWN; });
   },
   start(id, detail) { this.set(id, 'active', detail); },

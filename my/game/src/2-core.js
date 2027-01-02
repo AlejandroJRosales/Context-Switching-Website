@@ -71,6 +71,13 @@ export function offsetRing(pts, t) {
   return { pts, inner, E, t, ok };
 }
 
+// The list filed under `key`, made on first use
+function listAt(grid, key) {
+  let list = grid.get(key);
+  if (!list) grid.set(key, list = []);
+  return list;
+}
+
 // Files each item's index, counted from `first`, under every cell its box touches
 export function fileInGrid(grid, items, cell, first = 0) {
   for (let i = 0; i < items.length; i++) {
@@ -78,12 +85,7 @@ export function fileInGrid(grid, items, cell, first = 0) {
     const x0 = Math.floor(w.minX / cell), x1 = Math.floor(w.maxX / cell);
     const z0 = Math.floor(w.minZ / cell), z1 = Math.floor(w.maxZ / cell);
     for (let cx = x0; cx <= x1; cx++) {
-      for (let cz = z0; cz <= z1; cz++) {
-        const k = cellKey(cx, cz);
-        let bucket = grid.get(k);
-        if (!bucket) grid.set(k, bucket = []);
-        bucket.push(first + i);
-      }
+      for (let cz = z0; cz <= z1; cz++) listAt(grid, cellKey(cx, cz)).push(first + i);
     }
   }
   return grid;
@@ -91,14 +93,28 @@ export function fileInGrid(grid, items, cell, first = 0) {
 
 export function gridOf(items, cell) { return fileInGrid(new Map(), items, cell); }
 
+// Tells whether a spot is within `reachM` of any point added so far. Cells are as wide as the reach, so only the nine around a spot matter
+export class NearPoints {
+  constructor(reachM) { this.reachM = reachM; this.cells = new Map(); }
+  add(x, z) { listAt(this.cells, cellKey(Math.floor(x / this.reachM), Math.floor(z / this.reachM))).push([x, z]); }
+  has(x, z) {
+    const cx = Math.floor(x / this.reachM), cz = Math.floor(z / this.reachM);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const points = this.cells.get(cellKey(cx + i, cz + j));
+      if (points && points.some(([px, pz]) => Math.hypot(px - x, pz - z) < this.reachM)) return true;
+    }
+    return false;
+  }
+}
+
 export function hash01(i) {
   const v = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
   return v - Math.floor(v);
 }
 
-// Seeded so each building's roof layout is stable between loads
-export function seededRandom(seed) {
-  let a = (seed * 2654435761) >>> 0;
+// Repeatable random numbers from 0 to 1, by Tommy Ettinger's mulberry32
+export function mulberry32(seed) {
+  let a = seed >>> 0;
   return () => {
     a = (a + 0x6D2B79F5) >>> 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
@@ -106,6 +122,8 @@ export function seededRandom(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+// For small seeds that count up, such as a building's index, which the multiplier spreads far apart
+export const seededRandom = seed => mulberry32(seed * 2654435761);
 
 // An integer key avoids string building, and is unique while |cx| and |cz| stay under CELL_LIMIT
 const CELL_LIMIT = 8192, CELL_SPAN = 2 * CELL_LIMIT;
@@ -184,6 +202,9 @@ export function wrapAngle(a) {
   return a < 0 ? a + TWO_PI : a;
 }
 
+// The player and the vehicles face -z at a yaw of 0, and a positive yaw turns them left. Both give a unit [x, z]
+export const aheadOf = yaw => [-Math.sin(yaw), -Math.cos(yaw)];
+export const rightOf = yaw => [Math.cos(yaw), -Math.sin(yaw)];
 // The signed turn within half a circle, so nothing turns the long way round
 export function shortestTurn(angle) { return Math.atan2(Math.sin(angle), Math.cos(angle)); }
 
@@ -599,10 +620,22 @@ export function invalidate() {
   wake();
 }
 
+const daysSinceJ2000 = date => date.getTime() / 86400000 - 10957.5;
+// From a body's place among the stars, in radians, to a unit vector from a spot on the ground, whose `lat` and `lon` are in degrees
+function overHorizon(ra, dec, lat, lon, d) {
+  const R = Math.PI / 180, siderealHours = 18.697374558 + 24.06570982441908 * d;
+  const H = (siderealHours * 15 + lon) * R - ra, phi = lat * R;   // hour angle and latitude
+  return {
+    east: -Math.cos(dec) * Math.sin(H),
+    north: Math.sin(dec) * Math.cos(phi) - Math.cos(dec) * Math.cos(H) * Math.sin(phi),
+    up: Math.sin(dec) * Math.sin(phi) + Math.cos(dec) * Math.cos(H) * Math.cos(phi)
+  };
+}
+
 // NOAA low precision, about 0.1 degree, from the true UTC instant
 export function solarVector(lat, lon, date) {
   const R = Math.PI / 180;
-  const d = date.getTime() / 86400000 - 10957.5;
+  const d = daysSinceJ2000(date);
 
   const L = (280.460 + 0.9856474 * d) * R;            // mean longitude
   const g = (357.528 + 0.9856003 * d) * R;            // mean anomaly
@@ -612,22 +645,14 @@ export function solarVector(lat, lon, date) {
   const dec = Math.asin(Math.sin(eps) * Math.sin(lam));
   const ra = Math.atan2(Math.cos(eps) * Math.sin(lam), Math.cos(lam));
 
-  const gmst = 18.697374558 + 24.06570982441908 * d;
-  const lst = (gmst * 15 + lon) * R;
-  const H = lst - ra;
-
-  const phi = lat * R;
-  const up = Math.sin(dec) * Math.sin(phi) + Math.cos(dec) * Math.cos(H) * Math.cos(phi);
-  const north = Math.sin(dec) * Math.cos(phi) - Math.cos(dec) * Math.cos(H) * Math.sin(phi);
-  const east = -Math.cos(dec) * Math.sin(H);
-
+  const { east, north, up } = overHorizon(ra, dec, lat, lon, d);
   return { east, north, up, altDeg: Math.asin(up) / R };
 }
 
 // Low-precision lunar series, about 0.3 degree, plus parallax
 export function moonVector(lat, lon, date) {
   const R = Math.PI / 180;
-  const d = date.getTime() / 86400000 - 10957.5;
+  const d = daysSinceJ2000(date);
   const T = d / 36525;
   const S = x => Math.sin(x * R);
 
@@ -644,13 +669,7 @@ export function moonVector(lat, lon, date) {
   const z = Math.sin(eps) * Math.cos(bet) * Math.sin(lam) + Math.cos(eps) * Math.sin(bet);
   const ra = Math.atan2(y, x), dec = Math.asin(z);
 
-  const gmst = 18.697374558 + 24.06570982441908 * d;
-  const H = (gmst * 15 + lon) * R - ra;
-  const phi = lat * R;
-  let up = Math.sin(dec) * Math.sin(phi) + Math.cos(dec) * Math.cos(H) * Math.cos(phi);
-  let north = Math.sin(dec) * Math.cos(phi) - Math.cos(dec) * Math.cos(H) * Math.sin(phi);
-  let east = -Math.cos(dec) * Math.sin(H);
-
+  let { east, north, up } = overHorizon(ra, dec, lat, lon, d);
   // Seen from the surface the moon sits lower by about 0.95 deg * cos(alt)
   const alt = Math.asin(up) - 0.95 * R * Math.cos(Math.asin(up));
   const h = Math.hypot(east, north) || 1, ch = Math.cos(alt);

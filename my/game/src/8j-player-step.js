@@ -14,7 +14,7 @@ import {
   SOUND_MODELS
 } from './1b-sound-models.js';
 import {
-  wake, sound, shortestTurn, smooth01
+  wake, sound, shortestTurn, smooth01, clamp01, tools, aheadOf, rightOf
 } from './2-core.js';
 import {
   camera, renderer
@@ -35,7 +35,7 @@ import {
   play, player, stance, chaseCam, controls, touchMove, facePlayer, held, pedal, physique
 } from './8b-player-state.js';
 import {
-  car, carRight, carMassKg, carNear, setPlayerInCar, carPhysics, pushPlayerFromCar
+  car, carMassKg, carNear, setPlayerInCar, carPhysics, pushPlayerFromCar
 } from './8c-car.js';
 import {
   cat, petting
@@ -57,8 +57,7 @@ const CAR_START_S = SOUND_MODELS[SOUND.car.startModel].breakpointsMs.at(-1) / 10
 const _carQ = [], _carHitter = { type: 'car', position: new THREE.Vector3() };   // the car as applyHit's attacker
 export function carHits() {
   if (!car.placed || !ecosystem.ready) return;
-  const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw);
-  const [rx, rz] = carRight(car.yaw);
+  const [fx, fz] = aheadOf(car.yaw), [rx, rz] = rightOf(car.yaw);
   const vx = fx * car.speed + rx * car.slip, vz = fz * car.speed + rz * car.slip;
   const touch = CAR_R + NPC_RADIUS, reach = Math.max(...CAR_CIRCLES.map(Math.abs)) + touch + Math.sqrt(ecosystem.drift2);
   const n = ecosystem.animalGrid.queryInto(_carQ, car.x, car.z, reach);
@@ -164,8 +163,7 @@ function boardCar() {
 
 function exitCar() {
   if (!player.inCar || car.transit) return;
-  const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw);
-  const rx = Math.cos(car.yaw), rz = -Math.sin(car.yaw);
+  const [fx, fz] = aheadOf(car.yaw), [rx, rz] = rightOf(car.yaw);
   for (const [l0, f0] of CAR_DOOR_SPOTS) {
     const l = l0 * CAR_SCALE, f = f0 * CAR_SCALE;
     const px = car.x + rx * l + fx * f, pz = car.z + rz * l + fz * f, g = groundAt(px, pz);
@@ -218,10 +216,10 @@ function driveStep(dt) {
   }
   // The engine sound's only input
   const gasHeld = driving && (held('forward') || (pedal.gas && !pedal.brake));
-  car.gasShare = Math.max(0, Math.min(1, car.gasShare + (gasHeld ? dt / SOUND.car.gasRiseS : -dt / SOUND.car.gasFallS)));
+  car.gasShare = clamp01(car.gasShare + (gasHeld ? dt / SOUND.car.gasRiseS : -dt / SOUND.car.gasFallS));
   sound.emit('carEngine', car.x, car.y, car.z, car);   // every driving frame, since the engine follows the car
-  throttle = Math.max(-1, Math.min(1, throttle));
-  steer = Math.max(-1, Math.min(1, steer));
+  throttle = tools.clamp(throttle, -1, 1);
+  steer = tools.clamp(steer, -1, 1);
   carPhysics(dt, throttle, steer, play.active && held('jump'));
 
   chaseCam.step(dt, car.yaw, Math.abs(car.speed) > 1, CAM_PITCH, -1.1, 0.5);
@@ -326,7 +324,7 @@ function turnBody(dx, dz, knockedDown, dt) {
   if (dx !== 0 || dz !== 0) {
     const dh = shortestTurn(Math.atan2(-dx, -dz) - player.heading);
     const maxTurn = FOOT_TURN_RATE * dt;
-    player.heading += Math.max(-maxTurn, Math.min(maxTurn, dh));
+    player.heading += tools.clamp(dh, -maxTurn, maxTurn);
   }
 }
 
@@ -360,7 +358,7 @@ function flyStep(m, speed, dt) {
   player.vel.y = 0;
   player.grounded = false;
   const keyClimb = play.active ? (held('jump') ? 1 : 0) - (held('run') ? 1 : 0) : 0;
-  const vy = Math.max(-1, Math.min(1, controls.climb + keyClimb));
+  const vy = tools.clamp(controls.climb + keyClimb, -1, 1);
   player.pos.y += vy * speed * dt;
   player.pos.y = Math.max(player.pos.y, groundAt(player.pos.x, player.pos.z) + EYE_HEIGHT);
 }
@@ -510,8 +508,8 @@ ecosystem.fallBox = () => {
   if (!car.placed) return null;
   const b = _carFallBox;
   b.cx = car.x; b.cz = car.z; b.y = car.y;
-  b.fx = -Math.sin(car.yaw); b.fz = -Math.cos(car.yaw);
-  b.sx = Math.cos(car.yaw); b.sz = -Math.sin(car.yaw);
+  [b.fx, b.fz] = aheadOf(car.yaw);
+  [b.sx, b.sz] = rightOf(car.yaw);
   return b;
 };
 ecosystem.carHull = () => car.placed ? car.hull : null;

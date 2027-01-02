@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import {
   ALIEN_HIDE
 } from './1-config.js';
+import {
+  smoothTexture
+} from './2d-data-textures.js';
 
 // A tiling map with cracked plates in red, a finer grain in green and the cracks alone in blue
 function hideMap() {
@@ -30,14 +33,7 @@ function hideMap() {
     data[4 * i] = 255 * Math.sqrt(plate); data[4 * i + 1] = 255 * Math.sqrt(grain);
     data[4 * i + 2] = 255 * Math.min(1, wide[i] * 7); data[4 * i + 3] = 255;
   }
-  const map = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.magFilter = THREE.LinearFilter;
-  map.minFilter = THREE.LinearMipmapLinearFilter;
-  map.generateMipmaps = true;
-  map.anisotropy = 4;
-  map.needsUpdate = true;
-  return map;
+  return smoothTexture(data, size, size, { tiles: true, anisotropy: 4 });
 }
 
 const f = v => v.toFixed(5);

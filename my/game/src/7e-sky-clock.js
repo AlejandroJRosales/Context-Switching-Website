@@ -2,6 +2,9 @@
 import {
   SKIES, DAY_S, GAME_START_HOUR, GAME_START_SKY, FALLBACK_HOURS
 } from './1-config.js';
+import {
+  tools
+} from './2-core.js';
 
 // An Observer preset overrides it
 export const simSky = {
@@ -33,7 +36,7 @@ export const simSky = {
 
   startWeather(kind) {
     this.kind = kind;
-    this.timer = this.SPAN[0] + Math.random() * (this.SPAN[1] - this.SPAN[0]);
+    this.timer = tools.random(this.SPAN[0], this.SPAN[1]);
   },
   randomizeWeather() {
     this.startWeather(this.KINDS[Math.floor(Math.random() * this.KINDS.length)]);
@@ -48,7 +51,7 @@ export const simSky = {
   // Real time, so a slow frame rate cannot stretch the day
   update(now) {
     if (!this.running || document.hidden) { this.lastNow = 0; return; }
-    const dt = this.lastNow ? Math.min(Math.max((now - this.lastNow) / 1000, 0), 5) : 0;
+    const dt = this.lastNow ? tools.clamp((now - this.lastNow) / 1000, 0, 5) : 0;
     this.lastNow = now;
     if (!this.clockPaused) {
       const hours = this.hour + dt * 24 / this.DAY_S;

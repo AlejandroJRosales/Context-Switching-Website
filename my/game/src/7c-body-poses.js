@@ -62,7 +62,7 @@ export function downShare(a, now) {
   return smooth01(clamp01((now - a.downAt) / NPC_FALL_S)) * smooth01(clamp01((a.downUntil - now) / NPC_GETUP_S));
 }
 
-export function sampleFightKeys(keys, u, out) {
+function sampleFightKeys(keys, u, out) {
   let i = 0;
   while (i < keys.length - 2 && u > keys[i + 1].t) i++;
   const a = keys[i], b = keys[i + 1], f = smooth01(clamp01((u - a.t) / (b.t - a.t)));

@@ -6,18 +6,23 @@ import {
   gridOf, cellKey, shareAlongSegment
 } from './2-core.js';
 
+// One segment for each stretch of a road, holding its ends, its bounds and the fields in `kept`
+function addSegments(segs, road, kept) {
+  for (let i = 0; i < road.pts.length - 1; i++) {
+    const [x0, z0] = road.pts[i], [x1, z1] = road.pts[i + 1];
+    segs.push({
+      x0, z0, x1, z1, ...kept,
+      minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1)
+    });
+  }
+}
+
 export function roadIndex(roads) {
   const segs = [];
   for (const r of roads || []) {
     const half = roadWidth(r) / 2;
     const wgt = PATH_KINDS.has(r.kind) ? 0.75 : 1;
-    for (let i = 0; i < r.pts.length - 1; i++) {
-      const [x0, z0] = r.pts[i], [x1, z1] = r.pts[i + 1];
-      segs.push({
-        x0, z0, x1, z1, half, wgt,
-        minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1)
-      });
-    }
+    addSegments(segs, r, { half, wgt });
   }
   return { segs, grid: gridOf(segs, ROAD_CELL) };
 }
@@ -59,13 +64,7 @@ export function vehicleRoadIndex(roads) {
     if (PATH_KINDS.has(r.kind)) continue;
     const half = roadWidth(r) / 2;
     if (half > reach) reach = half;
-    for (let i = 0; i < r.pts.length - 1; i++) {
-      const [x0, z0] = r.pts[i], [x1, z1] = r.pts[i + 1];
-      segs.push({
-        x0, z0, x1, z1, half, id,
-        minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1)
-      });
-    }
+    addSegments(segs, r, { half, id });
   }
   return { segs, grid: gridOf(segs, ROAD_CELL), reach };
 }

@@ -12,7 +12,7 @@ import {
   SURVIVOR_CONFIG, playerPlantFood
 } from './1f-survivor-config.js';
 import {
-  tools, sound
+  tools, sound, clamp01, aheadOf
 } from './2-core.js';
 import {
   camera
@@ -372,7 +372,7 @@ export const game = {
   reloadShare(now) {
     if (this.reloadUntil < 0 || this.weapon === null) return -1;
     const reloadAnimS = this.gunOf(this.weapon).reloadS;   // so the animation ends with it
-    return Math.max(0, Math.min(1, 1 - (this.reloadUntil - now) / reloadAnimS));
+    return clamp01(1 - (this.reloadUntil - now) / reloadAnimS);
   },
 
   // The bullet leaves the eye toward what the crosshair covers
@@ -563,7 +563,7 @@ export const game = {
   punchTarget(inFight = false) {
     const av = this.avatar, P = SURVIVOR_CONFIG.punch, R = SURVIVOR_CONFIG.reach;
     const px = player.pos.x, pz = player.pos.z;
-    const fx = -Math.sin(player.heading), fz = -Math.cos(player.heading);
+    const [fx, fz] = aheadOf(player.heading);
     const n = ecosystem.animalGrid.queryInto(this._q, px, pz, P.reachM);
     let target = null, best = P.reachM * P.reachM;
     for (let i = 0; i < n; i++) {

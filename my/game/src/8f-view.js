@@ -4,7 +4,7 @@ import {
   LOOK_PITCH_MAX, GUN_RECOIL, CAMERA_FOV, GUN_DRAW, GUN_POSE, GUN_VIEW, GUN_RELOAD
 } from './1-config.js';
 import {
-  footfallBetween, sound, wake, loop
+  footfallBetween, sound, wake, loop, tools, clamp01
 } from './2-core.js';
 import {
   scene, camera, renderer, rig, perf
@@ -119,13 +119,13 @@ export const pov = {
   turnOrbit(dx, dy, rate) {
     const O = this.orbit, G = GLOBAL_VIEW;
     O.yaw -= dx * rate;
-    O.elev = Math.max(G.minElev, Math.min(G.maxElev, O.elev + dy * rate));
+    O.elev = tools.clamp(O.elev + dy * rate, G.minElev, G.maxElev);
     wake();
   },
   zoomOrbit(exponent) { this.setOrbitShare(this.orbit.share * Math.exp(exponent)); },
   setOrbitShare(share) {
     const G = GLOBAL_VIEW;
-    this.orbit.share = Math.max(G.minShare, Math.min(G.maxShare, share));
+    this.orbit.share = tools.clamp(share, G.minShare, G.maxShare);
     wake();
   },
   // Widened in portrait so the horizontal view keeps it
@@ -188,7 +188,7 @@ export const pov = {
     writeFistFight(game.avatar, ecosystem.time, gunView.inHand, pose, 0);
     for (const attribute of [act, fight, armL, armR, headStep]) attribute.needsUpdate = true;
 
-    const pitch = Math.max(-Math.PI / 3, Math.min(Math.PI / 6, player.pitch));
+    const pitch = tools.clamp(player.pitch, -Math.PI / 3, Math.PI / 6);
     const bx = Math.sin(player.yaw), bz = Math.cos(player.yaw);
     const px = player.pos.x, py = player.pos.y - player.crouchY, pz = player.pos.z;
     let boom = TPP_BACK;
@@ -371,7 +371,7 @@ export const gunView = {
   step(dt) {
     game.settleReload(ecosystem.time);
     if (this.drawDir !== 0) {
-      this.drawP = Math.min(1, Math.max(0, this.drawP + this.drawDir * dt / GUN_DRAW.drawS));
+      this.drawP = clamp01(this.drawP + this.drawDir * dt / GUN_DRAW.drawS);
       if (this.drawP === 1) this.drawDir = 0;
       else if (this.drawP === 0) {
         const then = this.afterHolster;

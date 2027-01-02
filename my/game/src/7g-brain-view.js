@@ -5,7 +5,9 @@ import {
   BRAIN_IN_HEAD, BRAIN_IN_GROUPS, BRAIN_GROUP_COLS, LOBE_COLS, BRAIN_OUT_COL, BRAIN_AXON_COLS, BRAIN_LAYOUT, BRAIN_CELL,
   BRAIN_DENDRITE, BRAIN_AXON, BRAIN_SPIKE, BRAIN_LIGHT
 } from './1-config.js';
-import { seededRandom, TWO_PI } from './2-core.js';
+import {
+  seededRandom, TWO_PI, tools
+} from './2-core.js';
 import { scene, renderer } from './3-gfx.js';
 import { brains, SpikingNetwork } from './7a-ml.js';
 import {
@@ -186,7 +188,7 @@ function roomiest(candidate, placed) {
 function pointInCortex(random, { anchor, spread }) {
   const { cortex: [inner, outer], fissure } = BRAIN_LAYOUT;
   const p = randomInSphere(random, spread).add(new THREE.Vector3(...anchor));
-  p.setLength(Math.min(outer, Math.max(inner, p.length())));
+  p.setLength(tools.clamp(p.length(), inner, outer));
   if (Math.abs(p.x) < fissure) p.x = p.x < 0 ? -fissure : fissure;
   return toBrainSpace(p);
 }

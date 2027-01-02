@@ -5,7 +5,7 @@ import {
   TERRAIN_CELL_M
 } from './1-config.js';
 import {
-  gridOf, invalidate, bounds
+  gridOf, invalidate, bounds, tools
 } from './2-core.js';
 import {
   newBuf, bufGeom, rgb, pushQuad, ribbon, areaGeom, cellCull, groundDetail, SURFACE, scene, tint, nonIndexed,
@@ -161,8 +161,8 @@ function buildTrees(list) {
   const solids = [];
   if (!list.length) return solids;
   const placed = list.map(({ x, z, tags }) => {
-    const h = Math.min(Math.max(parseLength(tags && tags.height) ?? (4.5 + Math.random() * 4), 2), 30);
-    const radius = Math.min(Math.max((parseLength(tags && tags.diameter_crown) ?? h * 0.55) / 2, 0.6), h * 0.45);
+    const h = tools.clamp(parseLength(tags && tags.height) ?? (4.5 + Math.random() * 4), 2, 30);
+    const radius = tools.clamp((parseLength(tags && tags.diameter_crown) ?? h * 0.55) / 2, 0.6, h * 0.45);
     const trunkH = Math.max(h - radius * 1.5, 0.5), height = trunkH + radius * 1.7, y = paving.topAt(x, z);
     solids.push(poleSolid(x, z, TREE_MODELS.broadleaf.trunkR * radius, y, y + height));
     return { x, y, z, radius, height, turn: Math.random() * Math.PI * 2, tint: Math.random() };
@@ -181,7 +181,7 @@ function buildBarriers(list) {
   for (const b of list) {
     const spec = BARRIER[b.kind];
     if (!spec.built) continue;
-    const h = Math.min(Math.max(b.height ?? spec.h, 0.4), 12);
+    const h = tools.clamp(b.height ?? spec.h, 0.4, 12);
     const c = rgb(spec.color);
 
     for (let i = 0; i < b.pts.length - 1; i++) {

@@ -6,7 +6,7 @@ import {
   APOCALYPSE, TREE_MODELS, GROUND_PATCH, GROUND_PATCH_MARGIN
 } from './1-config.js';
 import {
-  ringArea, bounds, pointInRing, invalidate, smoothstep, wrapAngle
+  ringArea, bounds, pointInRing, invalidate, smoothstep, wrapAngle, tools
 } from './2-core.js';
 import {
   scene, ground, camera
@@ -53,6 +53,15 @@ import {
 
 const PATCH = { other: 0, bare: 1, paved: 2 };   // other has a building or water, so it needs the full test
 
+const randomPointIn = box => [tools.random(box.minX, box.maxX), tools.random(box.minZ, box.maxZ)];
+// Each entry's `cum` is the sum of the sizes up to and including its own, so an entry twice as large is picked twice as often
+function weightedPick(entries) {
+  const target = Math.random() * entries[entries.length - 1].cum;
+  let lo = 0, hi = entries.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (entries[mid].cum < target) lo = mid + 1; else hi = mid; }
+  return entries[lo];
+}
+
 export class CityWorld {
   constructor(features, radius, opts, habitat = null) {
     this.kind = 'city';
@@ -67,10 +76,8 @@ export class CityWorld {
     this.rays = 'off';
     this.city = this;
     this.greens = [];
-    this.greenTotal = 0;
     this.roadIdx = null;
     this.segs = [];
-    this.segTotal = 0;
     this.patches = new Uint8Array(0); this.patchCols = 0; this.patchHalf = 0;
   }
 
@@ -175,8 +182,7 @@ export class CityWorld {
   }
 
   anyPoint() {
-    const b = this.bounds;
-    return [b.minX + Math.random() * (b.maxX - b.minX), b.minZ + Math.random() * (b.maxZ - b.minZ)];
+    return randomPointIn(this.bounds);
   }
 
   buildSidewalks(roads) {
@@ -194,15 +200,10 @@ export class CityWorld {
       }
     }
     this.segs = segs;
-    this.segTotal = total;
   }
 
   sidewalkPoint() {
-    const segs = this.segs;
-    const target = Math.random() * this.segTotal;
-    let lo = 0, hi = segs.length - 1;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (segs[mid].cum < target) lo = mid + 1; else hi = mid; }
-    const s = segs[lo];
+    const s = weightedPick(this.segs);
     const t = Math.random();
     const nx = -(s.z1 - s.z0) / s.len, nz = (s.x1 - s.x0) / s.len;
     const off = s.path
@@ -222,17 +223,10 @@ export class CityWorld {
       total += size * (this.habitat ? (this.habitat[ar.kind] ?? 1) : 1);
       this.greens.push({ pts: ar.pts, b: bounds(ar.pts), cum: total });
     }
-    this.greenTotal = total;
   }
 
   greenPoint() {
-    const greens = this.greens;
-    const target = Math.random() * this.greenTotal;
-    let lo = 0, hi = greens.length - 1;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (greens[mid].cum < target) lo = mid + 1; else hi = mid; }
-    const g = greens[lo], b = g.b;
-    const x = b.minX + Math.random() * (b.maxX - b.minX);
-    const z = b.minZ + Math.random() * (b.maxZ - b.minZ);
+    const g = weightedPick(this.greens), [x, z] = randomPointIn(g.b);
     return pointInRing(g.pts, x, z) ? [x, z] : null;
   }
 
@@ -263,8 +257,7 @@ export class WildernessWorld {
     this.seed = seed;
     this.R = city ? city.radius : 0;
     this.h = city ? elevation.halfFor(this.R) : 0;
-    const ring = Math.min(MIX_RING_MAX, Math.max(MIX_RING_MIN,
-      0.6 * Math.max(CONFIG.worldWidth, CONFIG.worldHeight) * NPC_UNIT));
+    const ring = tools.clamp(0.6 * Math.max(CONFIG.worldWidth, CONFIG.worldHeight) * NPC_UNIT, MIX_RING_MIN, MIX_RING_MAX);
     // Divides the measured square's half, so the wild mesh meets the city's on a grid line
     const fine = (this.h + ring) / ((WILD_LOOK.grid - 1) / 2);
     this.step = this.h > 0 ? this.h / Math.max(1, Math.round(this.h / fine)) : fine;
@@ -299,7 +292,7 @@ export class WildernessWorld {
     const h = this.h;
     const ex = Math.max(Math.abs(x) - h, 0), ez = Math.max(Math.abs(z) - h, 0);
     const d = Math.hypot(ex, ez);
-    const cx = Math.max(-h, Math.min(h, x)), cz = Math.max(-h, Math.min(h, z));
+    const cx = tools.clamp(x, -h, h), cz = tools.clamp(z, -h, h);
     const edge = elevation.active ? elevation.at(cx, cz) : 0;
     if (d <= 0) return edge;
     const real = edge + (this.edgeMean - edge) * smoothstep(0, MIX_BLEND * 0.6, d);
@@ -365,7 +358,7 @@ export class WildernessWorld {
         const dx = (Y[j * n + Math.min(i + 1, n - 1)] - Y[j * n + Math.max(i - 1, 0)]) / c2;
         const dz = (Y[Math.min(j + 1, n - 1) * n + i] - Y[Math.max(j - 1, 0) * n + i]) / c2;
         ny[k] = 1 / Math.hypot(dx, 1, dz);
-        ao[k] = Math.max(A.min, Math.min(1, 1 - (avg[k] - Y[k]) * A.strength));
+        ao[k] = tools.clamp(1 - (avg[k] - Y[k]) * A.strength, A.min, 1);
         // Forest, beach and seabed colours keep out of the city
         const wild = this.city ? smoothstep(0, MIX_BLEND, Math.max(Math.abs(x), Math.abs(z)) - this.h) : 1;
         shore[k] = wild;
@@ -526,16 +519,15 @@ export class WildernessWorld {
 
   // Close enough that the player meets it
   pointNearStart([nearest, farthest]) {
-    const { x, z } = this.playerStart(), b = this.bounds, angle = Math.random() * 2 * Math.PI, far = nearest + Math.random() * (farthest - nearest);
-    const clampTo = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-    return [clampTo(x + Math.sin(angle) * far, b.minX, b.maxX), clampTo(z + Math.cos(angle) * far, b.minZ, b.maxZ)];
+    const { x, z } = this.playerStart(), b = this.bounds, angle = Math.random() * 2 * Math.PI, far = tools.random(nearest, farthest);
+    return [tools.clamp(x + Math.sin(angle) * far, b.minX, b.maxX), tools.clamp(z + Math.cos(angle) * far, b.minZ, b.maxZ)];
   }
 
   // The measured ring past the mapped streets counts as wild
   wildAnyPoint() {
     const b = this.bounds;
     for (let k = 0; k < 20; k++) {
-      const x = b.minX + Math.random() * (b.maxX - b.minX), z = b.minZ + Math.random() * (b.maxZ - b.minZ);
+      const [x, z] = randomPointIn(b);
       if (!this.inCity(x, z)) return [x, z];
     }
     return null;
@@ -615,7 +607,7 @@ export class IntroWorld {
     const w = INTRO_SCENE.walkers[type];
     if (!w) return null;
     const [za, zb] = w.z[Math.floor(Math.random() * w.z.length)];
-    const z = za + Math.random() * (zb - za);
+    const z = tools.random(za, zb);
     const half = this.viewHalfWidth(-z);
     return [(Math.random() * 2 - 1) * half, z];
   }
@@ -630,7 +622,7 @@ export class IntroWorld {
       let lane = this.lanes.get(a);
       if (!lane) {
         const sp = S.walkers[a.type].speed;
-        lane = { z: a.position.z, dir: Math.random() < 0.5 ? -1 : 1, speedScale: sp[0] + Math.random() * (sp[1] - sp[0]) };
+        lane = { z: a.position.z, dir: Math.random() < 0.5 ? -1 : 1, speedScale: tools.random(sp[0], sp[1]) };
         this.lanes.set(a, lane);
       }
       a.heading = a.targetHeading = a.facingAngle = wrapAngle(Math.atan2(lane.dir, 0));
