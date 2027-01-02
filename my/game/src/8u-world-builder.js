@@ -79,6 +79,9 @@ import {
   blobShadows
 } from './7w-blob-shadows.js';
 import {
+  alienRenderer
+} from './7x-alien-renderer.js';
+import {
   player, facePlayer
 } from './8b-player-state.js';
 import {
@@ -138,6 +141,7 @@ function clearEcosystem() {
 
 export function teardownWorld() {
   clearEcosystem();
+  alienRenderer.clear();
   if (providers.active && providers.active.teardown) providers.active.teardown();
   providers.active = null;
   clearLayers();
@@ -158,7 +162,7 @@ export function teardownWorld() {
 }
 
 function populationMade() {
-  const made = { human: 0, coyote: 0, deer: 0, ruled: 0, armed: 0 };
+  const made = { human: 0, coyote: 0, deer: 0, alien: 0, ruled: 0, armed: 0 };
   for (const a of ecosystem.animals) {
     made[a.type]++;
     if (a.type === 'human' && !a.brain) { made.ruled++; if (a.gun) made.armed++; }
@@ -176,6 +180,7 @@ export async function populateWorld(provider, plan, planText, madeText) {
   steps.start('people', planText(type => plannedCount(plan, type)));
   await paint();
   populate(provider);
+  if (ecosystem.animals.some(a => a.type === 'alien')) alienRenderer.sculpt();
   steps.done('people', madeText(populationMade()));
 }
 
@@ -282,13 +287,14 @@ export async function populateCity(world) {
     steps.off('people', 'Turned off.');
     return;
   }
-  const kinds = [['human', 'people'], ['coyote', 'coyotes'], ['deer', 'deer'], ['plant', 'plants']];
+  const kinds = [['human', 'people'], ['coyote', 'coyotes'], ['deer', 'deer'], ['alien', 'aliens'], ['plant', 'plants']];
   await populateWorld(world, plan,
     planned => `Spawning up to ${kinds.filter(([type]) => planned(type)).map(([type, name]) => `${fmt(planned(type))} ${name}`).join(', ')}\u2026`,
     made => [
       made.human && peopleText(made),
       made.coyote && `${fmt(made.coyote)} coyotes`,
       made.deer && `${fmt(made.deer)} deer`,
+      made.alien && `${fmt(made.alien)} aliens`,
       `${fmt(ecosystem.plants.length)} plants`
     ].filter(Boolean).join(', ') + '.');
 }

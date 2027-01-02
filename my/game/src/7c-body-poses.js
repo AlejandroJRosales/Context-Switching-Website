@@ -34,7 +34,7 @@ export function sampleFightKeys(keys, u, out) {
   for (const k of FIGHT_KEY_FIELDS) out[k] = a[k] + (b[k] - a[k]) * f;
   return out;
 }
-export const legSwingOf = (a, rig) => a.runs() ? GAIT_GALLOP_SWING : rig.walkSwing;   // a run gallops, with a wider swing
+export const legSwingOf = (a, rig) => a.runs() ? rig.runSwing ?? GAIT_GALLOP_SWING : rig.walkSwing;   // a run gallops, with a wider swing
 // Shared by the drawn rig and the bullet test, so both agree
 export function boxRigPose(a, now, rig, out) {
   // With no sim fall, roll it onto the pushed side

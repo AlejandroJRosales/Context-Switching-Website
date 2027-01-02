@@ -20,14 +20,16 @@ const REAL_GAIT_MS = {
   human: { walk: 1.4, jog: 3, run: 6.5 },
   deer: { walk: 1.3, jog: 4.5, run: 15.6 },
   coyote: { walk: 1.3, jog: 3.5, run: 17.9 },
-  cat: { walk: 0.7, jog: 2.2, run: 13.4 }
+  cat: { walk: 0.7, jog: 2.2, run: 13.4 },
+  alien: { walk: 2, jog: 4.5, run: 9 }   // made up, with the run a little under the player's sprint so it can be outrun
 };
 // Tune speeds here, where 1 is the real speed. The human row moves the player too
 const GAIT_SCALE = {
   human: { walk: 1, jog: 1, run: 1.5 },
   deer: { walk: 1, jog: 1, run: 1 },
   coyote: { walk: 1, jog: 1, run: 1 },
-  cat: { walk: 1, jog: 1, run: 1 }
+  cat: { walk: 1, jog: 1, run: 1 },
+  alien: { walk: 1, jog: 1, run: 1 }
 };
 export const GAIT_MS = Object.fromEntries(Object.entries(REAL_GAIT_MS).map(([kind, real]) =>
   [kind, Object.fromEntries(Object.entries(real).map(([gait, ms]) => [gait, ms * GAIT_SCALE[kind][gait]]))]));
@@ -444,6 +446,16 @@ export const NPC_FIGHT_MOVES = {
       { t: 0.72, rise: 0, lunge: 0, pitch: 0.1, head: 0.2, front: 0, back: 0.3 },
       { t: 1, rise: 0, lunge: 0, pitch: 0, head: 0, front: 0, back: 0 }
     ]
+  },
+  // It draws its head up and back, then drives it down with the jaws wide
+  alien: {
+    moveS: 0.9, anchor: null, keys: [
+      { t: 0, rise: 0, lunge: 0, pitch: 0, head: 0, front: 0, back: 0 },
+      { t: 0.22, rise: -2, lunge: -7, pitch: -0.1, head: -0.4, front: -0.15, back: -0.15 },
+      { t: 0.42, rise: -3, lunge: 12, pitch: 0.14, head: 0.5, front: 0.25, back: 0.25 },
+      { t: 0.6, rise: -2, lunge: 10, pitch: 0.1, head: 0.3, front: 0.2, back: 0.2 },
+      { t: 1, rise: 0, lunge: 0, pitch: 0, head: 0, front: 0, back: 0 }
+    ]
   }
 };
 
@@ -479,25 +491,29 @@ export const NPC_ADULT_AGE = 18;
 export const NPC_TICKS_PER_YEAR = 365 * NPC_DAY_TICKS;
 export const NPC_START_AGE = [18, 40];
 export const HUMAN_TURN_RATE = 3;
-export const TURN_RATES = { human: HUMAN_TURN_RATE };
+export const TURN_RATES = { human: HUMAN_TURN_RATE, alien: 2.4 };   // rad/s, and a kind left out turns at once
 export const DEER_GREEN_SHARE = 0.8;
 export const DEER_AREAS = new Set([
   'park', 'garden', 'grass', 'village_green', 'recreation_ground', 'golf_course',
   'forest', 'wood', 'meadow', 'farmland', 'cemetery', 'scrub', 'orchard', 'greenfield', 'wetland'
 ]);
-export const NPC_RIG_TOP = { human: 38.55, deer: 34.5, coyote: 23 };
-
 export const NPC_UNIT = 0.045;    // metres per Arena unit
+// The alien as sculpted, in metres over its feet, where the crown is the top of the skull without the horns
+export const ALIEN_STAND = { crownM: 3.61, centreM: 2.2 };
+export const NPC_RIG_TOP = { human: 38.55, deer: 34.5, coyote: 23, alien: ALIEN_STAND.crownM / NPC_UNIT };
+
 export const NPC_VISION_M = [22.5, 90].map(m => m * 1.5);   // how far a founder sees, drawn evenly from this range
 export const NPC_RADIUS = 0.3;      // under PLAYER_RADIUS so every doorway fits
-export const NPC_BUMP_DIST = 2 * NPC_RADIUS;
 export const NPC_COLLIDE_H = 1.35;     // under the lowest lintel
 export const NPC_SPAWN_GAP = 8;
 export const PLAYER_HS = PLAYER_HEIGHT / (NPC_RIG_TOP.human * NPC_UNIT);
+const ALIEN_PER_HUMAN = 2;   // times the 5'9" man's height, with the rest in proportion
+const ALIEN_HEIGHT_M = ALIEN_PER_HUMAN * PLAYER_HEIGHT;
 export const NPC_SIZE = {
   human: { rig: NPC_RIG_TOP.human, male: [1.753, 0.0762], female: [1.613, 0.0711] },
   deer: { rig: 20, male: [0.97, 0.05], female: [0.86, 0.045] },
-  coyote: { rig: 15, male: [0.61, 0.03], female: [0.58, 0.03] }
+  coyote: { rig: 15, male: [0.61, 0.03], female: [0.58, 0.03] },
+  alien: { rig: NPC_RIG_TOP.alien, male: [ALIEN_HEIGHT_M, 0.05], female: [ALIEN_HEIGHT_M, 0.05] }
 };
 export const NPC_SIZE_Z_MAX = 4;
 export const NPC_SIZE_HERITABILITY = 0.8;
@@ -557,9 +573,11 @@ export const NPC_BODY_SHAPE = {
   hip: { meso: 0, ecto: -0.01, bodyFat: 0.05 },
   limb: { meso: 0.035, ecto: -0.015, bodyFat: 0.03 }
 };
+const ALIEN_KG = NPC_REF_BMI.male * PLAYER_HEIGHT ** 2 * ALIEN_PER_HUMAN ** 3;   // mass grows by the cube of height
 export const NPC_REF_MASS_KG = {
   deer: { male: 70, female: 50 },
-  coyote: { male: 15, female: 13 }
+  coyote: { male: 15, female: 13 },
+  alien: { male: ALIEN_KG, female: ALIEN_KG }
 };
 
 const walkUnits = type => GAIT_MS[type].walk / NPC_UNIT;   // Arena units per second
@@ -572,13 +590,28 @@ const DEER_WANDER = {
   clearM: 3,                     // open ground a new direction needs ahead
   fleeKeepRad: 1.75              // a fleeing one holds its heading until it is this far off straight away from the threat
 };
+// Muscle and bone strength grow by the square of height
+const ALIEN_GENES = { strength: ALIEN_PER_HUMAN, toughness: ALIEN_PER_HUMAN ** 2 };
+// How a body bigger than NPC_RADIUS fights and fits, in metres and seconds
+const ALIEN_BULK = {
+  bodyR: 0.7,                              // too wide for a doorway
+  clearH: 3,                               // headroom it needs
+  strike: { aheadM: 1.7, radiusM: 1.1 },   // where its jaws land and how far around that they reach
+  attackS: 1,                              // between attacks
+  mercyS: 1.5                              // the player's time to move after getting up, before the next attack
+};
 // Arena units, and relation fields such as `hunts` name species
 export const SPECIES = {
-  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, armedStands: { coyote: true }, food: null, grazes: true, crates: true, speed: walkUnits('human'), health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: PEOPLE_GRACE, childDrop: 20 },
+  human: { brain: true, hunts: { deer: true, coyote: true }, carrion: { deer: true, coyote: true }, armedStands: { coyote: true, alien: true }, food: null, grazes: true, crates: true, speed: walkUnits('human'), health: 120, fovH: [0.90, 1.30], fovV: [0.25, 0.45], eye: 12, lift: 21.25, grace: PEOPLE_GRACE, childDrop: 20 },
   coyote: { brain: false, hunts: { deer: true, human: true }, carrion: { deer: true, human: true }, nightPrey: { human: true }, pack: true, food: 'deer', grazes: false, speed: walkUnits('coyote'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 6.5, lift: 11.5, grace: WILDLIFE_GRACE, childDrop: 10 },
-  deer: { brain: false, hunts: {}, food: 'plant', grazes: true, wander: DEER_WANDER, speed: walkUnits('deer'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 }
+  deer: { brain: false, hunts: {}, food: 'plant', grazes: true, wander: DEER_WANDER, speed: walkUnits('deer'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 },
+  // Only in Apocalypse. An endless grace means it never mates, so there are never more than were placed
+  alien: { brain: false, hunts: { human: true, deer: true, coyote: true }, carrion: { human: true, deer: true, coyote: true }, nightPrey: { human: true, deer: true, coyote: true }, huntsByDay: true, food: 'human', grazes: false, genes: ALIEN_GENES, bulk: ALIEN_BULK, speed: walkUnits('alien'), health: 100, fovH: [1.6, 2.2], fovV: [0.30, 0.50], eye: 14, lift: ALIEN_STAND.centreM / NPC_UNIT, grace: Infinity, childDrop: 0 }
 };
 export const NPC_TYPES = Object.keys(SPECIES);
+const BULKS = Object.values(SPECIES).flatMap(spec => spec.bulk ? [spec.bulk] : []);
+export const BODY_R_MAX = Math.max(NPC_RADIUS, ...BULKS.map(bulk => bulk.bodyR));
+export const STRIKE_REACH_MAX_M = Math.max(0, ...BULKS.map(({ strike }) => strike.aheadM + strike.radiusM));
 export const NPC_GENE_START = { strength: 1, toughness: 1 };
 export const NPC_FOOD_PER_HEALTH_TICK = 0.000003;
 export const BROKEN_BONE = { sureDamageShare: 0.5, chanceBelowSure: 0.05 };
@@ -603,7 +636,9 @@ export const RULE_PEOPLE = {
   lootRounds: { max: 30, nextShare: 0.95 }
 };
 export const APOCALYPSE = {
-  peopleCountScale: 2.5   // times the world size's people
+  peopleCountScale: 2.5,   // times the world size's people
+  aliens: 2,
+  alienSpawnM: [70, 140]   // from the player's start
 };
 
 export const NPC_REF_BODY_FAT = Object.fromEntries(Object.keys(NPC_REF_BMI).map(sex =>
@@ -628,6 +663,7 @@ export const HUNTS_MASK = relationMask('hunts');
 export const HUNTED_BY_MASK = NPC_TYPES.map(t => NPC_TYPES.reduce((m, h, i) => SPECIES[h].hunts[t] === true ? m | (1 << i) : m, 0));
 export const CARRION_MASK = relationMask('carrion');
 export const NIGHT_PREY_MASK = relationMask('nightPrey');
+export const HUNTS_BY_DAY = NPC_TYPES.map(t => SPECIES[t].huntsByDay === true);   // false hunts night prey only at night
 export const ARMED_STANDS_MASK = relationMask('armedStands');
 export const HUNTS_LIST = NPC_TYPES.map(h => Object.keys(SPECIES[h].hunts).filter(t => t in NPC_TYPE_IDS).map(t => NPC_TYPE_IDS[t]));
 export const WATER_SIGHT_CELL = 20;
@@ -706,6 +742,52 @@ export const BB_STAND_SWING = BB_HUMAN_SWING / 2;
 export const BB_PHASE_K = BB_PHASES / (2 * Math.PI);
 export const BB_MIP_BIAS = -1.5;
 
+export const ALIEN_SKIN = {
+  unitM: NPC_UNIT,
+  centreM: ALIEN_STAND.centreM,
+  // Metres a cell, as [from, to, cell], finer at the feet and the head. Smaller cells mean finer folds and a slower load
+  cells: {
+    x: [[0, 0.66, 0.0165], [0.66, 1, 0.024]],
+    y: [[-0.03, 0.3, 0.0125], [0.3, 1.5, 0.021], [1.5, 2.3, 0.0175], [2.3, 3.75, 0.0145]],
+    z: [[-2.82, -1.45, 0.03], [-1.45, 0.75, 0.0185], [0.75, 2.5, 0.0135]]
+  },
+  scaleByLevel: { low: 1.6, high: 1, ultra: 1 },   // times those cells
+  slopeM: 0.005,                     // span the normals are read over
+  reliefBandM: 0.045,
+  lumpM: 0.003,                      // height of the skin's lumps
+  creaseReach: [[0.03, 0.3], [0.09, 0.3], [0.22, 0.25]],   // [metres out, share of the dirt it adds]
+  boneBlendM: 0.02, boneBlendShare: 0.35   // how far skin follows a neighbouring bone, and the part that grows with a piece's thickness
+};
+
+// The cracked surface drawn over the sculpted skin, with sizes and depths in rig units
+export const ALIEN_HIDE = {
+  texels: 512, plates: 22, grain: 64,     // across one tile
+  tileUnits: 9, broadUnits: 47,
+  plateDepth: 0.0042, grainDepth: 0.0018, broadDepth: 0.009,
+  crackDark: 0.26, plateLight: 0.14,
+  roughness: 0.62, wetRoughness: 0.12
+};
+
+// The alien's body for bullets and falls, in metres as sculpted. Limbs follow ALIEN_JOINTS
+export const ALIEN_BODY = {
+  half: [0.45, 0.5, 1],              // half width, height and length
+  skullR: 0.28, footR: 0.13,
+  walkSwing: 0.35, runSwing: 0.45,   // radians at the hip, for bullets, near what the drawn legs do
+  shadow: [[-0.55, -1.3], [0.55, 1.5]]   // [x, z] corners of the blob on the ground
+};
+// How the alien moves, in metres, seconds and radians as sculpted
+export const ALIEN_GAIT = {
+  // Each foot's place in the cycle, as [walking, galloping]
+  offsets: { frontL: [0.25, 0.5], frontR: [0.75, 0.6], hindL: [0, 0], hindR: [0.5, 0.1] },
+  gallopFrom: 3.5, gallopAt: 6.5,    // m/s
+  duty: [0.64, 0.34],                // share of the cycle a foot is down, as [walking, galloping]
+  strideBase: 1.5, stridePerV: 0.38, strideMax: 5,
+  liftM: [0.2, 0.42], reachMaxM: 1.5,
+  bobM: [0.025, 0.11], spineFlex: 0.17, sway: 0.05,
+  easeS: 0.18,                       // how fast speed, slope and turning settle
+  footDropM: 0.6,                    // most a foot reaches above or below the body's ground
+  jawOpen: 0.5, jawIdle: 0.05, breathS: 3.4
+};
 export const QUADRUPED_BODY_HALF = { deer: [4.3, 5.2, 10.5], coyote: [3.5, 3.5, 9] };   // half width, height and length, for the ragdoll
 export const QUADRUPED_FOOT_R = { deer: 0.75, coyote: 0.9 };   // shared with the ragdoll
 export const QUADRUPED_TILE = [256, 256];

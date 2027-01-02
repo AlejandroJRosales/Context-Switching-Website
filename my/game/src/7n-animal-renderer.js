@@ -4,7 +4,7 @@ import {
   NPC_BODY_R, HUMAN_OUTFITS, HUMAN_GAIT_EASE, HUMAN_LEG, HUMAN_HAIR, BB_CELL, BB_DIRS, BB_BAKED_DIRS, BB_PHASES,
   BB_POSES, BB_BLOCK, BB_FRAME, BB_FACE_VARIANT, BB_HUMAN_SWING, BB_STAND_SWING, BB_PHASE_K, DETAIL, SPECIES,
   NPC_FALL_S, NPC_GETUP_S, HUMAN_RAG_DRAWN, PLAYER_RAGDOLL_ANCHOR_PER_S, HUMAN_RAG_ROWS, RULE_PEOPLE,
-  QUADRUPED_BODY_HALF, QUADRUPED_FOOT_R, QUADRUPED_RECTS, HIT_ZONES, HIT_POSE_ROOM, NPC_SIZE
+  QUADRUPED_BODY_HALF, QUADRUPED_FOOT_R, QUADRUPED_RECTS, HIT_ZONES, HIT_POSE_ROOM, NPC_SIZE, ALIEN_BODY, NPC_UNIT
 } from './1-config.js';
 import {
   QUADRUPED_SHAPE
@@ -54,7 +54,7 @@ class AnimalRenderer {
   constructor() {
     this.MAX_INSTANCES = 12000;
 
-    this.BOX_RIG_TYPES = ['deer', 'coyote'];   // people have their own mesh
+    this.BOX_RIG_TYPES = ['deer', 'coyote'];   // people have their own mesh, and aliens their own renderer
     this.PART_NAMES = ['body', 'head', 'legFL', 'legFR', 'legBL', 'legBR'];
     this.LIMB_NAMES = ['legFL', 'legFR', 'legBL', 'legBR'];
     this.LIMB_SIGNS = [1, -1, -1, 1];
@@ -68,6 +68,8 @@ class AnimalRenderer {
     this.PIVOT_OFFSETS = {};
     this.REST_BOUNDS = {};
     for (const type of this.BOX_RIG_TYPES) this.buildSexes(type);
+    const alienBounds = new THREE.Box3().setFromPoints(ALIEN_BODY.shadow.map(([x, z]) => new THREE.Vector3(x / NPC_UNIT, 0, z / NPC_UNIT)));
+    this.REST_BOUNDS.alien = { male: alienBounds, female: alienBounds };   // for its blob shadow
 
     this.SEX_COLORS = {
       deer: { male: new THREE.Color(0x8a6b51), female: new THREE.Color(0x9a6744) },
@@ -119,7 +121,7 @@ class AnimalRenderer {
       legLen: this.LEG_LEN[type], limbHalf: this.LIMB_HALF[type],
       cardFrame: BB_FRAME[type], cardLooks: null, cardTints: null,
       // The sim also uses these for falls and bullet hits. People lie down in their own shader
-      rigs: type === 'human' ? null : registerRigs(type, this.bySex(type, sex => this.simRig(type, sex))),
+      rigs: this.BOX_RIG_TYPES.includes(type) ? registerRigs(type, this.bySex(type, sex => this.simRig(type, sex))) : null,
       im: null, legs: null, torsos: null,
       billboarded: 0, full: false
     }));

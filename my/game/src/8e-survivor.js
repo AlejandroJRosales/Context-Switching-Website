@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {
   NEED_FULL, RULE_PEOPLE, NPC_GENE_START, NPC_FIGHT_MOVES, HUNTS_MASK, NIGHT_PREY_MASK,
   DIET_WATER_SHARE, WEAPONS, OBSERVER_WEAPON, CHEAT_GUN, BULLET_AIM_M, GRAVITY, EYE_HEIGHT, HEAD_CLEAR, HUMAN_GAIT_JUMP,
-  PLAYER_RADIUS, NPC_RADIUS, NPC_ATTACK_COOLDOWN_S, CARRION_MASK, HUMAN_TYPE_ID
+  PLAYER_RADIUS, NPC_RADIUS, NPC_ATTACK_COOLDOWN_S, CARRION_MASK, HUMAN_TYPE_ID, NPC_UNIT, BODY_R_MAX, STRIKE_REACH_MAX_M
 } from './1-config.js';
 import {
   ICONS
@@ -179,7 +179,7 @@ export const game = {
   _aimFrom: new THREE.Vector3(), _aimDir: new THREE.Vector3(),
 
   avatar: {
-    type: 'player', typeId: HUMAN_TYPE_ID, alive: false, prey: false, position: new THREE.Vector3(),
+    type: 'player', typeId: HUMAN_TYPE_ID, alive: false, exposed: false, position: new THREE.Vector3(),
     strength: NPC_GENE_START.strength,   // the player has no genes, so a founder's
     startHealth: SURVIVOR_CONFIG.maxHealth, maxHealth: SURVIVOR_CONFIG.maxHealth,   // a bullet's damage is a share of startHealth
     ...AVATAR_CLOCKS,
@@ -200,7 +200,7 @@ export const game = {
     fightMassKg() { return physique.fightMassKg(); },
     condition() { return conditionShare(game.health, SURVIVOR_CONFIG.maxHealth, game.foodNeed, game.waterNeed); },
     isThreatTo(tid) { return this.alive && (HUNTS_MASK[HUMAN_TYPE_ID] & (1 << tid)) !== 0 && !this.isPreyFor(tid); },
-    isPreyFor(tid) { return this.alive && this.prey && (NIGHT_PREY_MASK[tid] & (1 << HUMAN_TYPE_ID)) !== 0; },
+    isPreyFor(tid) { return this.alive && this.exposed && ecosystem.huntsNow(tid) && (NIGHT_PREY_MASK[tid] & (1 << HUMAN_TYPE_ID)) !== 0; },
     // Health only in Survivor, and `feeds` is false for bump impacts
     takeHit(attacker, damage, feeds = true) {
       if (!game.on || game.sheltered || game.dead) return;
@@ -449,9 +449,9 @@ export const game = {
     const feet = this.placeAvatar();
     this.sheltered = player.inCar || cabinAt(px, feet, pz);
     av.alive = this.on && play.active && !this.dead;
-    if (!av.alive) { av.prey = false; return; }
+    if (!av.alive) { av.exposed = false; return; }
     const N = SURVIVOR_CONFIG.needs, R = SURVIVOR_CONFIG.reach;
-    av.prey = ecosystem.night && !this.sheltered;
+    av.exposed = !this.sheltered;
 
     const hour = simSky.hour;
     if (this._lastHour !== null) this.run.hours += (hour - this._lastHour + 24) % 24;
@@ -490,10 +490,9 @@ export const game = {
     const still = !(moved < HUMAN_GAIT_JUMP) || !(dt > 0);   // true means no velocity, on a first call, a teleport or no time
     const pvx = still ? 0 : mx / dt, pvz = still ? 0 : mz / dt;
     this._bumpX = px; this._bumpZ = pz;
-    const touch = PLAYER_RADIUS + NPC_RADIUS;
-    const n = ecosystem.animalGrid.queryInto(this._qBump, px, pz, touch + Math.sqrt(ecosystem.drift2));
+    const n = ecosystem.animalGrid.queryInto(this._qBump, px, pz, PLAYER_RADIUS + BODY_R_MAX + Math.sqrt(ecosystem.drift2));
     for (let i = 0; i < n; i++) {
-      const d = this._qBump[i];
+      const d = this._qBump[i], touch = PLAYER_RADIUS + d.bodyR;
       if (!d.alive || Math.abs(d.position.y - av.position.y) > R.height) continue;
       const dx = d.position.x - px, dz = d.position.z - pz, d2 = dx * dx + dz * dz;
       if (d2 >= touch * touch) continue;
@@ -515,10 +514,15 @@ export const game = {
   // Prey that cannot fight back is eaten on touch, and the rest trade blows
   touchAnimals(px, pz, R) {
     const av = this.avatar, now = ecosystem.time;
-    const n = ecosystem.animalGrid.queryInto(this._q, px, pz, R.radius);
+    const n = ecosystem.animalGrid.queryInto(this._q, px, pz, Math.max(R.radius, STRIKE_REACH_MAX_M + Math.sqrt(ecosystem.drift2)));
     for (let i = 0; i < n; i++) {
       const d = this._q[i];
       if (!d.alive) continue;
+      if (d.strikeAt !== null) {
+        this.takeStrike(d, px, pz, R);
+        if (this.dead) return;
+        continue;
+      }
       const playerHunts = (HUNTS_MASK[HUMAN_TYPE_ID] & (1 << d.typeId)) !== 0;   // true means the player strikes it on touch
       const huntsPlayer = (HUNTS_MASK[d.typeId] & (1 << HUMAN_TYPE_ID)) !== 0;   // true means it strikes the player on touch
       if (!playerHunts) continue;
@@ -539,6 +543,13 @@ export const game = {
         if (this.dead) return;
       }
     }
+  },
+
+  // From a kind with its own reach, which the player can only shoot or punch. It lets the player get up and move first
+  takeStrike(d, px, pz, R) {
+    const av = this.avatar, now = ecosystem.time, feetApart = d.position.y - d.footLift() * NPC_UNIT - (player.pos.y - EYE_HEIGHT);
+    if (this.sheltered || d.isDown(now) || d.nextAttackAt > now || now < av.downUntil + d.spec.bulk.mercyS) return;
+    if (Math.abs(feetApart) <= R.height && d.strikes(px, pz)) ecosystem.contactHit(d, av);
   },
 
   // Once per cooldown

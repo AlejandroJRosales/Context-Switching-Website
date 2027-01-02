@@ -497,13 +497,21 @@ export class WildernessWorld {
       { type: 'plant', count: o.plants ? CONFIG.initialPlants : 0, src: this.wild },
       { type: 'coyote', count: CONFIG.initialCoyotes, src: this.wild },
       { type: 'deer', count: CONFIG.initialDeer, src: this.wild },
-      { type: 'human', count: o.people ? wildHumans : 0, src: this.wild }
+      { type: 'human', count: o.people ? wildHumans : 0, src: this.wild },
+      { type: 'alien', count: o.apocalypse ? APOCALYPSE.aliens : 0, src: this.wild }
     ]).map(g => g.type === 'human' ? { ...g, count: Math.round(g.count * peopleScale) } : g);
   }
 
   regrow(w) {
     if (this.city) this.city.regrow(w);
     if (this.opts.plants && Math.random() < CONFIG.probSpawnPlant) w.spawnPlant(this.wild);
+  }
+
+  // Close enough that the player meets it
+  pointNearStart([nearest, farthest]) {
+    const { x, z } = this.playerStart(), b = this.bounds, angle = Math.random() * 2 * Math.PI, far = nearest + Math.random() * (farthest - nearest);
+    const clampTo = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    return [clampTo(x + Math.sin(angle) * far, b.minX, b.maxX), clampTo(z + Math.cos(angle) * far, b.minZ, b.maxZ)];
   }
 
   // The measured ring past the mapped streets counts as wild
@@ -518,6 +526,7 @@ export class WildernessWorld {
 
   wildPoint(type) {
     if ((type === 'coyote' || type === 'deer') && this.city && this.city.greens.length && Math.random() < MIX_PARK_SHARE) return this.city.greenPoint();
+    if (type === 'alien' && this.cabins.length) return this.pointNearStart(APOCALYPSE.alienSpawnM);
     if (type !== 'plant') return this.wildAnyPoint();
     for (let k = 0; k < PLANT_SPOT_TRIES; k++) {
       const p = this.wildAnyPoint();

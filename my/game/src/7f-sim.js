@@ -13,9 +13,9 @@ import {
   BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, PLAYER_HEIGHT, PLAYER_RADIUS, PLANT_SIGHT_CELL,
   NPC_CONTACT_CELL, NPC_ATTACK_COOLDOWN_S, NPC_ATTACK_DAMAGE_PER_S, NPC_BITE_COOLDOWN_S, NPC_FIGHT_DAMAGE_PER_S,
   NPC_FIGHT_REF_STRENGTH, NIGHT_SUN_ALT_DEG, NPC_SPAWN_GAP, HUNTS_LIST, WATER_SIGHT_CELL, NPC_HIT_ACCEL_MS2,
-  NPC_HOLD_ACCEL_MS2, SCAN_SLACK_M, NPC_DOWN_MIN_S, NPC_DOWN_S_PER_EXCESS, NPC_DOWN_MAX_S, NPC_GETUP_S, NPC_BUMP_DIST,
+  NPC_HOLD_ACCEL_MS2, SCAN_SLACK_M, NPC_DOWN_MIN_S, NPC_DOWN_S_PER_EXCESS, NPC_DOWN_MAX_S, NPC_GETUP_S,
   NPC_BUMP_CONTACT_S, BUMP_RESTITUTION, BUMP_SAFE_J, BUMP_HEALTH_PER_J, CORPSE_S, CORPSE_MAX, FALL_SETTLE_MS,
-  FALL_SETTLE_S, STAGGER_STOP_MS2, CARRION_MASK, NPC_TYPE_COUNT, HUMAN_TYPE_ID
+  FALL_SETTLE_S, STAGGER_STOP_MS2, CARRION_MASK, NPC_TYPE_COUNT, HUMAN_TYPE_ID, HUNTS_BY_DAY
 } from './1-config.js';
 import {
   TWO_PI, wrapAngle, shortestTurn, turnToward, tools, sound, cellKey, SpatialGrid, ContactGrid, BodyGrid, perfProbe
@@ -135,11 +135,16 @@ export class Animal extends Entity {
     this.brokenBone = false;      // for life
     this.gaits = GAIT_MS[type];   // m/s
     this.speed = spec.speed;   // setBodyRates must follow any write to speed or strength
-    this.strength = NPC_GENE_START.strength;
+    const genes = spec.genes ?? NPC_GENE_START, bulk = spec.bulk;
+    this.strength = genes.strength;
+    this.bodyR = bulk ? bulk.bodyR : NPC_RADIUS;
+    this.clearH = bulk ? bulk.clearH : NPC_COLLIDE_H;
+    this.strikeAt = bulk ? bulk.strike : null;   // null strikes whatever comes within CONTACT_DIST
+    this.attackS = bulk ? bulk.attackS : NPC_ATTACK_COOLDOWN_S;
     this.WATER_SPEED_FACTOR = 0.45;
     this.submerged = false;
     this.startHealth = spec.health;   // also sets meal size, bite and bullet damage and brain reward scale
-    this.setToughness(NPC_GENE_START.toughness);
+    this.setToughness(genes.toughness);
     this.visionDistance = tools.random(NPC_VISION_M[0], NPC_VISION_M[1]);
     this.visionDistSq = this.visionDistance * this.visionDistance;
 
@@ -562,7 +567,7 @@ export class Animal extends Entity {
   }
 
   canHunt(q) {
-    if (q === null || !q.alive || !ecosystem.night) return false;
+    if (q === null || !q.alive || !ecosystem.huntsNow(this.typeId)) return false;
     return q === ecosystem.avatar ? q.isPreyFor(this.typeId) : (NIGHT_PREY_MASK[this.typeId] & (1 << q.typeId)) !== 0;
   }
 
@@ -581,7 +586,9 @@ export class Animal extends Entity {
     if (this.pouncing(now)) return;
     this.focusX = q.position.x; this.focusZ = q.position.z;
     this.aimAtFocus();
-    this.moving = true;
+    this.moving = !this.strikes(q.position.x, q.position.z);   // it stops where its jaws reach
+    // At a run its turning circle is wider than its reach, so it slows down to turn
+    if (this.strikeAt !== null) this.sprinting = Math.abs(shortestTurn(this.targetHeading - this.heading)) < this.turnRate / 4;
     const P = this.pounceSpec;
     if (P === undefined || now < this.nextPounceAt || now < this.heldUntil()) return;
     const dx = this.focusX - this.position.x, dz = this.focusZ - this.position.z, reach = this.leapLength(P);
@@ -590,6 +597,13 @@ export class Animal extends Entity {
     this.playing = P;
     this.nextPounceAt = now + P.moveS + P.cooldownS;
     this.bumpScale = 1;
+  }
+
+  // Whether a body at x, z is where this one's attack lands
+  strikes(x, z) {
+    const S = this.strikeAt, { x: ownX, z: ownZ } = this.position;
+    if (S === null) return false;
+    return tools.distSq(x, z, ownX + Math.sin(this.facingAngle) * S.aheadM, ownZ + Math.cos(this.facingAngle) * S.aheadM) < S.radiusM * S.radiusM;
   }
 
   pouncing(now) {
@@ -618,8 +632,8 @@ export class Animal extends Entity {
     this.avoidNeed = 0;
     this.quarry = null;
     this.onSight = null;
-    // At night, night prey is quarry even if fled by day
-    const quarryMask = ecosystem.night ? NIGHT_PREY_MASK[this.typeId] : 0;
+    // While it hunts, night prey is quarry even if fled by day
+    const quarryMask = ecosystem.huntsNow(this.typeId) ? NIGHT_PREY_MASK[this.typeId] : 0;
 
     this.scanNeighbours(grid, quarryMask);
     const { predator, mate, packHunter, shootOnSight } = _scan;
@@ -648,7 +662,7 @@ export class Animal extends Entity {
     const x = this.position.x, z = this.position.z, r = this.visionDistance, vd = this.visionDistSq;
     const foodId = this.foodId, typeId = this.typeId;
     // An armed animal stands against some species it would otherwise flee
-    const armed = this.gun !== null, sightMask = armed ? ecosystem.peopleShotMask : 0, standMask = armed ? ARMED_STANDS_MASK[typeId] : 0;
+    const armed = this.gun !== null, sightMask = armed ? ecosystem.shotOnSightMask : 0, standMask = armed ? ARMED_STANDS_MASK[typeId] : 0;
     const huntedBy = HUNTED_BY_MASK[typeId] & ~quarryMask & ~standMask;
     const pack = this.spec.pack === true;       // true means packmates are summed
     const joins = quarryMask !== 0 && pack;     // true means it looks for packmates' hunts to join
@@ -802,10 +816,12 @@ export class Animal extends Entity {
       const fx = this._dirSin, fz = this._dirCos;
       p.x = ecosystem.fitX(p.x + fx * d);
       p.z = ecosystem.fitZ(p.z + fz * d);
-      this._wallFreeCell = wallFreeCell(p.x, p.z, this._wallFreeCell);
-      if (!Number.isNaN(this._wallFreeCell)) continue;
+      if (this.bodyR <= NPC_RADIUS) {   // the cells only know walls within NPC_RADIUS
+        this._wallFreeCell = wallFreeCell(p.x, p.z, this._wallFreeCell);
+        if (!Number.isNaN(this._wallFreeCell)) continue;
+      }
       w.set(p.x, 0, p.z);
-      if (!resolveCollisions(w, NPC_RADIUS, feet, feet + NPC_COLLIDE_H, STEP_UP)) continue;
+      if (!resolveCollisions(w, this.bodyR, feet, feet + this.clearH, STEP_UP)) continue;
       const px = w.x - p.x, pz = w.z - p.z;
       p.x = w.x; p.z = w.z;
       const len = Math.hypot(px, pz);
@@ -1494,7 +1510,6 @@ export class Ecosystem {
   static CONTACT_DIST = Math.sqrt(200) * NPC_UNIT;
   // Grown by a part in 1e9, so rounding never drops a plant the CONTACT_DIST_SQ test would accept
   static PLANT_REACH_QUERY_R = this.CONTACT_DIST * (1 + 1e-9);
-  static BUMP_DIST_SQ = NPC_BUMP_DIST * NPC_BUMP_DIST;
 
   constructor() {
     this.animals = [];
@@ -1526,7 +1541,7 @@ export class Ecosystem {
     this.brainlessOn = false;  // Apocalypse, where nobody has a brain
     this.armedShare = 0;
     this.apocalypse = false;   // true in Apocalypse mode, where armed people loot the people they kill
-    this.peopleShotMask = 0;   // the living people's type bit in Apocalypse, else 0
+    this.shotOnSightMask = 0;  // type bits of people and aliens in Apocalypse, else 0
 
     this._qPlant = [];
     this._qWater = [];
@@ -1543,6 +1558,9 @@ export class Ecosystem {
     this.projectiles = new Projectiles(this);
     this.staggers = [];   // { body, vx, vz } in m/s, for those shot but still standing
   }
+
+  // Whether a kind is out after its night prey now
+  huntsNow(typeId) { return this.night || HUNTS_BY_DAY[typeId]; }
 
   // Counts ticks, so it pauses with the sim
   get time() { return this.ticks * NPC_TICK_S; }
@@ -1610,7 +1628,7 @@ export class Ecosystem {
     foodBoxes.buildSight(spanX, spanZ);
     this.brainlessOn = provider.opts?.brainless === true;   // read by Animal's constructor, at spawn and birth
     this.apocalypse = provider.opts?.apocalypse === true;
-    this.peopleShotMask = this.apocalypse ? 1 << HUMAN_TYPE_ID : 0;
+    this.shotOnSightMask = this.apocalypse ? 1 << HUMAN_TYPE_ID | 1 << NPC_TYPE_IDS.alien : 0;
     this.armedShare = provider.opts?.armed === true ? RULE_PEOPLE.armedShare : 0;
 
     occ.build();
@@ -1727,12 +1745,14 @@ export class Ecosystem {
       // Taken on first use, since most animals neither strike nor bump
       const vel = this._bumpVel;
       let velocityTaken = false;
-      const runs = cg.runsFor(px, pz, this._contactR);
+      const S = a.strikeAt, reachM = S === null ? this._contactR : S.aheadM + S.radiusM + Math.sqrt(this.drift2);
+      const runs = cg.runsFor(px, pz, reachM);
       near: for (let q = 0; q < runs; q++) for (let i = cg.runStart[q], iEnd = cg.runEnd[q]; i < iEnd; i++) {
         const other = items[i];
         if (other === a || !other.alive) continue;
         const dx = other.position.x - px, dz = other.position.z - pz, d2 = dx * dx + dz * dz;
-        if ((hunts & (1 << other.typeId)) !== 0 && d2 < Ecosystem.CONTACT_DIST_SQ) {
+        const inReach = S === null ? d2 < Ecosystem.CONTACT_DIST_SQ : a.strikes(other.position.x, other.position.z);
+        if ((hunts & (1 << other.typeId)) !== 0 && inReach) {
           if (a.nextAttackAt <= now && a.mayAttack(other)) {
             // Taken before the strike, which turns a and holds it
             if (!velocityTaken) { this.takeBumpVelocity(a, now, vel); velocityTaken = true; }
@@ -1740,9 +1760,10 @@ export class Ecosystem {
           }
           if (!a.alive) break near;
         }
-        if (other.alive && d2 < Ecosystem.BUMP_DIST_SQ) {
+        const touchM = a.bodyR + other.bodyR;
+        if (other.alive && d2 < touchM * touchM) {
           if (!velocityTaken) { this.takeBumpVelocity(a, now, vel); velocityTaken = true; }
-          this.bump(a, other, dx, dz, d2, vel.x, vel.z);
+          this.bump(a, other, dx, dz, d2, touchM, vel.x, vel.z);
         }
       }
       if (!a.alive) continue;
@@ -1778,8 +1799,8 @@ export class Ecosystem {
     const now = this.time, mutual = (HUNTS_MASK[b.typeId] & (1 << a.typeId)) !== 0;   // true means b fights back in kind
     a.strike(b);
     if (mutual) this.fightHit(a, b);
-    else this.applyHit(b, a, b.startHealth * NPC_ATTACK_DAMAGE_PER_S * NPC_ATTACK_COOLDOWN_S * a.strength);
-    a.nextAttackAt = now + NPC_ATTACK_COOLDOWN_S;
+    else this.applyHit(b, a, b.startHealth * NPC_ATTACK_DAMAGE_PER_S * a.attackS * a.strength);
+    a.nextAttackAt = now + a.attackS;
   }
 
   takeBumpVelocity(a, now, out) {
@@ -1796,10 +1817,10 @@ export class Ecosystem {
   }
 
   // This is a's side of the pair, so b moves half the overlap
-  bump(a, b, dx, dz, d2, vx, vz) {
+  bump(a, b, dx, dz, d2, touchM, vx, vz) {
     const d = Math.sqrt(d2);
     if (d < 1e-6) return;
-    const nx = dx / d, nz = dz / d, half = (NPC_BUMP_DIST - d) / 2;
+    const nx = dx / d, nz = dz / d, half = (touchM - d) / 2;
     const bx = this.fitX(b.position.x + nx * half), bz = this.fitZ(b.position.z + nz * half);
     if (!occ.blockedAt(bx, bz)) this.shove(b, bx, bz);
     const closing = vx * nx + vz * nz;

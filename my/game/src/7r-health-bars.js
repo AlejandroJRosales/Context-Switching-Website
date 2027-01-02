@@ -503,14 +503,15 @@ class HealthBars {
 
 export const healthBars = new HealthBars();
 export function populationText() {
-  let people = 0, coyotes = 0, deer = 0;
+  let people = 0, coyotes = 0, deer = 0, aliens = 0;
   for (const a of ecosystem.animals) {
     if (!a.alive) continue;
-    if (a.type === 'human') people++; else if (a.type === 'coyote') coyotes++; else deer++;
+    if (a.type === 'human') people++; else if (a.type === 'coyote') coyotes++; else if (a.type === 'deer') deer++; else aliens++;
   }
   const parts = [`${fmt(people)} people`];
   if (coyotes || providers.active) parts.push(`${fmt(coyotes)} coyotes`);
   if (deer) parts.push(`${fmt(deer)} deer`);
+  if (aliens) parts.push(`${fmt(aliens)} ${aliens === 1 ? 'alien' : 'aliens'}`);
   parts.push(`${fmt(ecosystem.plants.length)} plants`, `day ${simSky.day}`);
   return parts.join(', ');
 }

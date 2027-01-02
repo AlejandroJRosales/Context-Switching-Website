@@ -69,6 +69,9 @@ import {
   blobShadows
 } from './7w-blob-shadows.js';
 import {
+  alienRenderer
+} from './7x-alien-renderer.js';
+import {
   player, facePlayer, play, keys, touchKnob, chaseCam, stance, controls
 } from './8b-player-state.js';
 import {
@@ -295,6 +298,7 @@ let fpsFrames = 0, fpsAt = 0;
 // Runs before endTick, so everything drawn reads the same tick
 function drawEcosystem(dt) {
   animalRenderer.update(ecosystem.animals, dt);
+  alienRenderer.update(dt);
   blobShadows.update(ecosystem.animals);
   foodBoxView.render();
   plantRenderer.update(ecosystem.plants);
@@ -535,7 +539,7 @@ async function loadWilderness(seed) {
       planned => `Spawning up to ${fmt(planned('human'))} people, ${fmt(planned('coyote'))} coyotes, ` +
         `${fmt(planned('deer'))} deer and ${fmt(planned('plant'))} plants\u2026`,
       made => `${peopleText(made)}; ${fmt(made.coyote)} coyotes and ` +
-        `${fmt(made.deer)} deer; ${fmt(ecosystem.plants.length)} plants.`);
+        `${fmt(made.deer)} deer${made.alien ? `; ${fmt(made.alien)} aliens` : ''}; ${fmt(ecosystem.plants.length)} plants.`);
 
     simSky.site = deviceSite();
     updateSky();

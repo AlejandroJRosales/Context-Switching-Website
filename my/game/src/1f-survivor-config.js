@@ -52,6 +52,7 @@ export const SURVIVOR_CONFIG = {
   causes: {
     fall: 'Fell to your death',
     coyote: 'Killed by a coyote',
+    alien: 'Killed by an alien',
     starving: 'Starved',
     parched: 'Died of thirst',
     human: 'Shot by a person'

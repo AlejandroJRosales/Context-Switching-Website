@@ -56,7 +56,7 @@ await section('armed people and coyotes', async () => {
     const c = F.cfg, coyote = 1 << c.NPC_TYPE_IDS.coyote;
     const s = F.E.animals.find(a => a.alive && a.gun !== null && a.foe === null), k = F.E.animals.find(a => a.alive && a.type === 'coyote');
     s.answerHit(k);   // the retaliation a coyote's bite triggers
-    return { peopleOnSight: (F.E.peopleShotMask & 1 << c.HUMAN_TYPE_ID) !== 0, coyoteOnSight: (F.E.peopleShotMask & coyote) !== 0,
+    return { peopleOnSight: (F.E.shotOnSightMask & 1 << c.HUMAN_TYPE_ID) !== 0, coyoteOnSight: (F.E.shotOnSightMask & coyote) !== 0,
       standsCoyote: (c.ARMED_STANDS_MASK[c.HUMAN_TYPE_ID] & coyote) !== 0, foe: s.foe === k };
   });
   check('armed people shoot people on sight, coyotes only once attacked, and stand against coyotes', r.peopleOnSight && !r.coyoteOnSight && r.standsCoyote && r.foe, JSON.stringify(r));
