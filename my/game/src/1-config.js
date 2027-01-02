@@ -516,7 +516,7 @@ export const NPC_RADIUS = 0.3;      // under PLAYER_RADIUS so every doorway fits
 export const NPC_COLLIDE_H = 1.35;     // under the lowest lintel
 export const NPC_SPAWN_GAP = 8;
 export const PLAYER_HS = PLAYER_HEIGHT / (NPC_RIG_TOP.human * NPC_UNIT);
-const ALIEN_PER_HUMAN = 1;   // times the 5'9" man's height, with the rest in proportion
+const ALIEN_PER_HUMAN = 1.5;   // times the 5'9" man's height, with the rest in proportion
 const ALIEN_HEIGHT_M = ALIEN_PER_HUMAN * PLAYER_HEIGHT;
 const ALIEN_SCALE = ALIEN_HEIGHT_M / ALIEN_STAND.crownM;   // from metres as sculpted to metres in the world
 export const NPC_SIZE = {
@@ -583,7 +583,7 @@ export const NPC_BODY_SHAPE = {
   hip: { meso: 0, ecto: -0.01, bodyFat: 0.05 },
   limb: { meso: 0.035, ecto: -0.015, bodyFat: 0.03 }
 };
-const ALIEN_KG = NPC_REF_BMI.male * PLAYER_HEIGHT ** 2 * ALIEN_PER_HUMAN ** 3;   // mass grows by the cube of height
+const ALIEN_KG = 800;   // estimated from a picture of it beside a truck, and apart from ALIEN_PER_HUMAN
 export const NPC_REF_MASS_KG = {
   deer: { male: 70, female: 50 },
   coyote: { male: 15, female: 13 },
@@ -601,7 +601,7 @@ const DEER_WANDER = {
   fleeKeepRad: 1.75              // a fleeing one holds its heading until it is this far off straight away from the threat
 };
 // Times a founder's, where toughness 4 takes 12 body shots
-const ALIEN_GENES = { strength: 2, toughness: 4 };
+const ALIEN_GENES = { strength: 2, toughness: 4, vision: 5 };
 // How a body bigger than NPC_RADIUS fights and fits, in metres and seconds
 const ALIEN_BULK = {
   bodyR: 0.72 * ALIEN_SCALE,
@@ -622,12 +622,12 @@ export const NPC_TYPES = Object.keys(SPECIES);
 const BULKS = Object.values(SPECIES).flatMap(spec => spec.bulk ? [spec.bulk] : []);
 export const BODY_R_MAX = Math.max(NPC_RADIUS, ...BULKS.map(bulk => bulk.bodyR));
 export const STRIKE_REACH_MAX_M = Math.max(0, ...BULKS.map(({ strike }) => strike.aheadM + strike.radiusM));
-export const NPC_GENE_START = { strength: 1, toughness: 1 };
+export const NPC_GENE_START = { strength: 1, toughness: 1, vision: 1 };
 export const NPC_FOOD_PER_HEALTH_TICK = 0.000003;
 export const BROKEN_BONE = { sureDamageShare: 0.5, chanceBelowSure: 0.05 };
 // People on the rule AI, all of Apocalypse's
 export const RULE_PEOPLE = {
-  armedShare: 0.01,
+  armedShare: 0.1,
   food: 'deer',
   weapon: 'glock19',
   rangeM: 40,
@@ -647,8 +647,8 @@ export const RULE_PEOPLE = {
 };
 export const APOCALYPSE = {
   peopleCountScale: 1.25,   // times the world size's people
-  aliens: 5,
-  alienSpawnM: [70, 140]   // from the player's start
+  aliens: { nearStart: 1, spread: 4 },   // by the player's start, and over the rest of the map
+  alienNearStartM: [70, 140]             // from the player's start
 };
 
 export const NPC_REF_BODY_FAT = Object.fromEntries(Object.keys(NPC_REF_BMI).map(sex =>

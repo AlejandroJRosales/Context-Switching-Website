@@ -145,7 +145,7 @@ export class Animal extends Entity {
     this.submerged = false;
     this.startHealth = spec.health;   // also sets meal size, bite and bullet damage and brain reward scale
     this.setToughness(genes.toughness);
-    this.visionDistance = tools.random(NPC_VISION_M[0], NPC_VISION_M[1]);
+    this.visionDistance = tools.random(NPC_VISION_M[0], NPC_VISION_M[1]) * genes.vision;
     this.visionDistSq = this.visionDistance * this.visionDistance;
 
     const fh = spec.fovH, fv = spec.fovV;
