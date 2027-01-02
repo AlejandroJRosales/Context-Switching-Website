@@ -29,7 +29,7 @@ const LOG_SIDES = 8;
 let cabinGeom = null;   // every cabin shares it
 function cabinGeometry() {
   if (cabinGeom) return cabinGeom;
-  const C = CABIN, K = CABIN_PAINT, R = C.logR, course = 2 * R, halfW = C.W / 2, halfD = C.D / 2, halfDoor = C.doorW / 2;
+  const shape = CABIN, palette = CABIN_PAINT, logRadius = shape.logR, course = 2 * logRadius, halfW = shape.W / 2, halfD = shape.D / 2, halfDoor = shape.doorW / 2;
   const parts = new PaintedParts(), rnd = seededRandom(11), vary = amount => 1 + (rnd() - 0.5) * 2 * amount;
   const at = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
   const block = (w, h, d, bevel, color, x, y, z, look = {}, hidden = null) => parts.add(softBox(w, h, d, bevel, hidden), color, { matrix: at(x, y, z), grain: [0.3, 0.3, 0.3], ...look });
@@ -38,90 +38,90 @@ function cabinGeometry() {
   const roomShade = (inward, matrix = null) => {
     const dir = new THREE.Vector3(...inward);
     if (matrix) dir.transformDirection(matrix.clone().invert());
-    return (_, n) => n.dot(dir) > 0.1 ? K.indoor : 1;
+    return (_, n) => n.dot(dir) > 0.1 ? palette.indoor : 1;
   };
 
   // `cuts` lists the ends in view, -1 for `from` and 1 for `to`
-  const log = (from, to, { inward = null, radius = R, cuts = [-1, 1] } = {}) => {
-    const len = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]), tint = vary(K.vary.log), matrix = between(from, to);
-    parts.add(new THREE.CylinderGeometry(radius * vary(0.05), radius * vary(0.05), len, LOG_SIDES, 1, true), K.log, { matrix, tint, grain: [0.55, 0.05, 0.55], mottle: 0.45, shade: inward && roomShade(inward, matrix) });
+  const log = (from, to, { inward = null, radius = logRadius, cuts = [-1, 1] } = {}) => {
+    const len = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]), tint = vary(palette.vary.log), matrix = between(from, to);
+    parts.add(new THREE.CylinderGeometry(radius * vary(0.05), radius * vary(0.05), len, LOG_SIDES, 1, true), palette.log, { matrix, tint, grain: [0.55, 0.05, 0.55], mottle: 0.45, shade: inward && roomShade(inward, matrix) });
     for (const end of cuts) {
       const cut = new THREE.CircleGeometry(radius * 0.97, LOG_SIDES);
       cut.rotateX(-end * Math.PI / 2);
       cut.translate(0, end * len / 2, 0);
-      parts.add(cut, K.cut, { matrix, tint, grain: [1.2, 1, 1.2], mottle: 0.25, shade: p => p.x * p.x + p.z * p.z < 0.1 ? 1 : 0.62 });
+      parts.add(cut, palette.cut, { matrix, tint, grain: [1.2, 1, 1.2], mottle: 0.25, shade: p => p.x * p.x + p.z * p.z < 0.1 ? 1 : 0.62 });
     }
   };
 
-  block(C.W + 2 * C.plinth, C.floorY, C.D + 2 * C.plinth, 0.5, K.trim, 0, C.floorY / 2, 0, { grain: [0.05, 0.4, 0.4], mottle: 0.4 });
+  block(shape.W + 2 * shape.plinth, shape.floorY, shape.D + 2 * shape.plinth, 0.5, palette.trim, 0, shape.floorY / 2, 0, { grain: [0.05, 0.4, 0.4], mottle: 0.4 });
 
   // Less the room a log needs under the roof
-  const roofHalfAt = y => (halfW + C.eave) * (1 - (y + 2 - C.roofBase) / C.ridgeH);
-  const doorTop = C.floorY + C.doorH, wallTop = C.floorY + Math.floor(C.wallH / course) * course;
+  const roofHalfAt = y => (halfW + shape.eave) * (1 - (y + 2 - shape.roofBase) / shape.ridgeH);
+  const doorTop = shape.floorY + shape.doorH, wallTop = shape.floorY + Math.floor(shape.wallH / course) * course;
   const jamb = 2.5;   // wide enough to hide the cut logs
-  for (let y = C.floorY + R; roofHalfAt(y + R) > 5; y += course) {
-    const half = Math.min(halfW + course, roofHalfAt(y + R));
+  for (let y = shape.floorY + logRadius; roofHalfAt(y + logRadius) > 5; y += course) {
+    const half = Math.min(halfW + course, roofHalfAt(y + logRadius));
     log([-half, y, -halfD], [half, y, -halfD], { inward: [0, 0, 1] });
-    if (y - R < doorTop) for (const s of [-1, 1]) log([s * (halfDoor + 1.2), y, halfD], [s * half, y, halfD], { inward: [0, 0, -1], cuts: [1] });   // the door posts cover the other end
+    if (y - logRadius < doorTop) for (const s of [-1, 1]) log([s * (halfDoor + 1.2), y, halfD], [s * half, y, halfD], { inward: [0, 0, -1], cuts: [1] });   // the door posts cover the other end
     else log([-half, y, halfD], [half, y, halfD], { inward: [0, 0, -1] });
   }
   // Half a course lower, so the corners interlock
-  for (let y = C.floorY; y <= wallTop; y += course) {
-    const reach = halfD + (y > C.floorY ? course : C.plinth - 0.5);   // the lowest is half sunk, so it ends inside the plinth
+  for (let y = shape.floorY; y <= wallTop; y += course) {
+    const reach = halfD + (y > shape.floorY ? course : shape.plinth - 0.5);   // the lowest is half sunk, so it ends inside the plinth
     for (const s of [-1, 1]) log([s * halfW, y, -reach], [s * halfW, y, reach], { inward: [-s, 0, 0] });
   }
 
   const clay = (pts, depth, matrix, inward) => {
     const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))), { depth, bevelEnabled: false });
     g.translate(0, 0, -depth / 2);
-    parts.add(mergeVertices(g), K.chink, { matrix, grain: [0.4, 0.4, 0.4], mottle: 0.35, shade: roomShade(inward) });
+    parts.add(mergeVertices(g), palette.chink, { matrix, grain: [0.4, 0.4, 0.4], mottle: 0.35, shade: roomShade(inward) });
   };
-  const peak = [0, C.roofBase + C.ridgeH - 2], corner = [halfW, wallTop], thick = 1.6;
-  clay([[-halfW, C.floorY], [halfW, C.floorY], corner, peak, [-halfW, wallTop]], thick, at(0, 0, -halfD), [0, 0, 1]);
+  const peak = [0, shape.roofBase + shape.ridgeH - 2], corner = [halfW, wallTop], thick = 1.6;
+  clay([[-halfW, shape.floorY], [halfW, shape.floorY], corner, peak, [-halfW, wallTop]], thick, at(0, 0, -halfD), [0, 0, 1]);
   const gap = halfDoor + 1;   // behind the posts, clear of their inner faces
-  clay([[gap, C.floorY], [halfW, C.floorY], corner, peak, [-halfW, wallTop], [-halfW, C.floorY], [-gap, C.floorY], [-gap, doorTop + 1], [gap, doorTop + 1]],
+  clay([[gap, shape.floorY], [halfW, shape.floorY], corner, peak, [-halfW, wallTop], [-halfW, shape.floorY], [-gap, shape.floorY], [-gap, doorTop + 1], [gap, doorTop + 1]],
     thick, at(0, 0, halfD), [0, 0, -1]);
-  for (const s of [-1, 1]) block(thick, wallTop - C.floorY, C.D, 0.1, K.chink, s * halfW, (wallTop + C.floorY) / 2, 0, { grain: [0.4, 0.4, 0.4], mottle: 0.35, shade: roomShade([-s, 0, 0]) });
-  const floor = new THREE.PlaneGeometry(C.W, C.D).rotateX(-Math.PI / 2);
-  parts.add(floor, K.trim, { matrix: at(0, C.floorY + 0.05, 0), grain: [0.05, 0.4, 0.4], mottle: 0.4, tint: K.indoor });
+  for (const s of [-1, 1]) block(thick, wallTop - shape.floorY, shape.D, 0.1, palette.chink, s * halfW, (wallTop + shape.floorY) / 2, 0, { grain: [0.4, 0.4, 0.4], mottle: 0.35, shade: roomShade([-s, 0, 0]) });
+  const floor = new THREE.PlaneGeometry(shape.W, shape.D).rotateX(-Math.PI / 2);
+  parts.add(floor, palette.trim, { matrix: at(0, shape.floorY + 0.05, 0), grain: [0.05, 0.4, 0.4], mottle: 0.4, tint: palette.indoor });
 
   const wood = { grain: [0.5, 0.06, 0.5], mottle: 0.4 };
-  for (const s of [-1, 1]) block(jamb, C.doorH + 2, 2 * R + 2, 0.5, K.trim, s * (halfDoor + jamb / 2), C.floorY + C.doorH / 2 + 1, halfD, wood);
-  block(C.doorW + 2 * jamb + 3, 3, 2 * R + 3, 0.6, K.trim, 0, doorTop + 1.5, halfD, { grain: [0.06, 0.5, 0.5], mottle: 0.4 });
+  for (const s of [-1, 1]) block(jamb, shape.doorH + 2, 2 * logRadius + 2, 0.5, palette.trim, s * (halfDoor + jamb / 2), shape.floorY + shape.doorH / 2 + 1, halfD, wood);
+  block(shape.doorW + 2 * jamb + 3, 3, 2 * logRadius + 3, 0.6, palette.trim, 0, doorTop + 1.5, halfD, { grain: [0.06, 0.5, 0.5], mottle: 0.4 });
 
   // x runs up the slope from the eave, y out of the roof and z along the eave
-  const run = halfW + C.eave, slope = Math.hypot(run, C.ridgeH), roofLen = C.D + 2 * C.eave + 4;
+  const run = halfW + shape.eave, slope = Math.hypot(run, shape.ridgeH), roofLen = shape.D + 2 * shape.eave + 4;
   const rows = 6, across = 8, exposed = slope / rows, wide = roofLen / across;
   for (const s of [-1, 1]) {
-    const up = new THREE.Vector3(-s * run, C.ridgeH, 0).divideScalar(slope), out = new THREE.Vector3(s * C.ridgeH, run, 0).divideScalar(slope);
-    const frame = new THREE.Matrix4().makeBasis(up, out, up.clone().cross(out)).setPosition(s * run, C.roofBase, 0);
+    const up = new THREE.Vector3(-s * run, shape.ridgeH, 0).divideScalar(slope), out = new THREE.Vector3(s * shape.ridgeH, run, 0).divideScalar(slope);
+    const frame = new THREE.Matrix4().makeBasis(up, out, up.clone().cross(out)).setPosition(s * run, shape.roofBase, 0);
     const put = (g, color, x, y, z, tilt, look) => parts.add(g, color, { matrix: frame.clone().multiply(at(x, y, z)).multiply(new THREE.Matrix4().makeRotationZ(tilt)), ...look });
-    put(new THREE.BoxGeometry(slope, 1, roofLen - 1), K.trim, slope / 2, -0.6, 0, 0, { grain: [0.05, 0.4, 0.3], mottle: 0.4 });
+    put(new THREE.BoxGeometry(slope, 1, roofLen - 1), palette.trim, slope / 2, -0.6, 0, 0, { grain: [0.05, 0.4, 0.3], mottle: 0.4 });
     for (let row = 0; row < rows; row++) {
       const shift = row % 2 ? 0.5 : 0;
       for (let k = 0; k < across + (shift ? 1 : 0); k++) {
         const z0 = Math.max(0, k - shift) * wide, z1 = Math.min(across, k + 1 - shift) * wide;
-        put(shingle(exposed + 2.6, 1.3, z1 - z0 - 0.35, 0.45), K.shingle, (row + 0.5) * exposed + 0.4 - rnd() * 0.7, 0.95, (z0 + z1) / 2 - roofLen / 2, -0.06,
-          { tint: vary(K.vary.shingle), grain: [0.08, 0.3, 0.7], mottle: 0.4, shade: p => p.x < 0 ? 0.88 : 1.08 });
+        put(shingle(exposed + 2.6, 1.3, z1 - z0 - 0.35, 0.45), palette.shingle, (row + 0.5) * exposed + 0.4 - rnd() * 0.7, 0.95, (z0 + z1) / 2 - roofLen / 2, -0.06,
+          { tint: vary(palette.vary.shingle), grain: [0.08, 0.3, 0.7], mottle: 0.4, shade: p => p.x < 0 ? 0.88 : 1.08 });
       }
     }
-    for (const end of [-1, 1]) put(softBox(slope + 1, 3.4, 1.6, 0.4), K.trim, slope / 2, -0.4, end * roofLen / 2, 0, { grain: [0.06, 0.5, 0.5], mottle: 0.4 });
+    for (const end of [-1, 1]) put(softBox(slope + 1, 3.4, 1.6, 0.4), palette.trim, slope / 2, -0.4, end * roofLen / 2, 0, { grain: [0.06, 0.5, 0.5], mottle: 0.4 });
   }
-  log([0, C.roofBase + C.ridgeH + 1, -roofLen / 2 - 1], [0, C.roofBase + C.ridgeH + 1, roofLen / 2 + 1], { radius: 1.7 });
+  log([0, shape.roofBase + shape.ridgeH + 1, -roofLen / 2 - 1], [0, shape.roofBase + shape.ridgeH + 1, roofLen / 2 + 1], { radius: 1.7 });
 
   // Turned a quarter each course, so no joint runs up the stack
-  const H = C.chimney, top = C.roofBase + C.ridgeH + H.above, stoneH = 8, courses = Math.ceil((top - C.floorY) / stoneH), rise = (top - C.floorY) / courses;
-  const roofAtChimney = C.roofBase + C.ridgeH * (1 - Math.abs(H.x) / run);
-  block(H.size - 1.2, top - C.floorY, H.size - 1.2, 0.2, K.chink, H.x, (top + C.floorY) / 2, H.z, { tint: 0.75 });
+  const H = shape.chimney, top = shape.roofBase + shape.ridgeH + H.above, stoneH = 8, courses = Math.ceil((top - shape.floorY) / stoneH), rise = (top - shape.floorY) / courses;
+  const roofAtChimney = shape.roofBase + shape.ridgeH * (1 - Math.abs(H.x) / run);
+  block(H.size - 1.2, top - shape.floorY, H.size - 1.2, 0.2, palette.chink, H.x, (top + shape.floorY) / 2, H.z, { tint: 0.75 });
   for (let i = 0; i < courses; i++) {
-    const split = (rnd() - 0.5) * 3, y = C.floorY + (i + 0.5) * rise, light = y + rise / 2 < roofAtChimney ? K.indoor : 1;
+    const split = (rnd() - 0.5) * 3, y = shape.floorY + (i + 0.5) * rise, light = y + rise / 2 < roofAtChimney ? palette.indoor : 1;
     for (const face of [-1, 1]) for (const half of [-1, 1]) {
       const len = H.size / 2 - half * split - 0.35, along = half * (H.size - len) / 2, off = face * H.size / 4;
       const w = i % 2 ? len : H.size / 2 - 0.35, d = i % 2 ? H.size / 2 - 0.35 : len;
-      block(w + 0.4 * rnd(), rise - 0.35, d + 0.4 * rnd(), 0.8, K.stone, H.x + (i % 2 ? along : off), y, H.z + (i % 2 ? off : along), { tint: light * vary(K.vary.stone), mottle: 0.35 }, [i % 2 ? 2 : 0, -face]);   // the side in the stack is hidden
+      block(w + 0.4 * rnd(), rise - 0.35, d + 0.4 * rnd(), 0.8, palette.stone, H.x + (i % 2 ? along : off), y, H.z + (i % 2 ? off : along), { tint: light * vary(palette.vary.stone), mottle: 0.35 }, [i % 2 ? 2 : 0, -face]);   // the side in the stack is hidden
     }
   }
-  block(H.size + 4, 2.5, H.size + 4, 0.7, K.stone, H.x, top + 1.25, H.z, { tint: 0.72, mottle: 0.35 });
+  block(H.size + 4, 2.5, H.size + 4, 0.7, palette.stone, H.x, top + 1.25, H.z, { tint: 0.72, mottle: 0.35 });
   return cabinGeom = parts.geometry();
 }
 let cabinMat = null;
@@ -143,17 +143,17 @@ export const shelters = {
 };
 
 function cabinObstacles(cx, cz, s, rotationY, baseY) {
-  const C = CABIN, H = C.chimney;
-  const CW = C.W * s, CD = C.D * s;
-  const WALL_H = C.wallH * s;
-  const FLOOR_Y = C.floorY * s;
-  const WALL_THICK = C.logR * 2 * s;
-  const DOOR_WIDTH = C.doorW * s;
-  const DOOR_HEIGHT = C.doorH * s;
+  const shape = CABIN, H = shape.chimney;
+  const CW = shape.W * s, CD = shape.D * s;
+  const WALL_H = shape.wallH * s;
+  const FLOOR_Y = shape.floorY * s;
+  const WALL_THICK = shape.logR * 2 * s;
+  const DOOR_WIDTH = shape.doorW * s;
+  const DOOR_HEIGHT = shape.doorH * s;
 
-  const ROOF_BASE = C.roofBase * s;
-  const RIDGE_H = C.ridgeH * s;
-  const OVH = C.eave * s;
+  const ROOF_BASE = shape.roofBase * s;
+  const RIDGE_H = shape.ridgeH * s;
+  const OVH = shape.eave * s;
   const roofTop = ROOF_BASE + RIDGE_H;
 
   const CHW = H.size * s, CHD = H.size * s;
@@ -166,7 +166,7 @@ function cabinObstacles(cx, cz, s, rotationY, baseY) {
 
   const by = baseY;
   const localBoxes = [
-    { minX: -(CW / 2 + C.plinth * s), maxX: CW / 2 + C.plinth * s, minY: by, maxY: by + FLOOR_Y, minZ: -(CD / 2 + C.plinth * s), maxZ: CD / 2 + C.plinth * s, walkable: true },
+    { minX: -(CW / 2 + shape.plinth * s), maxX: CW / 2 + shape.plinth * s, minY: by, maxY: by + FLOOR_Y, minZ: -(CD / 2 + shape.plinth * s), maxZ: CD / 2 + shape.plinth * s, walkable: true },
     { minX: -CW / 2 - WALL_THICK, maxX: -halfDoor, minY: by + FLOOR_Y, maxY: by + FLOOR_Y + WALL_H, minZ: frontLZ - WALL_THICK, maxZ: frontLZ + WALL_THICK },
     { minX: halfDoor, maxX: CW / 2 + WALL_THICK, minY: by + FLOOR_Y, maxY: by + FLOOR_Y + WALL_H, minZ: frontLZ - WALL_THICK, maxZ: frontLZ + WALL_THICK },
     { minX: -halfDoor, maxX: halfDoor, minY: by + FLOOR_Y + DOOR_HEIGHT, maxY: by + FLOOR_Y + WALL_H, minZ: frontLZ - WALL_THICK, maxZ: frontLZ + WALL_THICK },

@@ -4,7 +4,7 @@ import {
   SUN_DISC_WHITE, SKY_FAR_FRACTION, SKY_FADE_S, FACADE_LIGHTS_DEG, MOON_MAX, MOON_BLEND_DEG, MOON_DISC_COLOR
 } from './1-config.js';
 import {
-  invalidate, solarVector, moonVector, clamp01
+  invalidate, solarVector, moonVector, clamp01, glslNumberFormat
 } from './2-core.js';
 import {
   scene, radialAlphaCanvas, surfaceNoise, camera, LIGHT_UNIT, hemi, sun, MOON_FALLBACK, moon
@@ -75,18 +75,18 @@ const clouds = {
 
   // cloudAt gives how solid the cloud is, then how deep
   glsl() {
-    const C = CLOUDS, f = x => x.toFixed(4);
+    const C = CLOUDS, glslNumber = glslNumberFormat(4);
     return `uniform sampler2D uSurfaceNoise;
 uniform float uCloudCover;
 uniform vec4 uCloudDrift;
 vec2 cloudAt(vec3 dir) {
-  if (uCloudCover <= 0.0 || dir.y <= ${f(C.horizon[0])}) return vec2(0.0);
-  vec2 p = dir.xz / (dir.y + ${f(C.curve)});
-  float shape = texture2D(uSurfaceNoise, p / ${f(C.tiles[0])} + uCloudDrift.xy).a;
-  float detail = texture2D(uSurfaceNoise, p / ${f(C.tiles[1])} + uCloudDrift.zw).a;
-  float past = mix(shape, detail, ${f(C.detail)}) - mix(${f(C.sparse)}, ${f(C.full)}, uCloudCover);
-  float clearOfHaze = smoothstep(${f(C.horizon[0])}, ${f(C.horizon[1])}, dir.y);
-  return vec2(smoothstep(0.0, ${f(C.edge)}, past) * clearOfHaze, smoothstep(0.0, ${f(C.deep)}, past));
+  if (uCloudCover <= 0.0 || dir.y <= ${glslNumber(C.horizon[0])}) return vec2(0.0);
+  vec2 p = dir.xz / (dir.y + ${glslNumber(C.curve)});
+  float shape = texture2D(uSurfaceNoise, p / ${glslNumber(C.tiles[0])} + uCloudDrift.xy).a;
+  float detail = texture2D(uSurfaceNoise, p / ${glslNumber(C.tiles[1])} + uCloudDrift.zw).a;
+  float past = mix(shape, detail, ${glslNumber(C.detail)}) - mix(${glslNumber(C.sparse)}, ${glslNumber(C.full)}, uCloudCover);
+  float clearOfHaze = smoothstep(${glslNumber(C.horizon[0])}, ${glslNumber(C.horizon[1])}, dir.y);
+  return vec2(smoothstep(0.0, ${glslNumber(C.edge)}, past) * clearOfHaze, smoothstep(0.0, ${glslNumber(C.deep)}, past));
 }
 `;
   },

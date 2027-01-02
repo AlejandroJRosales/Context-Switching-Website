@@ -36,7 +36,7 @@ const texel = {
   h: 0,
   col: 0              // in scale-1 texels
 };
-export const tint = (g, ch) => { texel.r = texel.g = texel.b = g; texel.s = +(ch === 0); texel.t = +(ch === 1); texel.p = +(ch === 2); texel.h = 0; };
+export const setTexel = (g, ch) => { texel.r = texel.g = texel.b = g; texel.s = +(ch === 0); texel.t = +(ch === 1); texel.p = +(ch === 2); texel.h = 0; };
 const over = (hex, a = 1, k = 1) => {
   texel.r += (((hex >> 16) & 255) / 255 * k - texel.r) * a; texel.g += (((hex >> 8) & 255) / 255 * k - texel.g) * a; texel.b += ((hex & 255) / 255 * k - texel.b) * a;
   texel.s *= 1 - a; texel.t *= 1 - a; texel.p *= 1 - a; texel.h *= 1 - a;
@@ -49,7 +49,7 @@ const IRIS = [0x2a1c12, 0x3b2a1b, 0x41606e, 0x4a3a20];
 // 0.5 is the face in u, and hv runs from crown to chin
 const paintHead = (u, hv, fem, v4, hair) => {
   const th = (u - 0.5) * 2 * Math.PI, a = Math.abs(th);
-  tint(0.86 + 0.05 * ss(0.5, 0, a) - 0.12 * ss(1.0, 2.2, a)
+  setTexel(0.86 + 0.05 * ss(0.5, 0, a) - 0.12 * ss(1.0, 2.2, a)
     - 0.12 * tent(hv - 0.5, 0.08) * tent(a - 0.42, 0.26)
     + 0.07 * tent(a, 0.09) * ss(0.45, 0.6, hv) * ss(0.75, 0.68, hv)
     - 0.18 * tent(hv - 0.735, 0.03) * tent(a, 0.16)
@@ -80,13 +80,13 @@ const paintHead = (u, hv, fem, v4, hair) => {
   const hl = hlAt(a);
   // Hair edge texels stay skin-tinted so filtering never greys
   if (hv < hl) {
-    if (hv > hl - 0.03 || hv > Math.min(hlAt(a - 0.05), hlAt(a + 0.05))) tint(0.2, 0);
+    if (hv > hl - 0.03 || hv > Math.min(hlAt(a - 0.05), hlAt(a + 0.05))) setTexel(0.2, 0);
     else overHair(hair, 1, 0.8 + 0.32 * texelHash(texel.col >> 1, v4) - 0.25 * ss(hl - 0.08, hl, hv) + 0.18 * tent(hv - 0.12, 0.08) * ss(1.6, 0, a));
   }
 };
 const paintNeck = (u, v, fem, hair) => {
   const a = Math.abs((u - 0.5) * 2 * Math.PI);
-  tint(0.7 + 0.14 * ss(0, 0.6, v) - 0.08 * ss(1.0, 2.6, a) - 0.1 * ss(0.8, 1, v), 0);
+  setTexel(0.7 + 0.14 * ss(0, 0.6, v) - 0.08 * ss(1.0, 2.6, a) - 0.1 * ss(0.8, 1, v), 0);
   if ((fem && a > 1.9) || (!fem && a > 2.3 && v < 0.3)) overHair(hair, 1, 0.72 + 0.25 * texelHash(texel.col >> 1, 9));
 };
 
@@ -100,7 +100,7 @@ const paintTorso = (u, v, k) => {
     - 0.07 * tent(v - 0.64, 0.05) * ss(0.2, 0.05, f)
     - 0.12 * ss(0.88, 1, v) - 0.1 * ss(0.72, 0.95, v) * fold(u, v);
   if (k === 2) g *= 0.86;
-  tint(g, 1);
+  setTexel(g, 1);
   if (k === 0 && v < 0.05) shade(0.8);
   if (k === 1) {
     if (v < 0.13 && f < 0.09) shade(v > 0.11 || f > 0.08 ? 0.72 : 1.06);
@@ -121,7 +121,7 @@ const paintTorso = (u, v, k) => {
     if (v > 0.92) shade(texel.col % 2 ? 0.88 : 1);
   }
   if (k === 4 && ((sd < 0.09 && v < 0.62) || (v < 0.27 && sd < 0.17) || (f < 0.12 && v < 0.2) || (back < 0.1 && v < 0.14))) {
-    tint(0.85 + 0.05 * ss(0.3, 0, v) - 0.25 * ss(0.07, 0, sd) * tent(v - 0.56, 0.14), 0);
+    setTexel(0.85 + 0.05 * ss(0.3, 0, v) - 0.25 * ss(0.07, 0, sd) * tent(v - 0.56, 0.14), 0);
   }
   if (k === 5) {
     const edge = 0.1 * (1 - v / 0.58) + 0.012;
@@ -133,28 +133,28 @@ const paintTorso = (u, v, k) => {
 };
 const paintPelvis = (u, v, k) => {
   const f = Math.abs(u - 0.5), back = Math.min(u, 1 - u);
-  tint(0.86 - 0.07 * ss(0.1, 0, sides(u)) - 0.28 * ss(0.6, 1, v) * Math.min(1, ss(0.15, 0, f) + ss(0.12, 0, back)) - 0.08 * ss(0.85, 1, v), 2);
+  setTexel(0.86 - 0.07 * ss(0.1, 0, sides(u)) - 0.28 * ss(0.6, 1, v) * Math.min(1, ss(0.15, 0, f) + ss(0.12, 0, back)) - 0.08 * ss(0.85, 1, v), 2);
   if (k === 0 || k === 1 || k === 5) {
     if (v < 0.16) { over(k === 5 ? 0x191716 : 0x33241a, 1, 0.9 + 0.15 * ss(0.16, 0, v)); if (f < 0.035) over(k === 0 ? 0xa59372 : 0x9a9a9a); }
     if (k === 0 && f < 0.008 && v > 0.16 && v < 0.62) shade(0.75);
     if (k === 0 && Math.abs(f - (0.13 + 0.06 * v)) < 0.006 && v > 0.16 && v < 0.5) shade(0.8);
     if (k === 0 && Math.abs(back - 0.12) < 0.06 && Math.abs(v - 0.42) < 0.12 && (Math.abs(back - 0.12) > 0.052 || v > 0.52)) shade(0.8);
   }
-  if (k === 2 && v < 0.3) tint(0.76 * (v > 0.27 ? 0.7 : 1), 1);
-  if (k === 3 && v < 0.32) tint(0.84 * (v > 0.18 && texel.col % 2 ? 0.88 : 1) * (v > 0.3 ? 0.75 : 1), 1);
+  if (k === 2 && v < 0.3) setTexel(0.76 * (v > 0.27 ? 0.7 : 1), 1);
+  if (k === 3 && v < 0.32) setTexel(0.84 * (v > 0.18 && texel.col % 2 ? 0.88 : 1) * (v > 0.3 ? 0.75 : 1), 1);
   if (k === 4 && v < 0.14) shade(texel.col % 2 ? 0.85 : 0.95);
 };
 const paintUpperArm = (u, v, k) => {
   const inner = Math.abs(u - 0.75), bare = k === 4 || (k === 0 && v > 0.5);
   const g = 0.86 + 0.06 * ss(0.2, 0, v) - 0.22 * ss(0.12, 0, inner) * ss(0.4, 0.05, v) - 0.08 * ss(0.15, 0, inner)
     - (bare ? 0.04 : 0.14) * ss(0.85, 1, v) * ss(0.2, 0, inner);
-  tint(bare ? g : g * (k === 2 ? 0.86 : 1), bare ? 0 : 1);
-  if (k === 0 && v > 0.45 && v < 0.5) tint(g * 0.8, 1);
+  setTexel(bare ? g : g * (k === 2 ? 0.86 : 1), bare ? 0 : 1);
+  if (k === 0 && v > 0.45 && v < 0.5) setTexel(g * 0.8, 1);
 };
 const paintLowerArm = (u, v, k) => {
   const inner = Math.abs(u - 0.75), bare = k === 0 || k === 4;
   const g = 0.86 - 0.18 * ss(0.15, 0, v) * ss(0.2, 0, inner) - 0.06 * ss(0.2, 0, inner);
-  tint(bare ? g : g * (k === 2 ? 0.86 : 1), bare ? 0 : 1);
+  setTexel(bare ? g : g * (k === 2 ? 0.86 : 1), bare ? 0 : 1);
   if (!bare && v > 0.86) shade(k === 3 ? (texel.col % 2 ? 0.8 : 0.9) : 0.8);
   if (k === 5 && v > 0.93) over(0xe6e4de, 1, 0.9);
 };
@@ -164,12 +164,12 @@ const paintHand = (u, v) => {
   if (v > 0.5 && Math.min(back, palm) < 0.15 && texel.col % 4 === 0) g -= 0.18;
   if (Math.abs(v - 0.48) < 0.03 && back < 0.15) g -= 0.1;
   if (Math.abs(u - 0.5) < 0.05 && v > 0.15 && v < 0.6) g -= 0.12;
-  tint(g - 0.1 * ss(0.9, 1, v), 0);
+  setTexel(g - 0.1 * ss(0.9, 1, v), 0);
 };
 const paintUpperLeg = (u, v, k) => {
   const inner = Math.abs(u - 0.75), back = Math.min(u, 1 - u), f = Math.abs(u - 0.5);
-  if (k === 4 && v > 0.6) { tint(0.85 - 0.06 * ss(0.15, 0, inner) - 0.15 * ss(0.9, 1, v) * ss(0.12, 0, back), 0); return; }
-  tint(0.86 + 0.04 * ss(0.2, 0, f) - 0.18 * ss(0.12, 0, inner) * ss(0.3, 0, v) - 0.07 * ss(0.2, 0, inner)
+  if (k === 4 && v > 0.6) { setTexel(0.85 - 0.06 * ss(0.15, 0, inner) - 0.15 * ss(0.9, 1, v) * ss(0.12, 0, back), 0); return; }
+  setTexel(0.86 + 0.04 * ss(0.2, 0, f) - 0.18 * ss(0.12, 0, inner) * ss(0.3, 0, v) - 0.07 * ss(0.2, 0, inner)
     - 0.22 * ss(0.82, 1, v) * ss(0.15, 0, back) - 0.1 * ss(0.8, 1, v) * ss(0.2, 0, f) * fold(u * 2, v * 4), 2);
   if (k === 0 && Math.abs(u - 0.25) < 0.006) shade(1.12);
   if (k === 4 && v > 0.55) shade(0.75);
@@ -178,18 +178,18 @@ const paintUpperLeg = (u, v, k) => {
 const paintLowerLeg = (u, v, k) => {
   const f = Math.abs(u - 0.5), back = Math.min(u, 1 - u);
   if (k === 4) {
-    tint(0.85 + 0.05 * ss(0.15, 0, f) * tent(v - 0.35, 0.3) - 0.12 * ss(0.15, 0, back) * ss(0.2, 0, v), 0);
+    setTexel(0.85 + 0.05 * ss(0.15, 0, f) * tent(v - 0.35, 0.3) - 0.12 * ss(0.15, 0, back) * ss(0.2, 0, v), 0);
     if (v > 0.86) over(0xdedbd3, 1, 0.92 - 0.12 * (Math.floor(v * 44) % 2));
     return;
   }
-  tint(0.86 - 0.2 * ss(0.15, 0, v) * ss(0.15, 0, back) - 0.12 * ss(0.75, 1, v) * fold(u, v * 6) - 0.1 * ss(0.94, 1, v)
+  setTexel(0.86 - 0.2 * ss(0.15, 0, v) * ss(0.15, 0, back) - 0.12 * ss(0.75, 1, v) * fold(u, v * 6) - 0.1 * ss(0.94, 1, v)
     - 0.06 * ss(0.12, 0, Math.abs(u - 0.75)), 2);
   if (k === 0 && Math.abs(u - 0.25) < 0.006) shade(1.12);
   if ((k === 1 || k === 5) && f < 0.006) shade(0.88);
 };
 const paintShoe = (u, v, k) => {
   const s = SHOES[k], f = Math.abs(u - 0.5), side = Math.min(u, 1 - u);
-  tint(0, 3);
+  setTexel(0, 3);
   over(side < 0.18 ? s[1] : s[0], 1, 0.92 + 0.16 * ss(0.3, 0, f) * ss(0.55, 0.9, v) - 0.12 * ss(0.3, 0, v) * ss(0.2, 0.4, f));
   if (Math.abs(side - 0.18) < 0.012) shade(0.6);
   if ((k === 0 || k === 3 || k === 4) && f < 0.06 && v > 0.12 && v < 0.55) shade(Math.floor(v * 40) % 2 ? 0.75 : 1.05);
@@ -232,7 +232,7 @@ export function paintHumanAtlas(scale = 1) {
   HUMAN_OUTFIT_TILES.forEach(([ox, oy], k) => {
     region(ox, oy, 128, 60, (u, v) => paintTorso(u, v, k));
     region(ox, oy + 60, 128, 28, (u, v) => paintPelvis(u, v, k));
-    region(ox, oy + 88, 128, 40, () => tint(0.8, 1));
+    region(ox, oy + 88, 128, 40, () => setTexel(0.8, 1));
     region(ox + 128, oy, 48, 36, (u, v) => paintUpperArm(u, v, k));
     region(ox + 128, oy + 36, 48, 32, (u, v) => paintLowerArm(u, v, k));
     region(ox + 128, oy + 68, 48, 20, paintHand);
@@ -247,7 +247,7 @@ export function paintHumanAtlas(scale = 1) {
 const QUADRUPED_FACES = {
   deer: look => (u, v, at) => {
     const back = Math.abs(u - 0.5) * 2, around = Math.min(u, 1 - u), F = look.face;
-    tint(0.9, 0);
+    setTexel(0.9, 0);
     const grey = F.greyShare * ss(at(F.greyTo[1]), at(F.greyTo[0]), v);
     over(F.grey, grey);
     shade(1 - 0.76 * grey * (1 - grey));   // a half-covered texel is only half tinted by the coat, so it comes out too bright
@@ -266,7 +266,7 @@ const QUADRUPED_FACES = {
   },
   coyote: look => (u, v, at) => {
     const back = Math.abs(u - 0.5) * 2, around = Math.min(u, 1 - u), M = look.muzzle;
-    tint(0.92 - 0.1 * tent(v - at(4.6), 0.05) * ss(0.7, 0.3, back), 0);
+    setTexel(0.92 - 0.1 * tent(v - at(4.6), 0.05) * ss(0.7, 0.3, back), 0);
     shade(1 - look.saddle * ss(0.6, 0.95, back) * ss(at(3), at(4.5), v) * ss(at(7), at(5.5), v));
     over(look.pale, 0.8 * ss(M.paleTo, M.paleTo - 0.2, back) * ss(at(M.paleRing + 1), at(M.paleRing), v), 0.93);
     over(look.pale, 0.85 * ss(0.4, 0.15, back) * ss(at(4.8), at(5.6), v) * ss(at(6.3), at(5.4), v), 0.9);
@@ -282,7 +282,7 @@ const QUADRUPED_FACES = {
 const quadrupedPainters = (type, look) => ({
   body: (u, v, at) => {
     const back = Math.abs(u - 0.5) * 2, belly = ss(look.bellyTo, look.bellyTo - 0.2, back);
-    tint(0.9 - 0.1 * tent(v - at(look.shadeAt[0]), 0.06) * ss(0.85, 0.5, back) - 0.1 * tent(v - at(look.shadeAt[1]), 0.06) * ss(0.85, 0.5, back), 0);
+    setTexel(0.9 - 0.1 * tent(v - at(look.shadeAt[0]), 0.06) * ss(0.85, 0.5, back) - 0.1 * tent(v - at(look.shadeAt[1]), 0.06) * ss(0.85, 0.5, back), 0);
     // The neck stays plain coat, so the two parts meet in one colour
     shade(1 - look.saddle * ss(0.55, 0.95, back + 0.12 * (blotch(u * 128, v * 128) - 0.5)) * ss(at(look.saddleAt[0]), at(look.saddleAt[1]), v));
     over(look.pale, 0.85 * belly * ss(at(look.bellyAt[0]), at(look.bellyAt[1]), v), 0.86);
@@ -291,25 +291,25 @@ const quadrupedPainters = (type, look) => ({
   head: QUADRUPED_FACES[type](look),
   tail: (u, v) => {
     const back = Math.abs(u - 0.5) * 2;
-    tint(0.86, 0);
+    setTexel(0.86, 0);
     over(look.pale, look.tailPale * ss(0.55, 0.35, back), 0.97);
     shade(1 - look.tailTip[0] * ss(look.tailTip[1], look.tailTip[1] + 0.15, v));
   },
   leg: (u, v) => {
     const front = 1 - Math.abs(u - 0.5) * 2;
-    tint(0.9 - 0.14 * ss(0.4, 0.75, v) - 0.06 * ss(0.5, 0, front), 0);
+    setTexel(0.9 - 0.14 * ss(0.4, 0.75, v) - 0.06 * ss(0.5, 0, front), 0);
     over(look.pale, look.legPale * ss(0.3, 0.7, v), 0.9);
     over(look.pale, look.innerLegPale * ss(0.2, 0.08, Math.abs(u - 0.75)) * ss(0.1, 0.3, v) * ss(look.hoof[1], look.hoof[1] - 0.04, v), 0.92);
     if (v > look.hoof[1]) shade((1 - look.hoof[0]) * (front > 0.94 ? 0.55 : 1));
   },
   ear: (u, v) => {
     const front = 1 - Math.abs(u - 0.5) * 2;
-    tint(0.82, 0);
+    setTexel(0.82, 0);
     over(look.earInner, 0.85 * ss(0.45, 0.65, front) * ss(0.05, 0.2, v));
     shade(1 - 0.55 * ss(0.18, 0.04, v));
   },
   antler: (u, v) => {
-    tint(0, 0);
+    setTexel(0, 0);
     over(look.antler, 1, 0.78 + 0.3 * v);
   }
 });

@@ -195,6 +195,8 @@ export function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
 export function smooth01(x) { return x * x * (3 - 2 * x); }
 export function smoothstep(from, to, x) { return smooth01(clamp01((x - from) / (to - from))); }
 
+// Numbers written into shaders, always with a decimal point as GLSL floats need
+export const glslNumberFormat = digits => value => value.toFixed(digits);
 export const TWO_PI = Math.PI * 2;
 
 export function wrapAngle(a) {

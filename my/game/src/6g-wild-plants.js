@@ -3,7 +3,7 @@ import {
   NPC_UNIT, CONFIG, WILD_LOOK, TREE_TEXTURES, TREES_BY_LEVEL, TREE_NEAR_STEP
 } from './1-config.js';
 import {
-  bounds, invalidate
+  bounds, invalidate, glslNumberFormat
 } from './2-core.js';
 import {
   treeOcclusion
@@ -106,7 +106,7 @@ class PebbleRenderer {
   }
 }
 export const pebbles = new PebbleRenderer();
-const glslNumber = x => x.toFixed(4);
+const glslNumber = glslNumberFormat(4);
 
 // Shared by the wild pines and the city's trees, so both shade alike.
 // Near trees draw their model, and far ones a picture of it on a card that faces the camera

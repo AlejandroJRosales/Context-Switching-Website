@@ -5,7 +5,7 @@ import {
   NPC_UNIT, OCEAN_REACH, WILD_LOOK, DAY_SCHEME
 } from './1-config.js';
 import {
-  invalidate, smooth01
+  invalidate, smooth01, glslNumberFormat
 } from './2-core.js';
 import {
   smoothTexture
@@ -132,7 +132,7 @@ class WildWater {
 
   // The physical surface adds the sun glint Tinyworld's shading lacks
   wildMaterial(depthTex, box, deep) {
-    const W = WILD_LOOK.water, g = c => groundLook.glsl(c), f = x => x.toFixed(5);
+    const W = WILD_LOOK.water, g = c => groundLook.glsl(c), glslNumber = glslNumberFormat(5);
     const m = new THREE.MeshPhysicalMaterial({
       roughness: W.roughness,
       metalness: 0.0,
@@ -150,9 +150,9 @@ class WildWater {
     const uniforms = { uDepthMap: { value: depthTex }, uDepthBox: { value: box }, uDeepDepth: { value: deep },
       uWaterTime: this.time };
     const waves = W.waves.map(([dx, dz, freq, speed, amp]) => {
-      const l = Math.hypot(dx, dz), d = `vec2(${f(dx / l)}, ${f(dz / l)})`;
-      return `${d} * cos(dot(p, ${d}) * ${f(freq)} + uWaterTime * ${f(speed)}) * ${f(amp)}`
-        + ` * (1.0 - smoothstep(${f(W.waveAlias[0])}, ${f(W.waveAlias[1])}, ${f(freq)} * px))`;
+      const l = Math.hypot(dx, dz), d = `vec2(${glslNumber(dx / l)}, ${glslNumber(dz / l)})`;
+      return `${d} * cos(dot(p, ${d}) * ${glslNumber(freq)} + uWaterTime * ${glslNumber(speed)}) * ${glslNumber(amp)}`
+        + ` * (1.0 - smoothstep(${glslNumber(W.waveAlias[0])}, ${glslNumber(W.waveAlias[1])}, ${glslNumber(freq)} * px))`;
     }).join('\n    + ');
     m.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, uniforms);
@@ -175,15 +175,15 @@ vec2 waterSlope(vec2 p) {
 ` + sh.fragmentShader
         .replace('#include <color_fragment>', `#include <color_fragment>
   float wDepth = waterDepthAt(vWaterW.xz);
-  float wFoam = (1.0 - smoothstep(0.0, ${f(W.foamDepth)}, wDepth)) * (0.55 + 0.45 * sin(wDepth * 8.0 - uWaterTime * 2.0)) * 0.5;
-  diffuseColor.rgb = mix(mix(${g(W.shallow)}, ${g(W.deep)}, 1.0 - exp(-wDepth * ${f(W.tintPerMetre)})), ${g(W.foam)}, wFoam);
-  diffuseColor.a = mix(${f(W.alpha[0])}, ${f(W.alpha[1])}, 1.0 - exp(-wDepth * ${f(W.alphaPerMetre)}));`)
+  float wFoam = (1.0 - smoothstep(0.0, ${glslNumber(W.foamDepth)}, wDepth)) * (0.55 + 0.45 * sin(wDepth * 8.0 - uWaterTime * 2.0)) * 0.5;
+  diffuseColor.rgb = mix(mix(${g(W.shallow)}, ${g(W.deep)}, 1.0 - exp(-wDepth * ${glslNumber(W.tintPerMetre)})), ${g(W.foam)}, wFoam);
+  diffuseColor.a = mix(${glslNumber(W.alpha[0])}, ${glslNumber(W.alpha[1])}, 1.0 - exp(-wDepth * ${glslNumber(W.alphaPerMetre)}));`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
   vec2 wSlope = waterSlope(vWaterW.xz);
-  normal = normalize((viewMatrix * vec4(-wSlope.x * ${f(W.waveSlope)}, 1.0, -wSlope.y * ${f(W.waveSlope)}, 0.0)).xyz) * faceDirection;
+  normal = normalize((viewMatrix * vec4(-wSlope.x * ${glslNumber(W.waveSlope)}, 1.0, -wSlope.y * ${glslNumber(W.waveSlope)}, 0.0)).xyz) * faceDirection;
   // A wave never faces away from the eye, or it would shade dark at grazing angles
   vec3 wView = normalize(vViewPosition);
-  normal = normalize(normal + wView * max(0.0, ${f(W.minFacing)} - dot(normal, wView)));`)
+  normal = normalize(normal + wView * max(0.0, ${glslNumber(W.minFacing)} - dot(normal, wView)));`)
         .replace('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
   #ifdef USE_CLEARCOAT
   clearcoatNormal = normal;
@@ -191,7 +191,7 @@ vec2 waterSlope(vec2 p) {
         // It follows the hour, so it stands in for the sky
         .replace('#include <opaque_fragment>', `#ifdef USE_FOG
   float wFres = 0.02 + 0.98 * pow(1.0 - max(dot(normal, wView), 0.0), 5.0);
-  outgoingLight = mix(outgoingLight, fogColor, wFres * ${f(W.skyReflect)});
+  outgoingLight = mix(outgoingLight, fogColor, wFres * ${glslNumber(W.skyReflect)});
   #endif
   #include <opaque_fragment>`);
     };

@@ -6,7 +6,7 @@ import {
   BRAIN_DENDRITE, BRAIN_AXON, BRAIN_SPIKE, BRAIN_LIGHT
 } from './1-config.js';
 import {
-  seededRandom, TWO_PI, tools
+  seededRandom, TWO_PI, tools, glslNumberFormat
 } from './2-core.js';
 import { scene, renderer } from './3-gfx.js';
 import { brains, SpikingNetwork } from './7a-ml.js';
@@ -32,7 +32,7 @@ function toShares(p) {
 }
 const CORE = toBrainSpace(new THREE.Vector3()), STEM_TOP = toBrainSpace(new THREE.Vector3(...BRAIN_LAYOUT.stem.top));
 
-const f = n => n.toFixed(4);
+const glslNumber = glslNumberFormat(4);
 
 const SPIKE_AGES_GLSL = `
   uniform vec2 uSpikeAges[${MAX_NEURONS}];   // seconds since each neuron's last two spikes
@@ -41,9 +41,9 @@ const SPIKE_AGES_GLSL = `
 const DEPTH_FADE_GLSL = `
   float depthFade(float viewZ) {
     vec3 towardViewer = vec3(modelViewMatrix[0][2], modelViewMatrix[1][2], modelViewMatrix[2][2]);
-    float halfDepth = length(towardViewer * vec3(${[BRAIN_LAYOUT.halfWidth, BRAIN_LAYOUT.dome, BRAIN_LAYOUT.halfLength].map(f).join(', ')}));
+    float halfDepth = length(towardViewer * vec3(${[BRAIN_LAYOUT.halfWidth, BRAIN_LAYOUT.dome, BRAIN_LAYOUT.halfLength].map(glslNumber).join(', ')}));
     float back = smoothstep(-halfDepth, halfDepth, modelViewMatrix[3].z - viewZ);
-    return 1.0 - back * ${f(BRAIN_LIGHT.backFade)};
+    return 1.0 - back * ${glslNumber(BRAIN_LIGHT.backFade)};
   }
 `;
 const SHADE_GLSL = `
@@ -51,7 +51,7 @@ const SHADE_GLSL = `
   vec3 shadeNeuron(vec3 base, vec3 normal, float glow) {
     float key = max(dot(normal, normalize(vec3(0.35, 0.65, 0.7))), 0.0);
     vec3 lit  = base * (0.35 + 0.85 * key + 0.15 * rimOf(normal));
-    return mix(lit, mix(base, vec3(1.0), ${f(BRAIN_LIGHT.whiten)}), glow);
+    return mix(lit, mix(base, vec3(1.0), ${glslNumber(BRAIN_LIGHT.whiten)}), glow);
   }
 `;
 
@@ -76,7 +76,7 @@ const FIBER_VERTEX = `
     float radius    = ribbon.y * length(modelMatrix[0].xyz);   // in metres, by the brain's own scale
     float minRadius = -mvPosition.z / (projectionMatrix[1][1] * uViewHeight);
     float drawn     = max(radius, minRadius);
-    vCoverage = max(radius / drawn, ${f(BRAIN_LIGHT.minCoverage)});
+    vCoverage = max(radius / drawn, ${glslNumber(BRAIN_LIGHT.minCoverage)});
     vFade   = depthFade(mvPosition.z);
     vColor  = fiberColor;
     vAcross = ribbon.x;
@@ -96,12 +96,12 @@ const FIBER_FRAGMENT = `
   #include <fog_pars_fragment>
   ${SHADE_GLSL}
   void main() {
-    vec2 behind = vSpikeAges * ${f(BRAIN_SPIKE.speed)} - vDist;   // how far the pulse has passed this point
-    vec2 pulses = step(0.0, behind) * exp(-max(behind, 0.0) / ${f(BRAIN_SPIKE.tail)});
+    vec2 behind = vSpikeAges * ${glslNumber(BRAIN_SPIKE.speed)} - vDist;   // how far the pulse has passed this point
+    vec2 pulses = step(0.0, behind) * exp(-max(behind, 0.0) / ${glslNumber(BRAIN_SPIKE.tail)});
     float glow  = max(pulses.x, pulses.y);
     vec3 normal = normalize(vSide * vAcross + vFront * sqrt(max(1.0 - vAcross * vAcross, 0.0)));
-    float edge  = 1.0 - smoothstep(${f(BRAIN_LIGHT.edgeStart)}, 1.0, abs(vAcross));
-    float alpha = mix(${f(BRAIN_LIGHT.restAlpha)} * vFade, 1.0, glow) * edge * vCoverage;
+    float edge  = 1.0 - smoothstep(${glslNumber(BRAIN_LIGHT.edgeStart)}, 1.0, abs(vAcross));
+    float alpha = mix(${glslNumber(BRAIN_LIGHT.restAlpha)} * vFade, 1.0, glow) * edge * vCoverage;
     gl_FragColor = vec4(shadeNeuron(vColor, normal, glow), alpha);
     #include <colorspace_fragment>
     #include <fog_fragment>
@@ -138,9 +138,9 @@ const CELL_FRAGMENT = `
   #include <fog_pars_fragment>
   ${SHADE_GLSL}
   void main() {
-    float glow = step(0.0, vSpikeAges.x) * exp(-max(vSpikeAges.x, 0.0) / ${f(BRAIN_SPIKE.cellFadeS)});
+    float glow = step(0.0, vSpikeAges.x) * exp(-max(vSpikeAges.x, 0.0) / ${glslNumber(BRAIN_SPIKE.cellFadeS)});
     vec3 normal = normalize(vNormal);
-    float glass = mix(${f(BRAIN_LIGHT.restAlpha)}, ${f(BRAIN_LIGHT.rimAlpha)}, rimOf(normal));
+    float glass = mix(${glslNumber(BRAIN_LIGHT.restAlpha)}, ${glslNumber(BRAIN_LIGHT.rimAlpha)}, rimOf(normal));
     gl_FragColor = vec4(shadeNeuron(vColor, normal, glow), mix(glass * vFade, 1.0, glow));
     #include <colorspace_fragment>
     #include <fog_fragment>

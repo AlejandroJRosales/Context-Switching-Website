@@ -10,7 +10,7 @@ import {
   SMALL_BUILDINGS
 } from './1c-small-buildings.js';
 import {
-  offsetRing, bounds, cellKey, ringArea, seededRandom, dedupeRing, orientRing, hash01, tools
+  offsetRing, bounds, cellKey, ringArea, seededRandom, dedupeRing, orientRing, hash01, tools, glslNumberFormat
 } from './2-core.js';
 import {
   cssColor, pushTri, pushQuad, detailOn, surfaceNoise, rgb, newBuf, bufGeom, castStaticShadow
@@ -383,7 +383,7 @@ export const facadeLit = { value: new THREE.Vector2(0, 0) };
 function facadeMaterial() {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true });
   m.extensions = { derivatives: true };
-  const P = DETAIL.prelit, F = DETAIL.facade, f = n => n.toFixed(3);
+  const P = DETAIL.prelit, F = DETAIL.facade, glslNumber = glslNumberFormat(3);
   m.onBeforeCompile = sh => {
     sh.uniforms.uFacadeLit = facadeLit;
     sh.uniforms.uDetailOn = detailOn;
@@ -432,10 +432,10 @@ function facadeMaterial() {
               // Before the glass, so windows stay clean
               if (uDetailOn > 0.5 && seed > 0.0) {
                 vec2 wallM = vec2(u, vFacadePos.y);
-                float grain = texture2D(uSurfaceNoise, wallM / ${f(F.grainM)}).b - 0.5;
-                float stain = texture2D(uSurfaceNoise, wallM / ${f(F.stainM)}).a - 0.5;
-                float runoff = texture2D(uSurfaceNoise, wallM / vec2(${f(F.runoffM[0])}, ${f(F.runoffM[1])}) + 0.37).a - 0.5;
-                diffuseColor.rgb *= max(0.0, 1.0 + 2.0 * (${f(F.grain)} * grain + ${f(F.stain)} * stain + ${f(F.runoff)} * runoff));
+                float grain = texture2D(uSurfaceNoise, wallM / ${glslNumber(F.grainM)}).b - 0.5;
+                float stain = texture2D(uSurfaceNoise, wallM / ${glslNumber(F.stainM)}).a - 0.5;
+                float runoff = texture2D(uSurfaceNoise, wallM / vec2(${glslNumber(F.runoffM[0])}, ${glslNumber(F.runoffM[1])}) + 0.37).a - 0.5;
+                diffuseColor.rgb *= max(0.0, 1.0 + 2.0 * (${glslNumber(F.grain)} * grain + ${glslNumber(F.stain)} * stain + ${glslNumber(F.runoff)} * runoff));
               }
               if (seed > 0.0 && h > 0.0 && h < wallH) {
                 float r1 = fract(seed * 7.13), r2 = fract(seed * 13.7), r3 = fract(seed * 29.3);
@@ -460,10 +460,10 @@ function facadeMaterial() {
                   lit = step(facadeHash(vec3(cell, 91.0, seed * 51.0)) + 0.0001, uFacadeLit.y);
                   litAvg = uFacadeLit.y;
                   if (uDetailOn > 0.5) {
-                    float fwx = ${f(F.frameW)} / bayW;
+                    float fwx = ${glslNumber(F.frameW)} / bayW;
                     float framed = facadeBox(fract(fx), 0.06 - fwx, 0.94 + fwx, ex)
-                      * facadeBox(h, 0.45 - ${f(F.frameW)}, gf - 0.75 + ${f(F.frameW)}, fwidth(h));
-                    wallK = mix(1.0, ${f(F.frame)}, max(0.0, framed - glass));
+                      * facadeBox(h, 0.45 - ${glslNumber(F.frameW)}, gf - 0.75 + ${glslNumber(F.frameW)}, fwidth(h));
+                    wallK = mix(1.0, ${glslNumber(F.frame)}, max(0.0, framed - glass));
                   }
                 } else {
                   // The jitter varies each building's storey height
@@ -486,19 +486,19 @@ function facadeMaterial() {
                   litAvg = uFacadeLit.x;
                   if (uDetailOn > 0.5) {
                     float cx = fract(fx), cy = fract(fy), mx = 1.0 / bayW, my = 1.0 / floorH;
-                    float fwx = ${f(F.frameW)} * mx, fwy = ${f(F.frameW)} * my;
+                    float fwx = ${glslNumber(F.frameW)} * mx, fwy = ${glslNumber(F.frameW)} * my;
                     float framed = facadeBox(cx, x0 - fwx, 1.0 - x0 + fwx, ex) * facadeBox(cy, y0 - fwy, y1 + fwy, ey) * whole;
                     float frame = max(0.0, framed - glass);
                     float punched = (1.0 - tall) * whole;
-                    float sillTop = y0 - fwy, sillLo = sillTop - ${f(F.sillH)} * my, sx = ${f(F.sillOut)} * mx;
+                    float sillTop = y0 - fwy, sillLo = sillTop - ${glslNumber(F.sillH)} * my, sx = ${glslNumber(F.sillOut)} * mx;
                     float sill = facadeBox(cx, x0 - fwx - sx, 1.0 - x0 + fwx + sx, ex) * facadeBox(cy, sillLo, sillTop, ey) * punched;
                     float below = sillLo - cy;
-                    float streakL = ${f(F.streakL)} * my * (0.35 + 0.65 * facadeHash(vec3(col, row, seed * 7.0)));
+                    float streakL = ${glslNumber(F.streakL)} * my * (0.35 + 0.65 * facadeHash(vec3(col, row, seed * 7.0)));
                     float streak = facadeBox(cx, x0 + fwx, 1.0 - x0 - fwx, ex) * step(0.0, below)
                       * (1.0 - smoothstep(0.0, streakL, below)) * punched;
-                    float ledge = facadeBox(cy, 0.0, ${f(F.ledgeH)} * my, ey) * (1.0 - tall);
-                    wallK = mix(1.0, ${f(F.frame)}, frame) * mix(1.0, ${f(F.sill)}, sill) * (1.0 - ${f(F.streak)} * streak)
-                      * mix(1.0, ${f(F.ledge)}, ledge);
+                    float ledge = facadeBox(cy, 0.0, ${glslNumber(F.ledgeH)} * my, ey) * (1.0 - tall);
+                    wallK = mix(1.0, ${glslNumber(F.frame)}, frame) * mix(1.0, ${glslNumber(F.sill)}, sill) * (1.0 - ${glslNumber(F.streak)} * streak)
+                      * mix(1.0, ${glslNumber(F.ledge)}, ledge);
                   }
                 }
 
@@ -514,10 +514,10 @@ function facadeMaterial() {
               }
               // Lit windows glow, so they skip the prelit darkening
               if (uDetailOn > 0.5 && seed > 0.0) {
-                float base = mix(${f(P.base)}, 1.0, smoothstep(0.0, ${f(P.baseH)}, h))
-                  * mix(${f(F.grime)}, 1.0, smoothstep(0.0, ${f(F.grimeH)}, h));
-                float eaves = mix(${f(P.eaves)}, 1.0, smoothstep(0.0, ${f(P.eavesH)}, wallH - h));
-                float nook = mix(${f(P.corner)}, 1.0, smoothstep(0.0, ${f(P.cornerW)}, min(vCorner.x, vCorner.y)));
+                float base = mix(${glslNumber(P.base)}, 1.0, smoothstep(0.0, ${glslNumber(P.baseH)}, h))
+                  * mix(${glslNumber(F.grime)}, 1.0, smoothstep(0.0, ${glslNumber(F.grimeH)}, h));
+                float eaves = mix(${glslNumber(P.eaves)}, 1.0, smoothstep(0.0, ${glslNumber(P.eavesH)}, wallH - h));
+                float nook = mix(${glslNumber(P.corner)}, 1.0, smoothstep(0.0, ${glslNumber(P.cornerW)}, min(vCorner.x, vCorner.y)));
                 diffuseColor.rgb *= base * eaves * nook;
               }
             }`)

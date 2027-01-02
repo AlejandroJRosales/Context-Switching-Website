@@ -227,7 +227,7 @@ export function applyCollision() {
   }
   showCollision(collisionChoice);
 }
-export const collision = draftSetting(() => collisionChoice, showCollision, choice => {
+const collisionSetting = draftSetting(() => collisionChoice, showCollision, choice => {
   collisionChoice = choice;
   applyCollision();
   invalidate();
@@ -274,6 +274,6 @@ export function bindSettingsChips() {
   });
   bindToggle(hudBtnEl, draftSetting(() => hudOn, on => showPressed(hudBtnEl, on), setHud));
   bindChip(gfxEl, quality, () => nextIn(GRAPHICS_LEVELS, quality.value));
-  bindChip(collisionEl, collision, () => nextIn(COLLISION_ORDER, collision.value));
-  collisionEl.addEventListener('click', () => { if (!COLLISION_MODES[collision.value].hits) animalDamage.choose(false); });
+  bindChip(collisionEl, collisionSetting, () => nextIn(COLLISION_ORDER, collisionSetting.value));
+  collisionEl.addEventListener('click', () => { if (!COLLISION_MODES[collisionSetting.value].hits) animalDamage.choose(false); });
 }

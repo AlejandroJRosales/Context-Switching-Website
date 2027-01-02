@@ -3,8 +3,11 @@ import * as THREE from 'three';
 import {
   TREE_OCCLUSION
 } from './1-config.js';
+import {
+  glslNumberFormat
+} from './2-core.js';
 
-const f = x => x.toFixed(4);
+const glslNumber = glslNumberFormat(4);
 
 export function fullScreenPass(material) {
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
@@ -23,7 +26,7 @@ const passMaterial = (uniforms, fragmentShader) => new THREE.ShaderMaterial({
 });
 
 // Red holds the light left, green and blue the distance that keeps the blur inside one surface
-const DISTANCE_GLSL = `const float FADE_END = ${f(TREE_OCCLUSION.fadeM[1])};
+const DISTANCE_GLSL = `const float FADE_END = ${glslNumber(TREE_OCCLUSION.fadeM[1])};
 vec2 packDistance(float metres) {
   float share = clamp(metres / FADE_END, 0.0, 1.0) * 255.0;
   return vec2(floor(share) / 255.0, fract(share));
@@ -62,19 +65,19 @@ void main() {
   vec3 above = viewAt(pixel + ivec2(0, 1), size) - centre, below = centre - viewAt(pixel - ivec2(0, 1), size);
   vec3 normal = normalize(cross(abs(left.z) < abs(right.z) ? left : right, abs(below.z) < abs(above.z) ? below : above));
 
-  float reach = min(${f(A.radiusM)} * float(size.y) / (2.0 * uHalfTan.y * metres), ${f(A.maxScreen)} * float(size.y));
+  float reach = min(${glslNumber(A.radiusM)} * float(size.y) / (2.0 * uHalfTan.y * metres), ${glslNumber(A.maxScreen)} * float(size.y));
   // Interleaved gradient noise, after Jorge Jimenez
   float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  float bias = (${f(A.biasM)} + ${f(A.biasPerM)} * metres) / ${f(A.radiusM)};
+  float bias = (${glslNumber(A.biasM)} + ${glslNumber(A.biasPerM)} * metres) / ${glslNumber(A.radiusM)};
   float blocked = 0.0;
   for (int i = 0; i < SAMPLES; i++) {
-    float share = (float(i) + 0.5) / float(SAMPLES), angle = turn + share * ${f(A.turns)} * 6.2831853;
-    vec3 toward = (viewAt(pixel + ivec2(reach * share * vec2(cos(angle), sin(angle))), size) - centre) / ${f(A.radiusM)};
+    float share = (float(i) + 0.5) / float(SAMPLES), angle = turn + share * ${glslNumber(A.turns)} * 6.2831853;
+    vec3 toward = (viewAt(pixel + ivec2(reach * share * vec2(cos(angle), sin(angle))), size) - centre) / ${glslNumber(A.radiusM)};
     float far2 = dot(toward, toward), falloff = max(1.0 - far2, 0.0);
     blocked += falloff * falloff * falloff * max(dot(toward, normal) - bias, 0.0) / (far2 + 0.01);
   }
-  float light = max(1.0 - ${f(A.strength)} * blocked / float(SAMPLES), ${f(A.least)});
-  light = mix(light, 1.0, smoothstep(${f(A.fadeM[0])}, FADE_END, metres));
+  float light = max(1.0 - ${glslNumber(A.strength)} * blocked / float(SAMPLES), ${glslNumber(A.least)});
+  light = mix(light, 1.0, smoothstep(${glslNumber(A.fadeM[0])}, FADE_END, metres));
   gl_FragColor = vec4(light, packDistance(metres), 1.0);
 }`;
 }
@@ -92,7 +95,7 @@ void main() {
     if (i == 0) continue;
     vec4 texel = texelFetch(tLight, clamp(pixel + uAxis * i, ivec2(0), last), 0);
     float steps = abs(float(i));
-    float apart = abs(unpackDistance(texel.gb) - metres) / (${f(TREE_OCCLUSION.blurSlope)} * metres * steps);
+    float apart = abs(unpackDistance(texel.gb) - metres) / (${glslNumber(TREE_OCCLUSION.blurSlope)} * metres * steps);
     float weight = (1.0 - steps / float(BLUR + 1)) * max(1.0 - apart, 0.0);
     light += texel.r * weight;
     weights += weight;
@@ -174,8 +177,8 @@ export const treeOcclusion = {
 // Only shade should lose sky light, so bright sunlit pixels keep most of theirs
 export const SHADE_TREES_GLSL = `uniform sampler2D tTreeLight;
 vec3 shadeTrees(vec3 color, float tree, vec2 at) {
-  float bright = smoothstep(${f(TREE_OCCLUSION.sunlit[0])}, ${f(TREE_OCCLUSION.sunlit[1])}, dot(color, vec3(0.2126, 0.7152, 0.0722)));
-  float light = mix(texture2D(tTreeLight, at).r, 1.0, ${f(TREE_OCCLUSION.sunlitKeep)} * bright);
+  float bright = smoothstep(${glslNumber(TREE_OCCLUSION.sunlit[0])}, ${glslNumber(TREE_OCCLUSION.sunlit[1])}, dot(color, vec3(0.2126, 0.7152, 0.0722)));
+  float light = mix(texture2D(tTreeLight, at).r, 1.0, ${glslNumber(TREE_OCCLUSION.sunlitKeep)} * bright);
   return color * mix(1.0, light, tree);
 }
 `;

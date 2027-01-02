@@ -6,7 +6,7 @@ import {
   WILD_LOOK, STATIC_SHADOW_LAYER, GRAPHICS_LEVELS, MIN_WAY_WIDTH
 } from './1-config.js';
 import {
-  wrapAngle, smooth01, tools
+  wrapAngle, smooth01, tools, glslNumberFormat
 } from './2-core.js';
 import {
   treeOcclusion, SHADE_TREES_GLSL, fullScreenPass, FULL_SCREEN_VERTEX
@@ -412,7 +412,7 @@ const SURFACE_STRENGTH = [DETAIL.ground.natural, DETAIL.ground.road, DETAIL.grou
 // Apply it last, so its cache key wraps every earlier patch
 export function groundDetail(mat, surface) {
   const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
-  const G = DETAIL.ground, f = n => n.toFixed(3);
+  const G = DETAIL.ground, glslNumber = glslNumberFormat(3);
   const uniforms = { uDetailOn: detailOn, uSurfaceNoise: surfaceNoise, uSurface: { value: surface },
     uSurfaceStrength: { value: SURFACE_STRENGTH[surface] } };
   mat.onBeforeCompile = (sh, r) => {
@@ -423,20 +423,20 @@ export function groundDetail(mat, surface) {
     sh.fragmentShader = 'uniform float uDetailOn, uSurface, uSurfaceStrength;\nuniform sampler2D uSurfaceNoise;\nvarying vec3 vDetailPos;\n' +
       sh.fragmentShader.replace('#include <alphamap_fragment>', `
   if (uDetailOn > 0.5) {
-    float dFade = 1.0 - smoothstep(${f(G.fade[0])}, ${f(G.fade[1])}, distance(vDetailPos, cameraPosition));
+    float dFade = 1.0 - smoothstep(${glslNumber(G.fade[0])}, ${glslNumber(G.fade[1])}, distance(vDetailPos, cameraPosition));
     if (dFade > 0.0) {
-      vec3 dNear = texture2D(uSurfaceNoise, vDetailPos.xz * ${f(1 / G.tile[0])}).rgb - 0.5;
-      vec3 dFar = texture2D(uSurfaceNoise, vDetailPos.xz * ${f(1 / G.tile[1])} + 0.37).rgb - 0.5;
+      vec3 dNear = texture2D(uSurfaceNoise, vDetailPos.xz * ${glslNumber(1 / G.tile[0])}).rgb - 0.5;
+      vec3 dFar = texture2D(uSurfaceNoise, vDetailPos.xz * ${glslNumber(1 / G.tile[1])} + 0.37).rgb - 0.5;
       float dn, df;
       if (uSurface < 0.5) {
-        float green = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * ${f(G.greenK)}, 0.0, 1.0);
+        float green = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * ${glslNumber(G.greenK)}, 0.0, 1.0);
         dn = mix(dNear.b, dNear.r, green); df = mix(dFar.b, dFar.r, green);
       } else if (uSurface < 1.5) { dn = dNear.g; df = dFar.g; }
       else { dn = dNear.b; df = dFar.b; }
       diffuseColor.rgb *= max(0.0, 1.0 + 2.0 * uSurfaceStrength * dFade * (dn + 0.6 * df));
     }
     // Past the fade a road was one flat colour. Natural ground already varies through lookGround
-    if (uSurface > 0.5) diffuseColor.rgb *= 1.0 + 2.0 * ${f(G.wear)} * (texture2D(uSurfaceNoise, vDetailPos.xz / ${f(G.wearM)}).a - 0.5);
+    if (uSurface > 0.5) diffuseColor.rgb *= 1.0 + 2.0 * ${glslNumber(G.wear)} * (texture2D(uSurfaceNoise, vDetailPos.xz / ${glslNumber(G.wearM)}).a - 0.5);
   }
 #include <alphamap_fragment>`);
   };

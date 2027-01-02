@@ -99,9 +99,9 @@ function sheet(rows, ends = null) {
 }
 
 // `paint` is white for bodies that take an instance colour
-export function carBodyGeometry(C, paint, detail) {
-  const K = CAR_PAINT, L = C.len / 2, parts = new PaintedParts();
-  const archR = C.wheelR + C.archGap, metal = { grain: [2, 2, 2], mottle: 0.1, takesInstanceColor: true }, plain = { grain: [3, 3, 3], mottle: 0.15 };
+export function carBodyGeometry(shape, paint, detail) {
+  const palette = CAR_PAINT, halfLength = shape.len / 2, parts = new PaintedParts();
+  const archR = shape.wheelR + shape.archGap, metal = { grain: [2, 2, 2], mottle: 0.1, takesInstanceColor: true }, plain = { grain: [3, 3, 3], mottle: 0.15 };
   const at = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
   const block = (w, h, d, bevel, color, x, y, z, look = plain) => parts.add(softBox(w, h, d, bevel), color, { matrix: at(x, y, z), ...look });
   const trim = (w, h, d, color, x, y, z) => parts.add(new THREE.BoxGeometry(w, h, d), color, { matrix: at(x, y, z), ...plain });
@@ -111,79 +111,79 @@ export function carBodyGeometry(C, paint, detail) {
   };
 
   const edgeAt = z => {
-    const over = C.axles.map(c => archR * archR - (z - c) * (z - c)).find(h => h > 1e-6);
-    return over === undefined ? C.sill : Math.max(C.sill, C.wheelR + Math.sqrt(over));
+    const over = shape.axles.map(c => archR * archR - (z - c) * (z - c)).find(h => h > 1e-6);
+    return over === undefined ? shape.sill : Math.max(shape.sill, shape.wheelR + Math.sqrt(over));
   };
   const sidePoint = (z, k) => {
-    const low = edgeAt(z), [up, out] = C.side[k];
-    return [out * keyed(C.plan, z), low + (keyed(C.top, z) - low) * up, z];
+    const low = edgeAt(z), [up, out] = shape.side[k];
+    return [out * keyed(shape.plan, z), low + (keyed(shape.top, z) - low) * up, z];
   };
-  const stations = [...new Set([...C.top, ...C.plan].map(([z]) => z).filter(z => C.axles.every(c => Math.abs(z - c) > archR + 0.03))
-    .concat(C.axles.flatMap(c => Array.from({ length: detail.archSteps + 1 }, (_, i) => c - archR * Math.cos(i / detail.archSteps * Math.PI)))))].sort((a, b) => a - b);
+  const stations = [...new Set([...shape.top, ...shape.plan].map(([z]) => z).filter(z => shape.axles.every(c => Math.abs(z - c) > archR + 0.03))
+    .concat(shape.axles.flatMap(c => Array.from({ length: detail.archSteps + 1 }, (_, i) => c - archR * Math.cos(i / detail.archSteps * Math.PI)))))].sort((a, b) => a - b);
   const deckAt = (z, inBed) => {
-    const wide = keyed(C.plan, z), high = keyed(C.top, z);
-    if (!inBed) return C.deck.map(([out, lift]) => [out * wide, high + lift, z]);
-    const x = C.bed.half * wide;
-    return [[x, high, z], [x, C.bed.floor, z], [0, C.bed.floor, z]];
+    const wide = keyed(shape.plan, z), high = keyed(shape.top, z);
+    if (!inBed) return shape.deck.map(([out, lift]) => [out * wide, high + lift, z]);
+    const x = shape.bed.half * wide;
+    return [[x, high, z], [x, shape.bed.floor, z], [0, shape.bed.floor, z]];
   };
   const section = ([z, inBed]) => {
-    const half = [...C.side.map((_, k) => sidePoint(z, k)), ...deckAt(z, inBed)];
+    const half = [...shape.side.map((_, k) => sidePoint(z, k)), ...deckAt(z, inBed)];
     return [...half, ...half.slice(0, -1).reverse().map(([x, y, w]) => [-x, y, w])];
   };
   // Each end of a bed has two sections at one z, which makes its front wall and tailgate
-  const sections = !C.bed ? stations.map(z => [z, false]) : [
-    ...stations.filter(z => z < C.bed.front).map(z => [z, false]), [C.bed.front, false],
-    [C.bed.front, true], ...stations.filter(z => z > C.bed.front && z < C.bed.back).map(z => [z, true]), [C.bed.back, true],
-    [C.bed.back, false], ...stations.filter(z => z > C.bed.back).map(z => [z, false])
+  const sections = !shape.bed ? stations.map(z => [z, false]) : [
+    ...stations.filter(z => z < shape.bed.front).map(z => [z, false]), [shape.bed.front, false],
+    [shape.bed.front, true], ...stations.filter(z => z > shape.bed.front && z < shape.bed.back).map(z => [z, true]), [shape.bed.back, true],
+    [shape.bed.back, false], ...stations.filter(z => z > shape.bed.back).map(z => [z, false])
   ];
-  const onBedFloor = p => C.bed !== null && p.y === Math.fround(C.bed.floor) && p.z >= Math.fround(C.bed.front) && p.z <= Math.fround(C.bed.back);
-  parts.add(sheet(sections.map(section), [[0, C.endY, -L - 0.02], [0, C.endY, L + 0.02]]), paint,
-    { ...metal, shade: p => onBedFloor(p) ? BED_FLOOR_SHADE : 0.72 + 0.28 * clamp01((p.y - C.sill) / 0.3) });
+  const onBedFloor = p => shape.bed !== null && p.y === Math.fround(shape.bed.floor) && p.z >= Math.fround(shape.bed.front) && p.z <= Math.fround(shape.bed.back);
+  parts.add(sheet(sections.map(section), [[0, shape.endY, -halfLength - 0.02], [0, shape.endY, halfLength + 0.02]]), paint,
+    { ...metal, shade: p => onBedFloor(p) ? BED_FLOOR_SHADE : 0.72 + 0.28 * clamp01((p.y - shape.sill) / 0.3) });
   for (const s of [-1, 1]) {
-    const across = stations.map(z => { const y = edgeAt(z); return [[s * 0.98 * keyed(C.plan, z), y, z], [s * C.core, y, z], [s * C.core, C.sill, z]]; });
-    parts.add(sheet(s > 0 ? across.reverse() : across), K.dark, plain);   // reversed on the right, so both face outward
+    const across = stations.map(z => { const y = edgeAt(z); return [[s * 0.98 * keyed(shape.plan, z), y, z], [s * shape.core, y, z], [s * shape.core, shape.sill, z]]; });
+    parts.add(sheet(s > 0 ? across.reverse() : across), palette.dark, plain);   // reversed on the right, so both face outward
   }
-  trim(2 * C.core, 0.2, C.len - 0.1, K.dark, 0, C.sill + 0.1, 0);
+  trim(2 * shape.core, 0.2, shape.len - 0.1, palette.dark, 0, shape.sill + 0.1, 0);
 
   const ring = ([half, front, back, y]) => {
     const c = 0.12;
     return [[half, y, front + c], [half, y, back - c], [half - c, y, back], [-half + c, y, back], [-half, y, back - c], [-half, y, front + c], [-half + c, y, front], [half - c, y, front], [half, y, front + c]];
   };
-  const [low, high] = C.windows, lowRing = ring(low), highRing = ring(high);
-  parts.add(sheet([highRing, lowRing]), K.glass, { grain: [1, 1, 1], mottle: 0.12, shade: p => p.y > 1 ? 1.25 : 0.9 });
+  const [low, high] = shape.windows, lowRing = ring(low), highRing = ring(high);
+  parts.add(sheet([highRing, lowRing]), palette.glass, { grain: [1, 1, 1], mottle: 0.12, shade: p => p.y > 1 ? 1.25 : 0.9 });
   for (const i of [0, 1, 4, 5]) bar(lowRing[i], highRing[i], 0.07, 0.09, paint, metal);
-  if (C.midPillar) for (const s of [-1, 1]) bar([s * low[0], low[3], C.midPillar[0]], [s * high[0], high[3], C.midPillar[1]], 0.05, 0.08, paint, metal);
+  if (shape.midPillar) for (const s of [-1, 1]) bar([s * low[0], low[3], shape.midPillar[0]], [s * high[0], high[3], shape.midPillar[1]], 0.05, 0.08, paint, metal);
   const roofLen = high[2] - high[1];
-  block(2 * high[0] + 0.06, 0.09, roofLen + 0.08, 0.04, paint, 0, C.roof - 0.045, (high[1] + high[2]) / 2, metal);
+  block(2 * high[0] + 0.06, 0.09, roofLen + 0.08, 0.04, paint, 0, shape.roof - 0.045, (high[1] + high[2]) / 2, metal);
 
   const lamp = ([w, h, x, y], color, s, z) => trim(w, h, 0.08, color, s * x, y, z);
   for (const s of [-1, 1]) {
-    for (const z of C.doorGaps) {
-      const edge = dz => C.side.map((_, k) => { const [x, y] = sidePoint(z, k); return [s * (x + GAP.proud), y, z + dz]; });
-      parts.add(sheet([edge(-s * GAP.width / 2), edge(s * GAP.width / 2)]), K.dark, plain);   // this row order makes both sides face outward
+    for (const z of shape.doorGaps) {
+      const edge = dz => shape.side.map((_, k) => { const [x, y] = sidePoint(z, k); return [s * (x + GAP.proud), y, z + dz]; });
+      parts.add(sheet([edge(-s * GAP.width / 2), edge(s * GAP.width / 2)]), palette.dark, plain);   // this row order makes both sides face outward
     }
-    for (const z of C.handles.zs) trim(0.03, 0.03, 0.13, K.trim, s * C.handles.x, C.handles.y, z);
-    block(C.wid + 0.02, 0.17, 0.16, 0.06, K.trim, 0, C.bumperY, s * (L - 0.02));
-    lamp(C.headlight, K.head, s, -L + 0.005);
-    lamp(C.tailLight, K.tail, s, L - 0.005);
+    for (const z of shape.handles.zs) trim(0.03, 0.03, 0.13, palette.trim, s * shape.handles.x, shape.handles.y, z);
+    block(shape.wid + 0.02, 0.17, 0.16, 0.06, palette.trim, 0, shape.bumperY, s * (halfLength - 0.02));
+    lamp(shape.headlight, palette.head, s, -halfLength + 0.005);
+    lamp(shape.tailLight, palette.tail, s, halfLength - 0.005);
   }
-  const [grilleW, grilleH, grilleY] = C.grille;
-  trim(grilleW, grilleH, 0.06, K.dark, 0, grilleY, -L);
+  const [grilleW, grilleH, grilleY] = shape.grille;
+  trim(grilleW, grilleH, 0.06, palette.dark, 0, grilleY, -halfLength);
   return parts.geometry();
 }
 
-export function carWheelGeometry(C, detail) {
-  const K = CAR_PAINT, parts = new PaintedParts(), look = { grain: [4, 4, 4], mottle: 0.15 };
+export function carWheelGeometry(shape, detail) {
+  const palette = CAR_PAINT, parts = new PaintedParts(), look = { grain: [4, 4, 4], mottle: 0.15 };
   const turned = (outline, color) => parts.add(new THREE.LatheGeometry(outline.map(([r, y]) => new THREE.Vector2(r, y)), detail.wheelSides), color, look);
   const mirrored = outline => outline.map(([r, y]) => [r, -y]).reverse();
-  turned([...detail.tyre, ...mirrored(detail.tyre)], K.tyre);
-  for (const outline of [detail.hub, mirrored(detail.hub)]) turned(outline, K.hub);
+  turned([...detail.tyre, ...mirrored(detail.tyre)], palette.tyre);
+  for (const outline of [detail.hub, mirrored(detail.hub)]) turned(outline, palette.hub);
   // So the wheel can be seen turning
   if (detail.hubSlots) for (let i = 0; i < 5; i++) for (const s of [-1, 1]) {
     const a = i / 5 * 2 * Math.PI;
-    parts.add(new THREE.PlaneGeometry(0.045, 0.045).rotateX(-s * Math.PI / 2), K.dark, { matrix: new THREE.Matrix4().makeTranslation(Math.cos(a) * 0.145, s * 0.086, Math.sin(a) * 0.145), ...look });
+    parts.add(new THREE.PlaneGeometry(0.045, 0.045).rotateX(-s * Math.PI / 2), palette.dark, { matrix: new THREE.Matrix4().makeTranslation(Math.cos(a) * 0.145, s * 0.086, Math.sin(a) * 0.145), ...look });
   }
-  const size = C.wheelR / WHEEL_R;
+  const size = shape.wheelR / WHEEL_R;
   return parts.geometry().rotateZ(Math.PI / 2).scale(size, size, size);
 }
 

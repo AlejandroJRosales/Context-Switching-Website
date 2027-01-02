@@ -4,7 +4,7 @@ import {
   MIX_GREEN_PULL, MIX_EDGE_FADE, WILD_LOOK, DEFAULT_SEED, TERRAIN_CELL_M, NPC_UNIT, COAST_SEA, COAST_LAND, COAST_WOBBLE, ISLAND_SHARE
 } from './1-config.js';
 import {
-  clamp01, smooth01, smoothstep, wrapAngle, solarVector, invalidate, mulberry32
+  clamp01, smooth01, smoothstep, wrapAngle, solarVector, invalidate, mulberry32, glslNumberFormat
 } from './2-core.js';
 import {
   renderer, sunShade, cellCull, groundDetail, SURFACE
@@ -526,7 +526,7 @@ export const groundLook = {
   glsl(rgb) { const c = this.color(rgb); return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; },
 
   fragmentHeader() {
-    const C = WILD_LOOK.colors, B = WILD_LOOK.biome, R = WILD_LOOK.rockRelief, g = c => this.glsl(c), f = x => x.toFixed(5);
+    const C = WILD_LOOK.colors, B = WILD_LOOK.biome, R = WILD_LOOK.rockRelief, g = c => this.glsl(c), glslNumber = glslNumberFormat(5);
     return `uniform sampler2D uBakeMap;
 uniform vec4 uBakeBox;
 uniform float uLookSea, uLookPeak;
@@ -558,15 +558,15 @@ vec4 rockNoise(vec3 p) {
 void addRockLayer(inout vec4 relief, vec3 w, float size, float share, float pixelM) {
   // Turned off the axes, so the noise's grid does not show, and squashed in height into strata
   const mat3 turn = mat3(0.0, 0.8, 0.6, -0.8, 0.36, -0.48, -0.6, -0.48, 0.64);
-  const vec3 strata = vec3(1.0, ${f(R.strata)}, 1.0);
-  vec4 n = rockNoise(turn * (w * strata / size + ${f(R.warp)} * relief.xyz));
-  relief += share * (1.0 - smoothstep(${f(R.pixelFade[0])}, ${f(R.pixelFade[1])}, pixelM / size))
+  const vec3 strata = vec3(1.0, ${glslNumber(R.strata)}, 1.0);
+  vec4 n = rockNoise(turn * (w * strata / size + ${glslNumber(R.warp)} * relief.xyz));
+  relief += share * (1.0 - smoothstep(${glslNumber(R.pixelFade[0])}, ${glslNumber(R.pixelFade[1])}, pixelM / size))
     * vec4(2.0 * (n.xyz * turn) * strata, 2.0 * n.w - 1.0);
 }
 // The slope in xyz, and the height from -1 to 1 in w. In 3D, so cliffs do not stretch it
 vec4 rockRelief(vec3 w, float pixelM) {
   vec4 relief = vec4(0.0);
-${R.sizes.map((size, k) => `  addRockLayer(relief, w, ${f(size)}, ${f(R.shares[k])}, pixelM);`).join('\n')}
+${R.sizes.map((size, k) => `  addRockLayer(relief, w, ${glslNumber(size)}, ${glslNumber(R.shares[k])}, pixelM);`).join('\n')}
   return relief;
 }
 // Sand and seabed only where shore, rock on slopes and above the treeline. The last argument gives the share of bare rock
@@ -575,12 +575,12 @@ vec3 lookGround(vec3 w, vec3 n, float forest, float shore, out float rock) {
   float d = lookNoise(w.xz * 2.0) * 0.15 + lookNoise(w.xz * 0.35) * 0.35 + lookNoise(w.xz * 0.06) * 0.3 + lookNoise(w.xz * 0.012) * 0.2;
   vec3 c = mix(${g(C.grass)}, ${g(C.dry)}, smoothstep(0.45, 0.8, d) * 0.8);
   c = mix(c, ${g(C.forest)}, forest);
-  c = mix(c, ${g(C.sand)}, (1.0 - smoothstep(${f(B.beach * 0.5)}, ${f(B.beach)} + d * 3.0, y)) * shore);
+  c = mix(c, ${g(C.sand)}, (1.0 - smoothstep(${glslNumber(B.beach * 0.5)}, ${glslNumber(B.beach)} + d * 3.0, y)) * shore);
   c = mix(c, ${g(C.seabed)}, (1.0 - smoothstep(-4.0, 0.0, y)) * shore);
-  float alpine = smoothstep(uLookPeak * ${f(B.treeline * 0.85)}, uLookPeak * ${f(B.treeline * 1.2)}, y + d * 40.0);
+  float alpine = smoothstep(uLookPeak * ${glslNumber(B.treeline * 0.85)}, uLookPeak * ${glslNumber(B.treeline * 1.2)}, y + d * 40.0);
   rock = max(smoothstep(0.28, 0.45, slope + d * 0.1), alpine * 0.7);
   c = mix(c, ${g(C.rock)} * (0.75 + 0.5 * d), rock);
-  float snow = smoothstep(uLookPeak * ${f(B.snowline)}, uLookPeak * ${f(B.snowline * 1.12)}, y + d * 60.0)
+  float snow = smoothstep(uLookPeak * ${glslNumber(B.snowline)}, uLookPeak * ${glslNumber(B.snowline * 1.12)}, y + d * 60.0)
     * (1.0 - smoothstep(0.45, 0.65, slope));
   rock *= 1.0 - snow;
   return mix(c, ${g(C.snow)}, snow);

@@ -629,7 +629,7 @@ class AnimalRenderer {
   update(animals, deltaTime, corpses = ecosystem.corpses) {
     updateNpcFrustum();
     this.beginPass(deltaTime);
-    const d = this._draw, lod2 = perf.npcLodDist * perf.npcLodDist;
+    const lod2 = perf.npcLodDist * perf.npcLodDist;
     const lists = this._lists;
     lists[0] = animals; lists[1] = corpses;
     for (let li = 0; li < lists.length; li++) for (const a of lists[li]) {
