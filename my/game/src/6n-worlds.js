@@ -24,7 +24,7 @@ import {
   layers, addWildLayer, clearWildLayers
 } from './6b-layers.js';
 import {
-  waterClip, cityWater, paving
+  cityWater, paving
 } from './6c-ground-maps.js';
 import {
   HeightGrid, boxBlur, groundBake, groundLook, heightMesh, shoreline, coastHeight, wildTerrain
@@ -78,8 +78,6 @@ export class CityWorld {
     const f = this.features;
     // The base reaches past the radius, where the wilderness world walks on
     const h = elevation.halfFor(this.radius);
-    cityWater.build(f, -h, -h, h, h);
-    waterClip.set(cityWater);
     this.buildWaterBed();
     places.build(f);
     this.buildGreens(f.areas);
@@ -132,14 +130,14 @@ export class CityWorld {
 
   // Bridges are roads stamped dry, so they stay at the surface
   heightAt(x, z) { return this.surfaceAt(x, z) - cityWater.depthAt(x, z); }
-  surfaceAt(x, z) { return elevation.at(x, z) + (cityWater.wetAt(x, z) ? 0 : paving.liftAt(x, z)); }
+  surfaceAt(x, z) { return cityWater.wetAt(x, z) ? elevation.at(x, z) : paving.topAt(x, z); }
   isWater(x, z) { return cityWater.wetAt(x, z); }
 
   // Water reports its surface with the bed as `dip`, so everyone swims alike
   surface(x, z, out) {
     const patch = this.patchAt(x, z);
     if (patch !== PATCH.other) {
-      out.base = elevation.at(x, z) + (patch === PATCH.bare ? 0 : paving.liftAt(x, z));
+      out.base = patch === PATCH.bare ? elevation.at(x, z) : paving.topAt(x, z);
       out.dip = 0;
       out.float = WILD_FLOAT_DEPTH;
       return;

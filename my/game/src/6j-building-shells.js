@@ -4,7 +4,7 @@ import {
   WALL_MATERIAL_COLOR, ROOF_MATERIAL_COLOR, WALL_T, WALL_T_MIN, GRID_CELL, DOOR_W, DOOR_MIN_W, PIER, PIER_MIN,
   CITY_WALL_COLORS, ROAD_NEAR, ROAD_FAR, ENTRANCE_REACH, ROAD_CELL, FRAME_W, METERS_PER_LVL, FACADE_FLOOR_JITTER_M, FACADE_SILL_M,
   FACADE_WIN_H_M, FACADE_CURTAIN_SILL_M, FACADE_CURTAIN_TOP_GAP_M, FACADE_TALL_M, DETAIL, SMALL_BUILDING_M2,
-  BUILDING_CHUNK_M, ROOF_SHAPE, CEIL_GAP, HEAD_CLEAR, EYE_HEIGHT, DOOR_H, SIGN_MAX, FLOOR_Y
+  BUILDING_CHUNK_M, ROOF_SHAPE, CEIL_GAP, HEAD_CLEAR, EYE_HEIGHT, DOOR_H, SIGN_MAX, FLOOR_Y, LAYER_Y
 } from './1-config.js';
 import {
   SMALL_BUILDINGS
@@ -646,8 +646,8 @@ export const smallBuildings = {
       const wallTop = height - spec.pitch;
 
       for (const { x: [x0, x1], z: [z0, z1], y: [y0, y1], color, solid, blocksSight, underside } of spec.parts(hu, hv, wallTop)) {
-        // Ground parts reach the lowest point, so none floats on a slope
-        const base = y0 === 0 ? groundLow : groundHigh + y0, top = groundHigh + y1;
+        // Ground parts reach the lowest point and the street, so none floats
+        const base = y0 === 0 ? groundLow + LAYER_Y.road : groundHigh + y0, top = groundHigh + y1;
         const corners = [at(x0, z0), at(x1, z0), at(x1, z1), at(x0, z1)];
         if (color !== undefined) {
           const c = rgb(color), [mx, mz] = at((x0 + x1) / 2, (z0 + z1) / 2);
@@ -738,7 +738,7 @@ function shellRecord(outer, foot, ring, tags, index) {
   return {
     pts: outer, holes, ...bounds(outer), cap,
     base: b0, top: wallTop + gHi, ceil: wallTop + gHi - CEIL_GAP, floor: b0,
-    ground: gHi, foot: raised ? b0 : gLo, raised,
+    ground: gHi, foot: raised ? b0 : gLo + LAYER_Y.road, raised,   // down to the street, which a footprint may overlap
     roofTop: top + gHi, roofShape, obb, tags, doors: [], doorTop: 0, throat: null, throats: [],
     R: null, signDoors: null, index
   };

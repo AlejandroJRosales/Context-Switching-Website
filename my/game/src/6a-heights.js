@@ -36,10 +36,10 @@ export const elevation = {
   // The square a world of this radius builds on, up to ELEV_MARGIN past it where heights were measured
   halfFor(radius) { return this.active ? Math.min(radius + ELEV_MARGIN, this.half) : radius; },
 
-  at(x, z) {
-    if (!this.active) return 0;
-    return gridHeight(this.data, this.n, this.n, (x + this.half) / this.step, (z + this.half) / this.step);
-  },
+  at(x, z) { return this.active ? this.sample(this.data, x, z) : 0; },
+
+  // `nodes` holds one value per measured height
+  sample(nodes, x, z) { return gridHeight(nodes, this.n, this.n, (x + this.half) / this.step, (z + this.half) / this.step); },
 
   // Taken across a whole step each side, so shading flows over the triangles instead of showing each one
   normalAt(x, z, out, o) {
@@ -79,8 +79,9 @@ function clipPolygon(polygon, a, b, c) {
   return kept;
 }
 
-// Cut along the ground mesh's own triangles, so the ground cannot show through on a slope
-export function drape(g) {
+// Cut along the ground mesh's own triangles, so the ground cannot show through on a slope.
+// `rise` is an optional extra height per measured node
+export function drape(g, rise = null) {
   const P = g.attributes.position.array, C = g.attributes.color.array;
   const { half, step } = elevation, last = elevation.n - 1;
   let pos = new Float32Array(Math.max(1024, P.length * 2)), col = new Float32Array(pos.length), nor = new Float32Array(pos.length);
@@ -94,7 +95,7 @@ export function drape(g) {
       if (n + 9 > pos.length) { pos = grown(pos); col = grown(col); nor = grown(nor); }
       for (const [u, v] of [a, b, c]) {
         const x = u * step - half, z = v * step - half;
-        pos[n] = x; pos[n + 1] = P[t + 1] + elevation.at(x, z); pos[n + 2] = z;
+        pos[n] = x; pos[n + 1] = P[t + 1] + elevation.at(x, z) + (rise ? elevation.sample(rise, x, z) : 0); pos[n + 2] = z;
         col[n] = C[t]; col[n + 1] = C[t + 1]; col[n + 2] = C[t + 2];
         elevation.normalAt(x, z, nor, n);
         n += 3;
@@ -115,8 +116,9 @@ export function drape(g) {
       for (let j = j0; j <= j1; j++) {
         const square = clipPolygon(clipPolygon(column, 0, 1, j), 0, -1, -j - 1);
         // Close to flat needs no diagonal cut, which saves triangles on level streets
-        const k = j * (last + 1) + i, D = elevation.data;
-        if (Math.abs(D[k] + D[k + last + 2] - D[k + 1] - D[k + last + 1]) < ELEV_FLAT_M) { emit(square, t); continue; }
+        const k = j * (last + 1) + i;
+        const flat = D => Math.abs(D[k] + D[k + last + 2] - D[k + 1] - D[k + last + 1]) < ELEV_FLAT_M;
+        if (flat(elevation.data) && (!rise || flat(rise))) { emit(square, t); continue; }
         emit(clipPolygon(square, -1, -1, -i - j - 1), t);
         emit(clipPolygon(square, 1, 1, i + j + 1), t);
       }

@@ -28,7 +28,7 @@ import {
   layers, addLayer, litMaterial
 } from './6b-layers.js';
 import {
-  indoorClip, cityWater, LAMP_COLOR, lampLight
+  indoorClip, cityWater, paving, LAMP_COLOR, lampLight
 } from './6c-ground-maps.js';
 import {
   groundLook
@@ -235,7 +235,7 @@ export const streets = {
     for (let i = 0; i < spots.length; i++) {
       const c = spots[i];
       const fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw), rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw);
-      const hf = elevation.at(c.x + fx * hl, c.z + fz * hl), hr = elevation.at(c.x - fx * hl, c.z - fz * hl);
+      const hf = paving.topAt(c.x + fx * hl, c.z + fz * hl), hr = paving.topAt(c.x - fx * hl, c.z - fz * hl);
       const y = (hf + hr) / 2;
       e.set(Math.atan2(hf - hr, len), c.yaw, 0);
       q.setFromEuler(e);
@@ -264,7 +264,7 @@ export const streets = {
     const post = rgb(0x50545c), headC = rgb(0xf5ead0);
     const poleGeoms = [], headGeoms = [], heads = [], halo = [];
     for (const l of lamps) {
-      const base = elevation.at(l.x, l.z);
+      const base = paving.topAt(l.x, l.z);
       const topY = base + LAMP_H;
       poleGeoms.push(cyl(0.07, 0.11, LAMP_H, l.x, base, l.z, post));
       const hx = l.x + l.ax * l.arm, hz = l.z + l.az * l.arm;
@@ -359,7 +359,7 @@ export const streets = {
 
     const mg = bufGeom(buf);
     if (!mg) return;
-    const geoms = elevation.active ? [drape(mg)].filter(Boolean) : [mg];
+    const geoms = elevation.active ? [drape(mg, paving.rise)].filter(Boolean) : [mg];
     const mesh = addLayer(geoms, indoorClip.apply(lampLight.apply(groundLook.apply(litMaterial(LAYER_BIAS.mark), groundLook.LAYER))));
     if (mesh) mesh.receiveShadow = true;
   }

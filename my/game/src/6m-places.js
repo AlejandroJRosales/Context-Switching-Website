@@ -13,8 +13,8 @@ import {
   foodBoxes
 } from './5b-food-boxes.js';
 import {
-  elevation
-} from './6a-heights.js';
+  paving
+} from './6c-ground-maps.js';
 import {
   layers
 } from './6b-layers.js';
@@ -50,7 +50,7 @@ export function placeFoodBoxes(city) {
   foodBoxes.clear();
   foodBoxes.outdoorGround = () => {
     const at = outdoorPoint(city);
-    return at && [at[0], elevation.at(at[0], at[1]), at[1]];
+    return at && [at[0], paving.topAt(at[0], at[1]), at[1]];
   };
   const perShell = new Map();
   for (const p of places.list) {
@@ -58,7 +58,7 @@ export function placeFoodBoxes(city) {
     const slots = [];
     const add = (x, z) => {
       const i = shellAt(x, z);
-      const floor = i >= 0 && !collision.shells[i].raised ? collision.shells[i].floor + FLOOR_Y : elevation.at(x, z);
+      const floor = i >= 0 && !collision.shells[i].raised ? collision.shells[i].floor + FLOOR_Y : paving.topAt(x, z);
       slots.push([x, floor + FOOD_BOX_SIZE / 2, z]);
     };
     const s = p.building >= 0 ? collision.shells[p.building] : null;

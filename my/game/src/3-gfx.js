@@ -3,7 +3,7 @@ import {
   BEND_STEP, LOW_PIXEL_RATIO, POWER_PREFERENCE, FOG_DENSITY, FOG_EDGE, HIGH_CAMERA_FAR, LOW_CAMERA_FAR, CAMERA_FOV,
   CAMERA_NEAR, LOW_NPC_LOD_DIST, LOW_FAR_STAT_DIST, MSAA_SAMPLES_WANTED, MSAA_HALF_FLOAT, GRAPHICS_KEY, DAY_SCHEME,
   COLOR_GRADE, SHADOW_EDGE_FADE, SHADOW_DEPTH, SHADOW_BIAS_M, GROUND_CELL_M, HIGH_NPC_LOD_DIST, HIGH_FAR_STAT_DIST, DETAIL,
-  WILD_LOOK, STATIC_SHADOW_LAYER, GRAPHICS_LEVELS
+  WILD_LOOK, STATIC_SHADOW_LAYER, GRAPHICS_LEVELS, MIN_WAY_WIDTH
 } from './1-config.js';
 import {
   wrapAngle, smooth01
@@ -539,7 +539,7 @@ function pushBend(b, x, y, z, from, to, h, c) {
 }
 
 export function ribbon(b, pts, width, y, c) {
-  const h = Math.max(width, 0.6) / 2;
+  const h = Math.max(width, MIN_WAY_WIDTH) / 2;
   const [first, last] = [pts[0], pts[pts.length - 1]];
   const isLoop = pts.length > 2 && Math.hypot(last[0] - first[0], last[1] - first[1]) < 0.05;
   let firstHeading = null, heading = null;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  GRID_CELL, LAYER_BIAS, LAYER_Y, WATER_AREA_KINDS, roadWidth, PATH_KINDS, ROAD_COLOR, PATH_COLOR, AREA_COLOR,
+  GRID_CELL, LAYER_BIAS, LAYER_Y, CROSSING_Y, CURB_FOOT_M, CURB_TOLERANCE_M, WATER_AREA_KINDS, PATH_KINDS, ROAD_COLOR, PATH_COLOR, AREA_COLOR,
   MIX_GREEN_KINDS, TREE_MODELS, ELEV_STEP, BARRIER, ROAD_NEAR, ROAD_FAR,
   TERRAIN_CELL_M
 } from './1-config.js';
@@ -8,7 +8,7 @@ import {
   gridOf, invalidate, bounds
 } from './2-core.js';
 import {
-  newBuf, bufGeom, rgb, ribbon, areaGeom, cellCull, groundDetail, SURFACE, scene, tint, nonIndexed,
+  newBuf, bufGeom, rgb, pushQuad, ribbon, areaGeom, cellCull, groundDetail, SURFACE, scene, tint, nonIndexed,
   box, cyl, ground
 } from './3-gfx.js';
 import {
@@ -24,7 +24,7 @@ import {
   clearLayers, addLayer, litMaterial, layers
 } from './6b-layers.js';
 import {
-  indoorClip, waterClip, paving, lampLight
+  indoorClip, waterClip, cityWater, paving, lampLight
 } from './6c-ground-maps.js';
 import {
   matchWildGround, groundLook
@@ -44,6 +44,9 @@ import {
 import {
   smallBuildings, FacadeChunks, collectShells, placeSigns, placeDoors, buildShell
 } from './6j-building-shells.js';
+
+// The flat plane is the grass wherever no measured ground is built
+paving.clip(ground.material, paving.SHOWS.grass);
 
 // `half` is how far from the centre anyone can stand on its roads
 export function buildCity(features, half) {
@@ -67,7 +70,11 @@ export function buildCity(features, half) {
   const floorMesh = fg ? addLayer([fg], litMaterial()) : null;
   if (floorMesh) floorMesh.receiveShadow = true;
 
-  buildGround(features, half);
+  // Water first, since a road over it stays up as a deck
+  cityWater.build(features, -half, -half, half, half);
+  waterClip.set(cityWater);
+  paving.build(half, features.roads);
+  buildGround(features);
   const trunkSolids = buildTrees(features.trees);
   const barrierBoxes = buildBarriers(features.barriers);
   const smallSolids = smallBuildings.build(roads);
@@ -78,9 +85,9 @@ export function buildCity(features, half) {
   return { count: list.length + smallBuildings.list.length, skipped };
 }
 
-function buildGround(features, half) {
+function buildGround(features) {
   const areaGeoms = [], greenGeoms = [], waterGeoms = [];
-  const roadBuf = newBuf(), pathBuf = newBuf(), waterBuf = newBuf();
+  const waterBuf = newBuf();
 
   for (const a of features.areas) {
     const hex = AREA_COLOR[a.kind];
@@ -94,38 +101,59 @@ function buildGround(features, half) {
   const wg = bufGeom(waterBuf);
   if (wg) waterGeoms.push(wg);
 
-  const roadC = rgb(ROAD_COLOR), pathC = rgb(PATH_COLOR);
-  for (const r of features.roads) {
-    const isPath = PATH_KINDS.has(r.kind);
-    const width = roadWidth(r);
-    if (isPath) ribbon(pathBuf, r.pts, width, LAYER_Y.path, pathC);
-    else ribbon(roadBuf, r.pts, width, LAYER_Y.road, roadC);
-  }
-  const rg = bufGeom(roadBuf), pg = bufGeom(pathBuf);
-  paving.build(half, roadBuf.pos, pathBuf.pos);
-
-  const lay = gs => elevation.active ? gs.map(drape).filter(Boolean) : gs;
+  const lay = gs => elevation.active ? gs.map(g => drape(g)).filter(Boolean) : gs;
   const areas = lay(areaGeoms), greens = lay(greenGeoms);
   for (const g of areas) matchWildGround(g, false);
   for (const g of greens) matchWildGround(g, true);
   // Last, over the clips and lamp light
   const areaMesh = addLayer(areas.concat(greens),
-    groundDetail(indoorClip.apply(lampLight.apply(waterClip.apply(groundLook.apply(litMaterial(LAYER_BIAS.area), groundLook.AREA)))), SURFACE.natural));
+    paving.clip(groundDetail(indoorClip.apply(lampLight.apply(waterClip.apply(groundLook.apply(litMaterial(LAYER_BIAS.area), groundLook.AREA)))), SURFACE.natural), paving.SHOWS.grass));
   // The wild ground takes shadows, so land cover without them reads lighter than the grass around it
   if (areaMesh) cellCull(areaMesh, true).receiveShadow = true;
   // In metres for the normal maps
   wildWater.cityMaps = null;
-  const waterMesh = addLayer(lay(waterGeoms), wildWater.cityMaterial(LAYER_BIAS.water));
+  const waterMesh = addLayer(lay(waterGeoms), paving.clip(wildWater.cityMaterial(LAYER_BIAS.water), paving.SHOWS.grass));
   if (waterMesh) {
     const p = waterMesh.geometry.attributes.position, uv = new Float32Array(p.count * 2);
     for (let i = 0; i < p.count; i++) { uv[i * 2] = p.getX(i); uv[i * 2 + 1] = -p.getZ(i); }
     waterMesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     waterMesh.renderOrder = 1;
   }
-  const roadMesh = rg ? addLayer(lay([rg]), groundDetail(indoorClip.apply(lampLight.apply(groundLook.apply(litMaterial(LAYER_BIAS.road), groundLook.LAYER))), SURFACE.road)) : null;
-  if (roadMesh) cellCull(roadMesh).receiveShadow = true;
-  const pathMesh = pg ? addLayer(lay([pg]), groundDetail(indoorClip.apply(lampLight.apply(groundLook.apply(litMaterial(LAYER_BIAS.path), groundLook.LAYER))), SURFACE.path)) : null;
-  if (pathMesh) cellCull(pathMesh).receiveShadow = true;
+
+  const pathC = rgb(PATH_COLOR), { SHOWS } = paving;
+  addPaved(paving.sheet(SHOWS.road, LAYER_Y.road, rgb(ROAD_COLOR), true), SURFACE.road, SHOWS.road);
+  addPaved(paving.sheet(SHOWS.sidewalk, LAYER_Y.path, pathC, false), SURFACE.path, SHOWS.sidewalk);
+  addPaved(paving.sheet(SHOWS.crossing, CROSSING_Y, pathC, true), SURFACE.path, SHOWS.crossing, LAYER_BIAS.crossing);
+  addPaved(curbGeometry(pathC), SURFACE.path);
+}
+
+// `shows` cuts the mesh to the paving map's outline, and a mesh already cut to shape has none
+function addPaved(geometry, surface, shows = null, bias = 0) {
+  if (!geometry) return;
+  const material = groundDetail(indoorClip.apply(lampLight.apply(groundLook.apply(litMaterial(bias), groundLook.LAYER))), surface);
+  cellCull(addLayer([geometry], shows ? paving.clip(material, shows) : material)).receiveShadow = true;
+}
+
+// The upright faces between the street, the grass and the sidewalk
+function curbGeometry(color) {
+  const buf = newBuf();
+  const wall = (from, to, [nx, nz], bottom, top, rises) => {
+    // Moved out by the edge's tolerance so no grass shows through the face, and longer so corners stay shut
+    const out = CURB_TOLERANCE_M, facing = [nx, 0, nz];
+    const length = Math.hypot(to[0] - from[0], to[1] - from[1]), ax = (to[0] - from[0]) / length * out, az = (to[1] - from[1]) / length * out;
+    const x0 = from[0] + nx * out - ax, z0 = from[1] + nz * out - az, x1 = to[0] + nx * out + ax, z1 = to[1] + nz * out + az;
+    const g0 = elevation.at(x0, z0), g1 = elevation.at(x1, z1);
+    const b0 = bottom + (rises ? paving.riseAt(x0, z0) : 0), b1 = bottom + (rises ? paving.riseAt(x1, z1) : 0);
+    if (b0 >= top && b1 >= top) return;   // a deck sits over the water beside it
+    pushQuad(buf, [x0, g0 + Math.min(b0, top), z0], [x1, g1 + Math.min(b1, top), z1], [x1, g1 + top, z1], [x0, g0 + top, z0], color, facing);
+  };
+  for (const { from, to, inward: [nx, nz], besideOther } of paving.edges(paving.ROAD, paving.PATH)) {
+    wall(from, to, [nx, nz], LAYER_Y.road - CURB_FOOT_M, besideOther ? LAYER_Y.path : LAYER_Y.area, true);
+  }
+  for (const { from, to, inward: [nx, nz], besideOther } of paving.edges(paving.PATH, paving.ROAD)) {
+    if (!besideOther) wall(from, to, [-nx, -nz], -CURB_FOOT_M, LAYER_Y.path, false);
+  }
+  return bufGeom(buf);
 }
 
 // The caller files the returned trunk solids with collision and cover
@@ -135,7 +163,7 @@ function buildTrees(list) {
   const placed = list.map(({ x, z, tags }) => {
     const h = Math.min(Math.max(parseLength(tags && tags.height) ?? (4.5 + Math.random() * 4), 2), 30);
     const radius = Math.min(Math.max((parseLength(tags && tags.diameter_crown) ?? h * 0.55) / 2, 0.6), h * 0.45);
-    const trunkH = Math.max(h - radius * 1.5, 0.5), height = trunkH + radius * 1.7, y = elevation.at(x, z);
+    const trunkH = Math.max(h - radius * 1.5, 0.5), height = trunkH + radius * 1.7, y = paving.topAt(x, z);
     solids.push(poleSolid(x, z, TREE_MODELS.broadleaf.trunkR * radius, y, y + height));
     return { x, y, z, radius, height, turn: Math.random() * Math.PI * 2, tint: Math.random() };
   });
@@ -169,7 +197,7 @@ function buildBarriers(list) {
         if (len < 0.2) continue;
 
         const g0 = elevation.at(x0, z0), g1 = elevation.at(x1, z1);
-        const base = Math.min(g0, g1), top = (g0 + g1) / 2 + h;
+        const base = Math.min(g0, g1) + LAYER_Y.road, top = (g0 + g1) / 2 + h;   // reaches the street where it meets one
 
         const g = new THREE.BoxGeometry(len, top - base, spec.t);
         g.deleteAttribute('uv');
@@ -204,7 +232,7 @@ export function buildProps(list, roads) {
   const wood = rgb(0x9b7648), iron = rgb(0x4d5157), hydrant = rgb(0xc0392b);
 
   for (const p of list) {
-    const gy = elevation.at(p.x, p.z);
+    const gy = paving.topAt(p.x, p.z);
     if (p.kind === 'bench') {
       const yaw = facingWalkway(walkways, p.x, p.z);
       const s = Math.sin(yaw), co = Math.cos(yaw);
@@ -228,7 +256,7 @@ export function buildTerrainBase(radius, paint = null) {
   if (!elevation.active && !paint) return;
   const h = elevation.halfFor(radius);
   const g = terrainGrid(-h, h, -h, h, -0.02);
-  const mat = groundDetail(lampLight.apply(waterClip.apply(paint ? paint(g) : new THREE.MeshLambertMaterial({ color: 0x5c5f57 }))), SURFACE.natural);
+  const mat = paving.clip(groundDetail(lampLight.apply(waterClip.apply(paint ? paint(g) : new THREE.MeshLambertMaterial({ color: 0x5c5f57 }))), SURFACE.natural), paving.SHOWS.grass);
   const mesh = cellCull(new THREE.Mesh(g, mat), false, TERRAIN_CELL_M);
   mesh.receiveShadow = true;
   scene.add(mesh);

@@ -253,14 +253,20 @@ class PlantRenderer {
     }
     runs.push(start, prev);
 
-    const attr = c.mesh.instanceMatrix, per = 16;
-    attr.clearUpdateRanges();
-    if (runs.length / 2 > this.MAX_RUNS) {
-      attr.addUpdateRange(runs[0] * per, (runs[runs.length - 1] - runs[0] + 1) * per);
-    } else {
-      for (let r = 0; r < runs.length; r += 2) {
-        attr.addUpdateRange(runs[r] * per, (runs[r + 1] - runs[r] + 1) * per);
+    // Ranges still here were never drawn, as three skips the upload of an off-screen mesh. Dropping them
+    // leaves a new slot at its default matrix, a full-scale plant at the world's origin
+    const attr = c.mesh.instanceMatrix, per = 16, pending = attr.updateRanges;
+    for (let r = 0; r < runs.length; r += 2) {
+      attr.addUpdateRange(runs[r] * per, (runs[r + 1] - runs[r] + 1) * per);
+    }
+    if (pending.length > this.MAX_RUNS) {
+      let lo = Infinity, hi = 0;
+      for (const r of pending) {
+        lo = Math.min(lo, r.start);
+        hi = Math.max(hi, r.start + r.count);
       }
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(lo, hi - lo);
     }
     attr.needsUpdate = true;
   }

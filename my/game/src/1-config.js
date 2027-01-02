@@ -101,9 +101,16 @@ export const SPIKE_FILL_SWEEPS = 1000;
 export const STEP_UP = 0.45;    // metres, climbed without a jump
 export const GROUND_SNAP = 0.5;
 
-export const LAYER_BIAS = { area: 2, water: 3, road: 4, mark: 4.5, path: 5 };
+export const LAYER_BIAS = { area: 2, water: 3, mark: 1, crossing: 2 };
 
-export const LAYER_Y = { area: 0.010, water: 0.018, road: 0.032, path: 0.048 };
+// Metres over the measured ground. Grass is at 0, so tune the street and the sidewalk against it.
+// A deck is a road over water, and a crossing is a path over a road
+export const LAYER_Y = { road: -0.12, area: 0.010, water: 0.018, deck: 0.032, path: 0.07 };
+export const CROSSING_Y = LAYER_Y.road + 0.008;
+export const LAYER_TUCK_M = 0.4;      // the lower layer runs on this far under the higher one, so a slanting view finds no gap
+export const CURB_FOOT_M = 0.05;      // how far a curb goes below the layer it stands on
+export const CURB_RAMP_M = 0.3;       // over which feet and wheels climb a curb, so the view does not jump
+export const CURB_TOLERANCE_M = 0.02; // most a curb may cut a corner of the true edge
 
 export const ROAD_WIDTH = {
   motorway: 14, trunk: 13, primary: 12, secondary: 10, tertiary: 9,
@@ -678,7 +685,9 @@ export const NPC_STATS_UP = 0.55;
 export const WATER_CELL = 1;
 export const GROUND_PATCH = 4;   // metres
 export const GROUND_PATCH_MARGIN = 0.01;   // so rounding at a patch's edge never reaches an unchecked cell
-export const PAVING_CELL = 0.5;   // small enough that a narrow path keeps a full-height middle
+export const PAVING_CELL = 0.5;
+export const PAVING_REACH_M = 1;   // farthest from an edge that the paving map measures
+export const MIN_WAY_WIDTH = 0.6;
 export const OCC_CELL = 0.25;
 export const OCC_INV = 1 / OCC_CELL;
 export const OCC_CARVE_KEEP = 0.2;

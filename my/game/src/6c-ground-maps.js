@@ -1,7 +1,8 @@
 // Top-down maps of the city's water, floors, paving and lamplight, read by the ground's shaders and by feet
 import * as THREE from 'three';
 import {
-  WATER_CELL, INDOOR_CELL, WATER_AREA_KINDS, roadWidth, LAYER_Y, PAVING_CELL, LAMP_REACH, LAMP_MAP_CELL, LAMP_GAIN
+  WATER_CELL, INDOOR_CELL, WATER_AREA_KINDS, PATH_KINDS, roadWidth, MIN_WAY_WIDTH, LAYER_Y, LAYER_TUCK_M, PAVING_CELL,
+  PAVING_REACH_M, CURB_RAMP_M, CURB_TOLERANCE_M, ELEV_STEP, LAMP_REACH, LAMP_MAP_CELL, LAMP_GAIN
 } from './1-config.js';
 import {
   bounds, rowCrossings, shareAlongSegment
@@ -35,8 +36,8 @@ class GroundMask {
     this.rectUniform.value.set(0, 0, 0, 0);
   }
 
-  show(data, cols, rows, x0, z0, cell) {
-    const tex = new THREE.DataTexture(data, cols, rows, THREE.RedFormat);
+  show(data, cols, rows, x0, z0, cell, format = THREE.RedFormat) {
+    const tex = new THREE.DataTexture(data, cols, rows, format);
     tex.unpackAlignment = 1;
     tex.minFilter = tex.magFilter = this.filter;
     tex.needsUpdate = true;
@@ -442,69 +443,320 @@ export const cityWater = {
   }
 };
 
-// Filled from the drawn triangles, so feet and wheels stand on the road surface instead of sinking into it
-export const paving = {
-  LIFTS: [0, LAYER_Y.road, LAYER_Y.path],   // metres, by a cell's value
-  ROAD: 1,
-  PATH: 2,
-  half: 0, size: 0, cells: new Uint8Array(0),
+const pavingByte = metres => Math.round((Math.max(-1, Math.min(1, metres / PAVING_REACH_M)) + 1) * 127.5);
 
-  reset() { this.half = this.size = 0; this.cells = new Uint8Array(0); },
+// How far inside the nearest road and the nearest path each spot is, negative outside. The grass, the paved surfaces,
+// the curbs and feet all read this one map, so their edges agree
+class Paving extends GroundMask {
+  constructor() {
+    super('Paving', THREE.LinearFilter);
+    this.ROAD = 0;   // channels
+    this.PATH = 1;
+    // What each layer covers, on roadIn and pathIn in metres. `touches` picks the squares to draw from cell centres,
+    // so it is wider by a cell's diagonal, and the GLSL then cuts the exact outline
+    const tuck = LAYER_TUCK_M.toFixed(3), near = PAVING_CELL * Math.SQRT2;
+    this.SHOWS = {
+      grass: { key: 'grass', glsl: `roadIn <= 0.0 && pathIn <= ${tuck}` },
+      road: { key: 'road', glsl: `roadIn > -${tuck}`, touches: roadIn => roadIn > -LAYER_TUCK_M - near },
+      sidewalk: { key: 'sidewalk', glsl: 'pathIn > 0.0 && roadIn <= 0.0', touches: (roadIn, pathIn) => pathIn > 0 && roadIn <= near },
+      crossing: { key: 'crossing', glsl: 'pathIn > 0.0 && roadIn > 0.0', touches: (roadIn, pathIn) => pathIn > 0 && roadIn > -near }
+    };
+    this.empty();
+  }
 
-  // Paths go last because they are drawn over roads
-  build(half, roadTriangles, pathTriangles) {
+  empty() {
+    this.half = this.size = 0;
+    this.cell = PAVING_CELL;
+    this.data = new Uint8Array(0);
+    this.rise = null;   // per measured node, which lifts a road to deck height over water
+  }
+
+  reset() {
+    super.reset();
+    this.empty();
+  }
+
+  build(half, roads) {
+    this.reset();
+    // Coarsened to fit the GPU's texture limit
+    this.cell = Math.max(PAVING_CELL, 2 * half / renderer.capabilities.maxTextureSize);
     this.half = half;
-    this.size = Math.ceil(2 * half / PAVING_CELL);
-    this.cells = new Uint8Array(this.size * this.size);
-    this.stamp(roadTriangles, this.ROAD);
-    this.stamp(pathTriangles, this.PATH);
-  },
+    this.size = Math.ceil(2 * half / this.cell - 1e-9);
+    this.data = new Uint8Array(this.size * this.size * 2);
+    for (const way of this.waysOf(roads)) this.stamp(way);
+    this.buildRise();
+    this.show(this.data, this.size, this.size, -half, -half, this.cell, THREE.RGFormat);
+  }
 
-  stamp(positions, value) {
-    const last = this.size - 1, toCell = metres => (metres + this.half) / PAVING_CELL - 0.5;   // whole numbers are cell centres
-    for (let t = 0; t < positions.length; t += 9) {
-      const corners = [0, 3, 6].map(k => [toCell(positions[t + k]), toCell(positions[t + k + 2])]);
-      const rows = corners.map(corner => corner[1]);
-      const firstRow = Math.max(0, Math.ceil(Math.min(...rows))), lastRow = Math.min(last, Math.floor(Math.max(...rows)));
-      for (let row = firstRow; row <= lastRow; row++) {
-        let left = Infinity, right = -Infinity;
-        for (let k = 0; k < 3; k++) {
-          const [ax, az] = corners[k], [bx, bz] = corners[(k + 1) % 3];
-          if (row < Math.min(az, bz) || row > Math.max(az, bz)) continue;
-          for (const x of az === bz ? [ax, bx] : [ax + (bx - ax) * (row - az) / (bz - az)]) {
-            left = Math.min(left, x);
-            right = Math.max(right, x);
+  // OSM splits a street into many ways, so an end shared with another way's end is rounded to leave no seam
+  waysOf(roads) {
+    const ways = [], ends = new Map(), keyOf = ([x, z]) => `${Math.round(x * 20)},${Math.round(z * 20)}`;
+    for (const road of roads) {
+      const pts = road.pts.filter((p, i) => i === 0 || Math.hypot(p[0] - road.pts[i - 1][0], p[1] - road.pts[i - 1][1]) >= 0.05);
+      if (pts.length < 2) continue;
+      const way = { pts, channel: PATH_KINDS.has(road.kind) ? this.PATH : this.ROAD, half: Math.max(roadWidth(road), MIN_WAY_WIDTH) / 2 };
+      way.endKeys = [pts[0], pts[pts.length - 1]].map(p => `${way.channel}|${keyOf(p)}`);
+      for (const key of way.endKeys) ends.set(key, (ends.get(key) ?? 0) + 1);
+      ways.push(way);
+    }
+    for (const way of ways) [way.roundStart, way.roundEnd] = way.endKeys.map(key => ends.get(key) > 1);
+    return ways;
+  }
+
+  stamp({ pts, channel, half, roundStart, roundEnd }) {
+    const { cell, size, data } = this, reach = half + PAVING_REACH_M, CHUNK_M = 8;   // short boxes, so a diagonal wastes little
+    const toIndex = metres => Math.max(0, Math.min(size - 1, Math.round((metres + this.half) / cell - 0.5)));
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, z0] = pts[i], [x1, z1] = pts[i + 1], length = Math.hypot(x1 - x0, z1 - z0);
+      const ux = (x1 - x0) / length, uz = (z1 - z0) / length;
+      const flatStart = i === 0 && !roundStart, flatEnd = i === pts.length - 2 && !roundEnd;
+      const chunks = Math.ceil(length / CHUNK_M);
+      for (let c = 0; c < chunks; c++) {
+        const ax = x0 + (x1 - x0) * c / chunks, bx = x0 + (x1 - x0) * (c + 1) / chunks;
+        const az = z0 + (z1 - z0) * c / chunks, bz = z0 + (z1 - z0) * (c + 1) / chunks;
+        if (Math.max(ax, bx) < -this.half - reach || Math.min(ax, bx) > this.half + reach ||
+          Math.max(az, bz) < -this.half - reach || Math.min(az, bz) > this.half + reach) continue;
+        const column0 = toIndex(Math.min(ax, bx) - reach), column1 = toIndex(Math.max(ax, bx) + reach);
+        const row0 = toIndex(Math.min(az, bz) - reach), row1 = toIndex(Math.max(az, bz) + reach);
+        for (let row = row0; row <= row1; row++) {
+          const dz = (row + 0.5) * cell - this.half - z0;
+          for (let column = column0; column <= column1; column++) {
+            const dx = (column + 0.5) * cell - this.half - x0;
+            const along = dx * ux + dz * uz, across = Math.abs(dz * ux - dx * uz);
+            const beyond = Math.max(0, -along, along - length);
+            let inside = half - Math.hypot(across, beyond);
+            if (flatStart) inside = Math.min(inside, along);
+            if (flatEnd) inside = Math.min(inside, length - along);
+            const k = (row * size + column) * 2 + channel, byte = pavingByte(inside);
+            if (byte > data[k]) data[k] = byte;
           }
         }
-        const firstColumn = Math.max(0, Math.ceil(left)), lastColumn = Math.min(last, Math.floor(right));
-        if (firstColumn <= lastColumn) this.cells.fill(value, row * this.size + firstColumn, row * this.size + lastColumn + 1);
       }
     }
-  },
+  }
 
-  cellLift(column, row) {
-    const inside = column >= 0 && row >= 0 && column < this.size && row < this.size;
-    return inside ? this.LIFTS[this.cells[row * this.size + column]] : 0;
-  },
+  // Whole ground squares rise, so the ramps to a deck follow the ground's own triangles
+  buildRise() {
+    if (!elevation.active || !cityWater.dist.length) return;
+    const { n, step, half } = elevation, rise = new Float32Array(n * n);
+    const node = metres => Math.max(0, Math.min(n - 1, Math.floor((metres + half) / step)));
+    let any = false;
+    for (let row = 0, k = 0; row < cityWater.rows; row++) {
+      for (let column = 0; column < cityWater.cols; column++, k++) {
+        if (!cityWater.dist[k]) continue;
+        const x = cityWater.x0 + (column + 0.5) * WATER_CELL, z = cityWater.z0 + (row + 0.5) * WATER_CELL;
+        if (this.insideBy(x, z, this.ROAD) <= 0) continue;
+        for (let j = node(z - WATER_CELL); j <= Math.min(n - 1, node(z + WATER_CELL) + 1); j++) {
+          for (let i = node(x - WATER_CELL); i <= Math.min(n - 1, node(x + WATER_CELL) + 1); i++) rise[j * n + i] = LAYER_Y.deck - LAYER_Y.road;
+        }
+        any = true;
+      }
+    }
+    if (any) this.rise = rise;
+  }
+
+  riseAt(x, z) { return this.rise ? elevation.sample(this.rise, x, z) : 0; }
+
+  cellInside(column, row, channel) {
+    const { size } = this;
+    column = column < 0 ? 0 : column >= size ? size - 1 : column;
+    row = row < 0 ? 0 : row >= size ? size - 1 : row;
+    return (this.data[(row * size + column) * 2 + channel] / 127.5 - 1) * PAVING_REACH_M;
+  }
+
+  // Blended as the GPU blends the texture, in metres up to PAVING_REACH_M
+  insideBy(x, z, channel) {
+    if (!this.size || Math.abs(x) >= this.half || Math.abs(z) >= this.half) return -PAVING_REACH_M;
+    const fx = (x + this.half) / this.cell - 0.5, fz = (z + this.half) / this.cell - 0.5;
+    const column = Math.floor(fx), row = Math.floor(fz), tx = fx - column, tz = fz - row;
+    const near = this.cellInside(column, row, channel) * (1 - tx) + this.cellInside(column + 1, row, channel) * tx;
+    const far = this.cellInside(column, row + 1, channel) * (1 - tx) + this.cellInside(column + 1, row + 1, channel) * tx;
+    return near + (far - near) * tz;
+  }
+
+  // Each climb is on its lower side, so nothing sinks into a curb
+  liftAt(x, z) {
+    const onto = metres => Math.max(0, Math.min(1, metres / CURB_RAMP_M));
+    const beside = LAYER_Y.path * onto(this.insideBy(x, z, this.PATH) + CURB_RAMP_M);
+    const intoRoad = onto(this.insideBy(x, z, this.ROAD));
+    return intoRoad === 0 ? beside : beside + (LAYER_Y.road + this.riseAt(x, z) - beside) * intoRoad;
+  }
+
+  // Where feet stand outdoors on dry land
+  topAt(x, z) { return elevation.at(x, z) + this.liftAt(x, z); }
 
   // True where liftAt is 0 all over the box
   bareOver(x0, z0, x1, z1) {
-    const first = metres => Math.floor((metres + this.half) / PAVING_CELL - 0.5);
+    const first = metres => Math.floor((metres + this.half) / this.cell - 0.5);
     for (let row = first(z0), lastRow = first(z1) + 1; row <= lastRow; row++) {
-      for (let column = first(x0), lastColumn = first(x1) + 1; column <= lastColumn; column++) if (this.cellLift(column, row) !== 0) return false;
+      for (let column = first(x0), lastColumn = first(x1) + 1; column <= lastColumn; column++) {
+        if (this.cellInside(column, row, this.ROAD) > 0 || this.cellInside(column, row, this.PATH) > -CURB_RAMP_M) return false;
+      }
     }
     return true;
-  },
-
-  // Blended between cells, so walking onto a path is a short ramp and the view does not jump
-  liftAt(x, z) {
-    const fx = (x + this.half) / PAVING_CELL - 0.5, fz = (z + this.half) / PAVING_CELL - 0.5;
-    const column = Math.floor(fx), row = Math.floor(fz), tx = fx - column, tz = fz - row;
-    const near = this.cellLift(column, row) * (1 - tx) + this.cellLift(column + 1, row) * tx;
-    const far = this.cellLift(column, row + 1) * (1 - tx) + this.cellLift(column + 1, row + 1) * tx;
-    return near + (far - near) * tz;
   }
-};
+
+  // Draws the material only where `shows` holds, before any other work is done on the pixel
+  clip(mat, shows) {
+    const prevKey = mat.customProgramCacheKey;
+    return this.shade(mat, 'clipping_planes_fragment', `
+  {
+    float roadIn = -1.0, pathIn = -1.0;
+    vec2 puv = (vPavingXZ - uPavingRect.xy) * uPavingRect.zw;
+    if (puv.x > 0.0 && puv.y > 0.0 && puv.x < 1.0 && puv.y < 1.0) {
+      vec2 inside = (texture2D(uPavingMap, puv).rg * 2.0 - 1.0) * ${PAVING_REACH_M.toFixed(3)};
+      roadIn = inside.r; pathIn = inside.g;
+    }
+    if (!(${shows.glsl})) discard;
+  }`, () => prevKey.call(mat) + '|paving-' + shows.key);
+  }
+
+  // The ground's own squares wherever the layer reaches, cut to its outline by clip
+  sheet(shows, y, color, rises) {
+    const grid = elevation.active ? elevation : { half: this.half, step: ELEV_STEP };
+    const squares = Math.ceil(2 * grid.half / grid.step - 1e-9), used = new Uint8Array(squares * squares);
+    const square = metres => Math.max(0, Math.min(squares - 1, Math.floor((metres + grid.half) / grid.step)));
+    for (let row = 0; row < this.size; row++) {
+      const z = (row + 0.5) * this.cell - this.half;
+      for (let column = 0; column < this.size; column++) {
+        if (!shows.touches(this.cellInside(column, row, this.ROAD), this.cellInside(column, row, this.PATH))) continue;
+        const x = (column + 0.5) * this.cell - this.half;   // blending reaches one cell each way
+        for (let j = square(z - this.cell); j <= square(z + this.cell); j++) {
+          for (let i = square(x - this.cell); i <= square(x + this.cell); i++) used[j * squares + i] = 1;
+        }
+      }
+    }
+    const pos = [], col = [], nor = [], normal = [0, 1, 0];
+    for (let k = 0; k < used.length; k++) {
+      if (!used[k]) continue;
+      const i = k % squares, j = (k - i) / squares;
+      // Split on the same diagonal as gridHeight
+      for (const [di, dj] of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) {
+        const x = (i + di) * grid.step - grid.half, z = (j + dj) * grid.step - grid.half;
+        pos.push(x, y + elevation.at(x, z) + (rises ? this.riseAt(x, z) : 0), z);
+        col.push(...color);
+        if (elevation.active) elevation.normalAt(x, z, normal, 0);
+        nor.push(...normal);
+      }
+    }
+    if (!pos.length) return null;
+    const g = new THREE.BufferGeometry();
+    for (const [name, values] of Object.entries({ position: pos, color: col, normal: nor })) g.setAttribute(name, new THREE.Float32BufferAttribute(values, 3));
+    return g;
+  }
+
+  // Closed loops where the channel crosses 0, by marching squares. Inside is on the (dz, -dx) side
+  outline(channel) {
+    const { size, cell, half } = this, wide = size + 2, next = new Map(), points = new Map();
+    // Off the map counts as outside, and mirroring the last cell puts the edge right on the map's border
+    const value = (i, j) => {
+      const v = this.cellInside(i, j, channel);
+      return v > 0 && (i < 0 || j < 0 || i >= size || j >= size) ? -v : v;
+    };
+    const point = (i0, j0, v0, i1, j1, v1) => {
+      const key = ((Math.min(j0, j1) + 1) * wide + Math.min(i0, i1) + 1) * 2 + (i0 === i1 ? 1 : 0);
+      if (!points.has(key)) {
+        const t = v0 / (v0 - v1);
+        points.set(key, [(i0 + (i1 - i0) * t + 0.5) * cell - half, (j0 + (j1 - j0) * t + 0.5) * cell - half]);
+      }
+      return key;
+    };
+    for (let j = -1; j < size; j++) {
+      let b = value(-1, j), c = value(-1, j + 1);
+      for (let i = -1; i < size; i++) {
+        const a = b, d = c;   // a to d go around the square
+        b = value(i + 1, j); c = value(i + 1, j + 1);
+        if (a > 0 === b > 0 && b > 0 === c > 0 && c > 0 === d > 0) continue;
+        const corners = [[i, j, a], [i + 1, j, b], [i + 1, j + 1, c], [i, j + 1, d]];
+        // Each way in around the square joins the next way out
+        for (let k = 0; k < 4; k++) {
+          const [from, to] = [corners[k], corners[(k + 1) % 4]];
+          if (from[2] > 0 || to[2] <= 0) continue;
+          let m = k + 1;
+          while (corners[(m + 1) % 4][2] > 0) m++;
+          next.set(point(...from, ...to), point(...corners[m % 4], ...corners[(m + 1) % 4]));
+        }
+      }
+    }
+    const loops = [];
+    for (const start of next.keys()) {
+      const loop = [];
+      for (let key = start; next.has(key);) {
+        const following = next.get(key);
+        loop.push(points.get(key));
+        next.delete(key);
+        key = following;
+      }
+      if (loop.length > 2) loops.push(loop);
+    }
+    return loops;
+  }
+
+  // Drops points that lie on a straight run
+  straighten(loop) {
+    const LONGEST = 16, kept = [], n = loop.length;
+    for (let i = 0; i < n;) {
+      kept.push(loop[i]);
+      const [ax, az] = loop[i];
+      let reach = 1;
+      for (let far = 2; far <= LONGEST && i + far <= n; far++) {
+        const [bx, bz] = loop[(i + far) % n], length = Math.hypot(bx - ax, bz - az);
+        let fits = length > 0;
+        for (let m = 1; fits && m < far; m++) {
+          const [px, pz] = loop[i + m];
+          fits = Math.abs((px - ax) * (bz - az) - (pz - az) * (bx - ax)) / length <= CURB_TOLERANCE_M;
+        }
+        if (!fits) break;
+        reach = far;
+      }
+      i += reach;
+    }
+    return kept;
+  }
+
+  // Straight pieces of the channel's outline, cut where the ground bends and where the other channel begins
+  *edges(channel, other) {
+    for (const loop of this.outline(channel)) {
+      const corners = this.straighten(loop);
+      for (let i = 0; i < corners.length; i++) {
+        const [x0, z0] = corners[i], [x1, z1] = corners[(i + 1) % corners.length], length = Math.hypot(x1 - x0, z1 - z0);
+        if (length < 1e-4) continue;
+        const at = t => [x0 + (x1 - x0) * t, z0 + (z1 - z0) * t], inward = [(z1 - z0) / length, (x0 - x1) / length];
+        const cuts = [0, ...this.bendCuts(x0, z0, x1, z1), ...this.channelCuts(at, length, other), 1].sort((a, b) => a - b);
+        for (let k = 0; k < cuts.length - 1; k++) {
+          if ((cuts[k + 1] - cuts[k]) * length < 1e-4) continue;
+          const besideOther = this.insideBy(...at((cuts[k] + cuts[k + 1]) / 2), other) > 0;
+          yield { from: at(cuts[k]), to: at(cuts[k + 1]), inward, besideOther };
+        }
+      }
+    }
+  }
+
+  bendCuts(x0, z0, x1, z1) {
+    if (!elevation.active) return [];
+    const cuts = [], u0 = (x0 + elevation.half) / elevation.step, v0 = (z0 + elevation.half) / elevation.step;
+    const u1 = (x1 + elevation.half) / elevation.step, v1 = (z1 + elevation.half) / elevation.step;
+    for (const [a, b] of [[u0, u1], [v0, v1], [u0 + v0, u1 + v1]]) {
+      for (let line = Math.floor(Math.min(a, b)) + 1; line < Math.max(a, b); line++) cuts.push((line - a) / (b - a));
+    }
+    // Straight enough already when no cut is off the line between the ends
+    const heightAt = t => { const x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t; return elevation.at(x, z) + this.riseAt(x, z); };
+    const h0 = heightAt(0), h1 = heightAt(1);
+    return cuts.some(t => Math.abs(heightAt(t) - h0 - (h1 - h0) * t) > CURB_TOLERANCE_M) ? cuts : [];
+  }
+
+  channelCuts(at, length, other) {
+    const cuts = [], steps = Math.ceil(length / (this.cell / 2));
+    let before = this.insideBy(...at(0), other);
+    for (let k = 1; k <= steps; k++) {
+      const now = this.insideBy(...at(k / steps), other);
+      if (now > 0 !== before > 0) cuts.push((k - 1 + before / (before - now)) / steps);
+      before = now;
+    }
+    return cuts;
+  }
+}
+export const paving = new Paving();
 export const LAMP_COLOR = new THREE.Color(0xffc98a);
 
 // One map for every lamp, so night only scales it
