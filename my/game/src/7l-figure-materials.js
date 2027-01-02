@@ -282,6 +282,8 @@ export const HUMAN_VERTEX_PARS = /* glsl */`
         float cy = cos(iPose.w), sy = sin(iPose.w);
         p = vec3(p.x * cy + p.z * sy, p.y, p.z * cy - p.x * sy) * iGait.x + iPose.xyz;
         n = vec3(n.x * cy + n.z * sy, n.y, n.z * cy - n.x * sy);
+        // The inside of a head and neck, which have no side otherwise, shrinks to a point unless the head is open
+        if (rig.x < 1.5 && rig.z > 0.5 && iHeadStep.x < 0.5) p = iPose.xyz;
       }
       #ifndef HUMAN_DEPTH
       varying float vHeadOpenX; // how far to the side on an open head, 0 everywhere else

@@ -63,6 +63,22 @@ function ringLoft(detail = 1) {
   return { oval, part, geometry };
 }
 
+// Adds the first `count` points again as a skin-toned inner face, which the shader shows only on an open head
+function addInside(g, rig, piv, count, uv) {
+  const { position, normal } = g.attributes, outer = Array.from(g.index.array), at = position.count;
+  const pos = Array.from(position.array), nrm = Array.from(normal.array), uvs = Array.from(g.attributes.uv.array), inner = [];
+  for (let i = 0; i < count * 3; i++) { pos.push(pos[i]); nrm.push(-nrm[i]); piv.push(piv[i]); }
+  for (let i = 0; i < count; i++) { uvs.push(...uv); rig.push(rig[i * 4], rig[i * 4 + 1], 1, rig[i * 4 + 3]); }   // a side of 1, which the head and neck lack
+  for (let t = 0; t < outer.length; t += 3) {
+    const [a, b, c] = outer.slice(t, t + 3);
+    if (a < count) inner.push(at + a, at + c, at + b);   // wound the other way, to face inward
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(outer.concat(inner));
+}
+
 export function buildHumanGeometry(rings = 1) {
   const R = HUMAN_RIG, at = R.at, W = R.widthAt;
   const rig = [], piv = [], loft = ringLoft(rings), oval = loft.oval;
@@ -98,6 +114,7 @@ export function buildHumanGeometry(rings = 1) {
   const head = [headRing(0.985, 0.62, 0, 0), headRing(0.945, 1, 0, 0), headRing(0.905, 0.97, 0.32, 0.05), headRing(0.875, 0.78, 0.25, 0.2)];
   part({ rings: head, vs: head.map(r => hv(r[0][1])), rect: [0, 0, 128, 48], tile: F, id: 0, capStart: [0, R.crown, -0.1, 0], capEnd: [0, chin, 0.3, 1] });
   part({ rings: [oval(6, 0, at(R.neck.top), -0.25, 1.36, 1.3), oval(6, 0, at(R.neck.base), -0.25, 1.36, 1.3)], vs: [0, 1], rect: [0, 48, 128, 16], tile: F, id: 1 });
+  const headAndNeck = rig.length / 4;
   // A seam ring takes part of the bend so joints stay closed
   const seamDepth = 1 + HUMAN_JOINT_BLEND;
   const waistRing = boxy(W.waist, 0, 3.0, 2.05);
@@ -139,6 +156,7 @@ export function buildHumanGeometry(rings = 1) {
       id: 14 + L, limb: 2, side: s, depth: 3, pivot: leg, capStart: [...toWorld(0, R.foot + 0.9, -1.35), 0], capEnd: [...toWorld(0, R.foot + 0.3, 4.7), 1] });
   }
   const g = loft.geometry();
+  addInside(g, rig, piv, headAndNeck, [64 / F[0], 56 / F[1]]);   // the front of the neck's paint
   g.setAttribute('rig', new THREE.Float32BufferAttribute(rig, 4));
   g.setAttribute('pivot', new THREE.Float32BufferAttribute(piv, 3));
   return g;

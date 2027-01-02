@@ -600,6 +600,8 @@ const DEER_WANDER = {
   clearM: 3,                     // open ground a new direction needs ahead
   fleeKeepRad: 1.75              // a fleeing one holds its heading until it is this far off straight away from the threat
 };
+// With nothing to chase, this share of its walks end this far from the player, and the rest anywhere on the map
+const ALIEN_ROAM = { share: 0.8, ringM: [40, 120] };
 // Times a founder's, where toughness 4 takes 12 body shots
 const ALIEN_GENES = { strength: 2, toughness: 4, vision: 5 };
 // How a body bigger than NPC_RADIUS fights and fits, in metres and seconds
@@ -616,7 +618,7 @@ export const SPECIES = {
   coyote: { brain: false, hunts: { deer: true, human: true }, carrion: { deer: true, human: true }, nightPrey: { human: true }, pack: true, food: 'deer', grazes: false, speed: walkUnits('coyote'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 6.5, lift: 11.5, grace: WILDLIFE_GRACE, childDrop: 10 },
   deer: { brain: false, hunts: {}, food: 'plant', grazes: true, wander: DEER_WANDER, speed: walkUnits('deer'), health: 100, fovH: [2.10, 2.80], fovV: [0.20, 0.40], eye: 10, lift: 15, grace: WILDLIFE_GRACE, childDrop: 10 },
   // Only in Apocalypse. An endless grace means it never mates, so there are never more than were placed
-  alien: { brain: false, hunts: { human: true, deer: true, coyote: true }, carrion: { human: true, deer: true, coyote: true }, nightPrey: { human: true, deer: true, coyote: true }, huntsByDay: true, food: 'human', grazes: false, genes: ALIEN_GENES, bulk: ALIEN_BULK, speed: walkUnits('alien'), health: 100, fovH: [1.6, 2.2], fovV: [0.30, 0.50], eye: 14, lift: ALIEN_STAND.centreM / NPC_UNIT, grace: Infinity, childDrop: 0 }
+  alien: { brain: false, hunts: { human: true, deer: true, coyote: true }, carrion: { human: true, deer: true, coyote: true }, nightPrey: { human: true, deer: true, coyote: true }, huntsByDay: true, biggestPreyFirst: true, roamsByPlayer: ALIEN_ROAM, food: 'human', grazes: false, genes: ALIEN_GENES, bulk: ALIEN_BULK, speed: walkUnits('alien'), health: 100, fovH: [1.6, 2.2], fovV: [0.30, 0.50], eye: 14, lift: ALIEN_STAND.centreM / NPC_UNIT, grace: Infinity, childDrop: 0 }
 };
 export const NPC_TYPES = Object.keys(SPECIES);
 const BULKS = Object.values(SPECIES).flatMap(spec => spec.bulk ? [spec.bulk] : []);
@@ -645,10 +647,21 @@ export const RULE_PEOPLE = {
   lootS: 1,             // matches the player's squat
   lootRounds: { max: 30, nextShare: 0.95 }
 };
+// An unarmed person the player has punched. They close in, keep their hands up and swing, in either mode
+export const BRAWL = {
+  answerS: 0.35,         // before the first swing back
+  pauseS: [0.3, 0.9],    // between swings, on top of the attack's own time
+  reachM: 0.9,
+  heightM: 1.5,          // the most one may stand over the other
+  faceRad: 0.8,          // turned this close to the player before it swings
+  runFromM: 4,           // it runs from farther than this, and jogs nearer
+  giveUpM: 30,
+  angerS: 30             // after the last blow it took, and the movement stick boxes with them as long
+};
 export const APOCALYPSE = {
   peopleCountScale: 1.25,   // times the world size's people
-  aliens: { nearStart: 1, spread: 4 },   // by the player's start, and over the rest of the map
-  alienNearStartM: [70, 140]             // from the player's start
+  aliens: { nearStart: 3, spread: 2 },   // by the player's start, and over the rest of the map
+  alienNearStartM: [40, 90]             // from the player's start
 };
 
 export const NPC_REF_BODY_FAT = Object.fromEntries(Object.keys(NPC_REF_BMI).map(sex =>
@@ -1200,6 +1213,9 @@ export const BRAIN_BUILDS_PER_TICK = 1;   // so meeting a crowd does not stall a
 export const STICK_RADIUS = 55;
 export const FLICK_RADIUS = 10;
 export const TAP_GAP_MS = 300;
+// The movement stick fights while a person the player has punched is in range. In shares of its reach, a push past `throwAt` throws that hand once,
+// and it is ready again inside `centre`. `leaveM` is how far past the punch's reach they get before it walks again
+export const FIST_STICK = { throwAt: 0.45, centre: 0.25, leaveM: 0.15 };
 
 // A tap during another touch sends no click, so buttons act on their own pointerup
 export const TAP_SLOP = 12;

@@ -7,7 +7,7 @@ import {
   POUNCE_LAND_SHORT, NPC_AGE_DEPLETION_RATE, REPRO_NEED_SHARE, MATE_TIME_MULT, REPRO_NEED_MAX, NPC_MATURITY_TICKS,
   GROWTH_MIN_SCALE, NPC_ADULT_AGE, NPC_TICKS_PER_YEAR, NPC_START_AGE, TURN_RATES, HUMAN_TURN_RATE, NPC_UNIT, NPC_RADIUS,
   NPC_COLLIDE_H, NPC_SIZE_Z_MAX, NPC_SIZE_HERITABILITY, NPC_TYPE_IDS, HUNTS_MASK, HUNTED_BY_MASK, NIGHT_PREY_MASK,
-  CAR_GLANCE, CAR_ALIGN, NPC_DRINK_SECONDS, NEED_FULL, RULE_PEOPLE, WEAPONS, ARMED_STANDS_MASK,
+  CAR_GLANCE, CAR_ALIGN, NPC_DRINK_SECONDS, NEED_FULL, RULE_PEOPLE, BRAWL, WEAPONS, ARMED_STANDS_MASK,
   NPC_GENE_START, NPC_FOOD_PER_HEALTH_TICK,
   BROKEN_BONE, PLANT_MAX_HEALTH, RAGDOLL_MAX_DV, BULLET_G, bulletDragPerM, BULLET_PUSH_SCALE, BULLET_MAX,
   BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, PLAYER_HEIGHT, PLAYER_RADIUS, PLANT_SIGHT_CELL,
@@ -42,7 +42,7 @@ import {
   sphereHit, fallRigOf, hitReachM, BoxFall, HumanFall
 } from './7b-ragdoll.js';
 import {
-  startFightMove, boxRigPose, downShare, newFist, aimFist, landFist
+  startFightMove, boxRigPose, downShare, newFist, aimFist, landFist, holdGuard
 } from './7c-body-poses.js';
 import {
   conditionShare, regenStep, humanMassKg, humanFightMassKg, humanLook, inheritHumanLook
@@ -65,7 +65,7 @@ class Entity {
 }
 
 // Prey is picked after the scan, once pack sums are known
-const _preyObj = [], _preyD2 = [], _preyKey = [], _preySight = [], _preySize = [];   // an infinite size is out of the running
+const _preyObj = [], _preyD2 = [], _preyKey = [], _preySight = [], _preyRank = [];   // the lowest rank goes first, and an infinite one is out of the running
 let _nPrey = 0;
 function addPrey(obj, d2, key, sight) {
   _preyObj[_nPrey] = obj; _preyD2[_nPrey] = d2; _preyKey[_nPrey] = key; _preySight[_nPrey] = sight; _nPrey++;
@@ -222,6 +222,8 @@ export class Animal extends Entity {
     this.setFood(ruled ? RULE_PEOPLE.food : spec.food);
     this.prey = null;
     this.onSight = null;
+    this.brawling = false;                              // true while it goes after the foe with its fists
+    this.boxedUntil = 0;                                // a person the player has punched is in a fist fight until then
     this.foe = null; this.foeUntil = 0;                 // an attacker stays a target only until foeUntil
     this.aimer = null;
     this.avoidAimerFrom = 0;
@@ -446,6 +448,7 @@ export class Animal extends Entity {
     if (best !== 'predator' && lootBody !== null) best = 'loot';
     // A fight comes before all but fleeing, while prey is shot within the food goal instead
     if (best !== 'predator' && this.gun !== null && this.fightTarget(ecosystem.time) !== null) best = 'fight';
+    if (best !== 'predator' && this.brawlFoe(ecosystem.time) !== null) best = 'brawl';
     this.priority = best;
     if (wander && best === 'predator') this.calmAt = ecosystem.time + wander.calmS;
     // The old focus can lie back toward a threat or behind the wall
@@ -465,7 +468,7 @@ export class Animal extends Entity {
     else if (best === 'mate') { this.focusX = mate.x; this.focusZ = mate.z; }
 
     const fx = predator.x - x, fz = predator.z - z;
-    const fighting = best === 'fight';   // true means it stands its ground, facing the target
+    const fighting = best === 'fight' || best === 'brawl';   // true means its steering faces the target and moves it
     const chase = best === 'hunt' || best === 'loot' || (best === 'food' && this.food !== 'plant');
     this.sprinting = chase || (best === 'predator' && fx * fx + fz * fz <= RULE_SPRINT_DIST * RULE_SPRINT_DIST);
     this.speedScale = best === 'predator' ? this.gaits.jog / this.gaits.walk : 1;
@@ -517,12 +520,58 @@ export class Animal extends Entity {
     this.headToward(t.position.x, t.position.z, 1);
   }
 
+  // Who an unarmed person is fighting with its fists, or null. An armed one shoots its foe instead
+  brawlFoe(now) {
+    const foe = this.foe;
+    if (this.gun !== null || foe === null || now >= this.foeUntil || !foe.knockable()) return null;   // knockable is false in a car, a cabin or death
+    return tools.distSq(this.position.x, this.position.z, foe.position.x, foe.position.z) <= BRAWL.giveUpM * BRAWL.giveUpM ? foe : null;
+  }
+
+  provoke(attacker, now) {
+    if (this.fist === null || !this.alive) return;
+    this.boxedUntil = now + BRAWL.angerS;
+    if (this.gun !== null) return;   // it shoots back instead
+    if (this.brawlFoe(now) === null) { this.nextAttackAt = Math.max(this.nextAttackAt, now + BRAWL.answerS); this.actionTimer = 0; }
+    this.foe = attacker; this.foeUntil = now + BRAWL.angerS;
+  }
+
+  steerBrawl(now) {
+    const foe = this.brawlFoe(now);
+    if (foe === null) { this.endBrawl(); return; }
+    this.brawling = true;
+    const { x, y, z } = foe.position, far = Math.hypot(x - this.position.x, z - this.position.z);
+    const near = far <= BRAWL.reachM && Math.abs(y - this.position.y) <= BRAWL.heightM;
+    this.headToward(x, z, 1);
+    this.moving = !near;
+    this.sprinting = far > BRAWL.runFromM;
+    this.speedScale = this.gaits.jog / this.gaits.walk;
+    this.bumpScale = 1;
+    if (!near || this.isDown(now)) return;
+    holdGuard(this, now);
+    aimFist(this, foe);   // every tick, so it keeps turning to the player
+    if (this.nextAttackAt > now || Math.abs(shortestTurn(this.targetHeading - this.facingAngle)) > BRAWL.faceRad) return;
+    this.strike(foe);
+    ecosystem.fightHit(this, foe, false);
+    const [shortest, longest] = BRAWL.pauseS;
+    this.nextAttackAt = now + this.attackS + shortest + Math.random() * (longest - shortest);
+  }
+
+  // The next decision is made afresh, and a brain learns nothing from the blows
+  endBrawl() {
+    this.brawling = this.sprinting = false;
+    this.speedScale = 1;
+    this.priority = null;
+    this.actionTimer = 0;
+    this.prevHealth = this.health; this.prevWaterNeed = this.waterNeed; this.prevFoodNeed = this.foodNeed;
+  }
+
   steerByRules() {
     if (this.runs()) this.foodNeed += this.foodIncrement * (RULE_SPRINT_ENERGY - 1);
 
     if (this.priority === 'hunt') { this.steerHunt(); return; }
     if (this.priority === 'loot') { this.steerLoot(); return; }
     if (this.priority === 'fight') { this.steerFight(); return; }
+    if (this.priority === 'brawl') { this.steerBrawl(ecosystem.time); return; }
     // The heading holds until the next decision, so only arrival is checked
     if (this.priority === 'predator' || !this.moving) return;
     const dx = this.focusX - this.position.x, dz = this.focusZ - this.position.z;
@@ -759,22 +808,23 @@ export class Animal extends Entity {
     this.avoidNeed = Infinity;
   }
 
-  // Smallest then nearest. Night prey is hunted, while food is only chased when hunger leads
+  // Smallest then nearest, or biggest then nearest for a kind with biggestPreyFirst. Night prey is hunted, while food is only chased when hunger leads
   choosePrey(quarryMask) {
-    for (let i = 0; i < _nPrey; i++) _preySize[i] = this.mayAttack(_preyObj[i]) ? Animal.preySize(_preyObj[i]) : Infinity;
+    const order = this.spec.biggestPreyFirst ? -1 : 1;
+    for (let i = 0; i < _nPrey; i++) _preyRank[i] = this.mayAttack(_preyObj[i]) ? order * Animal.preySize(_preyObj[i]) : Infinity;
     let best = null;
     // The best one left is tried first, so a sight test is only repeated when something blocked it
     for (;;) {
-      let at = -1, atSize = Infinity, atD2 = Infinity;
+      let at = -1, atRank = Infinity, atD2 = Infinity;
       for (let i = 0; i < _nPrey; i++) {
-        const size = _preySize[i], d2 = _preyD2[i];
-        if (size === Infinity) continue;
-        if (Animal.preyAhead(size, d2, atSize, atD2) || (at >= 0 && size === atSize && d2 === atD2 && _preyKey[i] > _preyKey[at])) { at = i; atSize = size; atD2 = d2; }
+        const rank = _preyRank[i], d2 = _preyD2[i];
+        if (rank === Infinity) continue;
+        if (Animal.preyAhead(rank, d2, atRank, atD2) || (at >= 0 && rank === atRank && d2 === atD2 && _preyKey[i] > _preyKey[at])) { at = i; atRank = rank; atD2 = d2; }
       }
       if (at < 0) break;
       const prey = _preyObj[at];
       if (_preySight[at] === 0 || this.inSight(prey.position.x, prey.position.y, prey.position.z)) { best = prey; break; }
-      _preySize[at] = Infinity;
+      _preyRank[at] = Infinity;
     }
     for (let i = 0; i < _nPrey; i++) _preyObj[i] = null;
     this.prey = best;
@@ -862,8 +912,23 @@ export class Animal extends Entity {
     return false;
   }
 
+  // Where the player is now, so it keeps coming back as they travel. It still has to see them before it hunts
+  coordsByPlayer({ share, ringM: [nearest, farthest] }) {
+    if (Math.random() >= share) return false;
+    const { x, z } = ecosystem.avatar.position;
+    for (let k = 0; k < 10; k++) {
+      const angle = Math.random() * Animal.TWO_PI, far = nearest + Math.random() * (farthest - nearest);
+      const toX = x + Math.sin(angle) * far, toZ = z + Math.cos(angle) * far;
+      if (toX < ecosystem.minX || toX > ecosystem.maxX || toZ < ecosystem.minZ || toZ > ecosystem.maxZ || !isOpen(toX, toZ)) continue;
+      this.focusX = toX; this.focusZ = toZ;
+      return true;
+    }
+    return false;
+  }
+
   newExploreCoords() {
     if (this.spec.wander && this.aheadCoords()) return;
+    if (this.spec.roamsByPlayer && this.coordsByPlayer(this.spec.roamsByPlayer)) return;
     for (let k = 0; k < 10; k++) {
       this.focusX = ecosystem.minX + Math.random() * (ecosystem.maxX - ecosystem.minX);
       this.focusZ = ecosystem.minZ + Math.random() * (ecosystem.maxZ - ecosystem.minZ);
@@ -875,8 +940,8 @@ export class Animal extends Entity {
 
   // Stepped, so near-equal prey tie and the nearer one wins
   static preySize(q) { return Math.round(q.bodyMassKg() / PREY_SIZE_STEP_KG); }
-  // Smaller first, then nearer
-  static preyAhead(s, d2, sB, dB) { return s < sB || (s === sB && d2 < dB); }
+  // Lower rank first, then nearer
+  static preyAhead(rank, d2, rankB, d2B) { return rank < rankB || (rank === rankB && d2 < d2B); }
 
   move() {
     const lift = this.footLift() * NPC_UNIT;
@@ -947,6 +1012,8 @@ export class Animal extends Entity {
         this.actionTimer = this.ACTION_HOLD;
       }
       this.steerByRules();
+    } else if (this.brawling || this.brawlFoe(now) !== null) {
+      this.steerBrawl(now);   // over the brain, until it ends the brawl
     } else if (--this.actionTimer <= 0) {
       // Credit the held decision before making the next
       this.learnFromLastDecision();
@@ -1802,12 +1869,13 @@ export class Ecosystem {
     out.x = a._dirSin * speed; out.z = a._dirCos * speed;
   }
 
-  // Nothing about b changes the damage
-  fightHit(a, b) {
+  // Nothing about b changes the damage. `feeds` is false when a kill is not food
+  fightHit(a, b, feeds = true) {
     if (a.typeId === HUMAN_TYPE_ID && b.typeId === HUMAN_TYPE_ID) landFist(a, b, this.time);
     // Health enters as its share of max times the base, so toughness alone adds no damage
     const strength = a.fightMassKg() * Math.max(0, a.health) / a.maxHealth * a.startHealth * a.strength;
-    this.applyHit(b, a, NPC_FIGHT_DAMAGE_PER_S * NPC_ATTACK_COOLDOWN_S * strength / NPC_FIGHT_REF_STRENGTH);
+    this.applyHit(b, a, NPC_FIGHT_DAMAGE_PER_S * NPC_ATTACK_COOLDOWN_S * strength / NPC_FIGHT_REF_STRENGTH, undefined, feeds);
+    if (a === this.avatar) b.provoke(a, this.time);
   }
 
   // This is a's side of the pair, so b moves half the overlap

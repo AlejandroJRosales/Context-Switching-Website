@@ -38,14 +38,22 @@ export function landFist(f, target, now) {
   S.struckBy = f.fist.punch; S.struckFrom = f.fist.bearing; S.struckSide = f.moveSide;
 }
 
-export function startFightMove(f, move, now) {
+// `side` is the fist a person throws, 1 for the left and -1 for the right
+export function startFightMove(f, move, now, side = -f.moveSide) {
   if (now - f.moveAt >= (f.playing ?? move).moveS) {
-    f.moveAt = now; f.playing = move; f.moveSide = -f.moveSide;
+    f.moveAt = now; f.playing = move; f.moveSide = side;
     if (move.fists) nextPunch(f);
   }
   if (now >= f.fightUntil) f.fightFrom = now;
   const holdS = move.flees ? move.moveS : Math.max(move.moveS, NPC_ATTACK_COOLDOWN_S + NPC_FIGHT_HOLD_PAD_S);
   f.fightUntil = Math.max(f.fightUntil, now + holdS);
+}
+
+// Called for as long as the hands stay up, with room for the guard to ease out after
+export function holdGuard(f, now) {
+  const { guardEaseS } = NPC_FIGHT_MOVES.human;
+  if (now >= f.fightUntil) f.fightFrom = now;
+  f.fightUntil = Math.max(f.fightUntil, now + 1.5 * guardEaseS);
 }
 
 // 0 standing to 1 lying

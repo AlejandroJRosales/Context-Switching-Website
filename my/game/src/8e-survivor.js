@@ -33,7 +33,7 @@ import {
   shelters
 } from './6f-cabins.js';
 import {
-  startFightMove, newFist, aimFist
+  startFightMove, newFist, aimFist, holdGuard
 } from './7c-body-poses.js';
 import {
   conditionShare, regenStep
@@ -194,10 +194,12 @@ export const game = {
     get facingAngle() { return bodyYaw(); },
     get health() { return game.health; },
     get look() { return physique.look; },
-    strike(target = null) {
-      startFightMove(this, NPC_FIGHT_MOVES.human, ecosystem.time);
+    strike(target = null, side = undefined) {
+      startFightMove(this, NPC_FIGHT_MOVES.human, ecosystem.time, side);
       if (target) aimFist(this, target);
     },
+    holdGuard() { holdGuard(this, ecosystem.time); },
+    punchReady() { return ecosystem.time - this.moveAt >= NPC_FIGHT_MOVES.human.moveS && ecosystem.time >= this.nextAttackAt; },
     bodyHeightM() { return physique.heightM(); },
     bodyMassKg() { return physique.massKg(); },
     fightMassKg() { return physique.fightMassKg(); },
@@ -207,7 +209,7 @@ export const game = {
     // Health only in Survivor, and `feeds` is false for bump impacts
     takeHit(attacker, damage, feeds = true) {
       if (!game.on || game.sheltered || game.dead) return;
-      game.hurt(damage, attacker.type);   // causes is keyed by species
+      game.hurt(damage, attacker.type === 'human' && !attacker.gun ? 'unarmed' : attacker.type);   // a key of causes
       if (game.dead && feeds) attacker.feedOn(this);
       else game.rollInjuries(damage);
     },
@@ -555,28 +557,34 @@ export const game = {
     if (Math.abs(feetApart) <= R.height && d.strikes(px, pz)) ecosystem.contactHit(d, av);
   },
 
-  // Once per cooldown
-  punch() {
-    const av = this.avatar, now = ecosystem.time;
-    av.strike();
-    if (!play.active || this.dead || !this.playerHurtsAnimals() || this.sheltered) return;
-    const P = SURVIVOR_CONFIG.punch, R = SURVIVOR_CONFIG.reach;
+  punchesLand() { return play.active && !this.dead && !this.sheltered && this.playerHurtsAnimals(); },
+
+  // The nearest one a punch would reach, or null. `inFight` counts only people the player has already punched
+  punchTarget(inFight = false) {
+    const av = this.avatar, P = SURVIVOR_CONFIG.punch, R = SURVIVOR_CONFIG.reach;
     const px = player.pos.x, pz = player.pos.z;
     const fx = -Math.sin(player.heading), fz = -Math.cos(player.heading);
     const n = ecosystem.animalGrid.queryInto(this._q, px, pz, P.reachM);
     let target = null, best = P.reachM * P.reachM;
     for (let i = 0; i < n; i++) {
       const d = this._q[i];
-      if (!d.alive || Math.abs(d.position.y - av.position.y) > R.height) continue;
+      if (!d.alive || (inFight && d.boxedUntil <= ecosystem.time) || Math.abs(d.position.y - av.position.y) > R.height) continue;
       const dx = d.position.x - px, dz = d.position.z - pz, d2 = dx * dx + dz * dz;
       if (d2 > best || dx * fx + dz * fz < P.coneCos * Math.sqrt(d2)) continue;
       best = d2;
       target = d;
     }
-    if (!target) return;
-    aimFist(av, target);   // before the cooldown, since a held button can start a punch just ahead of its hit
-    if (av.nextAttackAt > now) return;
-    av.nextAttackAt = now + NPC_ATTACK_COOLDOWN_S;
+    return target;
+  },
+
+  // `side` is as in startFightMove, and left out the hands alternate. The caller waits for punchReady
+  punch(side) {
+    const av = this.avatar;
+    av.strike(null, side);
+    const target = this.punchesLand() ? this.punchTarget() : null;
+    if (target === null) return;
+    aimFist(av, target);
+    av.nextAttackAt = ecosystem.time + NPC_ATTACK_COOLDOWN_S;
     ecosystem.fightHit(av, target);   // every animal alike, by the player's strength
   },
 

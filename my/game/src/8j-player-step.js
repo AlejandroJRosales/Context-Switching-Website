@@ -4,7 +4,8 @@ import {
   SOUND, CAR_R, NPC_RADIUS, CAR_CIRCLES, NPC_UNIT, CAR_STEP_UP, CAR_TOP, CAR_HEALTH_PER_J, CAR_DOOR_SPOTS, CAR_SCALE,
   CAR_TRANSIT, PLAYER_HEIGHT, CROUCH_DROP, EYE_HEIGHT, WALK_SPEED, JOG_SPEED, PLAYER_RADIUS, HEAD_CLEAR, CAM_PITCH,
   CAM_PIVOT, CAM_DIST, FOOT_TURN_RATE, STEP_UP, SWIM_DRAG, SWIM_JUMP, SWIM_FLOAT, GRAVITY, GROUND_SNAP, SWIM_DEPTH,
-  bodyJumpSpeed, JUMP_SPEED, SWIM_SPEED, CROUCH_SPEED, RUN_SPEED, FLY_SPEED, CROUCH_RATE, DOWN_VIEW, CAR_LEN, CAR_WID
+  bodyJumpSpeed, JUMP_SPEED, SWIM_SPEED, CROUCH_SPEED, RUN_SPEED, FLY_SPEED, CROUCH_RATE, DOWN_VIEW, CAR_LEN, CAR_WID,
+  FIST_STICK
 } from './1-config.js';
 import {
   SURVIVOR_CONFIG
@@ -263,6 +264,37 @@ function moveInput(out) {
   if (renderer.xr.isPresenting) { out.right += vr.moveX; out.ahead -= vr.moveY; }
 }
 
+// The movement stick as a pair of fists, while a person the player has punched is in range and the hands are empty. The attack button starts the fight
+// Left and right throw that hand, the centre keeps the hands up, and ahead and back still walk, so the player can step away
+const boxing = {
+  target: null,   // the person it is squared up to, or null while the stick walks
+  pushed: 0,      // the side the stick is pushed to, 1 right, -1 left, 0 neither
+  queued: 0,      // the hand to throw next, by the same sides
+
+  stop() { this.target = null; this.queued = 0; },
+
+  inRange(person) {
+    const reach = SURVIVOR_CONFIG.punch.reachM + FIST_STICK.leaveM, { x, y, z } = person.position, at = game.avatar.position;
+    return person.alive && person.boxedUntil > ecosystem.time && Math.hypot(x - player.pos.x, z - player.pos.z) <= reach && Math.abs(y - at.y) <= SURVIVOR_CONFIG.reach.height;
+  },
+
+  step(m, canBox) {
+    const { x, z } = touchMove, off = Math.abs(x), pushedBefore = this.pushed;
+    if (controls.stickId === null || off < FIST_STICK.centre) this.pushed = 0;
+    else if (off >= FIST_STICK.throwAt && off >= Math.abs(z)) this.pushed = Math.sign(x);
+    if (!canBox || controls.stickId === null || !game.punchesLand()) { this.stop(); return; }
+    if (this.target !== null && !this.inRange(this.target)) this.stop();
+
+    const newPush = this.pushed !== 0 && this.pushed !== pushedBefore, centred = Math.hypot(x, z) < FIST_STICK.centre;
+    // Only a new push or a centred stick squares up, so running past someone neither stops nor hits them
+    if (this.target === null && (newPush || centred)) this.target = game.punchTarget(true);
+    if (this.target === null) return;
+    if (newPush) this.queued = this.pushed;
+    m.right = 0;
+    if (centred || Math.abs(z) <= off) m.ahead = 0;
+  }
+};
+
 // A swimmer goes where the view points, up and down too
 function moveVector(m, speed, dt) {
   m.dx = m.dy = m.dz = 0;
@@ -288,19 +320,28 @@ function turnView(m, dt) {
 }
 
 function turnBody(dx, dz, knockedDown, dt) {
-  if (!inThirdPerson()) { if (!knockedDown) player.heading = player.yaw; }
-  else if (dx !== 0 || dz !== 0) {
+  if (!inThirdPerson()) { if (!knockedDown) player.heading = player.yaw; return; }
+  // Boxing, the body faces the other person even while stepping back
+  if (boxing.target !== null) { dx = boxing.target.position.x - player.pos.x; dz = boxing.target.position.z - player.pos.z; }
+  if (dx !== 0 || dz !== 0) {
     const dh = shortestTurn(Math.atan2(-dx, -dz) - player.heading);
     const maxTurn = FOOT_TURN_RATE * dt;
     player.heading += Math.max(-maxTurn, Math.min(maxTurn, dh));
   }
 }
 
-// A gun fires once per tap while aiming, while bare hands keep punching on a hold
+// A gun fires once per tap while aiming. The attack button keeps punching on a hold, hands alternating, and the stick picks its hand
 function attackStep(knockedDown) {
+  const av = game.avatar;
   if (play.active && !knockedDown) {
     if (game.weapon) { if (controls.attackQueued && gunView.aiming) game.fire(); }
-    else if (controls.attackQueued || pedal.attack) game.punch();
+    else {
+      if (boxing.target !== null) av.holdGuard();
+      if (av.punchReady()) {
+        if (boxing.queued !== 0) { game.punch(-boxing.queued); boxing.queued = 0; }   // the body's left is side 1
+        else if (controls.attackQueued || pedal.attack) game.punch();
+      }
+    }
   }
   controls.attackQueued = false;
 }
@@ -375,11 +416,13 @@ function transitStep(dt) {
   if (stepCarTransit(dt)) { playerStep(0); return; }   // boarded this frame, so one car step places the camera
   gunView.step(dt);
   controls.attackQueued = controls.jumpQueued = false;
+  boxing.stop();
   poseFrame(dt);
 }
 
 function inCarStep(dt) {
   player.running = false; player.swimming = false;
+  boxing.stop();
   pov.hideBody();
   gunView.stow();
   syncDot();
@@ -416,6 +459,7 @@ export function playerStep(dt) {
   const speed = player.flying ? FLY_SPEED : footSpeed * pace;
   player.running = sprint && !stance.low && (m.right !== 0 || m.ahead !== 0) && play.active;
   if (!canAct) m.right = m.ahead = 0;
+  boxing.step(m, canAct && !sprint && !player.flying && !player.swimming && !pov.global && game.weapon === null);   // holding sprint always runs
   moveVector(m, speed, dt);
   turnBody(m.dx, m.dz, knockedDown, dt);
   turnView(m, dt);

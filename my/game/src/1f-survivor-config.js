@@ -55,7 +55,8 @@ export const SURVIVOR_CONFIG = {
     alien: 'Killed by an alien',
     starving: 'Starved',
     parched: 'Died of thirst',
-    human: 'Shot by a person'
+    human: 'Shot by a person',
+    unarmed: 'Killed by a person'
   }
 };
 
