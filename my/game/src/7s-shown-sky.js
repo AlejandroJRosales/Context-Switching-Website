@@ -4,7 +4,7 @@ import {
 } from './1-config.js';
 import {
   simSky
-} from './7e-sky-clock.js';
+} from './7e-game-sky.js';
 import {
   renderInputs
 } from './7h-view-frustum.js';

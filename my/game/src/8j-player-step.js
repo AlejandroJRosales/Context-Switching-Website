@@ -4,8 +4,7 @@ import {
   SOUND, CAR_R, NPC_RADIUS, CAR_CIRCLES, NPC_UNIT, CAR_STEP_UP, CAR_TOP, CAR_HEALTH_PER_J, CAR_DOOR_SPOTS, CAR_SCALE,
   CAR_TRANSIT, PLAYER_HEIGHT, CROUCH_DROP, EYE_HEIGHT, WALK_SPEED, JOG_SPEED, PLAYER_RADIUS, HEAD_CLEAR, CAM_PITCH,
   CAM_PIVOT, CAM_DIST, FOOT_TURN_RATE, STEP_UP, SWIM_DRAG, SWIM_JUMP, SWIM_FLOAT, GRAVITY, GROUND_SNAP, SWIM_DEPTH,
-  bodyJumpSpeed, JUMP_SPEED, SWIM_SPEED, CROUCH_SPEED, RUN_SPEED, FLY_SPEED, CROUCH_RATE, DOWN_VIEW, CAR_LEN, CAR_WID,
-  FIST_STICK
+  bodyJumpSpeed, JUMP_SPEED, SWIM_SPEED, CROUCH_SPEED, RUN_SPEED, FLY_SPEED, CROUCH_RATE, DOWN_VIEW, CAR_LEN, CAR_WID
 } from './1-config.js';
 import {
   SURVIVOR_CONFIG
@@ -16,6 +15,9 @@ import {
 import {
   wake, sound, shortestTurn, smooth01, clamp01, tools, aheadOf, rightOf
 } from './2-core.js';
+import {
+  FIST_STICK
+} from './2e-fist-fight.js';
 import {
   camera, renderer
 } from './3-gfx.js';
@@ -265,7 +267,9 @@ function moveInput(out) {
 // The movement stick picks the hand and only the attack button throws it
 // While a person the player has punched is in range and the hands are empty, left and right stop walking, and ahead and back still do, so the player can step away
 const boxing = {
-  target: null,   // the person it is squared up to, or null while the stick walks
+  // The person it is squared up to, or null while the stick walks. Kept on the avatar, whose hands block while it is set
+  get target() { return game.avatar.squaredUpTo; },
+  set target(person) { game.avatar.squaredUpTo = person; },
   pushed: 0,      // the side the stick is pushed to, 1 right, -1 left, 0 neither
 
   stop() { this.target = null; },

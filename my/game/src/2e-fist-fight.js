@@ -1,5 +1,11 @@
 // How people fight with their fists, heavy, close and guarded. Change the style here, since 7i and the shader only read it
 // Lengths are rig units and angles radians. Everything is written for the left fist and mirrored for the right
+import {
+  NPC_ATTACK_COOLDOWN_S, NPC_FIGHT_HOLD_PAD_S, NPC_FIGHT_MOVES
+} from './1-config.js';
+import {
+  hash01
+} from './2-core.js';
 
 // The stance between blows. A hand is [inward, up, forward] of its own shoulder
 export const FIST_STANCE = {
@@ -75,8 +81,72 @@ export const FIST_HITS = {
 };
 // The sim lets people fight nearly chest to chest, so they are drawn stepped back to `apart`, or stepping in from farther off
 // `emptyAir` is how far a punch at nobody goes, and `aside` how far off straight ahead one can
-export const FIST_REACH = { apart: 17.2, stepIn: 7, emptyAir: 17.2, aside: 0.8 };
+// `blockShort` is how far short of the other person's middle a blocked one stops, just past the lead hand in FIST_STANCE
+export const FIST_REACH = { apart: 17.2, stepIn: 7, emptyAir: 17.2, aside: 0.8, blockShort: 8.5 };
 export const FIST_TURN_RATE = 9;       // rad/s, a fighter squaring up
 export const FIST_FALL_BLEND_S = 0.1;  // from the last pose into the ragdoll
 // A closed hand, by what is left of the finger length and how much wider it gets
 export const FIST_CLOSED = { knuckles: 0.45, fingers: 0.15, width: 2.5, centre: 0.452 };
+
+// An unarmed person the player has punched. They close in, keep their hands up and swing, in either mode
+export const BRAWL = {
+  answerS: 0.35,         // before the first swing back
+  pauseS: [0.3, 0.9],    // between swings, on top of the attack's own time
+  reachM: 0.9,
+  heightM: 1.5,          // the most one may stand over the other
+  faceRad: 0.8,          // turned this close to the player before it swings
+  runFromM: 4,           // it runs from farther than this, and jogs nearer
+  giveUpM: 30,
+  angerS: 30             // after the last blow it took, and the movement stick boxes with them as long
+};
+// The movement stick picks which hand the attack button throws. In shares of its reach, a push past `pickAt` picks a side, which holds until it is
+// back inside `centre`. `leaveM` is how far past the punch's reach a person the player is fighting gets before left and right walk again
+export const FIST_STICK = { pickAt: 0.45, centre: 0.25, leaveM: 0.15 };
+
+// A person's punches and the blows they take. Drawing only, but for `bearing`, which a fighter turns to
+export const newFist = () => ({
+  punch: 0, count: 0,                       // a place in FIST_PUNCHES, and how many thrown
+  reachM: 0, heightM: 0, bearing: 0,        // to the person it is thrown at, with reach 0 for nobody
+  blocked: false,                           // true means the other person's hands stop it
+  spaceM: Infinity,                         // to the other person in the fight, whoever threw last
+  struckAt: -Infinity, struckBy: 0, struckFrom: 0, struckSide: 1   // when a blow lands, its punch, direction and arm
+});
+// Never the same punch twice running. Hashed, since a Math.random call here would change what the sim draws next
+function nextPunch(f) {
+  const S = f.fist, others = FIST_PUNCHES.length - 1;
+  S.count++;
+  S.reachM = 0; S.spaceM = Infinity; S.blocked = false;
+  S.punch = (S.punch + 1 + Math.floor(hash01(Math.floor(f.position.x * 997) + S.count) * others)) % FIST_PUNCHES.length;
+}
+export function aimFist(f, target) {
+  const dx = target.position.x - f.position.x, dz = target.position.z - f.position.z, S = f.fist;
+  S.reachM = S.spaceM = Math.hypot(dx, dz); S.heightM = target.bodyHeightM();
+  if (S.reachM > 0) S.bearing = Math.atan2(dx, dz);
+}
+// The blow shows when the fist arrives, a moment after the sim counts it. A blocked one moves nobody
+export function landFist(f, target, now) {
+  const S = target.fist, { moveS } = NPC_FIGHT_MOVES.human;
+  if (target.isDown(now)) return;
+  S.spaceM = f.fist.reachM;
+  if (f.fist.blocked) return;
+  S.struckAt = Math.max(now, f.moveAt + FIST_LAND_AT * moveS);
+  S.struckBy = f.fist.punch; S.struckFrom = f.fist.bearing; S.struckSide = f.moveSide;
+}
+
+// `side` is the fist a person throws, 1 for the left and -1 for the right
+export function startFightMove(f, move, now, side = -f.moveSide) {
+  if (now - f.moveAt >= (f.playing ?? move).moveS) {
+    f.moveAt = now; f.playing = move; f.moveSide = side;
+    if (move.fists) nextPunch(f);
+  }
+  if (now >= f.fightUntil) f.fightFrom = now;
+  const holdS = move.flees ? move.moveS : Math.max(move.moveS, NPC_ATTACK_COOLDOWN_S + NPC_FIGHT_HOLD_PAD_S);
+  f.fightUntil = Math.max(f.fightUntil, now + holdS);
+}
+
+// Called for as long as the hands stay up, with room for the guard to ease out after
+export function holdGuard(f, now) {
+  const { guardEaseS } = NPC_FIGHT_MOVES.human;
+  if (now >= f.fightUntil) f.fightFrom = now;
+  f.fightUntil = Math.max(f.fightUntil, now + 1.5 * guardEaseS);
+}

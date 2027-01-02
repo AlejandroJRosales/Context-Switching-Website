@@ -20,7 +20,7 @@ import {
 } from './7h-view-frustum.js';
 import {
   conditions
-} from './7s-weather-clock.js';
+} from './7s-shown-sky.js';
 
 // A roof height map cuts streaks under roofs
 

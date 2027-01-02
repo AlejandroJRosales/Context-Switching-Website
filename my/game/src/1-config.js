@@ -436,7 +436,7 @@ export const NPC_GETUP_S = 0.6;
 export const NPC_FIGHT_HOLD_PAD_S = 0.1;
 // Key `t` is a share of moveS, and `anchor` is the leg joint a box rig tips about
 export const NPC_FIGHT_MOVES = {
-  human: { moveS: 0.49, guardEaseS: 0.14, fists: true },   // just under NPC_ATTACK_COOLDOWN_S, so each attack starts a new punch. Their poses are in 1h
+  human: { moveS: 0.49, guardEaseS: 0.14, fists: true },   // just under NPC_ATTACK_COOLDOWN_S, so each attack starts a new punch. Their poses are in 2e
   coyote: {
     moveS: 0.8, anchor: null, keys: [
       { t: 0, rise: 0, lunge: 0, pitch: 0, head: 0, front: 0, back: 0 },
@@ -647,17 +647,6 @@ export const RULE_PEOPLE = {
   lootStandM: 0.8,
   lootS: 1,             // matches the player's squat
   lootRounds: { max: 30, nextShare: 0.95 }
-};
-// An unarmed person the player has punched. They close in, keep their hands up and swing, in either mode
-export const BRAWL = {
-  answerS: 0.35,         // before the first swing back
-  pauseS: [0.3, 0.9],    // between swings, on top of the attack's own time
-  reachM: 0.9,
-  heightM: 1.5,          // the most one may stand over the other
-  faceRad: 0.8,          // turned this close to the player before it swings
-  runFromM: 4,           // it runs from farther than this, and jogs nearer
-  giveUpM: 30,
-  angerS: 30             // after the last blow it took, and the movement stick boxes with them as long
 };
 export const APOCALYPSE = {
   peopleCountScale: 1.25,   // times the world size's people
@@ -1216,9 +1205,6 @@ export const BRAIN_BUILDS_PER_TICK = 1;   // so meeting a crowd does not stall a
 export const STICK_RADIUS = 55;
 export const FLICK_RADIUS = 10;
 export const TAP_GAP_MS = 300;
-// The movement stick picks which hand the attack button throws. In shares of its reach, a push past `pickAt` picks a side, which holds until it is
-// back inside `centre`. `leaveM` is how far past the punch's reach a person the player is fighting gets before left and right walk again
-export const FIST_STICK = { pickAt: 0.45, centre: 0.25, leaveM: 0.15 };
 
 // A tap during another touch sends no click, so buttons act on their own pointerup
 export const TAP_SLOP = 12;

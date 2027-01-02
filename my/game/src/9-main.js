@@ -34,7 +34,7 @@ import {
 } from './6n-worlds.js';
 import {
   simSky
-} from './7e-sky-clock.js';
+} from './7e-game-sky.js';
 import {
   plantView, ecosystem
 } from './7f-sim.js';
@@ -42,7 +42,7 @@ import {
   animalRenderer
 } from './7n-animal-renderer.js';
 import {
-  plantRenderer, foodBoxView
+  plantRenderer
 } from './7o-plant-renderer.js';
 import {
   rayTargets, visionRays, raysEl
@@ -55,7 +55,7 @@ import {
 } from './7r-health-bars.js';
 import {
   skyChoice
-} from './7s-weather-clock.js';
+} from './7s-shown-sky.js';
 import {
   rainTick, rainClock, rainAnimating
 } from './7t-rain.js';
@@ -71,6 +71,9 @@ import {
 import {
   alienRenderer
 } from './7x-alien-renderer.js';
+import {
+  foodBoxView
+} from './7y-food-box-renderer.js';
 import {
   player, facePlayer, play, keys, touchKnob, chaseCam, stance, controls
 } from './8b-player-state.js';
@@ -121,15 +124,13 @@ import {
   moreInfo
 } from './8q-more-info.js';
 import {
-  settingsOpen, setSettingsOpen, showPressed, gearEl, syncAudioPause
-} from './8r-settings-sheet.js';
-import {
-  bindSettingsChips, timesEl, skiesEl, setWorldRays, collisionEl, animalDmgEl, hudBtnEl, applyPause, vitalsCycle,
-  setVitals, weaponEl, moreBtnEl, showMoreInfo, hudOn, setHud, applyCollision, setSound
-} from './8s-settings-chips.js';
+  settingsOpen, setSettingsOpen, showPressed, gearEl, syncAudioPause, bindSettingsChips, timesEl, skiesEl, setWorldRays,
+  collisionEl, animalDmgEl, hudBtnEl, applyPause, vitalsCycle, setVitals, weaponEl, moreBtnEl, showMoreInfo, hudOn,
+  setHud, applyCollision, setSound
+} from './8r-settings.js';
 import {
   storedPlace, shortLabel, resolvePlace, startTerrain, loadFeatures
-} from './8t-place-data.js';
+} from './8t-place-search.js';
 import {
   populate, teardownWorld, say, peopleText, populateWorld, startInCabin, buildWilderness, startOnStreet,
   buildMeasuredCity, growWilderness, populateCity

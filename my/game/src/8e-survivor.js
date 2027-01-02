@@ -15,6 +15,9 @@ import {
   tools, sound, clamp01, aheadOf
 } from './2-core.js';
 import {
+  newFist, aimFist, startFightMove, holdGuard
+} from './2e-fist-fight.js';
+import {
   camera
 } from './3-gfx.js';
 import {
@@ -33,14 +36,11 @@ import {
   shelters
 } from './6f-cabins.js';
 import {
-  startFightMove, newFist, aimFist, holdGuard
-} from './7c-body-poses.js';
-import {
   conditionShare, regenStep
 } from './7d-human-body.js';
 import {
   simSky
-} from './7e-sky-clock.js';
+} from './7e-game-sky.js';
 import {
   ecosystem, Ecosystem
 } from './7f-sim.js';
@@ -184,6 +184,7 @@ export const game = {
     startHealth: SURVIVOR_CONFIG.maxHealth, maxHealth: SURVIVOR_CONFIG.maxHealth,   // a bullet's damage is a share of startHealth
     ...AVATAR_CLOCKS,
     playing: null, moveSide: 1, fist: newFist(),
+    squaredUpTo: null,   // the person the movement stick holds the hands up to, or null
     // As an animal's, so the same knockdown code runs on it
     downYaw: 0, downDV: 0,
     isDown(now) { return now < this.downUntil; },
@@ -199,7 +200,10 @@ export const game = {
       if (target) aimFist(this, target);
     },
     holdGuard() { holdGuard(this, ecosystem.time); },
-    punchReady() { return ecosystem.time - this.moveAt >= NPC_FIGHT_MOVES.human.moveS && ecosystem.time >= this.nextAttackAt; },
+    midPunch() { return ecosystem.time - this.moveAt < NPC_FIGHT_MOVES.human.moveS; },
+    punchReady() { return !this.midPunch() && ecosystem.time >= this.nextAttackAt; },
+    // Held up hands stop a punch from in front, but not while one of them is out throwing
+    blocksPunch(attacker) { return this.squaredUpTo !== null && !this.midPunch() && game.inPunchCone(attacker); },
     bodyHeightM() { return physique.heightM(); },
     bodyMassKg() { return physique.massKg(); },
     fightMassKg() { return physique.fightMassKg(); },
@@ -559,18 +563,22 @@ export const game = {
 
   punchesLand() { return play.active && !this.dead && !this.sheltered && this.playerHurtsAnimals(); },
 
+  inPunchCone({ position }) {
+    const dx = position.x - player.pos.x, dz = position.z - player.pos.z, [fx, fz] = aheadOf(player.heading);
+    return dx * fx + dz * fz >= SURVIVOR_CONFIG.punch.coneCos * Math.hypot(dx, dz);
+  },
+
   // The nearest one a punch would reach, or null. `inFight` counts only people the player has already punched
   punchTarget(inFight = false) {
     const av = this.avatar, P = SURVIVOR_CONFIG.punch, R = SURVIVOR_CONFIG.reach;
     const px = player.pos.x, pz = player.pos.z;
-    const [fx, fz] = aheadOf(player.heading);
     const n = ecosystem.animalGrid.queryInto(this._q, px, pz, P.reachM);
     let target = null, best = P.reachM * P.reachM;
     for (let i = 0; i < n; i++) {
       const d = this._q[i];
       if (!d.alive || (inFight && d.boxedUntil <= ecosystem.time) || Math.abs(d.position.y - av.position.y) > R.height) continue;
       const dx = d.position.x - px, dz = d.position.z - pz, d2 = dx * dx + dz * dz;
-      if (d2 > best || dx * fx + dz * fz < P.coneCos * Math.sqrt(d2)) continue;
+      if (d2 > best || !this.inPunchCone(d)) continue;
       best = d2;
       target = d;
     }

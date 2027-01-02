@@ -7,19 +7,18 @@ import {
   POUNCE_LAND_SHORT, NPC_AGE_DEPLETION_RATE, REPRO_NEED_SHARE, MATE_TIME_MULT, REPRO_NEED_MAX, NPC_MATURITY_TICKS,
   GROWTH_MIN_SCALE, NPC_ADULT_AGE, NPC_TICKS_PER_YEAR, NPC_START_AGE, TURN_RATES, HUMAN_TURN_RATE, NPC_UNIT, NPC_RADIUS,
   NPC_COLLIDE_H, NPC_SIZE_Z_MAX, NPC_SIZE_HERITABILITY, NPC_TYPE_IDS, HUNTS_MASK, HUNTED_BY_MASK, NIGHT_PREY_MASK,
-  CAR_GLANCE, CAR_ALIGN, NPC_DRINK_SECONDS, NEED_FULL, RULE_PEOPLE, BRAWL, WEAPONS, ARMED_STANDS_MASK,
-  NPC_GENE_START, NPC_FOOD_PER_HEALTH_TICK,
-  BROKEN_BONE, PLANT_MAX_HEALTH, RAGDOLL_MAX_DV, BULLET_G, bulletDragPerM, BULLET_PUSH_SCALE, BULLET_MAX,
-  BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, PLAYER_HEIGHT, PLAYER_RADIUS, PLANT_SIGHT_CELL,
-  NPC_CONTACT_CELL, NPC_ATTACK_COOLDOWN_S, NPC_ATTACK_DAMAGE_PER_S, NPC_BITE_COOLDOWN_S, NPC_FIGHT_DAMAGE_PER_S,
-  NPC_FIGHT_REF_STRENGTH, NIGHT_SUN_ALT_DEG, NPC_SPAWN_GAP, HUNTS_LIST, WATER_SIGHT_CELL, NPC_HIT_ACCEL_MS2,
-  NPC_HOLD_ACCEL_MS2, SCAN_SLACK_M, NPC_DOWN_MIN_S, NPC_DOWN_S_PER_EXCESS, NPC_DOWN_MAX_S, NPC_GETUP_S,
-  NPC_BUMP_CONTACT_S, BUMP_RESTITUTION, BUMP_SAFE_J, BUMP_HEALTH_PER_J, CORPSE_S, CORPSE_MAX, FALL_SETTLE_MS,
-  FALL_SETTLE_S, STAGGER_STOP_MS2, CARRION_MASK, NPC_TYPE_COUNT, HUMAN_TYPE_ID, HUNTS_BY_DAY
+  CAR_GLANCE, CAR_ALIGN, NPC_DRINK_SECONDS, NEED_FULL, RULE_PEOPLE, WEAPONS, ARMED_STANDS_MASK, NPC_GENE_START,
+  NPC_FOOD_PER_HEALTH_TICK, BROKEN_BONE, PLANT_MAX_HEALTH, RAGDOLL_MAX_DV, BULLET_G, bulletDragPerM, BULLET_PUSH_SCALE,
+  BULLET_MAX, BULLET_GROUND_STEP_M, BULLET_DOWN_HIT_M, HIT_DAMAGE, HIT_ZONES, PLAYER_HEIGHT, PLAYER_RADIUS,
+  PLANT_SIGHT_CELL, NPC_CONTACT_CELL, NPC_ATTACK_COOLDOWN_S, NPC_ATTACK_DAMAGE_PER_S, NPC_BITE_COOLDOWN_S,
+  NPC_FIGHT_DAMAGE_PER_S, NPC_FIGHT_REF_STRENGTH, NIGHT_SUN_ALT_DEG, NPC_SPAWN_GAP, HUNTS_LIST, WATER_SIGHT_CELL,
+  NPC_HIT_ACCEL_MS2, NPC_HOLD_ACCEL_MS2, SCAN_SLACK_M, NPC_DOWN_MIN_S, NPC_DOWN_S_PER_EXCESS, NPC_DOWN_MAX_S,
+  NPC_GETUP_S, NPC_BUMP_CONTACT_S, BUMP_RESTITUTION, BUMP_SAFE_J, BUMP_HEALTH_PER_J, CORPSE_S, CORPSE_MAX,
+  FALL_SETTLE_MS, FALL_SETTLE_S, STAGGER_STOP_MS2, CARRION_MASK, NPC_TYPE_COUNT, HUMAN_TYPE_ID, HUNTS_BY_DAY
 } from './1-config.js';
 import {
-  FIST_TURN_RATE
-} from './1h-fist-fight.js';
+  FIST_TURN_RATE, newFist, aimFist, landFist, startFightMove, holdGuard, BRAWL
+} from './2e-fist-fight.js';
 import {
   TWO_PI, wrapAngle, shortestTurn, turnToward, tools, sound, cellKey, SpatialGrid, ContactGrid, BodyGrid, perfProbe
 } from './2-core.js';
@@ -42,14 +41,14 @@ import {
   sphereHit, fallRigOf, hitReachM, BoxFall, HumanFall
 } from './7b-ragdoll.js';
 import {
-  startFightMove, boxRigPose, downShare, newFist, aimFist, landFist, holdGuard
+  boxRigPose, downShare
 } from './7c-body-poses.js';
 import {
   conditionShare, regenStep, humanMassKg, humanFightMassKg, humanLook, inheritHumanLook
 } from './7d-human-body.js';
 import {
   simSky
-} from './7e-sky-clock.js';
+} from './7e-game-sky.js';
 
 class Entity {
   constructor(position, type) {
@@ -1871,7 +1870,11 @@ export class Ecosystem {
 
   // Nothing about b changes the damage. `feeds` is false when a kill is not food
   fightHit(a, b, feeds = true) {
-    if (a.typeId === HUMAN_TYPE_ID && b.typeId === HUMAN_TYPE_ID) landFist(a, b, this.time);
+    if (a.typeId === HUMAN_TYPE_ID && b.typeId === HUMAN_TYPE_ID) {
+      a.fist.blocked = b === this.avatar && b.blocksPunch(a);   // only the player blocks
+      landFist(a, b, this.time);
+      if (a.fist.blocked) return;   // no damage and no push
+    }
     // Health enters as its share of max times the base, so toughness alone adds no damage
     const strength = a.fightMassKg() * Math.max(0, a.health) / a.maxHealth * a.startHealth * a.strength;
     this.applyHit(b, a, NPC_FIGHT_DAMAGE_PER_S * NPC_ATTACK_COOLDOWN_S * strength / NPC_FIGHT_REF_STRENGTH, undefined, feeds);

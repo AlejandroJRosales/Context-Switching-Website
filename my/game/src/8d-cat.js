@@ -24,7 +24,7 @@ import {
 } from './7i-human-pose.js';
 import {
   daylight
-} from './7s-weather-clock.js';
+} from './7s-shown-sky.js';
 import {
   graphics
 } from './7u-graphics.js';

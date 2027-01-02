@@ -4,7 +4,7 @@ import {
 } from './1-config.js';
 import {
   FIST_FALL_BLEND_S
-} from './1h-fist-fight.js';
+} from './2e-fist-fight.js';
 import {
   clamp01, smooth01
 } from './2-core.js';

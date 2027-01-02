@@ -8,7 +8,7 @@ import {
 } from './1-config.js';
 import {
   FIST_STANCE, FIST_BODY, FIST_PUNCHES, FIST_HITS, FIST_REACH, FIST_CLOSED
-} from './1h-fist-fight.js';
+} from './2e-fist-fight.js';
 import {
   clamp01, smoothstep, smooth01, shortestTurn, TWO_PI, tools
 } from './2-core.js';
@@ -192,7 +192,7 @@ export function humanGunWaist(terms, waistW, out) {
   return out;
 }
 
-// A fist fight, from the fight state in 7c into the body and arm angles the shader draws
+// A fist fight, from the fight state in 2e into the body and arm angles the shader draws
 const UPPER_ARM = HUMAN_RIG.shoulder - HUMAN_RIG.elbow, FOREARM = HUMAN_RIG.elbow - HUMAN_RIG.at(FIST_CLOSED.centre);
 const BODY_FIELDS = ['twist', 'lean', 'roll', 'sink'];
 const SIDES = [1, -1];   // left then right, as rig.z has them
@@ -247,10 +247,11 @@ function drawnStep(f, kp, lunge) {
 const _target = new THREE.Vector3();
 // The middle of the closed hand as the blow lands, in rig space
 function punchTarget(f, kp, side, { height, out, short }, past) {
-  const R = FIST_REACH, { reachM, heightM, bearing } = f.fist, aimed = reachM > 0;   // true means someone is there
+  const R = FIST_REACH, { reachM, heightM, bearing, blocked } = f.fist, aimed = reachM > 0;   // true means someone is there
+  const stopShort = blocked ? Math.max(short, R.blockShort) : short;
   const gap = aimed ? Math.max(R.apart, reachM / kp - R.stepIn) + drawnStep(f, kp, 1) : R.emptyAir;   // from where the sim has them
   const aside = aimed ? tools.clamp(shortestTurn(bearing - f.facingAngle), -R.aside, R.aside) : 0;
-  const c = Math.cos(aside), s = Math.sin(aside), ahead = gap - short + past[2], across = side * (out + past[0]);
+  const c = Math.cos(aside), s = Math.sin(aside), ahead = gap - stopShort + past[2], across = side * (out + past[0]);
   const tall = aimed ? heightM / kp : HUMAN_RIG.crown - HUMAN_RIG.foot;
   return _target.set(s * ahead + c * across, HUMAN_RIG.foot + height * tall + past[1], c * ahead - s * across);
 }

@@ -47,7 +47,7 @@ import {
 } from './6n-worlds.js';
 import {
   simSky
-} from './7e-sky-clock.js';
+} from './7e-game-sky.js';
 import {
   ecosystem
 } from './7f-sim.js';
@@ -55,7 +55,7 @@ import {
   animalRenderer
 } from './7n-animal-renderer.js';
 import {
-  plantRenderer, foodBoxView
+  plantRenderer
 } from './7o-plant-renderer.js';
 import {
   rayTargets
@@ -81,6 +81,9 @@ import {
 import {
   alienRenderer
 } from './7x-alien-renderer.js';
+import {
+  foodBoxView
+} from './7y-food-box-renderer.js';
 import {
   player, facePlayer
 } from './8b-player-state.js';

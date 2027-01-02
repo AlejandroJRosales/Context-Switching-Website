@@ -32,14 +32,14 @@ import {
   animalRenderer
 } from './7n-animal-renderer.js';
 import {
-  populationText
-} from './7r-health-bars.js';
-import {
   graphics
 } from './7u-graphics.js';
 import {
   blobShadows
 } from './7w-blob-shadows.js';
+import {
+  populationText
+} from './7z-population-text.js';
 import {
   physique, player, play, bodyYaw, controls
 } from './8b-player-state.js';

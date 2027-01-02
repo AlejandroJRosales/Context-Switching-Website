@@ -13,13 +13,13 @@ import {
 } from './7d-human-body.js';
 import {
   simSky
-} from './7e-sky-clock.js';
-import {
-  populationText
-} from './7r-health-bars.js';
+} from './7e-game-sky.js';
 import {
   conditions, clockText, skyInstant
-} from './7s-weather-clock.js';
+} from './7s-shown-sky.js';
+import {
+  populationText
+} from './7z-population-text.js';
 import {
   physique
 } from './8b-player-state.js';

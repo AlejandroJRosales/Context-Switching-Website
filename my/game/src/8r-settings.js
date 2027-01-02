@@ -1,13 +1,16 @@
-// Every chip in the settings sheet and what it changes
+// The settings sheet, every chip in it and what each one changes. Changes wait as drafts until it closes
 import {
   VITALS_CYCLES, TIMES, SKIES, KEY_BINDINGS, GRAPHICS_LEVELS
 } from './1-config.js';
 import {
-  invalidate
+  wake, invalidate
 } from './2-core.js';
 import {
+  renderer
+} from './3-gfx.js';
+import {
   simSky, presetHour
-} from './7e-sky-clock.js';
+} from './7e-game-sky.js';
 import {
   ecosystem
 } from './7f-sim.js';
@@ -19,7 +22,7 @@ import {
 } from './7r-health-bars.js';
 import {
   skyChoice
-} from './7s-weather-clock.js';
+} from './7s-shown-sky.js';
 import {
   graphics, gfxEl
 } from './7u-graphics.js';
@@ -44,9 +47,55 @@ import {
 import {
   moreInfo
 } from './8q-more-info.js';
-import {
-  draftSetting, bindChip, showPressed, bindToggle, nextIn, gearEl, settingsOpen, setSettingsOpen
-} from './8r-settings-sheet.js';
+
+export const gearEl = document.getElementById('gear');
+const settingsEl = document.getElementById('settings');
+
+// Applied when the sheet closes, so passing through Ultra on the way to Low costs nothing
+const drafts = new Set();   // in the order they were last changed
+function draftSetting(live, show, apply) {
+  let drafted;
+  const setting = {
+    get value() { return drafts.has(setting) ? drafted : live(); },
+    choose(value) {
+      show(value);
+      if (!settingsOpen()) { apply(value); return; }
+      drafted = value;
+      drafts.delete(setting);   // re-added at the end, to keep that order
+      drafts.add(setting);
+    },
+    commit() { apply(drafted); }
+  };
+  return setting;
+}
+function applyDrafts() {
+  const changed = [...drafts];
+  drafts.clear();
+  for (const setting of changed) setting.commit();
+}
+const nextIn = (list, current) => list[(list.indexOf(current) + 1) % list.length];
+export function showPressed(el, on) {
+  el.classList.toggle('sel', on);
+  el.setAttribute('aria-pressed', String(on));
+}
+function bindChip(el, setting, next) {
+  el.addEventListener('click', () => { setting.choose(next()); el.blur(); });
+}
+const bindToggle = (el, setting) => bindChip(el, setting, () => !setting.value);
+export const settingsOpen = () => settingsEl.classList.contains('on');
+export function setSettingsOpen(open) {
+  const wasOpen = settingsOpen();
+  settingsEl.classList.toggle('on', open);
+  gearEl.classList.toggle('open', open);
+  gearEl.setAttribute('aria-label', open ? 'Close settings' : 'Settings');
+  if (wasOpen && !open) { applyDrafts(); wake(); }
+  syncAudioPause();
+}
+
+// The audio stops whenever the world does
+export function syncAudioPause() {
+  audio.setPaused(document.hidden || (!renderer.xr.isPresenting && settingsOpen()));
+}
 
 export const timesEl = document.getElementById('times');
 export const skiesEl = document.getElementById('skies');

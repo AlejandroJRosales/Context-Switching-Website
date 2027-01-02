@@ -8,7 +8,7 @@ import {
 } from './1-config.js';
 import {
   FIST_STANCE, FIST_BODY, FIST_CLOSED
-} from './1h-fist-fight.js';
+} from './2e-fist-fight.js';
 import {
   downShare
 } from './7c-body-poses.js';

@@ -20,10 +20,10 @@ import {
 } from './6k-streets.js';
 import {
   simSky
-} from './7e-sky-clock.js';
+} from './7e-game-sky.js';
 import {
   skyInstant, conditions, daylight
-} from './7s-weather-clock.js';
+} from './7s-shown-sky.js';
 import {
   syncRain
 } from './7t-rain.js';

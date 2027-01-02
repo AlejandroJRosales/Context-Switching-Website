@@ -6,23 +6,17 @@ import {
   VITALS_MODES, VITALS_CYCLES, BRAIN_BUILDS_PER_TICK, NEED_FULL
 } from './1-config.js';
 import {
-  fmt, clamp01
+  clamp01
 } from './2-core.js';
 import {
   scene, viewPos, viewQuat, perf
 } from './3-gfx.js';
-import {
-  providers
-} from './4-provider.js';
 import {
   SpikingNetwork
 } from './7a-ml.js';
 import {
   personInfoKey, personInfoFields, personBodyFields
 } from './7d-human-body.js';
-import {
-  simSky
-} from './7e-sky-clock.js';
 import {
   ecosystem, Animal
 } from './7f-sim.js';
@@ -454,16 +448,3 @@ class HealthBars {
 }
 
 export const healthBars = new HealthBars();
-export function populationText() {
-  let people = 0, coyotes = 0, deer = 0, aliens = 0;
-  for (const a of ecosystem.animals) {
-    if (!a.alive) continue;
-    if (a.type === 'human') people++; else if (a.type === 'coyote') coyotes++; else if (a.type === 'deer') deer++; else aliens++;
-  }
-  const parts = [`${fmt(people)} people`];
-  if (coyotes || providers.active) parts.push(`${fmt(coyotes)} coyotes`);
-  if (deer) parts.push(`${fmt(deer)} deer`);
-  if (aliens) parts.push(`${fmt(aliens)} ${aliens === 1 ? 'alien' : 'aliens'}`);
-  parts.push(`${fmt(ecosystem.plants.length)} plants`, `day ${simSky.day}`);
-  return parts.join(', ');
-}
